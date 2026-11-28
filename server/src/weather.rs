@@ -1099,15 +1099,16 @@ pub fn nowcast_line(nowcast: &Nowcast, now: DateTime<Utc>) -> Option<NowLine> {
     }
 }
 
-/// Below this the nowcast's line says snow when the code names neither rain nor snow (°C).
+/// The unsure band's lower bound: from here up to [NOW_RAIN_FROM] the nowcast's line says "nedbør" (°C).
 pub const NOW_SNOW_BELOW: f32 = -1.0;
-/// From this it says rain; in between, or with no temperature, "nedbør" (°C). Item 1q (the owner's Jelly: "Regn om
-/// ca. 5 min" at 0 °C under "Kanskje litt snø").
+/// The unsure band's upper bound, not in it (°C). Item 1q (the owner's Jelly: "Regn om ca. 5 min" at 0 °C under
+/// "Kanskje litt snø"; the owner: "si nedbør om temp er slik at vi er usikker").
 pub const NOW_RAIN_FROM: f32 = 2.0;
 
-/// What the nowcast's line calls the wet steps, by the first step: its code when it names rain or snow, "nedbør" for
-/// sleet; a code that names neither reads the temperature - snow below [NOW_SNOW_BELOW], rain from [NOW_RAIN_FROM],
-/// and in between (or with none) "nedbør", the word that is never wrong.
+/// What the nowcast's line calls the wet steps, by the first step: sleet is "nedbør"; so is a temperature in the unsure
+/// band ([NOW_SNOW_BELOW] ≤ t < [NOW_RAIN_FROM]) whatever the code says (MET's first-step code already names the
+/// coming rain, code QA H2); outside it the code's rain or snow, else snow below the band and rain above it; with no
+/// temperature the code's rain or snow, else "nedbør", the word that is never wrong.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NowFall {
     Rain,
@@ -1117,15 +1118,18 @@ pub enum NowFall {
 
 impl NowFall {
     pub fn of(step: &NowStep) -> NowFall {
-        match step.sym.as_deref().and_then(Kind::named) {
-            Some(Kind::Rain) => NowFall::Rain,
-            Some(Kind::Snow) => NowFall::Snow,
-            Some(Kind::Sleet) => NowFall::Precip,
-            None => match step.temp {
-                Some(t) if t < NOW_SNOW_BELOW => NowFall::Snow,
-                Some(t) if t >= NOW_RAIN_FROM => NowFall::Rain,
-                _ => NowFall::Precip,
-            },
+        let named = step.sym.as_deref().and_then(Kind::named);
+        let unsure = step
+            .temp
+            .is_some_and(|t| (NOW_SNOW_BELOW..NOW_RAIN_FROM).contains(&t));
+        match (named, step.temp) {
+            (Some(Kind::Sleet), _) => NowFall::Precip,
+            _ if unsure => NowFall::Precip,
+            (Some(Kind::Rain), _) => NowFall::Rain,
+            (Some(Kind::Snow), _) => NowFall::Snow,
+            (None, Some(t)) if t < NOW_SNOW_BELOW => NowFall::Snow,
+            (None, Some(_)) => NowFall::Rain,
+            (None, None) => NowFall::Precip,
         }
     }
 

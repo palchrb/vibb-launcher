@@ -313,13 +313,24 @@ fn the_nowcast_word_for_sleet_and_an_unsure_temperature() {
     );
     assert_eq!(line_of(Some("cloudy"), Some(1.9), false), soon("precip_in"));
     assert_eq!(line_of(Some("cloudy"), Some(2.0), false), soon("rain_in"));
-    // No temperature: unsure. A code that names rain or snow wins over the temperature.
-    assert_eq!(line_of(Some("cloudy"), None, false), soon("precip_in"));
+    // In the band the code's word yields (code QA H2: MET's first-step code already names the coming rain); outside
+    // it the code's rain or snow wins over the temperature.
     assert_eq!(
         line_of(Some("lightrain"), Some(0.5), false),
+        soon("precip_in")
+    );
+    assert_eq!(line_of(Some("snow"), Some(1.0), true), ("precip_all", None));
+    assert_eq!(line_of(Some("rain"), Some(-1.0), false), soon("precip_in"));
+    assert_eq!(
+        line_of(Some("lightrain"), Some(-3.0), false),
         soon("rain_in")
     );
-    assert_eq!(line_of(Some("snow"), Some(1.0), true), ("snow_all", None));
+    assert_eq!(line_of(Some("snow"), Some(4.0), true), ("snow_all", None));
+    assert_eq!(line_of(Some("rain"), Some(2.0), false), soon("rain_in"));
+    // No temperature: the code's rain or snow, else unsure.
+    assert_eq!(line_of(Some("cloudy"), None, false), soon("precip_in"));
+    assert_eq!(line_of(Some("rain"), None, false), soon("rain_in"));
+    assert_eq!(line_of(Some("heavysnow"), None, true), ("snow_all", None));
     for key in ["precip_in", "precip_all"] {
         assert!(NOW_KEYS.contains(&key), "{key}");
     }
