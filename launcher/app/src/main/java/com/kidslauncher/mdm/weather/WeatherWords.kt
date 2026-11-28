@@ -29,9 +29,11 @@ object WeatherWords {
     fun nowRes(key: String): Int? = when (key) {
         "rain_in" -> R.string.weather_now_rain_in
         "snow_in" -> R.string.weather_now_snow_in
+        "precip_in" -> R.string.weather_now_precip_in
         "dry_in" -> R.string.weather_now_dry_in
         "rain_all" -> R.string.weather_now_rain_all
         "snow_all" -> R.string.weather_now_snow_all
+        "precip_all" -> R.string.weather_now_precip_all
         else -> null
     }
 

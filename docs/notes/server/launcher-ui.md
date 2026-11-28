@@ -147,6 +147,9 @@ Moved verbatim from server/CLAUDE.md on 2026-10-19; the core file's 'Where the r
 - **The routes** (`handlers::weather`, bearer): `GET /api/devices/weather` - `off` (no outside request),
   `no_position`, `unavailable` or `ok` with four hour entries and the card's days (§3.5; `contracts/core/weather.json`'s
   `answer`, shared with the launcher); `GET /api/devices/weather/now` - `none` or `ok` with the nowcast line or null.
+  The line's word (`weather::NowFall`, item 1q, 2026-11-28; design 75 §3.2 said snow below 0 °C, else rain): the first
+  step's code when it names rain or snow; sleet → `precip_in`/`precip_all` ("Nedbør ..."); a code that names neither
+  → snow below -1 °C, rain from +2 °C, "nedbør" in between or with no temperature.
   20 and 60 asks a rolling hour per phone (429 with `Retry-After`), `no-store`, gzip when asked.
 - **The position** (D5): the newest real fix (`COALESCE(mock, 0) = 0`) at most 6 h old and not in the future while
   Location is Regularly - its age from its last still re-send when that is newer (`resent_at`, design 124 D13; a phone

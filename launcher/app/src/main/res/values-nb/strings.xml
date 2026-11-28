@@ -768,9 +768,11 @@
     <string name="weather_very_warm_tomorrow">Veldig varmt i morgen</string>
     <string name="weather_now_rain_in">Regn om ca. %1$d min</string>
     <string name="weather_now_snow_in">Snø om ca. %1$d min</string>
+    <string name="weather_now_precip_in">Nedbør om ca. %1$d min</string>
     <string name="weather_now_dry_in">Opphold om ca. %1$d min</string>
     <string name="weather_now_rain_all">Regn de neste 90 minuttene</string>
     <string name="weather_now_snow_all">Snø de neste 90 minuttene</string>
+    <string name="weather_now_precip_all">Nedbør de neste 90 minuttene</string>
     <string name="weather_part_morning">Morgen</string>
     <!-- A soft hyphen: at a large font it wraps "Etter-/middag", never mid-syllable (E8's L2). -->
     <string name="weather_part_afternoon">Etter\u00ADmiddag</string>

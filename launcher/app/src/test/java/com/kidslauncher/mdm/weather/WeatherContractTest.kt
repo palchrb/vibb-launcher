@@ -145,6 +145,9 @@ class WeatherContractTest {
         assertEquals("Regn fra kl. %1\$s", nb["weather_rain_from"])
         assertEquals("Snør nå", nb["weather_snow_now"])
         assertEquals("Opphold om ca. %1\$d min", nb["weather_now_dry_in"])
+        // Item 1q: sleet or an unsure temperature is "Nedbør".
+        assertEquals("Nedbør om ca. %1\$d min", nb["weather_now_precip_in"])
+        assertEquals("Nedbør de neste 90 minuttene", nb["weather_now_precip_all"])
         assertEquals("Mørkt kl. %1\$s", nb["weather_dark_at"])
         // Launcher QA L3: the millimetres are always shown with a decimal, which English reads as plural.
         assertEquals("%1\$s millimetres.", en["weather_spoken_mm"])

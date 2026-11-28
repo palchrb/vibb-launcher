@@ -1,5 +1,6 @@
 package com.kidslauncher.mdm.weather
 
+import com.kidslauncher.mdm.R
 import com.kidslauncher.mdm.lock.weatherHitRect
 import com.kidslauncher.mdm.server.dto.WeatherAnswer
 import com.kidslauncher.mdm.server.dto.WeatherAnswerDark
@@ -154,6 +155,13 @@ class WeatherModelTest {
         assertNull(weatherNowLine(WeatherNow(1, "ok", null), k))
         assertNull(weatherNowLine(WeatherNow(1, "ok", WeatherNowLine("hail_in", 5)), k))
         assertNull(weatherNowLine(WeatherNow(1, "none"), k))
+        // Item 1q: the "nedbør" keys map; a key this launcher doesn't know is no line, never a crash.
+        assertEquals(R.string.weather_now_precip_in, WeatherWords.nowRes("precip_in"))
+        assertEquals(R.string.weather_now_precip_all, WeatherWords.nowRes("precip_all"))
+        assertEquals("precip_in" to 5, weatherNowLine(WeatherNow(1, "ok", WeatherNowLine("precip_in", 5))))
+        assertEquals("precip_all" to null, weatherNowLine(WeatherNow(1, "ok", WeatherNowLine("precip_all"))))
+        assertNull(WeatherWords.nowRes("hail_all"))
+        assertNull(weatherNowLine(WeatherNow(1, "ok", WeatherNowLine("hail_all"))))
     }
 
     /** Code QA M1 (D9: at most every 2 min): no ask while one runs, none within 2 min of the last ask's start - a
