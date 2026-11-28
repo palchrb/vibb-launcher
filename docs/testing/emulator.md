@@ -4116,3 +4116,49 @@ five keys is "too fast", 10 ms):
 
 No product code changed. Scripts and logs in `~/emu-gate-1o/` (not committed). Each emulator was shut down
 (`emu kill`) after its last row (Android 16 at 10:56, Android 14 at 11:04 UTC) and the server stopped.
+
+## 6cm. Design 144 rev 3: what took the glance's front, measured (branch `glance-review`) - run 2026-11-28
+
+Measurements for design 144 rev 3 (§6 there has the tables and what they mean) on **Android 16** (`jelly36`) and then
+**Android 14** (`compat34`), one emulator at a time on port 5556, 22:40-23:06 UTC, with the owner's OK. Cold boots
+without a wipe over §6cl's state (Device Owner, enrolled, the kiosk on, `mLockTaskModeState=LOCKED`, the dialer role
+ours); the Child PIN 2580 typed once on Android's pad after the boot, then the glance as the face. No server ran (the
+cached policy). The build: a measurement-only debug launcher, `1b8d55e23` (the probe, `lock/FrontProbe.kt`), reverted
+in `fe4bed5ca` - never merged. Usage access `appops set me.vibb.launcher.debug GET_USAGE_STATS allow`.
+
+The probe, at each pause/stop/resume of the glance and each screen-on: `queryEvents(now - 15 s, now + 1 s)` every 20 ms
+for 1 s, then every 50 ms to 3 s, each new event logged once with its stamp (as elapsed realtime) and the time of its
+first read; Telecom, telephony, keyguard and power state at each change; every notification post's package, category
+and FSI flag (no text). Log tag `FrontProbe`; one `logcat -v threadtime` stream per image with a `GATE` marker per try.
+Times are ms after the glance's pause the cover caused.
+
+| Row | Steps | Android 16 | Android 14 |
+|---|---|---|---|
+| SOS lit | screen on 4 s, then 5 x `KEYCODE_POWER` 0.15 s apart in one shell | 4 tries: `safetyhub/...EmergencySosActivity` stamped +15-47, read +20-86; `sos` yield +0.70-0.83 s; it closed itself ~20 s later and WM resumed the glance | 3 tries: `com.android.emergency/...EmergencyActionActivity` stamped +11-81, read +30-97; `sos` yield; the countdown's call crashed on this image (`Unknown authority`), the glance resumed |
+| SOS dark | 4.5 s dark, the five presses | 2 tries: read +25-54; `sos` yield | 2 tries (a third didn't trigger the gesture): read +67-73; `sos` yield |
+| SOS covered | `unplug`, 4.5 s dark, `set usb 1`, the five presses | 2 tries: read +38-55; **`re-front #1 of the power change` at +202-205 (B)** | 2 tries: read +78-84; **re-front at +203-207 (B)** |
+| Blocked then SOS | 4.5 s dark; press 1, `am start` of the blocked start in the background, presses 2-5 | 2 tries: `BlockedAppActivity` read +8-34, `sos` yield, the SOS +0.64-0.71 s, left alone | 2 tries: the same (SOS +0.61-0.73 s) |
+| Blocked then SOS, plug-in at press 1 | as above with `unplug` before the dark and `set usb 1` at press 1 | 2 tries: `sos` yield, SOS read +0.70-0.75 s, then **`power changed` and `re-front #1 of the power change` ~1.0 s after the stamp, over the running SOS (B)** | 2 tries: the same (**B**) |
+| Blocked lit | screen on 4 s, `am start -a android.intent.action.SET_WALLPAPER` (16) / `-n com.android.wallpaper.livepicker/.LiveWallpaperActivity` (14) | 3 tries (1 in the first minutes after boot): `android/com.android.internal.app.BlockedAppActivity` read +23-216, re-front +203-226, the glance resumed +210-302 | 3 tries: read +27-69, re-front +201-233, resumed +206-266 |
+| Blocked on a plug change | §6cl's 1o-a line | 2 tries: read +48-56, `re-front #1 of the power change` +205-224 | 2 tries: read +29-47, +203 |
+| Blocked, untagged | `KEYCODE_WAKEUP`, 1 s, the blocked start | 1 try: read +6; `sos` yield; `mKeyguardOccluded=false` at +4 s (A, as §6cl 1o-e) | 1 try: read +16; the same |
+| The pad's Emergency | swipe up (the ask), Emergency on the pad, 4 s, Back | `safetyhub/...emergencydialer.ui.EmergencyDialerActivity` -> `DialPadActivity`, read +48; ours (the ask's cancel), no re-front; Back -> the glance | `com.android.phone/.EmergencyDialer`, read +25; the same |
+| A clock timer | `am start -a android.intent.action.SET_TIMER` 12 s `SKIP_UI` over the lit glance (16 also with the screen off when it ends), Stop on its screen | `com.google.android.deskclock/...timer.ExpiredTimersActivity` read +11-25; the listener's `cat=alarm fsi=true` post 214-217 ms before the screen resumed; `alarm` yield; Stop -> the glance | read +24; the post 208 ms before; the same |
+| Call out | `am start -a android.intent.action.CALL -d tel:5551234` | Telecom's `UserCallActivity` +53, refused by the call rules, the glance back +75 | not run |
+| Call in | `adb emu gsm call 5551234` | refused by Vibb's call screening (`KidCallScreening: Rejecting an incoming call`: not in the phone book, no server); no cover | not run |
+| Shade, camera, plug | a swipe from the top; the camera gesture on, two presses; `unplug`, 2 s, `set usb 1` | no loss in any; no camera | the same |
+| Power menu | `input keyevent --longpress` / `--duration 1500 KEYCODE_POWER` | not produced (an injected long press isn't one) | the same: the screen went off |
+| Vibb's own SOS start | the probe's `ACTION_LAUNCH_EMERGENCY` start right after a covered SOS | refused: `EmergencySosActivity` not exported | refused: needs `MANAGE_SENSOR_PRIVACY` |
+
+**Over all 41 cover tries:** the cover's RESUMED was in an app-side read 6-97 ms after the glance's pause, 40 of 41 by
+today's 200 ms check (the exception: 16 right after boot, a resolver hop first, read at +216). Read minus stamp at most
+56 ms. `queryEvents` took a median of 1 ms (p99 6-19 ms; 184/206 ms only for the first reads after a boot).
+
+**Noted:** (1) the power look's re-front over a running SOS (the "Blocked then SOS, plug-in" row) is a second form of
+the known press-SOS-in-the-dark hole (`lock-and-glance.md`, "Not told apart"); design 144 rev 3 §3 C6. (2) On 14 the
+AOSP SOS's crash showed an "Application Error" window over the glance for ~47 s; the glance stayed the focused app
+(a window: no usage event). (3) The load case is thin: the kiosk refused the apps opened as load, so only the
+post-boot minutes and memory pressure were measured.
+
+No product code changed (the probe is reverted). Scripts and logs in `~/emu-gate-144/` (not committed). Each emulator
+was shut down (`emu kill`) after its last row (Android 16 at 22:55, Android 14 at 23:06 UTC).
