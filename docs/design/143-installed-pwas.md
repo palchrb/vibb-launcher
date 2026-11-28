@@ -609,6 +609,30 @@ no TWA (T1, T2, T8 open). The host ran short of memory with a second emulator on
   T3/T5 done (R4, R5, R7) except W17, T4 into W6, W15, W16 and W18, T6/T7 into W12 (a WebAPK no longer needed), T8 into
   W4 and W13, T9 to the Jelly, T10 and T13 gone (no web app windows), T11: R9's minting host is also called by A's install (§2.1), T12 into W15.
 
+### Step 0 phase 1 results (2026-11-28, emulator, W1-W8)
+
+Run on Android 16 only (a wiped copy of `jelly36`, Chrome 133, no account, the Pixel launcher as Home); the record is
+`docs/testing/emulator.md` §6cn. Android 14 is owed (no `google_apis_playstore` 34 image on the host), as are the
+newest Chrome and `ChromeVariations` (phase 2). **Every row came out as expected.** W1: Play refused the WebAPK
+(`unknown_account`) and Chrome's shortcut followed each time: `ACTION_START_WEBAPP`, `webapp_url`, `webapp_mac`,
+display mode 3 (standalone), a GUID id; Chrome 133's menu item is "Add to Home screen", which opens the "Install app"
+sheet. W2: `WebappLauncherActivity` -> `WebappActivity`, a task of its own per web app with the site's name and icon
+in Recents, the splash, no toolbar in scope; a second tap brings the same task back; no first-run or search-engine
+screen at the launch (not in the EEA; owed to phase 3). W3: the offline cold start shows the service worker's page.
+W5: a page without a manifest or with `display: browser` gets a `VIEW` shortcut that opens `ChromeTabbedActivity`.
+W6: a suspended Chrome keeps the pins (Android's "app isn't available" at a tap); `pm clear` removes every pin.
+W7: a Custom Tab offers the install (its menu and the site's own `beforeinstallprompt`) and the result is the same
+web-app shortcut, so the install step doesn't need full Chrome. W8: a push tap opens `WebappActivity`, with the web
+app open (the same task) and closed (a new one, through `ACTION_START_WEBAPP`).
+
+What it adds (§0a's verdict unchanged): W4's ways to full Chrome are the toolbar's and the long-press menu's "Open in
+Chrome browser", a tap on Chrome's download notification, and **Chrome's own ongoing `webapp_actions` notification**
+("Open in Chrome browser"), all ending in `ChromeTabbedActivity` - for the guard (§3.5) and the nag rule (§3.10);
+`WebappLauncherActivity` and `NotificationIntentInterceptor$TrampolineActivity` lead to either window, so only the
+class after them decides; a web push's channel id is `web:<origin>;<number>`, so the nag rule's match stops at the
+`;` (W28); and the out-of-scope toolbar offers "Add to Home screen", a pin request from inside a web app that §3.2's
+"only in a step" rule refuses.
+
 ## 7. Size and steps
 
 1. Step 0 phase 1 (§6, emulator, no build), then the owner's answers (§8).
