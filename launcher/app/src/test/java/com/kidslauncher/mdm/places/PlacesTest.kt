@@ -1299,8 +1299,8 @@ class PlacesTest {
         assertEquals("support counts only with a link check", Keep(false, null), keepBetter(weak, link, null, true, supported = true))
         // The glue: the attempt hands the keep its support and a counted pick; judged reads the router fix's own.
         val glue = source("places/WifiPlaces.kt")
-        assertTrue(glue.contains("val gps = run?.pick(preferCounted = j != null && j.verdict.step != WifiStep.REFUSE)"))
-        assertTrue(glue.contains("attemptKeep(asPlan, j?.verdict?.step, j?.fix, j?.check, gps?.let(::teachFix), release, j?.supported == true)"))
+        assertTrue(glue.contains("val gps = run?.pick(preferCounted = j != null && j.verdict.step != WifiStep.REFUSE, strongFirst = j?.supported == true)"))
+        assertTrue(glue.contains("attemptKeep(asPlan, j?.verdict?.step, j?.fix, j?.check, gps?.let(::teachFix), release, j?.supported == true, gnss?.let(::teachFix))"))
         assertTrue(glue.contains("val supported = check == FixCheck.LINK && (if (fix.router) fix.neighbours else rest is Rest.Fix)"))
         assertTrue(source("places/ZoneLinks.kt").contains("router = true, neighbours = rest is Rest.Fix,"))
         // QA H1: the span is stamped before the request, closed on a failed start and at the stop.
