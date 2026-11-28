@@ -250,10 +250,11 @@ the attempt returned nothing and wasn't withheld):
 - It takes no last-known fix that an attempt's keep held back. The last `gps` fix is often the weak one an earlier
   attempt held back under D1/D3. It also carries a newer time than the link fix reported then, because a Wi-Fi fix
   carries its oldest result's time, so a time check against the cached fix would not keep it out.
-  - The stamp (code QA M1): only the attempt's `keep()` stamps, and only when it held GPS back or kept a Wi-Fi fix
-    over a GPS fix (`keepHeldGps`) - the newest elapsed time of that run's fixes (`ownNewestFixElapsedMs`, memory
-    only, this process). No stream stamps by itself; the teaching stream never does, so its fix stays a last-known
-    the fallback may report (rc.8's, a departure's).
+  - The stamp (code QA M1, verification M-a): the attempt's `keep()` stamps when it held GPS back or kept a Wi-Fi fix
+    over a GPS fix (`keepHeldGps`), and the teaching fix when D8 dropped a weak fix on a linked router - the newest
+    elapsed time of that run's fixes (`ownNewestFixElapsedMs`, memory only, this process). No stream stamps by
+    itself; a teaching fix kept (strong, or weak off a linked router) stays a last-known the fallback may report
+    (rc.8's, a departure's), and one taken while still connected to a linked router is no departure evidence.
   - `getLastKnownLocation(gps)` is the newest `gps` fix of anyone, so one at or before that stamp is the held run's,
     and its keep already decided on it (`ownLastKnown`).
   - Another app's later GPS fix is newer and still taken. A new process has no stamp and skips nothing.
@@ -320,7 +321,9 @@ confirm in 2 min; staying on the same side does nothing.
     `keepHeldGps` (D9); the gnss check reads `run.pick(false)` (code QA L1), a supported link's pick strong first (L2).
   - `internal fun ownEchoNow(elapsedMs)`, `internal fun ownLastKnown(elapsedMs)` and `internal fun
     passiveDropped(reason)` - the accessors `PassiveFixes` and `LocateCommands` use (`GpsStream` stays private).
-  - `onTeachAlarm` keeps only a strong fix (D8).
+  - `onTeachAlarm` keeps a strong fix, and a weak one too off a linked router (`teachKeeps`; a failed read counts
+    as off); a weak one dropped on a linked router is stamped for D9 (`stampHeld`), so the fallback never reports it
+    (D8).
 - `zones/ZonePlan.kt` (pure): `StreamSpan(fromMs, toMs?, durationMs)` with its `endMs` (the stop, or the start + the
   request's duration for an open span, + the tail), `ownEcho(fixElapsedMs, spans)`, `spansPruned(spans,
   nowElapsedMs)`, `OWN_ECHO_LEAD_MS = 1_000L`, `OWN_ECHO_TAIL_MS = 2_000L`; `passiveDropReason(provider, networkOff,
@@ -528,4 +531,6 @@ All taken.
   first in D8's pick and against a supported link (`streamPick(.., strongFirst)`); **L3** Q1's line on phones without
   extras; **L4** D9b's trade; **L5** rows: GPS_FIRST unsupported + uncounted, `routerFix`'s `neighbours`
   (`ZoneLinksTest`), RENEW with a held fix.
-
+- Verification of the fixes (2026-11-29): **M-a** a weak teaching fix dropped on a linked router is stamped for D9;
+  **L-a** a failed linked-router read counts as off (the fix is kept); **L-b** strong first only against a supported
+  link that isn't refused; **L-c** §6's D8 line matches `teachKeeps`.

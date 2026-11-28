@@ -1299,7 +1299,7 @@ class PlacesTest {
         assertEquals("support counts only with a link check", Keep(false, null), keepBetter(weak, link, null, true, supported = true))
         // The glue: the attempt hands the keep its support and a counted pick; judged reads the router fix's own.
         val glue = source("places/WifiPlaces.kt")
-        assertTrue(glue.contains("val gps = run?.pick(preferCounted = j != null && j.verdict.step != WifiStep.REFUSE, strongFirst = j?.supported == true)"))
+        assertTrue(glue.contains("val gps = run?.pick(preferCounted = j != null && j.verdict.step != WifiStep.REFUSE, strongFirst = j?.supported == true && j.verdict.step != WifiStep.REFUSE)"))
         assertTrue(glue.contains("attemptKeep(asPlan, j?.verdict?.step, j?.fix, j?.check, gps?.let(::teachFix), release, j?.supported == true, gnss?.let(::teachFix))"))
         assertTrue(glue.contains("val supported = check == FixCheck.LINK && (if (fix.router) fix.neighbours else rest is Rest.Fix)"))
         assertTrue(source("places/ZoneLinks.kt").contains("router = true, neighbours = rest is Rest.Fix,"))
@@ -1313,7 +1313,8 @@ class PlacesTest {
         assertTrue(teachKeeps(strong = true, onLinkedRouter = true))
         assertFalse(teachKeeps(strong = false, onLinkedRouter = true))
         assertTrue("off the router a departure still shows", teachKeeps(strong = false, onLinkedRouter = false))
-        assertTrue(glue.contains("if (teachKeeps(strong, !strong && onLinkedRouter(app, store))) {"))
+        assertTrue(glue.contains("if (teachKeeps(strong, !strong && runCatching { onLinkedRouter(app, store) }.getOrDefault(false))) {"))
+        assertTrue(Regex("""\} else \{\s+(//[^\n]*\s+)*stampHeld\(run\)\s+Log\.i\(LOG_TAG, "teaching fix weak, not kept"\)""").containsMatchIn(glue))
         // D9 (code QA M1): only a run the keep held back is skipped as last-known; the streams themselves never stamp.
         assertTrue(keepHeldGps(AttemptKeep(Kept.WIFI, FixCheck.LINK, held = Held.WEAK), gpsCame = true))
         assertTrue("Wi-Fi kept over a GPS fix", keepHeldGps(AttemptKeep(Kept.WIFI), gpsCame = true))
@@ -1321,7 +1322,7 @@ class PlacesTest {
         assertFalse(keepHeldGps(AttemptKeep(Kept.GPS), gpsCame = true))
         assertFalse("no GPS fix came", keepHeldGps(AttemptKeep(Kept.WIFI), gpsCame = false))
         assertTrue(glue.contains("if (run != null && keepHeldGps(k, gps != null)) stampHeld(run)"))
-        assertEquals(2, Regex("""stampHeld\(""").findAll(glue).count())
+        assertEquals(3, Regex("""stampHeld\(""").findAll(glue).count())
         assertFalse(stream.contains("ownNewestFixElapsedMs"))
         // Code QA L2: a strong fix first where strength decides.
         assertEquals(1, streamPick(listOf(g(10f, 4), g(20f, 6)), preferCounted = true, strongFirst = true))

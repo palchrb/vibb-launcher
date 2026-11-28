@@ -1450,7 +1450,7 @@ object WifiPlaces {
                 fun keep(run: GpsTry?, j: Judged?, asPlan: AttemptPlan = plan): Location? {
                     // Design 145 D6: against a Wi-Fi fix in hand (not refused) the most accurate counted fix is weighed.
                     // Code QA L2: against a supported link fix a strong fix first; L1: the gnss check reads the most accurate.
-                    val gps = run?.pick(preferCounted = j != null && j.verdict.step != WifiStep.REFUSE, strongFirst = j?.supported == true)
+                    val gps = run?.pick(preferCounted = j != null && j.verdict.step != WifiStep.REFUSE, strongFirst = j?.supported == true && j.verdict.step != WifiStep.REFUSE)
                     val gnss = run?.pick(preferCounted = false)
                     val k = attemptKeep(asPlan, j?.verdict?.step, j?.fix, j?.check, gps?.let(::teachFix), release, j?.supported == true, gnss?.let(::teachFix))
                     // Code QA M1: only a run the keep held back is a last-known the fallback skips (D9).
@@ -1838,9 +1838,13 @@ object WifiPlaces {
                     if (best != null && ZoneWatch.zonesOn(app, currentPolicyDecision().policy)) {
                         val strong = gpsStrong(teachFix(best), release)
                         // The connection is read only for a weak fix.
-                        if (teachKeeps(strong, !strong && onLinkedRouter(app, store))) {
+                        // Verification L-a: a failed read counts as no linked router - the departure path keeps the fix.
+                        if (teachKeeps(strong, !strong && runCatching { onLinkedRouter(app, store) }.getOrDefault(false))) {
                             LocateCommands.keepFix(app, best)
                         } else {
+                            // Verification M-a: a fix taken on a linked router is no departure evidence - the fallback
+                            // never reports it as last-known either (D9).
+                            stampHeld(run)
                             Log.i(LOG_TAG, "teaching fix weak, not kept")
                         }
                     }
