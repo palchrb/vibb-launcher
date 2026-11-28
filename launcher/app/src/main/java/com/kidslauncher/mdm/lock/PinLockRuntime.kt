@@ -322,7 +322,6 @@ object PinLockRuntime {
         val app = context.applicationContext
         appContext = app
         processStartElapsed = SystemClock.elapsedRealtime()
-        FrontProbe.init(app)
         // Design 105 (code QA L1): a start with the screen on counts as settled; off, the first screen-on notes it.
         if (interactive(app)) LockTaskChrome.screenChanged(on = true, processStartElapsed - ALARM_SCREEN_SETTLE_MS)
         // Bug 25b-H: one of our own screens in front (Home, the time-rule screen) is never the SOS.
@@ -709,7 +708,6 @@ object PinLockRuntime {
                 screenOffs++
                 lastScreenOffElapsed = SystemClock.elapsedRealtime()
                 screenOnPowerWake = false
-                FrontProbe.mark("screen-off")
                 // Design 59d §8.16 (Q-2): a gesture's mark dies with its screen-on.
                 gestureAskPending = false
                 // Design 59b §3: the face's re-front cap is per screen-on; an ask dies with the screen-off.
@@ -752,7 +750,6 @@ object PinLockRuntime {
                 handler.removeCallbacks(screenOffWork)
                 if (intent.action == Intent.ACTION_SCREEN_ON) {
                     lastScreenOnElapsed = SystemClock.elapsedRealtime()
-                    FrontProbe.trigger(app, "screen-on")
                     // PLAN 1o: a new screen-on's tag - from the last stamp; later stamps may set it, none clears it.
                     screenOnPowerWake = powerWakeTag(false, powerChangedAt, lastScreenOnElapsed, lastScreenOffElapsed)
                     // Design 105 §2.2: lit past the settle, a rule's clocks leave the list again unless LOCKED by then.
@@ -1605,14 +1602,7 @@ object PinLockRuntime {
         runRefrontCheck()
     }
 
-    /** Design 144 rev 4's probe: the next ~10 s count as ours (no re-front), for the step-aside test. */
-    fun probeHold() {
-        sosFlowUntilElapsed = SystemClock.elapsedRealtime() + 12_000L
-    }
-
     fun onLockResumed(context: Context) {
-        FrontProbe.trigger(context, "resume", 1_500L)
-        (context as? android.app.Activity)?.let { FrontProbe.glanceRef = java.lang.ref.WeakReference(it) }
         lockResumed = true
         // A pause's new intent comes before the resume: a held pause without one stays cleared.
         newIntentPauseHeld = false
@@ -1648,7 +1638,6 @@ object PinLockRuntime {
     /** PinLockActivity.onPause: while LOCKED the lock may have lost the front to Recents, which only
      * pauses it - the re-front check runs after [PAUSE_REFRONT_MS] (bug 25b-A). */
     fun onLockPaused(finishing: Boolean = false) {
-        appContext?.let { FrontProbe.trigger(it, "pause finishing=$finishing") }
         lockResumed = false
         if (!finishing) {
             appContext?.let { AndroidLock.note(it, "the glance paused") }
@@ -1676,7 +1665,6 @@ object PinLockRuntime {
     /** PinLockActivity.onStop: unless it's a configuration change or the finish after an unlock,
      * the lock lost the front - bring it back ([refrontAction]). */
     fun onLockStopped(changingConfigurations: Boolean, finishing: Boolean) {
-        appContext?.let { FrontProbe.trigger(it, "stop finishing=$finishing") }
         lockResumed = false
         // Design 59's prototype: an interactive stop is something over the glance - with Android's keyguard
         // locked only a showWhenLocked window, or the keyguard un-occluded (SystemUI's own lock face).
