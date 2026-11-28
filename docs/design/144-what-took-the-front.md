@@ -504,7 +504,7 @@ unsuspended. At a screen-on with a plug-in: §6 (6-97 ms after the glance's paus
 - Rev 2's step 0 (the probe rows P1-P10) is done by §6 except P6 (a mass unsuspend) and P7/P8 (the hidden Secure keys,
   the covered countdown's notification - not needed by the design); the J rows stay (§6.4).
 
-### Revision 2 (the design QA of rev 1, ad2a6d94f): 2H 4M 7L, all taken
+### Revision 2 (the design QA of rev 1, ad2a6d94f): 2H 4M 7L, all taken (section numbers are rev 2's: its §4 is §7 here, its §2.1 §12)
 | Finding | Where taken |
 |---|---|
 | H1 the fence vouches only for events before the glance's stop; an SOS after `BLOCKED`/`KEYGUARD` is invisible for the hop delay | §4.1: untagged `BLOCKED`/`KEYGUARD` keep the yield until the window ends + 250 ms and re-front on a fresh read with no SOS event; the guarantee restated; Q6 |
