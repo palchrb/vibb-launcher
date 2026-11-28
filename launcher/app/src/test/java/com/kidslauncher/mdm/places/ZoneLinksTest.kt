@@ -221,7 +221,13 @@ class ZoneLinksTest {
         val appleOther = PlaceRow(RowKind.APPLE, sameName.key, lat = north(20.0), lng = lng0, rangeM = 40f, lastTeachMin = 10_000)
         assertEquals(RouterPlace.ZONE, fix(rows = neighboursHome + appleOther, h = heard(router to "Net-A", "00:00:5e:00:59:01" to "Net-A")).place)
         // The neighbours' own fix: inside it agrees; outside it contradicts.
-        assertEquals("fix", fix(h = heard(router to "Net-A", nb(1) to "Nabo1", nb(2) to "Nabo2", nb(3) to "Nabo3")).reason)
+        val supported = fix(h = heard(router to "Net-A", nb(1) to "Nabo1", nb(2) to "Nabo2", nb(3) to "Nabo3"))
+        assertEquals("fix", supported.reason)
+        // Design 145 D3 (code QA L5): their fix inside is the router fix's support; the router alone, or one neighbour
+        // network (no fix of their own), gives none.
+        assertTrue(supported.supported && supported.fix!!.neighbours)
+        assertFalse(own.supported || own.fix!!.neighbours)
+        assertFalse(fix(h = heard(router to "Net-A", nb(1) to "Nabo1")).supported)
         val far = listOf(row(nb(4), "Hytte1", 3000.0), row(nb(5), "Hytte2", 3010.0), row(nb(6), "Hytte3", 2990.0))
         assertEquals("others", fix(h = heard(router to "Net-A", nb(4) to "Hytte1", nb(5) to "Hytte2", nb(6) to "Hytte3"), rows = table + far).reason)
         // Two placed networks outside the zone's radius and their range (no fix of their own, too far apart).

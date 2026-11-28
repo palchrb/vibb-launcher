@@ -453,7 +453,9 @@ Pure rules in `places/PlacesPlan.kt` (`keepBetter`, `attemptKeep`, `streamPick`;
   they overlap) before its request, closed at its stop or a failed start; an open one counts to its request's
   duration; 1 s lead, 2 s tail (`ownEcho`). The passive feed keeps no fix inside a span (`own`) and no `fused` fix
   with the network provider off (`fused`), logged `ZoneWatch: Passive fix dropped reason=`. The teaching fix keeps
-  only a strong fix (D8, `teaching fix weak, not kept`). The last-known fallback reads `gps` alone and skips one at
-  or before our newest stream fix (D9, `ownLastKnown`). A series check's `fused` fix is a trigger only (D9b,
+  a weak fix only off a linked router (D8, `teachKeeps`, `onLinkedRouter`; on one `teaching fix weak, not kept`). The
+  last-known fallback reads `gps` alone and skips one at or before the newest fix of a run an attempt's keep held back
+  (D9, `keepHeldGps` -> `stampHeld`, `ownLastKnown`; a stream never stamps by itself). The gnss check reads the
+  stream's most accurate fix; against a supported link the pick is strong first. A series check's `fused` fix is a trigger only (D9b,
   `zones-and-power.md`).
 - Logs: `gps held reason=weak|nosat sig= wifi= check= supported=yes|no`, `router fix fix at=.. acc=.. supported=`.

@@ -4117,7 +4117,7 @@ five keys is "too fast", 10 ms):
 No product code changed. Scripts and logs in `~/emu-gate-1o/` (not committed). Each emulator was shut down
 (`emu kill`) after its last row (Android 16 at 10:56, Android 14 at 11:04 UTC) and the server stopped.
 
-## 6cm. A weak GPS fix never beats the router (design 145, branch `worktree-agent-a04d2392234668f23`) - written, not run
+## 6co. A weak GPS fix never beats the router (design 145, branch `worktree-agent-a04d2392234668f23`) - written, not run
 
 Design 145 §11; one image (Android 16, `aosp36` from `base138`: Home 150 m, `Net-A` confirmed and connected with
 `--es connect`, its neighbours taught so the link fix carries `rest=fix`), with the owner's OK. GPS from the satellite

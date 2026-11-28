@@ -1,6 +1,6 @@
 # Design 145: a weak GPS fix never beats the router
 
-Status: design rev 2 (2026-11-28; rev 1 `8164fdf30`, its design QA 1H 3M 6L all taken - §13), built 2026-11-29 on this branch, not gated (`docs/testing/emulator.md` §6cm written); PLAN "Fix backlog" 1r, approved for launcher rc.9 by the owner. It is
+Status: design rev 2 (2026-11-28; rev 1 `8164fdf30`, its design QA 1H 3M 6L all taken - §13), built 2026-11-29 on this branch, not gated (`docs/testing/emulator.md` §6co written); code QA taken (§14); PLAN "Fix backlog" 1r, approved for launcher rc.9 by the owner. It is
 launcher only, with no server or contract change: every rule is the phone's own choice between fixes it already has,
 and the report carries the same providers and fields as before. Android 14 and 16 checked (§9); 17 is not run on this
 host.
@@ -31,14 +31,17 @@ The phone lay at home, connected to the confirmed home router, all day. The pare
 | 16:11:33 | TOGETHER | link ±60 | `10/31/25@47` | **gps ±47** | Wi-Fi (D3) if `rest=fix` |
 | 16:13:38 | GPS_FIRST | link ±60 | `12/30/24@63` | **gps ±63** | Wi-Fi (D3) if `rest=fix` |
 | 16:13:52 | TOGETHER | link ±90, `rest=fix` (16:13:40.360) | `13/31/24@13` | gps ±14 | gps ±14 (strong: D3 lets it win) |
-| 16:15:44 | GPS_FIRST | router-only fix ±86 (link; its neighbours' fix inside, below) | `11/32/25@38` | **gps ±39** | Wi-Fi (D3) |
+| 16:15:44 | GPS_FIRST | router-only fix ±86 (link) | `11/32/25@38` | **gps ±39** | [assumed] gps ±39 - Wi-Fi only if its neighbours made a fix (below) |
 
 The excerpt carries the `zone link ... rest=` line for 06:24, 06:26:13 and 16:13:40 (the 16:13:52 attempt's; its
 `noconnected` is only the scan answer's reason), all `rest=fix`. The other afternoon link fixes came from scans of 3
 networks (`networks=3`), so their neighbours most likely made a fix of their own too; the owner's full log tells. At
-16:15 the scan heard 3 trusted networks: a 2-network fix (±75) that wasn't allowed to stand alone, then the router-only
-fix. `routerFix` computes the neighbours' fix itself (`restWithout`) but uses it only to say no, and `judged` sets no
-rest for a router fix - hence `rest=unknown` there. Rev 2 lets the router fix carry that support (D3).
+16:15 [assumed] the scan line says `trusted=3 networks=2`: `trusted` counts heard APs with a trusted row, `networks` the
+learned fix's networks. Its 2-network fix (±75) wasn't allowed to stand alone, then the router-only fix came.
+`routerFix` computes the neighbours' fix itself (`restWithout`) but used it only to say no, and `judged` set no rest
+for a router fix - hence `rest=unknown` there. Rev 2 lets the router fix carry that support (D3). If the router's own
+network was one of the two, the neighbours leave one network - `Rest.One`, no fix of their own, `neighbours=false` -
+and GPS_FIRST still keeps the ±39 fix. rc.9's `router fix fix at=.. acc=.. supported=yes|no` line tells.
 
 What caused each one:
 
@@ -226,25 +229,33 @@ Why (b) ignores our own stream rather than judging each passive fix as the attem
 - **It covers more.** An echo arriving after the attempt (the 1-s later fused one) is covered by the tail, and
   another app's GPS fix outside our stream is kept as before.
 
-**D8 - the teaching fix keeps only a strong fix.** `onTeachAlarm` puts its best fix in the kept slot on a zones phone
-only when that fix is strong (D2).
+**D8 - the teaching fix keeps a weak fix only off a linked router.** `onTeachAlarm` puts its best fix (strong first,
+then counted, `streamPick`) in the kept slot on a zones phone when it is strong (D2), or - code QA M1 - when the phone
+is connected to no router linked to a watched zone (`teachKeeps`, `onLinkedRouter`: a parent's confirmation or a
+learned link, `zoneLink`).
 
-- This path has no Wi-Fi fix to weigh against. A weak fix there would reach the trail at the next `KEPT` heartbeat,
-  over the router, the same leak as D7.
-- A weak teaching fix is simply not kept. The next heartbeat's `FIX` runs its own attempt, which weighs Wi-Fi and GPS.
+- On a linked router this path has no Wi-Fi fix to weigh against. A weak fix there would reach the trail at the next
+  `KEPT` heartbeat, over the router, the same leak as D7. It is not kept; the next heartbeat's `FIX` runs its own
+  attempt, which weighs Wi-Fi and GPS.
+- Off one there is nothing for a weak fix to beat, and dropping it could hide a departure (rc.8 kept it): it is kept.
+- The teaching stream's passive echo is still dropped (D7(b)): its owner decided what of it is kept - the strong fix,
+  a weak one off a router, nothing on one - so the echo adds nothing, and on a linked router it would undo the
+  decision.
 
 **D9 - the last-known fallback with the network provider off** (`LocateCommands.freshOrLastKnown`, reached only when
 the attempt returned nothing and wasn't withheld):
 
 - It reads `gps` only. With the network provider off, `network` is disabled and returns nothing, and `fused` is the
   same GNSS fix relabelled without its extras.
-- It takes no last-known fix that is one of our own stream's fixes. The last `gps` fix is often the weak one an
-  earlier attempt held back under D3. It also carries a newer time than the link fix reported then, because a
-  Wi-Fi fix carries its oldest result's time, so a time check against the cached fix would not keep it out.
-  - The test: `GpsStream` stamps the elapsed time of its newest fix (`ownNewestFixElapsedMs`, memory only, this
-    process).
-  - `getLastKnownLocation(gps)` is the newest `gps` fix of anyone, so one at or before that stamp is ours, and the
-    stream's owner already decided on it (`ownLastKnown`).
+- It takes no last-known fix that an attempt's keep held back. The last `gps` fix is often the weak one an earlier
+  attempt held back under D1/D3. It also carries a newer time than the link fix reported then, because a Wi-Fi fix
+  carries its oldest result's time, so a time check against the cached fix would not keep it out.
+  - The stamp (code QA M1): only the attempt's `keep()` stamps, and only when it held GPS back or kept a Wi-Fi fix
+    over a GPS fix (`keepHeldGps`) - the newest elapsed time of that run's fixes (`ownNewestFixElapsedMs`, memory
+    only, this process). No stream stamps by itself; the teaching stream never does, so its fix stays a last-known
+    the fallback may report (rc.8's, a departure's).
+  - `getLastKnownLocation(gps)` is the newest `gps` fix of anyone, so one at or before that stamp is the held run's,
+    and its keep already decided on it (`ownLastKnown`).
   - Another app's later GPS fix is newer and still taken. A new process has no stamp and skips nothing.
 - With the network provider on, the fallback is as today.
 
@@ -258,6 +269,8 @@ confirm in 2 min; staying on the same side does nothing.
   weigh against, and a GPS stream every 3-30 min of a series is the battery the series was made to save. The
   trigger keeps the series' one job - noticing a side change cheaply - and leaves the position to the attempt that
   weighs. With the network provider on, the series is as today.
+- The trade (code QA L4): the series' own fix is given up for the following attempt's re-measure, which comes with
+  GNSS warm from the check that just ran.
 
 **D10 - the log** (counts and signal only, never coordinates):
 
@@ -303,7 +316,8 @@ confirm in 2 min; staying on the same side does nothing.
     Wi-Fi fix is in hand and not refused (D6), passes `supported`, logs `gps held` (D10). `gpsTry` logs
     `gps uncounted fixes=N` (D6).
   - `GpsStream.start` stamps its span (`ownStreams`, synchronized, D7) before `requestLocationUpdates`, closes it when
-    the request throws; `stop` closes it; each `onLocationChanged` stamps `ownNewestFixElapsedMs` (D9).
+    the request throws; `stop` closes it. `keep()` stamps `ownNewestFixElapsedMs` through `stampHeld` when
+    `keepHeldGps` (D9); the gnss check reads `run.pick(false)` (code QA L1), a supported link's pick strong first (L2).
   - `internal fun ownEchoNow(elapsedMs)`, `internal fun ownLastKnown(elapsedMs)` and `internal fun
     passiveDropped(reason)` - the accessors `PassiveFixes` and `LocateCommands` use (`GpsStream` stays private).
   - `onTeachAlarm` keeps only a strong fix (D8).
@@ -406,8 +420,10 @@ alone. Each row is the log's accuracies at a distance of 170 m:
 | 16:11 | TOGETHER | link ±60, supported | 10 sats ±47 | Wi-Fi link |
 | 16:11, unsupported | TOGETHER | link ±60, router alone | 10 sats ±47 | GPS by accuracy (today's rule) |
 | 16:13 | GPS_FIRST | link ±60, supported | 12 sats ±63 | Wi-Fi link |
-| 16:15 | GPS_FIRST | router-only fix ±86, neighbours inside (supported) | 11 sats ±38 | Wi-Fi link |
-| 16:15, router alone | GPS_FIRST | router-only fix ±86, no neighbours | 11 sats ±38 | GPS (today's rule) |
+| 16:15 [assumed], neighbours made a fix | GPS_FIRST | router-only fix ±86, neighbours inside (supported) | 11 sats ±38 | Wi-Fi link |
+| 16:15 [assumed], one neighbour network | GPS_FIRST | router-only fix ±86, no neighbours' fix | 11 sats ±38 | GPS (today's rule) |
+| GPS_FIRST uncounted, router alone | GPS_FIRST | link ±67, unsupported | 0 sats ±40 | Wi-Fi link, `held=NOSAT` |
+| RENEW, uncounted | TOGETHER | Apple fix within the still vouch | 0 sats ±40, 200 m | the vouch renewed, `held=NOSAT` |
 | 16:13:52 | TOGETHER | link ±90, supported | 13 sats ±13 | GPS (strong) |
 | GPS_FIRST uncounted | GPS_FIRST | link ±67, supported | 0 sats ±40 | Wi-Fi link, `held=NOSAT` |
 | A departure at the edge | TOGETHER | link ±60, supported | 12 sats ±21, 80 m | GPS |
@@ -464,11 +480,12 @@ row away from home in the trail, and `gps held` lines where rc.8 had outliers.
   trail over the router:
   - D7(b), our own stream's `gps` echo out of the kept slot. Without it, dropping `fused` alone moves the 06:26:54
     outlier from `fused` to `gps`.
-  - D8, the teaching fix keeps only a strong fix.
+  - D8, the teaching fix keeps a weak fix only off a linked router.
   - D9's skip of our own stream's last-known fix.
   - D9b (the coordinator's decision): a fused series fix with the network provider off is a trigger only.
 
-  They are in rc.9 unless you say no.
+  They are in rc.9 unless you say no. On a phone without satellite extras D1 also stops GPS from arbitrating against
+  a Wi-Fi fix after a step jump (a FAST jump's `WifiStep.GPS`): the Wi-Fi fix is reported unchecked (code QA L3).
 - **Q2.** The moving series' checks ask `fused` at balanced power with the network provider off (§5). On AOSP that's
   GPS without a satellite count; D9b now makes it a trigger only. Should it get its own follow-up, the series using
   the places attempt when the network provider is off? A day's `adb logcat -s ZoneWatch` (`Series check:` lines)
@@ -477,7 +494,8 @@ row away from home in the trail, and `gps held` lines where rc.8 had outliers.
   trail? If it too was off, the strong bar doesn't stop it: a strong fix wins over the router by design (D3), and the
   bar would need a second look with more data. D2 has nothing to tighten from today's log.
 - **Q4.** D3 applies to a supported link fix only - a learned fix with `rest=fix`, or the router-only fix whose
-  neighbours' fix lies inside (16:15 is one: covered). A router heard with nothing else placed keeps today's rule, so
+  neighbours' fix lies inside (16:15 [assumed]: only if its neighbours made a fix - rc.9's `router fix ... supported=`
+  line tells). A router heard with nothing else placed keeps today's rule, so
   a weak GPS fix can still win there. Is that right, or should D3 cover the router alone too (weaker evidence, §8.2)?
 
 ## 13. Design QA (2026-11-28, 1H 3M 6L) and rev 2
@@ -496,3 +514,18 @@ All taken.
   reworded; **L4** internal accessors on `WifiPlaces` (§6); **L5** the harness (`intOrNull`, plans through
   `attemptKeep`, the GPS_FIRST uncounted row, the drop line built in `places/`, `supported = false` by default);
   **L6** §1.3's throttle wording.
+
+## 14. Code QA (2026-11-29) and its fixes
+
+All taken.
+- **M1** (a weak teaching fix dropped on every path could hide a departure): the D9 stamp moved into the attempt's
+  `keep()` (`keepHeldGps`, `stampHeld`), never a stream's own; D8 keeps a weak fix off a linked router
+  (`teachKeeps`, `onLinkedRouter`); D7(b) still covers the teaching stream (its owner decided, D8). Source asserts and
+  pure rows in `PlacesTest`.
+- **M2** 16:15 marked [assumed] in §1, §10 and Q4; rc.9's `router fix ... supported=` line tells.
+- **M3** the emulator rows are §6co (§6cm is design 144's on main, §6cn design 143's).
+- **L1** the gnss check reads the stream's most accurate fix (`gnss` on `keepBetter`/`attemptKeep`); **L2** strong
+  first in D8's pick and against a supported link (`streamPick(.., strongFirst)`); **L3** Q1's line on phones without
+  extras; **L4** D9b's trade; **L5** rows: GPS_FIRST unsupported + uncounted, `routerFix`'s `neighbours`
+  (`ZoneLinksTest`), RENEW with a held fix.
+
