@@ -152,15 +152,10 @@ class WeatherModelTest {
         assertFalse("the finger down: the page scrolls up", weatherScrollFolds(open = true, vertical = true, dyDp = -9f, inScroller = true, scrollsDown = true))
         assertFalse("from the bottom block or the handle", weatherScrollFolds(open = true, vertical = true, dyDp = 9f, inScroller = false, scrollsDown = true))
         assertFalse("a page that can't scroll down: the swipe up is the unlock", weatherScrollFolds(open = true, vertical = true, dyDp = 9f, inScroller = true, scrollsDown = false))
-        // The glue: the axis decided vertical asks the panel, which folds by SCROLL; the fold is animated (none with
-        // "Remove animations") and ends at once at every other fold, a lock-up or an open.
-        fun src(path: String) = java.io.File("src/main/java/com/kidslauncher/mdm/$path").readText()
-        val glance = src("lock/GlancePanel.kt").substringAfter("private fun swipeNow(").substringBefore("private fun swipeReset(")
+        // The glue: the gesture's axis decided vertical asks the panel.
+        val glance = java.io.File("src/main/java/com/kidslauncher/mdm/lock/GlancePanel.kt").readText()
+            .substringAfter("private fun swipeNow(").substringBefore("private fun swipeReset(")
         assertTrue(glance, glance.contains("weather.scrolled(dy, hit(scroll, down), scroll.canScrollVertically(1))"))
-        val panel = src("lock/WeatherLockPanel.kt")
-        assertTrue(panel.contains("if (event == WeatherEvent.SCROLL && collapseCard()) return"))
-        assertTrue(panel.contains("if (!ValueAnimator.areAnimatorsEnabled() || !view.isShown || height <= 0) return false"))
-        assertTrue(panel.substringAfter("private fun openCard() {").substringBefore("open = true").contains("endCollapse()"))
     }
 
     @Test

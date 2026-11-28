@@ -565,9 +565,12 @@ name - Element X's "N new messages" fallback reads "Chat"; a conversation's or a
   `weatherScrollFolds` at the gesture's first vertical movement past the slop - up, begun in the scroller, the page
   able to scroll down; `WeatherEvent.SCROLL`): that fold is animated (`collapseCard`, 200 ms decelerating - the card
   fades and is cut from the bottom up, its content whole, what follows drawn up over it; its room ends at what the
-  list's margin takes back, `weatherFoldGives`, so nothing hops at the end; the scroll gives back what the room gives
-  up as far as it can, so what the finger is on stays under it; at once with "Remove animations"), ends at once at any
-  other fold, a lock-up or a tap that opens it again, and nothing opens it by itself; the nowcast asked at an open (3 s), inserted within 1 s, asked at most every 2 min from an ask's start whatever it brought and never while one runs (`weatherNowAsk`; a failure keeps the last good answer; the ask is cancelled at a fold or `stop`); the
+  list's margin takes back, `weatherFoldGives`, so nothing hops at the end - while it runs the card's margins are the
+  fold's alone (`spaceUnderCard` stands aside while `folding()`, code QA H1; the end puts them back and `fitNext` sets
+  the gap after); the scroll gives back what the room gives up as far as it can, so what the finger is on stays under
+  it - a lift fast enough to fling ends the fold first (`lifting()`, L1: the fling's own scroll would undo that); at
+  once with "Remove animations"), ends at once at any other fold, a lock-up or a tap that opens it again, and nothing
+  opens it by itself; the nowcast asked at an open (3 s), inserted within 1 s, asked at most every 2 min from an ask's start whatever it brought and never while one runs (`weatherNowAsk`; a failure keeps the last good answer; the ask is cancelled at a fold or `stop`); the
   mark's 48 dp hit area a `TouchDelegate` on `lock_glance_top` (pure `weatherHitRect`: the top capped at the clock's
   baseline, the rest below - the design review's L1); the own line's room held through a screen-on pull when a line
   had gone stale (L2). `LockClockFace` gained `dateRow` (placed and baselined as the date) and `shortDate(on)` (the

@@ -588,6 +588,9 @@ class GlancePanel(
         tracker.addMovement(ev)
         val lifted = action == MotionEvent.ACTION_UP
         if (lifted) tracker.computeCurrentVelocity(1000)
+        // Code QA L1 (item 1q (b)): a lift fast enough to fling ends the weather card's fold first - the fling's own
+        // scroll would undo the fold's scroll-back frame by frame. The views get this UP after us, so it lands first.
+        if (lifted && weather.folding() && kotlin.math.abs(tracker.yVelocity) >= ViewConfiguration.get(activity).scaledMinimumFlingVelocity) weather.lifting()
         val density = activity.resources.displayMetrics.density
         val dx = (ev.rawX - down.rawX) / density
         val dy = (down.rawY - ev.rawY) / density
@@ -1718,6 +1721,8 @@ class GlancePanel(
     /** The calmer glance (mockup board C): the open card stands under its line, and a line after it (the alarm's own,
      * "Neste") keeps [CARD_LINE_GAP_DP] from it - the lines' own 2 dp would touch the card. */
     private fun spaceUnderCard() {
+        // Code QA H1: the scroll's fold owns the card's margins while it runs (its end puts them back and tells us).
+        if (weather.folding()) return
         val card = glance.lockWeatherCard.root
         val lineAfter = glance.lockGlanceAlarm.visibility == View.VISIBLE || glance.lockGlanceNext.visibility == View.VISIBLE
         val bottom = if (card.visibility == View.VISIBLE && lineAfter) dp(CARD_LINE_GAP_DP) else 0

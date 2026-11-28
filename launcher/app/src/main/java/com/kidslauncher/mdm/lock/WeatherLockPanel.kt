@@ -203,6 +203,12 @@ class WeatherLockPanel(
     /** Whether the card is open or still folding (the glance's list sits 14 dp under it). */
     fun cardOpen(): Boolean = open || collapsing != null
 
+    /** The scroll's fold runs ([collapseCard]): it owns the card's margins until its end. */
+    fun folding(): Boolean = collapsing != null
+
+    /** Code QA L1: a lift that will fling - the fold ends now, before the fling's scroll would undo its scroll-back. */
+    fun lifting() = guarded("lift") { endCollapse() }
+
     // ---- the model ------------------------------------------------------------------------------
 
     private fun repick() {
