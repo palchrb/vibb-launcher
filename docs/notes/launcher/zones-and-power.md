@@ -173,6 +173,10 @@ Moved from launcher/CLAUDE.md on 2026-11-01.
   fix goes into that report, and `restoreAfterDeadFix` relies on only the sync fixing): a rare, asked-for wait, at
   most a minute, when nothing answers sooner. Every other path is unchanged - `FRESH` for a crossing's confirm and a
   due interval without zones keeps GPS first, `getCurrentLocation`, 15 s; `FRESH_BALANCED` and the series' fix too.
+- **The series with the network provider off** (design 145 D9b, `seriesTriggerOnly`): a check's `fused` fix is a
+  trigger only - never kept, promoted, queued or stamped; a side change marks the phone moved and takes the fence
+  crossing's path (`ZoneWatch.crossingFix`: a balanced fresh fix through the sync - the places attempt - and the
+  confirm in 2 min). Logged `Series check: <verdict> trigger only`.
 - **The moving series** (§4.5, `ZoneSeries`, pure `nextCheckDelay`/`seriesOnMotion`/`seriesEnd`/`seriesAfterCheck`/
   `checkVerdict`): while the watch is on `MotionGate` keeps the trigger armed (re-armed at each fire), and a fire
   starts a series (memory only) or tells the running one. Its checks (`ZoneCheckReceiver`, exact while-idle alarm,
@@ -205,6 +209,8 @@ Moved from launcher/CLAUDE.md on 2026-11-01.
   sync between beats re-sends the reported fix as before; only a due heartbeat's `KEPT` or a crossing's sync
   (`LocateCommands.promoteKept`) makes it the reported fix, so the trail stays as dense as the parent's interval (design
   64 §4.3). A kept fix logs `ZoneWatch: Passive fix kept provider= sig= age=` (`sig` = `WifiPlaces.signal`; no coordinates; 2026-11-23).
+  Design 145 D7: with the network provider off no `fused` fix is kept (GNSS only, its satellite extras stripped), and
+  never an echo of our own GPS stream (`WifiPlaces.ownEchoNow`) - logged `Passive fix dropped reason=fused|own`.
 - **The heartbeat** (`heartbeatDue` through `syncLocationAction`, in `currentLocationReport` with zones and no
   command): due when the served interval passed since the last heartbeat (`ZoneWatch.lastBeatMs`, CE prefs
   `last_beat_ms`; the clock set back counts as due); due, it reports the kept slot's fix when it is not yet reported and

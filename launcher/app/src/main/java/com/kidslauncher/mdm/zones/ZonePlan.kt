@@ -723,6 +723,52 @@ fun fixVerdict(
 fun passiveFixWorth(cachedTimeMs: Long?, isMock: Boolean, accuracyM: Float?, timeMs: Long, acceptMock: Boolean, floorM: Float = PASSIVE_ACCURACY_FLOOR_M): FixVerdict =
     fixVerdict(isMock, acceptMock, requireBetter = true, accuracyM = accuracyM, timeMs = timeMs, cachedTimeMs = cachedTimeMs, floorM = floorM)
 
+// --- Design 145: our own GPS stream never reaches the trail by the side door ---
+
+/** A span covers fixes this long before its start was stamped (a fix up to a second old at the registration). */
+const val OWN_ECHO_LEAD_MS = 1_000L
+
+/** ... and this long after its stop (an echo relayed a moment later). */
+const val OWN_ECHO_TAIL_MS = 2_000L
+
+/** One GPS stream of ours by elapsed realtime: stamped [fromMs] before its request, [toMs] at its stop (`null` while it
+ * runs, or when the stop was lost - then it counts at most to [fromMs] + [durationMs], the request's own duration). */
+data class StreamSpan(val fromMs: Long, val toMs: Long?, val durationMs: Long) {
+    /** The last elapsed time an echo of it is judged ours. */
+    val endMs: Long get() = (toMs ?: (fromMs + durationMs)) + OWN_ECHO_TAIL_MS
+}
+
+/** Design 145 D7(b): a fix of elapsed time [fixElapsedMs] lies within one of our own [spans] - its lead, its run, its
+ * tail; the streams may overlap (the teaching fix beside an attempt). */
+fun ownEcho(fixElapsedMs: Long, spans: List<StreamSpan>): Boolean =
+    spans.any { fixElapsedMs >= it.fromMs - OWN_ECHO_LEAD_MS && fixElapsedMs <= it.endMs }
+
+/** [spans] without those whose end has passed at [nowElapsedMs]. */
+fun spansPruned(spans: List<StreamSpan>, nowElapsedMs: Long): List<StreamSpan> = spans.filter { it.endMs >= nowElapsedMs }
+
+/** Design 145 D7: why a passive fix doesn't go on to [passiveFixWorth] - `fused` while the network provider is off
+ * (GNSS only then, its satellite extras stripped; the same fix comes as `gps`), `own` for an echo of our own stream
+ * ([ownEcho]) - or `null`: it may. */
+fun passiveDropReason(provider: String?, networkOff: Boolean, ownEcho: Boolean): String? = when {
+    provider == "fused" && networkOff -> "fused"
+    ownEcho -> "own"
+    else -> null
+}
+
+/** Design 145 D9: the providers the last-known fallback reads - with the network provider off `gps` alone (`network` is
+ * disabled, `fused` the same GNSS fix without its extras). */
+fun lastKnownProviders(networkOff: Boolean): List<String> =
+    if (networkOff) listOf("gps") else listOf("network", "gps", "fused")
+
+/** Design 145 D9: a last-known `gps` fix at or before the newest fix of our own streams ([ownNewestElapsedMs], `null`:
+ * none in this process) is ours - the newest `gps` fix of anyone, so not another app's - and its stream decided on it. */
+fun ownLastKnown(fixElapsedMs: Long, ownNewestElapsedMs: Long?): Boolean =
+    ownNewestElapsedMs != null && fixElapsedMs <= ownNewestElapsedMs
+
+/** Design 145 D9b: a series check's fix that only triggers - `fused` while the network provider is off (GPS of unknown
+ * quality): never kept, promoted, queued or stamped; a side change takes the fence crossing's path. */
+fun seriesTriggerOnly(provider: String?, networkOff: Boolean): Boolean = provider == "fused" && networkOff
+
 // --- The moving series (§4.5): after a significant-motion fire, cheap checks timed by the distance ---
 
 /** The mean Earth radius (IUGG), the server's `zones::EARTH_RADIUS_M`. */
