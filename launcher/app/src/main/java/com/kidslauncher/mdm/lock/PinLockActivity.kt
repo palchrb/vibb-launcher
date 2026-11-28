@@ -290,8 +290,14 @@ class PinLockActivity : AppCompatActivity() {
         }
     }
 
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        FrontProbe.mark("glance topResumed=$isTopResumedActivity")
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        FrontProbe.mark("glance focus=$hasFocus")
         if (hasFocus && askedAt != null) {
             handler.removeCallbacks(askCheck)
             val wait = ANDROID_ASK_TIMEOUT_MS - (askAge() ?: 0L)
