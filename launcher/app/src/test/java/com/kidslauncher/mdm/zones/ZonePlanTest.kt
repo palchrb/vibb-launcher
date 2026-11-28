@@ -1069,4 +1069,58 @@ class ZonePlanTest {
         assertTrue(locate.contains("requestFreshFix(context, lm, preciseFix(explicit && action == LocationAction.FRESH))?.takeIf { ZoneWatch.accept(context, it) }"))
         assertTrue(locate.contains(".filter { ZoneWatch.accept(context, it) && reportable(it) }"))
     }
+
+    // --- Design 145: our own GPS stream never reaches the trail by the side door ---
+
+    @Test
+    fun `design 145 - own stream spans, the passive drop, the fallback's providers, the series trigger`() {
+        val tail = OWN_ECHO_TAIL_MS
+        val lead = OWN_ECHO_LEAD_MS
+        val closed = StreamSpan(10_000, 25_000, 23_000)
+        assertTrue("inside", ownEcho(15_000, listOf(closed)))
+        assertTrue("the lead", ownEcho(10_000 - lead / 2, listOf(closed)))
+        assertFalse("before the lead", ownEcho(10_000 - lead - 500, listOf(closed)))
+        assertTrue("the tail", ownEcho(25_000 + tail - 500, listOf(closed)))
+        assertFalse("after the tail", ownEcho(25_000 + tail + 500, listOf(closed)))
+        // QA H1: overlapping streams (16:11) - the teaching fix's, then an attempt's that opened before it stopped.
+        val teach = StreamSpan(0, 29_700, 23_000)
+        val attempt = StreamSpan(27_000, 33_700, 23_000)
+        assertTrue(ownEcho(28_000, listOf(teach, attempt)))
+        assertTrue("the second, after the first closed", ownEcho(33_000, listOf(teach, attempt)))
+        assertFalse(ownEcho(33_700 + tail + 1, listOf(teach, attempt)))
+        // A lost stop: an open span counts to its request's duration and its tail, never for good.
+        val open = StreamSpan(0, null, 23_000)
+        assertTrue(ownEcho(23_000 + tail, listOf(open)))
+        assertFalse(ownEcho(23_000 + tail + 1, listOf(open)))
+        // A failed start is closed at once: only its lead and tail.
+        val failed = StreamSpan(50_000, 50_000, 23_000)
+        assertTrue(ownEcho(50_000 + tail, listOf(failed)))
+        assertFalse(ownEcho(50_000 + tail + 1, listOf(failed)))
+        assertFalse("none", ownEcho(15_000, emptyList()))
+        assertEquals(listOf(attempt), spansPruned(listOf(teach, attempt), 29_700 + tail + 1))
+        assertEquals(emptyList<StreamSpan>(), spansPruned(listOf(open), 23_000 + tail + 1))
+        // D7: the passive feed's drop.
+        assertEquals("fused", passiveDropReason("fused", networkOff = true, ownEcho = false))
+        assertNull(passiveDropReason("fused", networkOff = false, ownEcho = false))
+        assertEquals("own", passiveDropReason("gps", networkOff = true, ownEcho = true))
+        assertEquals("own", passiveDropReason("fused", networkOff = false, ownEcho = true))
+        assertNull(passiveDropReason("gps", networkOff = true, ownEcho = false))
+        // D9: the fallback.
+        assertEquals(listOf("gps"), lastKnownProviders(networkOff = true))
+        assertEquals(listOf("network", "gps", "fused"), lastKnownProviders(networkOff = false))
+        assertTrue(ownLastKnown(5_000, 5_000))
+        assertFalse("another app's later fix", ownLastKnown(5_001, 5_000))
+        assertFalse("no stream in this process", ownLastKnown(5_000, null))
+        // D9b: the series' trigger.
+        assertTrue(seriesTriggerOnly("fused", networkOff = true))
+        assertFalse(seriesTriggerOnly("fused", networkOff = false))
+        assertFalse(seriesTriggerOnly("gps", networkOff = true))
+        // The glue's load-bearing lines.
+        val passive = File("src/main/java/com/kidslauncher/mdm/zones/ZoneSensors.kt").readText()
+        assertTrue(passive.contains("passiveDropReason(location.provider, networkOff, echo)?.let { reason ->"))
+        val series = File("src/main/java/com/kidslauncher/mdm/zones/ZoneSeries.kt").readText()
+        assertTrue(Regex("""if \(seriesTriggerOnly\(location\.provider, networkOff\)\) \{[\s\S]*?return\s+\}\s+// Kept for the heartbeat""").containsMatchIn(series))
+        val locate = File("src/main/java/com/kidslauncher/mdm/server/LocateCommands.kt").readText()
+        assertTrue(locate.contains(".filter { !(networkOff && WifiPlaces.ownLastKnown(it.elapsedRealtimeNanos / 1_000_000)) }"))
+    }
 }

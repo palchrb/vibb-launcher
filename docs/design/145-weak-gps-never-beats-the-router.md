@@ -1,6 +1,6 @@
 # Design 145: a weak GPS fix never beats the router
 
-Status: design rev 2 (2026-11-28; rev 1 `8164fdf30`, its design QA 1H 3M 6L all taken - §13), in build; PLAN "Fix backlog" 1r, approved for launcher rc.9 by the owner. It is
+Status: design rev 2 (2026-11-28; rev 1 `8164fdf30`, its design QA 1H 3M 6L all taken - §13), built 2026-11-29 on this branch, not gated (`docs/testing/emulator.md` §6cm written); PLAN "Fix backlog" 1r, approved for launcher rc.9 by the owner. It is
 launcher only, with no server or contract change: every rule is the phone's own choice between fixes it already has,
 and the report carries the same providers and fields as before. Android 14 and 16 checked (§9); 17 is not run on this
 host.
@@ -307,12 +307,13 @@ confirm in 2 min; staying on the same side does nothing.
   - `internal fun ownEchoNow(elapsedMs)`, `internal fun ownLastKnown(elapsedMs)` and `internal fun
     passiveDropped(reason)` - the accessors `PassiveFixes` and `LocateCommands` use (`GpsStream` stays private).
   - `onTeachAlarm` keeps only a strong fix (D8).
-- `zones/ZonePlan.kt` (pure): `StreamSpan(fromMs, toMs?, durationMs)`, `ownEcho(fixElapsedMs, spans, nowElapsedMs)`,
-  `spansPruned(spans, nowElapsedMs)`, `OWN_ECHO_LEAD_MS = 1_000L`, `OWN_ECHO_TAIL_MS = 2_000L`;
-  `passiveKeeps(provider, networkOff, ownEcho)` (D7); `lastKnownProviders(networkOff)`, `ownLastKnown(fixElapsedMs,
+- `zones/ZonePlan.kt` (pure): `StreamSpan(fromMs, toMs?, durationMs)` with its `endMs` (the stop, or the start + the
+  request's duration for an open span, + the tail), `ownEcho(fixElapsedMs, spans)`, `spansPruned(spans,
+  nowElapsedMs)`, `OWN_ECHO_LEAD_MS = 1_000L`, `OWN_ECHO_TAIL_MS = 2_000L`; `passiveDropReason(provider, networkOff,
+  ownEcho)` (D7: `fused`, `own` or `null`); `lastKnownProviders(networkOff)`, `ownLastKnown(fixElapsedMs,
   ownNewestElapsedMs)` (D9); `seriesTriggerOnly(provider, networkOff)` (D9b).
-- `zones/ZoneSensors.kt` (`PassiveFixes.offer`): `passiveKeeps` before `passiveFixWorth`; a dropped fix is neither kept
-  nor counted. `offerPassive` still runs first (it notes the last GNSS fix and may teach as today).
+- `zones/ZoneSensors.kt` (`PassiveFixes.offer`): `passiveDropReason` before `passiveFixWorth`; a dropped fix is neither
+  kept nor counted. `offerPassive` still runs first (it notes the last GNSS fix and may teach as today).
 - `zones/ZoneSeries.kt` (`check`): a trigger-only fix (D9b) skips `keepFix`, the fresh stamps and `promoteKept`/
   `enqueue`; a side change calls `ZoneWatch.crossingFix` - the fence crossing's `markMoved`, `want(BALANCED)`, sync
   and `armConfirm`, factored out of `onFence`.
@@ -425,7 +426,7 @@ alone. Each row is the log's accuracies at a distance of 170 m:
   - `[0@7, 6@60]` gives the second (counted first), and without the preference the first;
   - `[]` gives `null`.
 - **`ZonePlanTest`**:
-  - `passiveKeeps`: `fused` with the network provider off is false, and with it on true; an own echo false.
+  - `passiveDropReason`: `fused` with the network provider off, and with it on nothing; an own echo `own`.
   - `ownEcho`: inside a span true; 0.5 s before its start true (the lead), 1.5 s before false; 1.5 s after its stop
     true, 2.5 s after false; two overlapping spans (the 16:11 pair) - a fix in either, and in the gap of neither
     after the first closed, judged by each; an open span true up to its cap + tail, false after (a lost stop); a

@@ -431,3 +431,29 @@ only when surely outside), this boot's by elapsed time first (`gateOrder`); the 
 the router fix never replaces a renewal (`routerMayReplace`), and own rows far outside the zone veto it. A GPS teach surely inside drops a router's pending strike; the Wi-Fi teach
 needs a conclusive, unwithheld attempt; a hex (unquoted) name and a zero multi-link address are never reported;
 `linkConfirms`/`linkRenews` are gone (`linkCheck`, `zoneRenews`; an enterprise learned link never renews a still vouch).
+
+## A weak GPS fix never beats the router (design 145, `docs/design/145-weak-gps-never-beats-the-router.md`)
+
+Pure rules in `places/PlacesPlan.kt` (`keepBetter`, `attemptKeep`, `streamPick`; `PlacesTest`: the `145` rows of
+`wifi_places.json`'s `checks`) and `zones/ZonePlan.kt` (the own-stream spans, `ZonePlanTest`); glue in
+`WifiPlaces` (`keep`, `judged`, `GpsStream`, `onTeachAlarm`), `PassiveFixes`, `ZoneSeries.check` and
+`LocateCommands.freshOrLastKnown`. Network provider off only; no server or contract change.
+
+- **Counted** (D1, `gpsCounted`): `satellites` >= 1 in the extras; missing or 0 (the Jelly's first fix of nearly every
+  stream, the emulator's own GNSS) never beats a Wi-Fi fix that isn't refused - any check, any plan. **Strong** (D2,
+  `gpsStrong`): the teaching bar, speed aside (`teachQuality`).
+- **Supported link** (D3): a `link` fix whose neighbours, the router left out, make a fix inside the zone - a learned
+  fix's `linkCheck` rest `Rest.Fix`, or the router fix's own (`LearnedFix.neighbours`, `RouterAnswer.supported`;
+  `Judged.supported`). Against it only a strong GPS fix wins (by accuracy, or `gpsOverrules` far off - counted as
+  before); a weak one is held back, no disagreement. The router alone (`rest=one|nothing|nofix|unknown`) keeps the
+  choice by accuracy. GPS_FIRST goes through `keepBetter` against a supported link fix or an uncounted GPS fix.
+- **The pick** (D6): against a Wi-Fi fix in hand (not refused) the most accurate counted fix of the stream, else the
+  most accurate; with no Wi-Fi fix as before. Five fixes or more with none counted log `gps uncounted fixes=N`.
+- **No echo of our own stream** (D7): every `GpsStream` stamps a span (`ownStreams`, synchronized, one per stream -
+  they overlap) before its request, closed at its stop or a failed start; an open one counts to its request's
+  duration; 1 s lead, 2 s tail (`ownEcho`). The passive feed keeps no fix inside a span (`own`) and no `fused` fix
+  with the network provider off (`fused`), logged `ZoneWatch: Passive fix dropped reason=`. The teaching fix keeps
+  only a strong fix (D8, `teaching fix weak, not kept`). The last-known fallback reads `gps` alone and skips one at
+  or before our newest stream fix (D9, `ownLastKnown`). A series check's `fused` fix is a trigger only (D9b,
+  `zones-and-power.md`).
+- Logs: `gps held reason=weak|nosat sig= wifi= check= supported=yes|no`, `router fix fix at=.. acc=.. supported=`.

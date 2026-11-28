@@ -131,6 +131,18 @@ object ZoneSeries {
         val location = LocateCommands.seriesFix(context) ?: return
         val fix = location.toQueued(LocateCommands.providerOf(location))
         val verdict = checkVerdict(previous, fix, zones)
+        // Design 145 D9b: with the network provider off a fused fix is GPS of unknown quality - a trigger only: never
+        // kept, promoted, queued or stamped; a side change takes the fence crossing's path, whose attempt weighs it.
+        val networkOff = context.getSystemService(android.location.LocationManager::class.java)
+            ?.let { com.kidslauncher.mdm.places.WifiPlaces.networkOff(it) } == true
+        if (seriesTriggerOnly(location.provider, networkOff)) {
+            Log.i(LOG_TAG, "Series check: $verdict trigger only")
+            if (verdict != CheckVerdict.KEEP) {
+                MotionGate.markMoved()
+                ZoneWatch.crossingFix(context, "zone_check")
+            }
+            return
+        }
         // Kept for the heartbeat (Q-1); a side change is reported now, so it becomes the reported
         // fix at once.
         LocateCommands.keepFix(context, location)

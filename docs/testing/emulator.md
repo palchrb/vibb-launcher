@@ -4116,3 +4116,20 @@ five keys is "too fast", 10 ms):
 
 No product code changed. Scripts and logs in `~/emu-gate-1o/` (not committed). Each emulator was shut down
 (`emu kill`) after its last row (Android 16 at 10:56, Android 14 at 11:04 UTC) and the server stopped.
+
+## 6cm. A weak GPS fix never beats the router (design 145, branch `worktree-agent-a04d2392234668f23`) - written, not run
+
+Design 145 §11; one image (Android 16, `aosp36` from `base138`: Home 150 m, `Net-A` confirmed and connected with
+`--es connect`, its neighbours taught so the link fix carries `rest=fix`), with the owner's OK. GPS from the satellite
+feed (`--es gps "lat,lng,acc,sats,seconds"`); the emulator's own GNSS is always uncounted (`satellites=0`). No row
+depends on the Android version.
+
+| Row | Do | Expect |
+|---|---|---|
+| a | Feed 170 m north at ±30, 6 sats (weak); Locate | `zone link confirmed rest=fix`, `gps held reason=weak ... supported=yes`, `result=vibb_wifi`; the server's newest row `vibb_wifi`, `check=link` |
+| a2 | As a, the made-up scan cut to `Net-A` alone (the router fix, nothing else placed) | `router fix fix ... supported=no`, `result=gps` (today's rule, by accuracy) |
+| b | ±12, 8 sats, 80 m north; Locate | `result=gps` |
+| c | ±12, 8 sats, 3 km north; Locate | `satellites overruled a Wi-Fi fix`, `wifi_disagreed` +1 |
+| d | 170 m at ±20, 0 sats; Locate | `gps held reason=nosat`, `vibb_wifi` |
+| e | After a, a heartbeat (a PWA save as the nudge, the clock past the interval) | `ZoneWatch: Passive fix dropped reason=own` (and `reason=fused` if AOSP's fused relays the feed); no new `gps` or `fused` row on the server |
+
