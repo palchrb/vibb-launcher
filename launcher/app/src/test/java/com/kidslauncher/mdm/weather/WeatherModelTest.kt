@@ -142,6 +142,27 @@ class WeatherModelTest {
         for (event in WeatherEvent.entries - WeatherEvent.TAP) assertFalse(event.name, weatherFold(true, event, hasCard = true))
     }
 
+    /** Item 1q (b): scrolling the page down folds the open card - at the gesture's first vertical movement past the slop,
+     * up, in the scroller, with the page able to scroll down; nothing else, and nothing opens it. */
+    @Test
+    fun `scrolling the page down folds the open card`() {
+        assertTrue(weatherScrollFolds(open = true, vertical = true, dyDp = 9f, inScroller = true, scrollsDown = true))
+        assertFalse("folded already", weatherScrollFolds(open = false, vertical = true, dyDp = 9f, inScroller = true, scrollsDown = true))
+        assertFalse("sideways (a row's dismiss)", weatherScrollFolds(open = true, vertical = false, dyDp = 9f, inScroller = true, scrollsDown = true))
+        assertFalse("the finger down: the page scrolls up", weatherScrollFolds(open = true, vertical = true, dyDp = -9f, inScroller = true, scrollsDown = true))
+        assertFalse("from the bottom block or the handle", weatherScrollFolds(open = true, vertical = true, dyDp = 9f, inScroller = false, scrollsDown = true))
+        assertFalse("a page that can't scroll down: the swipe up is the unlock", weatherScrollFolds(open = true, vertical = true, dyDp = 9f, inScroller = true, scrollsDown = false))
+        // The glue: the axis decided vertical asks the panel, which folds by SCROLL; the fold is animated (none with
+        // "Remove animations") and ends at once at every other fold, a lock-up or an open.
+        fun src(path: String) = java.io.File("src/main/java/com/kidslauncher/mdm/$path").readText()
+        val glance = src("lock/GlancePanel.kt").substringAfter("private fun swipeNow(").substringBefore("private fun swipeReset(")
+        assertTrue(glance, glance.contains("weather.scrolled(dy, hit(scroll, down), scroll.canScrollVertically(1))"))
+        val panel = src("lock/WeatherLockPanel.kt")
+        assertTrue(panel.contains("if (event == WeatherEvent.SCROLL && collapseCard()) return"))
+        assertTrue(panel.contains("if (!ValueAnimator.areAnimatorsEnabled() || !view.isShown || height <= 0) return false"))
+        assertTrue(panel.substringAfter("private fun openCard() {").substringBefore("open = true").contains("endCollapse()"))
+    }
+
     @Test
     fun `the nowcast line goes in within 1 s, for the card opened, with no finger on the rows`() {
         assertTrue(weatherNowShown(1_000, 1_000 + WEATHER_NOW_INSERT_MS, 3, 3, rowsHeld = false))

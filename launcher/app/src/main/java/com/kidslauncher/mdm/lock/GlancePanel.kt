@@ -181,7 +181,7 @@ class GlancePanel(
     /** The weather by the date and its day's card (design 75 §5.5): its own glue, as the tiles have theirs. */
     /** The layout listeners' work, run after the layout pass, not in it (E6 L1). */
     private val afterLayout = AfterLayout(glance.root)
-    private val weather = WeatherLockPanel(activity, glance, clockFace, afterLayout, { rowsHeld() }) { guarded("weather") { weatherChanged() } }
+    private val weather = WeatherLockPanel(activity, glance, clockFace, afterLayout, { rowsHeld() }, { weatherFoldGives() }) { guarded("weather") { weatherChanged() } }
 
     /** Frosted glass B (2026-11-17): the cards over a photo get its blurred copy behind them, else today's solid look. */
     private val glass = GlanceGlassCards(glance.root)
@@ -593,6 +593,11 @@ class GlancePanel(
         val dy = (down.rawY - ev.rawY) / density
         if (swipeAxis == GlanceAxis.NONE && !lifted) {
             swipeAxis = glanceTouchAxis(dx, dy, ViewConfiguration.get(activity).scaledTouchSlop / density)
+            if (swipeAxis == GlanceAxis.VERTICAL) {
+                // Item 1q (b): scrolling the page down folds the open weather card (animated; the views keep the drag).
+                val scroll = glance.lockGlanceScroll
+                weather.scrolled(dy, hit(scroll, down), scroll.canScrollVertically(1))
+            }
             if (swipeAxis == GlanceAxis.HORIZONTAL) {
                 // r11 §3.2: sideways on a row is its dismiss - the views get a cancel (the row's press ends, the scroll
                 // gets nothing) and the row follows the finger. A sideways start on a row it can't take is no unlock
@@ -1693,6 +1698,13 @@ class GlancePanel(
         val card = weather.cardHeight()
         val bare = laidOut?.let { it.tile == GlanceTileSize.NONE && !it.timer && !it.rule } == true
         return if (card > 0 && bare) card - dp(ROWS_TOP_NO_TILE_DP - ROWS_TOP_DP) else card
+    }
+
+    /** What the list's margin takes back when the card folds (14 -> 22 dp with nothing else above the rows, [placeList]):
+     * the animated fold ends there, so nothing hops at its end. 0 without rows. */
+    private fun weatherFoldGives(): Int {
+        val bare = laidOut?.let { it.tile == GlanceTileSize.NONE && !it.timer && !it.rule } == true
+        return if (bare && glance.lockGlanceList.visibility == View.VISIBLE) dp(ROWS_TOP_NO_TILE_DP - ROWS_TOP_DP) else 0
     }
 
     /** The weather's card opened or folded, or its own line came or went: the list's margin, the alarm's place on the

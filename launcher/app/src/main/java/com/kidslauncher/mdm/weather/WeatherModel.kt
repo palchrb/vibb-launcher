@@ -151,7 +151,7 @@ fun weatherKeep(kept: WeatherAnswer?, got: WeatherPullResult): WeatherAnswer? = 
 }
 
 /** What opens and folds the card. */
-enum class WeatherEvent { TAP, LOCK_UP, STAGE_LEFT, STOP, LINE_GONE, CARD_GONE, VOIP }
+enum class WeatherEvent { TAP, LOCK_UP, STAGE_LEFT, STOP, LINE_GONE, CARD_GONE, VOIP, SCROLL }
 
 /** The card's next state: a tap on the mark or the card toggles it (a line without a card has nothing to open);
  * every other event folds it. */
@@ -159,6 +159,14 @@ fun weatherFold(open: Boolean, event: WeatherEvent, hasCard: Boolean): Boolean =
     WeatherEvent.TAP -> hasCard && !open
     else -> false
 }
+
+/** Item 1q (b): the open card folds ([WeatherEvent.SCROLL]) when the kid scrolls the page down to what is under it - a
+ * gesture whose axis was just decided [vertical] (its first movement past the touch slop), the finger gone up
+ * ([dyDp] > 0, dp since the down), begun in the page's scroller ([inScroller]) while the page can scroll down
+ * ([scrollsDown]; a page that fits takes the swipe up as the unlock, and the card stays). Nothing opens it again but a
+ * tap. */
+fun weatherScrollFolds(open: Boolean, vertical: Boolean, dyDp: Float, inScroller: Boolean, scrollsDown: Boolean): Boolean =
+    open && vertical && dyDp > 0f && inScroller && scrollsDown
 
 /** The nowcast line goes in (launcher QA M2) only when its answer came within [WEATHER_NOW_INSERT_MS] of the open,
  * the card is still the one opened ([generation] = [current]) and no finger holds the rows. */
