@@ -70,7 +70,6 @@ class BadgeListenerService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         sbn?.let {
-            com.kidslauncher.mdm.lock.FrontProbe.notification(it, posted = true)
             ElementDmReader.learn(this, it)
             // After the learning: a room this post teaches is known (round L5).
             ElementMissedCallStore.posted(elementPost(it))
@@ -98,7 +97,6 @@ class BadgeListenerService : NotificationListenerService() {
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         sbn?.let {
-            com.kidslauncher.mdm.lock.FrontProbe.notification(it, posted = false)
             ElementMissedCallStore.removed(it.key)
             VoipCallReader.removed(this, it)
             ClockReader.removed(it)
