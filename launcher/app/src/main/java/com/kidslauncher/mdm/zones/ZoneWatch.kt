@@ -223,8 +223,15 @@ object ZoneWatch {
         // moving series at once, cooldown or not (F-2).
         MotionGate.markMoved()
         ZoneSeries.launch { ZoneSeries.onMotion(app, fromFence = true) }
+        crossingFix(app, "zone")
+    }
+
+    /** A crossing's fixes: a balanced fresh fix through a sync now ([reason]) and the confirming one in
+     * [CONFIRM_DELAY_MS] - a fence's crossing, and design 145 D9b's series trigger. */
+    internal fun crossingFix(context: Context, reason: String) {
+        val app = context.applicationContext
         want(FreshKind.BALANCED)
-        SyncRunner.request(app, "zone")
+        SyncRunner.request(app, reason)
         armConfirm(app)
     }
 

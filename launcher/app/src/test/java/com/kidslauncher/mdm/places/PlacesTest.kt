@@ -13,6 +13,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.int
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -995,16 +996,22 @@ class PlacesTest {
             val check = FixCheck.of(r["check"]!!.str()) ?: FixCheck.GNSS.takeIf { gnssConfirms(carried, fix, true) }
             val jump = jumpGate(fix, last, nowTrusted, nowElapsed, boot)
             val verdict = wifiVerdict(fix, check, com.kidslauncher.mdm.zones.Motion.valueOf(r["motion"]!!.str()!!), vouch, jump)
-            val gps = obj(r["gps"])?.let { g -> TeachFix(north(g["m"]!!.dbl()!!), lng0, g["acc"]!!.dbl()!!.toFloat(), 0f, nowElapsed, "gps", g["sats"]!!.jsonPrimitive.int, false) }
-            val (kept, keptCheck, disagreed) = when (verdict.step) {
-                WifiStep.REFUSE -> Triple(if (gps != null) "gps" else "none", null, verdict.disagreed)
-                WifiStep.RENEW -> Triple("vouch", null, verdict.disagreed)
-                else -> keepBetter(gps, fix, check, release = true).let { Triple(if (it.wifi) "wifi" else "gps", it.check?.wire, verdict.disagreed || it.disagreed) }
+            // Design 145: `sats` null is a fix without the extra; `plan` (TOGETHER) and `supported` (false) optional.
+            val gps = obj(r["gps"])?.let { g -> TeachFix(north(g["m"]!!.dbl()!!), lng0, g["acc"]!!.dbl()!!.toFloat(), 0f, nowElapsed, "gps", g["sats"]!!.jsonPrimitive.intOrNull, false) }
+            val plan = r["plan"]?.str()?.let { AttemptPlan.valueOf(it) } ?: AttemptPlan.TOGETHER
+            val supported = r["supported"]?.jsonPrimitive?.boolean ?: false
+            val k = attemptKeep(plan, verdict.step, fix, check, gps, release = true, supported = supported)
+            val kept = when (k.kept) {
+                Kept.GPS -> "gps"
+                Kept.WIFI -> "wifi"
+                Kept.RENEW -> "vouch"
+                Kept.NONE -> "none"
             }
             assertEquals(why, r["step"]!!.str(), verdict.step.name)
             assertEquals(why, r["kept"]!!.str(), kept)
-            assertEquals(why, r["kept_check"]!!.str(), keptCheck)
-            assertEquals(why, r["disagreed"]!!.jsonPrimitive.boolean, disagreed)
+            assertEquals(why, r["kept_check"]!!.str(), k.check?.wire)
+            assertEquals(why, r["disagreed"]!!.jsonPrimitive.boolean, verdict.disagreed || k.disagreed)
+            r["held"]?.let { assertEquals(why, it.str(), k.held?.wire) }
         }
     }
 
@@ -1263,5 +1270,70 @@ class PlacesTest {
         assertEquals(AttemptKeep(Kept.WIFI, FixCheck.LINK), keep(AttemptPlan.LOCATE, WifiStep.USE, null, FixCheck.LINK))
         assertEquals(AttemptKeep(Kept.GPS, disagreed = true), keep(AttemptPlan.LOCATE, WifiStep.USE, far))
         assertEquals(AttemptKeep(Kept.NONE), attemptKeep(AttemptPlan.LOCATE, null, null, null, null, true))
+    }
+
+    // --- Design 145: a weak GPS fix never beats the router ---
+
+    @Test
+    fun `design 145 - counted, strong, the stream's pick, the glue`() {
+        fun g(acc: Float, sats: Int?) = TeachFix(lat0, lng0, acc, 0f, 1_000, "gps", sats, false)
+        assertFalse(gpsCounted(g(10f, 0)))
+        assertFalse(gpsCounted(g(10f, null)))
+        assertTrue(gpsCounted(g(10f, 1)))
+        assertTrue(gpsStrong(g(25f, 5), true))
+        assertFalse("over 25 m", gpsStrong(g(26f, 13), true))
+        assertFalse("4 satellites", gpsStrong(g(13f, 4), true))
+        assertFalse("fused", gpsStrong(g(13f, 8).copy(provider = "fused"), true))
+        // D6: against a Wi-Fi fix the most accurate counted fix; without one the most accurate of all.
+        assertEquals(1, streamPick(listOf(g(18f, 0), g(18f, 7)), preferCounted = true))
+        assertEquals(1, streamPick(listOf(g(7f, 0), g(6f, 6)), preferCounted = true))
+        assertEquals(0, streamPick(listOf(g(66f, 0)), preferCounted = true))
+        assertEquals(1, streamPick(listOf(g(7f, 0), g(60f, 6)), preferCounted = true))
+        assertEquals(0, streamPick(listOf(g(7f, 0), g(60f, 6)), preferCounted = false))
+        assertNull(streamPick(emptyList(), preferCounted = true))
+        // The default keeps every caller as it was: no support, today's choice.
+        val link = LearnedFix(lat0, lng0, 60.0, 3, 1_000, true, emptySet())
+        val weak = TeachFix(north(170.0), lng0, 47f, 0f, 1_000, "gps", 10, false)
+        assertEquals(Keep(false, null), keepBetter(weak, link, FixCheck.LINK, true))
+        assertEquals(Keep(true, FixCheck.LINK, held = Held.WEAK), keepBetter(weak, link, FixCheck.LINK, true, supported = true))
+        assertEquals("support counts only with a link check", Keep(false, null), keepBetter(weak, link, null, true, supported = true))
+        // The glue: the attempt hands the keep its support and a counted pick; judged reads the router fix's own.
+        val glue = source("places/WifiPlaces.kt")
+        assertTrue(glue.contains("val gps = run?.pick(preferCounted = j != null && j.verdict.step != WifiStep.REFUSE, strongFirst = j?.supported == true && j.verdict.step != WifiStep.REFUSE)"))
+        assertTrue(glue.contains("attemptKeep(asPlan, j?.verdict?.step, j?.fix, j?.check, gps?.let(::teachFix), release, j?.supported == true, gnss?.let(::teachFix))"))
+        assertTrue(glue.contains("val supported = check == FixCheck.LINK && (if (fix.router) fix.neighbours else rest is Rest.Fix)"))
+        assertTrue(source("places/ZoneLinks.kt").contains("router = true, neighbours = rest is Rest.Fix,"))
+        // QA H1: the span is stamped before the request, closed on a failed start and at the stop.
+        val stream = Regex("""private class GpsStream[\s\S]*?\n    }""").find(glue)!!.value
+        assertTrue(Regex("""val opened = spanOpened\(duration\)[\s\S]*?lm\.requestLocationUpdates""").containsMatchIn(stream))
+        assertTrue(Regex("""catch \(e: Exception\) \{\s+spanClosed\(opened\)""").containsMatchIn(stream))
+        assertTrue(Regex("""fun stop\(\) \{\s+runCatching \{ lm\.removeUpdates\(this\) \}\s+span\?\.let\(::spanClosed\)""").containsMatchIn(stream))
+        assertTrue(Regex("""\} finally \{\s+stream\.stop\(\)""").containsMatchIn(glue))
+        // D8 (code QA M1): a weak teaching fix is dropped only on a linked router.
+        assertTrue(teachKeeps(strong = true, onLinkedRouter = true))
+        assertFalse(teachKeeps(strong = false, onLinkedRouter = true))
+        assertTrue("off the router a departure still shows", teachKeeps(strong = false, onLinkedRouter = false))
+        assertTrue(glue.contains("if (teachKeeps(strong, !strong && runCatching { onLinkedRouter(app, store) }.getOrDefault(false))) {"))
+        assertTrue(Regex("""\} else \{\s+(//[^\n]*\s+)*stampHeld\(run\)\s+Log\.i\(LOG_TAG, "teaching fix weak, not kept"\)""").containsMatchIn(glue))
+        // D9 (code QA M1): only a run the keep held back is skipped as last-known; the streams themselves never stamp.
+        assertTrue(keepHeldGps(AttemptKeep(Kept.WIFI, FixCheck.LINK, held = Held.WEAK), gpsCame = true))
+        assertTrue("Wi-Fi kept over a GPS fix", keepHeldGps(AttemptKeep(Kept.WIFI), gpsCame = true))
+        assertTrue(keepHeldGps(AttemptKeep(Kept.RENEW), gpsCame = true))
+        assertFalse(keepHeldGps(AttemptKeep(Kept.GPS), gpsCame = true))
+        assertFalse("no GPS fix came", keepHeldGps(AttemptKeep(Kept.WIFI), gpsCame = false))
+        assertTrue(glue.contains("if (run != null && keepHeldGps(k, gps != null)) stampHeld(run)"))
+        assertEquals(3, Regex("""stampHeld\(""").findAll(glue).count())
+        assertFalse(stream.contains("ownNewestFixElapsedMs"))
+        // Code QA L2: a strong fix first where strength decides.
+        assertEquals(1, streamPick(listOf(g(10f, 4), g(20f, 6)), preferCounted = true, strongFirst = true))
+        assertEquals(0, streamPick(listOf(g(10f, 4), g(20f, 6)), preferCounted = true))
+        assertEquals("no strong one: the counted", 1, streamPick(listOf(g(10f, 0), g(40f, 6)), preferCounted = false, strongFirst = true))
+        // Code QA L1: the gnss check reads the stream's most accurate fix, not the counted one weighed.
+        val unchecked = LearnedFix(lat0, lng0, 40.0, 3, 1_000, true, emptySet())
+        val counted = TeachFix(north(120.0), lng0, 45f, 0f, 1_000, "gps", 6, false)
+        val witness = TeachFix(north(20.0), lng0, 8f, 0f, 1_000, "gps", 0, false)
+        assertEquals(Keep(true, null), keepBetter(counted, unchecked, null, true))
+        assertEquals(Keep(true, FixCheck.GNSS), keepBetter(counted, unchecked, null, true, gnss = witness))
+        assertTrue(glue.contains("val gnss = run?.pick(preferCounted = false)"))
     }
 }

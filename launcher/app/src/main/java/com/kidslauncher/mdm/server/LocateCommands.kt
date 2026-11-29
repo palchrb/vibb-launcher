@@ -251,11 +251,10 @@ object LocateCommands {
             return if (takes) requested else loadCachedFix()?.takeIf(reportable)
         }
         val fresh = requested ?: try {
-            val providers = mutableListOf(LocationManager.NETWORK_PROVIDER, LocationManager.GPS_PROVIDER)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                providers.add(LocationManager.FUSED_PROVIDER)
-            }
-            providers
+            // Design 145 D9: with the network provider off `gps` alone, and never a fix of our own stream - its attempt
+            // decided on it (a weak one it held back carries a newer time than the link fix it reported).
+            val networkOff = WifiPlaces.networkOff(lm)
+            com.kidslauncher.mdm.zones.lastKnownProviders(networkOff)
                 .mapNotNull { provider ->
                     try {
                         lm.getLastKnownLocation(provider)
@@ -263,6 +262,7 @@ object LocateCommands {
                         null
                     }
                 }
+                .filter { !(networkOff && WifiPlaces.ownLastKnown(it.elapsedRealtimeNanos / 1_000_000)) }
                 .filter { ZoneWatch.accept(context, it) && reportable(it) }
                 .maxByOrNull { it.time }
         } catch (e: Exception) {

@@ -114,6 +114,9 @@ private const val SCAN_WAIT_MS = 8_000L
 /** The heartbeat's, a crossing's and the teaching fix's GPS wait (D11, D14). */
 private const val GPS_MS = 15_000L
 
+/** Design 145 D6 (QA L1): a GPS try of at least this many fixes, none counted, is logged. */
+private const val UNCOUNTED_LOG_FIXES = 5
+
 /** `locate`'s long wait (D14). */
 private const val LOCATE_MS = 60_000L
 
@@ -227,6 +230,72 @@ object WifiPlaces {
     /** Our own attempts and teaching fixes running: a passive fix then is ours, taught by the attempt itself, and a
      * teaching alarm waits for the next fire. */
     private val ownTeaching = AtomicInteger(0)
+
+    /** Design 145 D7(b): our own GPS streams' spans, one per stream (they overlap: the teaching fix beside an attempt),
+     * pruned once their tail has passed. Guarded by itself. */
+    private val ownStreams = mutableListOf<com.kidslauncher.mdm.zones.StreamSpan>()
+
+    /** Design 145 D9 (code QA M1): the newest fix of an attempt's run whose keep held GPS back or kept Wi-Fi over it
+     * ([keepHeldGps]) - stamped only in the attempt's keep, never by the teaching stream; `null` none in this process. */
+    @Volatile private var ownNewestFixElapsedMs: Long? = null
+
+    /** [run]'s newest fix becomes the last-known the fallback skips (D9). */
+    private fun stampHeld(run: GpsTry) {
+        val newest = run.fixes.maxOfOrNull { it.elapsedRealtimeNanos / 1_000_000 } ?: return
+        if (newest > (ownNewestFixElapsedMs ?: Long.MIN_VALUE)) ownNewestFixElapsedMs = newest
+    }
+
+    /** A new stream's span, stamped before its request; [spanClosed] finds it by identity. */
+    private fun spanOpened(durationMs: Long): com.kidslauncher.mdm.zones.StreamSpan {
+        val now = SystemClock.elapsedRealtime()
+        val span = com.kidslauncher.mdm.zones.StreamSpan(now, null, durationMs)
+        synchronized(ownStreams) {
+            val kept = com.kidslauncher.mdm.zones.spansPruned(ownStreams, now)
+            ownStreams.clear()
+            ownStreams += kept
+            ownStreams += span
+        }
+        return span
+    }
+
+    /** [span] stopped now (its stream's stop, or a failed start). */
+    private fun spanClosed(span: com.kidslauncher.mdm.zones.StreamSpan) {
+        val now = SystemClock.elapsedRealtime()
+        synchronized(ownStreams) {
+            val i = ownStreams.indexOfFirst { it === span }
+            if (i >= 0) ownStreams[i] = span.copy(toMs = now)
+        }
+    }
+
+    /** Design 145 D7(b): a fix of [elapsedMs] (elapsed realtime) is an echo of one of our own GPS streams - for the
+     * passive feed ([com.kidslauncher.mdm.zones.PassiveFixes]). */
+    internal fun ownEchoNow(elapsedMs: Long): Boolean = synchronized(ownStreams) {
+        val kept = com.kidslauncher.mdm.zones.spansPruned(ownStreams, SystemClock.elapsedRealtime())
+        ownStreams.clear()
+        ownStreams += kept
+        com.kidslauncher.mdm.zones.ownEcho(elapsedMs, kept)
+    }
+
+    /** Design 145 D9: a last-known `gps` fix of [elapsedMs] is one of our own streams' (for `LocateCommands`). */
+    internal fun ownLastKnown(elapsedMs: Long): Boolean = com.kidslauncher.mdm.zones.ownLastKnown(elapsedMs, ownNewestFixElapsedMs)
+
+    /** Design 145 D8: the phone is connected now to a router linked to a watched zone (a parent's confirmation or a
+     * learned link) - the router a weak teaching fix must not beat. */
+    private suspend fun onLinkedRouter(context: Context, store: Store): Boolean {
+        val conn = connectedNow(context).connected
+        val router = routerOf(conn, store.keys) ?: return false
+        val link = linkConn(conn, store.keys)
+        val rows = open(context)?.rows ?: store.rows
+        val now = nowMin()
+        val confirmed = confirmedAps(ZoneWatch.watchedZones(), store.keys)
+        val struck = struck(context)
+        return linkZones(store.keys).any { zoneLink(router, link, it, confirmed, struck, rows, now, apOwn = false) != null }
+    }
+
+    /** Design 145 D10: the passive feed's drop, logged here so the places log scan covers it - the reason only. */
+    internal fun passiveDropped(reason: String) {
+        Log.i("ZoneWatch", "Passive fix dropped reason=$reason")
+    }
 
     /** Scan refusals since the process started, by reason - counts only (code QA L6). Guarded by itself. */
     private val refusals = sortedMapOf<String, Int>()
@@ -1090,7 +1159,11 @@ object WifiPlaces {
             impossible = { f -> jumpGate(f, gnss, TrustedClock.nowMs(), nowElapsed, boot) == Jump.IMPOSSIBLE },
             unchecked = unchecked,
         )
-        Log.i(LOG_TAG, "router fix " + answer.reason + (answer.place?.let { " at=${it.wire}" } ?: "") + (answer.fix?.let { " acc=${it.accuracyM.toInt()}" } ?: ""))
+        Log.i(
+            LOG_TAG,
+            "router fix " + answer.reason + (answer.place?.let { " at=${it.wire}" } ?: "") +
+                (answer.fix?.let { " acc=${it.accuracyM.toInt()} supported=${if (answer.supported) "yes" else "no"}" } ?: ""),
+        )
         return answer.fix
     }
 
@@ -1190,28 +1263,45 @@ object WifiPlaces {
         val fixes: MutableList<Location> = java.util.Collections.synchronizedList(mutableListOf())
         val first = CompletableDeferred<Unit>()
 
+        /** Design 145 D7(b): this stream's span among our own, stamped before the request. */
+        private var span: com.kidslauncher.mdm.zones.StreamSpan? = null
+
         override fun onLocationChanged(location: Location) {
             fixes += location
             first.complete(Unit)
         }
 
         @Suppress("MissingPermission") // self-granted by currentLocation; a refusal is caught
-        fun start(context: Context, boundMs: Long): Boolean = try {
-            val request = LocationRequest.Builder(1_000L).setQuality(LocationRequest.QUALITY_HIGH_ACCURACY).setDurationMillis(boundMs + SCAN_WAIT_MS).build()
-            lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, request, context.mainExecutor, this)
-            true
-        } catch (e: Exception) {
-            Log.w(LOG_TAG, "GPS refused: ${e.javaClass.simpleName}")
-            false
+        fun start(context: Context, boundMs: Long): Boolean {
+            val duration = boundMs + SCAN_WAIT_MS
+            val opened = spanOpened(duration)
+            span = opened
+            return try {
+                val request = LocationRequest.Builder(1_000L).setQuality(LocationRequest.QUALITY_HIGH_ACCURACY).setDurationMillis(duration).build()
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, request, context.mainExecutor, this)
+                true
+            } catch (e: Exception) {
+                spanClosed(opened)
+                Log.w(LOG_TAG, "GPS refused: ${e.javaClass.simpleName}")
+                false
+            }
         }
 
-        fun stop() = runCatching { lm.removeUpdates(this) }
+        fun stop() {
+            runCatching { lm.removeUpdates(this) }
+            span?.let(::spanClosed)
+        }
 
         fun all(): List<Location> = fixes.toList()
     }
 
-    /** A GPS try's best accepted fix and whether it taught. */
-    private class GpsTry(val fix: Location?, val taught: Boolean)
+    /** A GPS try's accepted fixes and whether it taught. */
+    private class GpsTry(val fixes: List<Location>, val taught: Boolean) {
+        /** Design 145 D6: the fix the keep weighs - the most accurate; with [preferCounted] (a Wi-Fi fix in hand) the most
+         * accurate counted one when there is one, with [strongFirst] a strong one before that ([streamPick]). */
+        fun pick(preferCounted: Boolean, strongFirst: Boolean = false): Location? =
+            streamPick(fixes.map(::teachFix), preferCounted, strongFirst, release)?.let { fixes[it] }
+    }
 
     /**
      * One GPS try of this design (D2, D11, D14): the stream within [boundMs] ([shortMs] first; [stopEarly] ends it
@@ -1235,7 +1325,7 @@ object WifiPlaces {
     ): GpsTry {
         prefs(context).edit().putLong(KEY_LAST_GPS_TRY, System.currentTimeMillis()).commit()
         val stream = GpsStream(lm)
-        if (!stream.start(context, boundMs)) return GpsTry(null, false)
+        if (!stream.start(context, boundMs)) return GpsTry(emptyList(), false)
         val start = SystemClock.elapsedRealtime()
         var taught = false
         try {
@@ -1273,7 +1363,9 @@ object WifiPlaces {
                     " sig=" + all.takeLast(SIGNAL_LOG_FIXES).joinToString(",", transform = ::signal),
             )
         }
-        return GpsTry(all.filter(accept).minByOrNull { if (it.hasAccuracy()) it.accuracy else Float.MAX_VALUE }, taught)
+        // Design 145 D6 (QA L1): a phone whose GNSS names no satellites shows up - GPS never beats a Wi-Fi fix there.
+        if (all.size >= UNCOUNTED_LOG_FIXES && all.none { gpsCounted(teachFix(it)) }) Log.w(LOG_TAG, "gps uncounted fixes=${all.size}")
+        return GpsTry(all.filter(accept), taught)
     }
 
     // --- The attempt (D13, D14) ---
@@ -1311,7 +1403,7 @@ object WifiPlaces {
                 suspend fun learned(on: Snapshot? = null): LearnedFix? = store?.let { lookup(app, it, on ?: snap.await(), ask.movedAtElapsedMs, disagreement) }
                     ?.takeIf { standsAlone(it, movedSinceFresh) }
                 suspend fun gps(boundMs: Long, shortMs: Long = boundMs, stopEarly: suspend () -> Boolean = { false }) =
-                    gpsTry(app, lm, store, snap, ask.movedAtElapsedMs, boundMs, accept, shortMs, stopEarly, disagreement = disagreement).fix
+                    gpsTry(app, lm, store, snap, ask.movedAtElapsedMs, boundMs, accept, shortMs, stopEarly, disagreement = disagreement)
                 // Design 125 A3: on a learned miss, the Apple lookup beside GPS - then the table, with its answer, again.
                 // Design 125b C4: the cells in a request of their own beside it (a missing scan view is a miss too), never
                 // while still but for a `locate` (code QA L5); their rows give the cell fix at the attempt's end
@@ -1355,11 +1447,24 @@ object WifiPlaces {
                 }
                 // The order after the judging is the pure [attemptKeep]'s, every plan's.
                 // Round 2 M1: where GPS ran beside the Wi-Fi fix, the keep is TOGETHER's (good satellites far off overrule).
-                fun keep(gps: Location?, j: Judged?, asPlan: AttemptPlan = plan): Location? {
-                    val k = attemptKeep(asPlan, j?.verdict?.step, j?.fix, j?.check, gps?.let(::teachFix), release)
+                fun keep(run: GpsTry?, j: Judged?, asPlan: AttemptPlan = plan): Location? {
+                    // Design 145 D6: against a Wi-Fi fix in hand (not refused) the most accurate counted fix is weighed.
+                    // Code QA L2: against a supported link fix a strong fix first; L1: the gnss check reads the most accurate.
+                    val gps = run?.pick(preferCounted = j != null && j.verdict.step != WifiStep.REFUSE, strongFirst = j?.supported == true && j.verdict.step != WifiStep.REFUSE)
+                    val gnss = run?.pick(preferCounted = false)
+                    val k = attemptKeep(asPlan, j?.verdict?.step, j?.fix, j?.check, gps?.let(::teachFix), release, j?.supported == true, gnss?.let(::teachFix))
+                    // Code QA M1: only a run the keep held back is a last-known the fallback skips (D9).
+                    if (run != null && keepHeldGps(k, gps != null)) stampHeld(run)
                     if (k.disagreed) {
                         Log.w(LOG_TAG, "satellites overruled a Wi-Fi fix")
                         disagreement.mark()
+                    }
+                    k.held?.let { held ->
+                        Log.i(
+                            LOG_TAG,
+                            "gps held reason=${held.wire} sig=${gps?.let(::signal) ?: "-"} wifi=${j?.fix?.accuracyM?.toInt() ?: "-"}" +
+                                " check=${j?.check?.wire ?: "none"} supported=${if (j?.supported == true) "yes" else "no"}",
+                        )
                     }
                     return when (k.kept) {
                         Kept.GPS -> gps
@@ -1562,7 +1667,7 @@ object WifiPlaces {
     }
 
     /** A Wi-Fi fix with what confirmed it and its verdict (design 131). */
-    private class Judged(val fix: LearnedFix, val check: FixCheck?, val verdict: WifiVerdict)
+    private class Judged(val fix: LearnedFix, val check: FixCheck?, val verdict: WifiVerdict, val supported: Boolean = false)
 
     /**
      * Design 131: [fix]'s check - the link ([linkConfirms]: the connection now, the table as it is now) or the last
@@ -1618,7 +1723,9 @@ object WifiPlaces {
             disagreement.mark()
             if (fix.source != PlaceSource.OWN && appleStillMotion(ask.motion)) appleContradiction(context)
         }
-        return Judged(fix, check, verdict)
+        // Design 145 D3: the neighbours, the router left out, place it inside - a learned fix's rest, a router fix's own.
+        val supported = check == FixCheck.LINK && (if (fix.router) fix.neighbours else rest is Rest.Fix)
+        return Judged(fix, check, verdict, supported)
     }
 
     /** D12: the cap try may renew the vouch - motion `STILL`, no refresh due, the vouched fix surely inside a zone whose
@@ -1724,7 +1831,23 @@ object WifiPlaces {
                     snap.cancel()
                     if (run.taught) spendTeach(app)
                     Log.i(LOG_TAG, "teaching fix ${if (run.taught) "taught" else "none"}")
-                    if (run.fix != null && ZoneWatch.zonesOn(app, currentPolicyDecision().policy)) LocateCommands.keepFix(app, run.fix)
+                    // Design 145 D8 (code QA M1): a weak fix is kept only off a linked router - on one it would reach the trail
+                    // over the router at the next KEPT beat (the next FIX weighs Wi-Fi and GPS itself); off one there is
+                    // nothing for it to beat, and a departure must still show.
+                    val best = run.pick(preferCounted = true, strongFirst = true)
+                    if (best != null && ZoneWatch.zonesOn(app, currentPolicyDecision().policy)) {
+                        val strong = gpsStrong(teachFix(best), release)
+                        // The connection is read only for a weak fix.
+                        // Verification L-a: a failed read counts as no linked router - the departure path keeps the fix.
+                        if (teachKeeps(strong, !strong && runCatching { onLinkedRouter(app, store) }.getOrDefault(false))) {
+                            LocateCommands.keepFix(app, best)
+                        } else {
+                            // Verification M-a: a fix taken on a linked router is no departure evidence - the fallback
+                            // never reports it as last-known either (D9).
+                            stampHeld(run)
+                            Log.i(LOG_TAG, "teaching fix weak, not kept")
+                        }
+                    }
                 } finally {
                     ownTeaching.decrementAndGet()
                 }

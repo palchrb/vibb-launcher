@@ -81,6 +81,14 @@ object PassiveFixes {
         com.kidslauncher.mdm.places.WifiPlaces.offerPassive(context, location)
         if (!keep) return
         try {
+            // Design 145 D7: never `fused` while the network provider is off, never an echo of our own GPS stream - the
+            // stream's owner decided what of it is reported.
+            val networkOff = context.getSystemService(LocationManager::class.java)?.let { com.kidslauncher.mdm.places.WifiPlaces.networkOff(it) } == true
+            val echo = com.kidslauncher.mdm.places.WifiPlaces.ownEchoNow(location.elapsedRealtimeNanos / 1_000_000)
+            passiveDropReason(location.provider, networkOff, echo)?.let { reason ->
+                com.kidslauncher.mdm.places.WifiPlaces.passiveDropped(reason)
+                return
+            }
             val verdict = passiveFixWorth(
                 cachedTimeMs = LocateCommands.newestKnown()?.timeMs,
                 isMock = location.isMock,

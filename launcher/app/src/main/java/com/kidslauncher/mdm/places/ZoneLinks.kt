@@ -343,7 +343,11 @@ const val ROUTER_LEVEL_UNKNOWN_DBM = -85
 enum class RouterPlace(val wire: String) { OWN("own"), APPLE("apple"), ZONE("zone") }
 
 /** The single-router fix, or why none ([reason], the log's word). */
-data class RouterAnswer(val fix: LearnedFix?, val reason: String, val place: RouterPlace? = null)
+data class RouterAnswer(val fix: LearnedFix?, val reason: String, val place: RouterPlace? = null) {
+    /** Design 145 D3: the neighbours, the router left out, made a fix inside the zone - the support a learned link
+     * fix's `rest=fix` gives. */
+    val supported: Boolean get() = fix?.neighbours == true
+}
 
 /**
  * The single-router fix: connected to a **confirmed** router ([confirmedFor]; never a learned link) with no other Wi-Fi
@@ -411,7 +415,11 @@ fun routerFix(
     if (placed.any { (_, row) -> distanceM(row.lat, row.lng, lat, lng) > row.rangeM + range }) return RouterAnswer(null, "disagree", place)
     val pos = if (place == RouterPlace.ZONE) r else 0.5 * range
     val level = routerAccuracyM(knownRssi(scannedRssi) ?: ROUTER_LEVEL_UNKNOWN_DBM)
-    val fix = LearnedFix(lat, lng, sqrt(pos * pos + level * level), 1, nowElapsedMs, true, emptySet(), PROVIDER_WIFI, PlaceSource.OWN, router = true)
+    // Design 145 D3: a neighbours' fix outside returned `others` above, so one here lies inside - the fix is supported.
+    val fix = LearnedFix(
+        lat, lng, sqrt(pos * pos + level * level), 1, nowElapsedMs, true, emptySet(), PROVIDER_WIFI, PlaceSource.OWN,
+        router = true, neighbours = rest is Rest.Fix,
+    )
     if (impossible(fix)) return RouterAnswer(null, "jump", place)
     return RouterAnswer(fix, "fix", place)
 }

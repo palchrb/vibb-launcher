@@ -4162,3 +4162,52 @@ post-boot minutes and memory pressure were measured.
 
 No product code changed (the probe is reverted). Scripts and logs in `~/emu-gate-144/` (not committed). Each emulator
 was shut down (`emu kill`) after its last row (Android 16 at 22:55, Android 14 at 23:06 UTC).
+
+## 6cn. Design 143 step 0, phase 1: Chrome's web-app shortcut without Vibb (W1-W8) - run 2026-11-28
+
+Measurements for design 143 (§6 there has the rows) on **Android 16** only, port 5560, 23:17-23:41 UTC, one emulator,
+with the owner's OK for the night. A copy of `jelly36` (`w143-36`) booted with `-wipe-data`
+(`BE2A.250530.026.D1`, Google Play image); no Google account, no device owner, no Vibb, the Pixel launcher as Home.
+Chrome 133.0.6943.137 (the image's own), Play 45.3.21 (it updated itself with no account). Test sites: the first
+pass's probe PWA (`display: standalone`, scope `/`, a service worker with the shell cached and a push handler; here
+also a links page, a 2 MB download and a `notificationclick` handler that focuses a window or opens `/?from=push`)
+on `http://127.0.0.1:8090`, `:8093` and `http://localhost:8090`; a page with no manifest (`:8091`); a manifest with
+`display: browser` (`:8092`); all over `adb reverse`; and `https://squoosh.app`. **Owed:** Android 14 (no
+`google_apis_playstore` 34 image on the host), the newest Chrome (no APK at hand), `ChromeVariations` (phase 2).
+
+| Row | Steps | Result |
+|---|---|---|
+| W1 install | ⋮ › "Add to Home screen" (Chrome 133 has no "Install app" item; for an installable site it opens the "Install app" sheet) › Install; the launcher's sheet › "Add to home screen"; `dumpsys shortcut` | **A web-app shortcut, every time** (`127.0.0.1`, `squoosh.app`). Play refused the WebAPK (`WebAPK service unknown_account`, as R1), then `CONFIRM_PIN_SHORTCUT` started the launcher's `AddItemActivity` with `flg=0x10008000` (NEW_TASK, CLEAR_TASK). The shortcut: a GUID id (= the extra `webapp_id`), activity `com.google.android.apps.chrome.Main`, labels = the manifest's short name, a bitmap icon; intent `act=com.google.android.apps.chrome.webapps.WebappManager.ACTION_START_WEBAPP pkg=com.android.chrome` with `webapp_url` (the manifest's start URL), `webapp_scope`, `webapp_mac`, `webapp_display_mode=3` (standalone), `webapp_source=7`, `webapp_shortcut_version=3`, name, short name, icon, colours. No failure notification |
+| W2 launch | Chrome force-stopped, the Home icon tapped; a second tap; Recents | Launcher -> `org.chromium.chrome.browser.webapps.WebappLauncherActivity` (the MAC path, not `SecureWebAppLauncher`) -> `VIEW webapp://<id>` -> `…webapps.WebappActivity`, displayed +1.06 s cold. Usage events: `WebappLauncherActivity` RESUMED, then `WebappActivity` RESUMED (`taskRootClass=…WebappActivity`) in the same second. Its own task (one per web app), `taskDescription label="FillProbe"`, the site's icon, the manifest's theme colour; Recents "Chrome FillProbe" / "Chrome Squoosh". A splash with the manifest's name and background, then no toolbar, `display-mode: standalone`. The second tap brought back the same activity record and task. No first-run or search-engine screen at the launch (Chrome's `FirstRunActivity` came at Chrome's first start, before the install; this emulator isn't in the EEA). **Chrome posts an ongoing notification** while a web app is in front: channel `webapp_actions`, "Tap to copy the URL for this app", actions "Share" and "Open in Chrome browser" |
+| W3 offline | Airplane mode, the host server unreachable, Chrome force-stopped, the tiles tapped | Both opened `WebappActivity` with the service worker's page |
+| W4 ways out | From the window at a links page: other host, other origin, `target=_blank` (same and other origin), `window.open`, `intent://` (with and without Chrome's package, and to Settings), `market://`, a download and its notification, a long-press, the `webapp_actions` notification | Off-scope pages load **in the same `WebappActivity`** with a toolbar (Close tab, host, ⋮: Go forward, Site information, Refresh, Share…, Find in page, **Add to Home screen**, Translate…, **Open in Chrome browser**, "Running in Chrome"); `target=_blank`, `window.open` and `intent://` to Chrome stayed in the window too. To full Chrome (`ChromeTabbedActivity`, a new task): the toolbar's and the long-press menu's "Open in Chrome browser" (via `IntentDispatcher`, usage class `…document.ChromeLauncherActivity`); a tap on the download notification (`completed_downloads`, via `…chrome.Main`; then Chrome's two Privacy Sandbox prompts); the `webapp_actions` notification's "Open in Chrome browser" (`NotificationIntentInterceptor$TrampolineActivity` -> **`WebappLauncherActivity`** -> `IntentDispatcher` -> `ChromeTabbedActivity`). Outside Chrome: `intent:#Intent;action=android.settings.SETTINGS;end` opened Android's Settings; `market://` opened Play. No default-browser promo seen |
+| W5 bookmarks | ⋮ › "Add to Home screen" on the page with no manifest and on `display: browser` | The "Create shortcut" sheet (Add); a GUID id, intent `VIEW http://…/ pkg=com.android.chrome`, `webapp_source=8`, `REUSE_URL_MATCHING_TAB_ELSE_NEW_TAB=true`; it opens `IntentDispatcher` -> `ChromeTabbedActivity`. No WebAPK attempt |
+| W6 suspend, clear | `pm suspend com.android.chrome`, the tile tapped, `pm unsuspend`; at the end `pm clear com.android.chrome` | Suspended: the pins kept, the icons greyed ("Disabled …"), a tap shows `SuspendedAppActivity` ("Chrome isn't available right now"); unsuspended the tile opens the window. Cleared: `ShortcutService … clearing data for package: com.android.chrome`, **all six pins gone** (web apps and bookmarks), the icons off Home |
+| W7 Custom Tab | `am start -a VIEW -d <site> -p com.android.chrome --es android.support.customtabs.extra.SESSION x` (`CustomTabActivity`); its ⋮; the site's own prompt (`beforeinstallprompt`'s `prompt()`) | `beforeinstallprompt` fired in the tab. Its ⋮ has "Add to Home screen" (the "Install app" sheet) and "Open in Chrome browser". **Both the menu and the site's prompt gave a web-app shortcut** (`ACTION_START_WEBAPP`, mode 3), after the same WebAPK refusal; both open `WebappActivity` in their own tasks |
+| W8 push tap | Notification permission in the window, a push subscription (FCM, no account), a push from the host; tapped with the window open, then with Recents cleared (Chrome's process gone) | Channel id **`web:http://127.0.0.1:8090;13440382730910770`** (the origin, `;`, a number). Open: `NotificationIntentInterceptor$TrampolineActivity` -> the same `WebappActivity`. Closed: the trampoline -> `ACTION_START_WEBAPP` -> `WebappLauncherActivity` -> **`WebappActivity`** in a new task at `/?from=push`. Without a `notificationclick` handler the tap only closed the notification. Not run: a push from a site with no web app, `openWindow` outside the scope |
+
+**Noted for design 143:** (1) Chrome's own `webapp_actions` and `completed_downloads` notifications lead to full Chrome
+(§3.5, §3.10). (2) `WebappLauncherActivity` and `NotificationIntentInterceptor$TrampolineActivity` are trampolines that
+lead to either `WebappActivity` or `ChromeTabbedActivity`; only the class after them can decide. (3) A web push's
+channel id carries `;<number>` after the origin. (4) The out-of-scope toolbar offers "Add to Home screen" inside a
+web app. (5) The pin sheet starts with NEW_TASK and CLEAR_TASK (as §3.2 assumes).
+
+No product code changed. Scripts, logs and screenshots in `~/emu-gate-143/` (not committed). The emulator was shut
+down (`emu kill`) after the last row, 23:41 UTC.
+
+## 6co. A weak GPS fix never beats the router (design 145, branch `worktree-agent-a04d2392234668f23`) - written, not run
+
+Design 145 §11; one image (Android 16, `aosp36` from `base138`: Home 150 m, `Net-A` confirmed and connected with
+`--es connect`, its neighbours taught so the link fix carries `rest=fix`), with the owner's OK. GPS from the satellite
+feed (`--es gps "lat,lng,acc,sats,seconds"`); the emulator's own GNSS is always uncounted (`satellites=0`). No row
+depends on the Android version.
+
+| Row | Do | Expect |
+|---|---|---|
+| a | Feed 170 m north at ±30, 6 sats (weak); Locate | `zone link confirmed rest=fix`, `gps held reason=weak ... supported=yes`, `result=vibb_wifi`; the server's newest row `vibb_wifi`, `check=link` |
+| a2 | As a, the made-up scan cut to `Net-A` alone (the router fix, nothing else placed) | `router fix fix ... supported=no`, `result=gps` (today's rule, by accuracy) |
+| b | ±12, 8 sats, 80 m north; Locate | `result=gps` |
+| c | ±12, 8 sats, 3 km north; Locate | `satellites overruled a Wi-Fi fix`, `wifi_disagreed` +1 |
+| d | 170 m at ±20, 0 sats; Locate | `gps held reason=nosat`, `vibb_wifi` |
+| e | After a, a heartbeat (a PWA save as the nudge, the clock past the interval) | `ZoneWatch: Passive fix dropped reason=own` (and `reason=fused` if AOSP's fused relays the feed); no new `gps` or `fused` row on the server |
+
