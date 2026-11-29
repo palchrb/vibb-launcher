@@ -226,6 +226,19 @@ pub fn wake_log_line(device_id: i64, on: bool) -> crate::security::Detail {
     )
 }
 
+/// The same for the usage data switch (design 144 §7.14): "phone 3: usage data on the lock screen: off".
+pub fn front_reads_log_line(device_id: i64, on: bool) -> crate::security::Detail {
+    switch_line(
+        device_id,
+        if on {
+            "security.detail.lock_front_reads.on"
+        } else {
+            "security.detail.lock_front_reads.off"
+        },
+        &[],
+    )
+}
+
 /// The same for the alert choice (design 130): "phone 3: alert: sound". Older rows keep design 82 W3's
 /// `security.detail.lock_buzz.*` words.
 pub fn alert_log_line(device_id: i64, alert: NoticeAlert) -> crate::security::Detail {

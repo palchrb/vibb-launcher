@@ -668,7 +668,7 @@ async fn lock_forms_return_to_the_page() {
     let lock = device_page(id, Section::Lock);
     // (route, the fields a parent sends, the expected Location: path and fragment).
     type Row<'a> = (&'a str, &'a [(&'a str, &'a str)], (String, Option<&'a str>));
-    let table: [Row; 9] = [
+    let table: [Row; 10] = [
         (
             "kid-lock#child-pin",
             &[("new_kid_pin", "7391")],
@@ -710,6 +710,12 @@ async fn lock_forms_return_to_the_page() {
             "lock-alert#lock-alert",
             &[("alert", "sound")],
             (lock.clone(), Some("lock-alert")),
+        ),
+        // Design 144 §7.14: the lock screen's usage reads, On / Off, back to its group.
+        (
+            "lock-front-reads#lock-front-reads",
+            &[("reads", "off")],
+            (lock.clone(), Some("lock-front-reads")),
         ),
         // Design 75 §6: the weather's switch, in the page's Weather group, back to its row.
         (

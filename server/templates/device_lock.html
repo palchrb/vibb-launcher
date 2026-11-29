@@ -217,6 +217,35 @@
         </div>
     </section>
 
+    {#- Design 144 §7.14: the lock screen's usage reads, På / Av, one auto-saving form answering on its own anchor
+        (#lock-front-reads). Off is the parent's choice: no line for it; usage access off while the reads are on is
+        §7.10's setup line here. -#}
+    <section id="lock-front-reads" aria-labelledby="lock-front-reads-title">
+        <h2 class="group-header" id="lock-front-reads-title">{{ self.t("device.lock.front_reads") }}</h2>
+        {% for line in setup_warnings.at("lock-front-reads") %}{% include "partials/setup_warning.html" %}{% endfor %}
+        <form method="post" action="/devices/{{ device.id }}/lock-front-reads#lock-front-reads" class="group" role="radiogroup" aria-labelledby="lock-front-reads-title">
+            <label class="row pick-row" data-choice="on">
+                <input type="radio" name="reads" value="on"{% if lock_front_reads %} checked{% endif %} data-autosave>
+                <span class="row-label">{{ self.t("common.on") }}</span>
+                <svg class="choice-check" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 8.5l3.5 3.5 7.5-8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </label>
+            <label class="row pick-row" data-choice="off">
+                <input type="radio" name="reads" value="off"{% if !lock_front_reads %} checked{% endif %} data-autosave>
+                <span class="row-label">{{ self.t("common.off") }}</span>
+                <svg class="choice-check" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 8.5l3.5 3.5 7.5-8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </label>
+            <noscript><button type="submit" class="row row-button">{{ self.t("common.save") }}</button></noscript>
+        </form>
+        <div class="group-footer">
+            <details class="info">
+                <summary aria-label="{{ self.t("common.more_info") }}"><svg class="info-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="8.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 9v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="10" cy="6.2" r="1.1" fill="currentColor"/></svg></summary>
+                <div class="info-panel">
+                    <p>{{ self.t("device.lock.front_reads_info") }}</p>
+                </div>
+            </details>
+        </div>
+    </section>
+
     {#- Design 75 §6 (the user, 2026-11-03: the weather's options on the lock page, not a page of their own): the switch
         and, while it is on, the zone row, each its own auto-saving form answering on its own anchor (#weather-lock,
         #weather-zone) - without JS the answer lands on the row, with JS scroll-restore.js keeps the exact place; a save

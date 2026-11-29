@@ -35,7 +35,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 
 /** The report's readings, in the contract's key order. */
-private val REPORT_KEYS = listOf("device_owner", "child_pin", "mobile_data", "location", "data_saver", "full_screen_intent", "fingerprint", "location_private")
+private val REPORT_KEYS = listOf("device_owner", "child_pin", "mobile_data", "location", "data_saver", "full_screen_intent", "fingerprint", "location_private", "usage_access")
 
 /**
  * Design 114 §4.1: the status report's `setup` - only the readings no other field carries ([readings], each `true`,
@@ -122,6 +122,8 @@ object SetupReadings {
         put("full_screen_intent", read { context.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() })
         fingerprint(context, this)
         put("location_private", read { locationPrivate(context) })
+        // Design 144 §7.10: read on every phone (the lock screen's reads need it), not only with app groups.
+        put("usage_access", com.kidslauncher.mdm.timerules.UsageAccess.granted(context))
     }
 
     /** The report's `setup` (§4.1). */
@@ -156,8 +158,6 @@ object SetupReadings {
         put("map_vibb_links", read { vibbLinksDone(MapLinksRuntime.vibbHosts(context)) })
         // Design 119: the report's `login_browser.browser_role`, as the server reads it.
         put("vibb_browser", read { com.kidslauncher.mdm.logins.LinkGateRuntime.roleHeld(context) })
-        // Design 139 §5.3: the app-op's own reading (`null` unreadable), as the report's `time_state.usage_access`.
-        put("usage_access", com.kidslauncher.mdm.timerules.UsageAccess.granted(context))
     }
 
     /** §2.3's inputs from [policy]; [SetupInputs.NONE] before the first one. */
@@ -175,6 +175,7 @@ object SetupReadings {
             linkGate = com.kidslauncher.mdm.logins.LinkGateRuntime.enabled(context),
             locationInterval = policy.locationPolicy?.mode == "interval",
             appGroups = com.kidslauncher.mdm.timerules.groupsLimit(policy.timePolicy),
+            frontReads = policy.launcherUi?.lockFrontReads == true,
         )
     }
 

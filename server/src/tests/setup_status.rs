@@ -473,6 +473,58 @@ async fn no_line_at_a_choice_that_is_off() {
     assert!(summary.contains("data-attention=\"setup\""), "{summary}");
 }
 
+/// Design 144 §7.10: App usage data off in the `setup` report, a Child PIN stored - its line at the Lock Screen page's
+/// "Usage data on the lock screen" while the reads are on, and none (and no step) while they are off.
+#[tokio::test]
+async fn usage_access_warns_at_the_lock_screens_reads_while_on() {
+    let app = TestApp::new().await;
+    let cookie = app.admin_cookie().await;
+    let (id, token) = app.enrolled_device("Telefon 1").await;
+    sqlx::query(
+        "UPDATE device_policy SET kid_pin_hash = 'aGFzaA', kid_pin_salt = 'c2FsdA', kid_pin_length = 4 \
+         WHERE device_id = ?",
+    )
+    .bind(id)
+    .execute(&app.db)
+    .await
+    .unwrap();
+    app.post_status(
+        &token,
+        json!({"setup": {"device_owner": true, "usage_access": false}}),
+    )
+    .await;
+    let section = |html: &str| {
+        let start = html
+            .find(r#"<section id="lock-front-reads""#)
+            .expect("the group");
+        let end = html[start..].find("</section>").unwrap() + start;
+        html[start..end].to_string()
+    };
+    let lock = format!("/devices/{id}/lock");
+    let setup = format!("/devices/{id}/setup");
+    let html = section(&app.get_page(&lock, &cookie).await.text());
+    assert!(
+        html.contains(r#"data-setup-warning="usage_access""#),
+        "{html}"
+    );
+    assert!(html.contains("App usage data is off"), "{html}");
+    let page = app.get_page(&setup, &cookie).await.text();
+    assert!(page.contains(r#"id="step-usage_access""#), "{page}");
+
+    sqlx::query("UPDATE device_policy SET lock_front_reads = 0 WHERE device_id = ?")
+        .bind(id)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    let page = app.get_page(&lock, &cookie).await.text();
+    assert!(
+        !page.contains(r#"data-setup-warning="usage_access""#),
+        "{page}"
+    );
+    let page = app.get_page(&setup, &cookie).await.text();
+    assert!(!page.contains(r#"id="step-usage_access""#), "{page}");
+}
+
 /// Code QA M2: before the first report the summary's Oppsett row has no value - never "Complete" for a phone nothing
 /// has been read from.
 #[tokio::test]

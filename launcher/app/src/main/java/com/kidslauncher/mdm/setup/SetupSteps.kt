@@ -15,7 +15,7 @@ enum class StepNeed { REQUIRED, OPTIONAL }
 enum class StepReadBy { PHONE, SERVER, PARENT }
 
 /** §2.3: when a step applies. */
-enum class StepWhen { ALWAYS, CALLS_MANAGED, CALLS_UNMANAGED, WRITE_SETTINGS_USED, AIRPLANE, AIRPLANE_ROLE, ANDROID_LOCK, MAP_LINKS, LINK_GATE, LOCATION_INTERVAL, APP_GROUPS }
+enum class StepWhen { ALWAYS, CALLS_MANAGED, CALLS_UNMANAGED, WRITE_SETTINGS_USED, AIRPLANE, AIRPLANE_ROLE, ANDROID_LOCK, MAP_LINKS, LINK_GATE, LOCATION_INTERVAL, GROUPS_OR_FRONT_READS }
 
 enum class StepSummary { COUNT, OWN_ROW }
 
@@ -95,10 +95,11 @@ enum class SetupStep(
         R.string.setup_step_write_settings, R.string.setup_how_write_settings,
     ),
     // Design 139 §5.3: Android's "App usage data" for Vibb One - the app groups count with it, and without it their apps
-    // are closed (D6). Its own page (`package:`), then the list.
+    // are closed (D6). Design 144 §7.10: the lock screen reads what is in front with it too. Its own page (`package:`),
+    // then the list.
     USAGE_ACCESS(
-        "usage_access", StepNeed.REQUIRED, StepReadBy.PHONE, StepWhen.APP_GROUPS, StepSummary.COUNT, StepLevel.ACTION,
-        listOf("app_groups"), listOf("android.settings.USAGE_ACCESS_SETTINGS"),
+        "usage_access", StepNeed.REQUIRED, StepReadBy.PHONE, StepWhen.GROUPS_OR_FRONT_READS, StepSummary.COUNT, StepLevel.ACTION,
+        listOf("app_groups", "lock_front"), listOf("android.settings.USAGE_ACCESS_SETTINGS"),
         R.string.setup_step_usage_access, R.string.setup_how_usage_access,
     ),
     ASSISTANT(
@@ -245,6 +246,8 @@ data class SetupInputs(
     val locationInterval: Boolean = false,
     /** Design 139: an app group limits some day ([com.kidslauncher.mdm.timerules.groupsLimit]). */
     val appGroups: Boolean = false,
+    /** Design 144 §7.14: the policy's `launcher_ui.lock_front_reads` - the lock screen reads what is in front. */
+    val frontReads: Boolean = false,
 ) {
     companion object {
         val NONE = SetupInputs(0, "system", callsManaged = false, androidLock = false, mapLinksOn = false, mapAppInstalled = false)
@@ -280,7 +283,9 @@ fun setupApplies(step: SetupStep, inputs: SetupInputs, readings: Map<String, Boo
     StepWhen.MAP_LINKS -> inputs.mapLinksOn && inputs.mapAppInstalled
     StepWhen.LINK_GATE -> inputs.linkGate
     StepWhen.LOCATION_INTERVAL -> inputs.locationInterval
-    StepWhen.APP_GROUPS -> inputs.appGroups
+    // Design 144 §7.10: the app groups, or the lock screen's reads while Android's lock is in use (no Child PIN, no
+    // glance: no line for it; the reads off are the parent's choice: no line either).
+    StepWhen.GROUPS_OR_FRONT_READS -> inputs.appGroups || (inputs.frontReads && inputs.androidLock)
 }
 
 /**

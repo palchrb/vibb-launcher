@@ -621,14 +621,15 @@ class PolicyResponseCompatTest {
         assertEquals(com.kidslauncher.mdm.lock.NoticeAlert.OFF, com.kidslauncher.mdm.lock.noticeAlertOf(LauncherUi().lockNoticeAlert))
     }
 
-    /** Launcher round 7 §3's `launcher_ui.lock_wake_on_notification` and design 75 D17's `launcher_ui.lock_weather`
-     * (the server's `policy_json_keys_snapshot` pins them, always sent): true, false and missing (an older server =
+    /** Launcher round 7 §3's `launcher_ui.lock_wake_on_notification`, design 75 D17's `launcher_ui.lock_weather` and design
+     * 144's `launcher_ui.lock_front_reads` (the server's `policy_json_keys_snapshot` pins them, always sent): true, false and missing (an older server =
      * off), each through the cache round trip. */
     @Test
     fun `launcher_ui's lock switches decode, missing is off`() {
         val switches = listOf<Pair<String, (LauncherUi) -> Boolean>>(
             "lock_wake_on_notification" to { it.lockWakeOnNotification },
             "lock_weather" to { it.lockWeather },
+            "lock_front_reads" to { it.lockFrontReads },
         )
         for ((key, read) in switches) {
             fun policyWith(value: String?) = serverResponse.replaceFirst(

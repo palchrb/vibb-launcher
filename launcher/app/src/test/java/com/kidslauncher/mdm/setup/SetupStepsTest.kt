@@ -94,6 +94,7 @@ class SetupStepsTest {
         linkGate = row.getValue("link_gate").jsonPrimitive.boolean,
         locationInterval = row.getValue("location_interval").jsonPrimitive.boolean,
         appGroups = row.getValue("app_groups").jsonPrimitive.boolean,
+        frontReads = row.getValue("front_reads").jsonPrimitive.boolean,
     )
 
     @Test

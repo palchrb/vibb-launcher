@@ -425,6 +425,8 @@ pub(crate) async fn load_policy(
             // Design 102: migration 0150's defaults (D1, revision 5).
             captive_portal_enabled: true,
             captive_portal_require_code: true,
+            // Design 144 §7.14: migration 0189's default.
+            lock_front_reads: true,
             ..Default::default()
         })),
         Err(err) => {
@@ -1294,10 +1296,13 @@ struct LockTemplate {
     lock_wake: bool,
     /// Av / Vibrer / Lyd for a notification (design 130, `/lock-alert`).
     lock_alert: crate::lock_glance::NoticeAlert,
+    /// "Usage data on the lock screen" (design 144 §7.14, `/lock-front-reads`): På / Av.
+    lock_front_reads: bool,
     /// The Notifications group: one switch per app and, on a ticked one, its text switch.
     lock_screen: crate::lock_glance::LockScreenCard,
     lock_screen_warnings: Vec<Note>,
-    /// Design 114 §5.4: notification access off, at the glance (`#notifications`).
+    /// Design 114 §5.4: notification access off, at the glance (`#notifications`); design 144 §7.10: usage access
+    /// off while the reads are on, at `#lock-front-reads`.
     setup_warnings: crate::setup_status::Warnings,
     /// Each lock-screen row's tile, as the Apps page shows it (package -> [AppTile]).
     lock_tiles: std::collections::HashMap<String, AppTile>,
@@ -1719,6 +1724,7 @@ async fn render_lock(
         backgrounds,
         lock_wake: policy.lock_wake_on_notification,
         lock_alert: crate::lock_glance::NoticeAlert::stored(&policy.lock_notice_alert),
+        lock_front_reads: policy.lock_front_reads,
         lock_screen_warnings: lock_screen.notes.iter().map(|n| n.note(lang)).collect(),
         setup_warnings: crate::setup_status::page_warnings(
             lang,
