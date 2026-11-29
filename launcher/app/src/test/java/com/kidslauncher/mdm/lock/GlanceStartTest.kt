@@ -198,4 +198,13 @@ class GlanceStartTest {
         assertTrue(frontReadsOn(frontSwitchAtStart(false, false, true), usageAccess = true, face = true))
         assertFalse(glanceStartAllowed(Front(FrontKind.COVER, "com.android.phone", "com.android.phone.EmergencyDialer"), false, androidLocked = false, emergency = emergency))
     }
+
+    @Test
+    fun `gate B-1 - the switch and the access are read before ProcessStart is dispatched`() {
+        val path = "java/com/kidslauncher/mdm/lock/PinLockRuntime.kt"
+        val runtime = listOf("src/main/$path", "app/src/main/$path").map { java.io.File(it) }.first { it.exists() }.readText()
+        val read = runtime.indexOf("\n            frontReadsAtStart(app)\n")
+        val dispatch = runtime.indexOf("LockEvent.ProcessStart(active, interactive(app)")
+        assertTrue("frontReadsAtStart(app) must run right before ProcessStart's dispatch", read in 0 until dispatch)
+    }
 }

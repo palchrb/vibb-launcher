@@ -263,7 +263,10 @@ fun frontOf(fold: FrontFold, nowMs: Long, ours: FrontOurs, settled: Boolean, eme
     // A cover from before the dark that didn't come back has ended (no STOPPED of its own: ACTIVITY_DESTROYED isn't in
     // the SDK); one resumed inside the dark (it turned the screen on) ends only by a lit STOPPED (rev 10's H1) - unless it
     // was put to sleep in that same dark (the gate's A-2: the task under the glance's step aside), then as one from before.
-    val endedByBound = bound && fold.darkAt != null && (n.atMs < fold.darkAt || fold.nSleptInDark)
+    // While dark the bound is the last wake's, so the test runs against the dark that wake ended, not the one open now (the
+    // gate's QA M1: a cover resumed inside that earlier dark, still up at this screen-off, must stay a cover in the dark).
+    val coverDark = if (fold.dark) fold.atDark?.darkAt else fold.darkAt
+    val endedByBound = bound && coverDark != null && (n.atMs < coverDark || fold.nSleptInDark)
     if (!fold.ended && !endedByBound) return Front(FrontKind.COVER, n.pkg, n.cls)
     val quiet = if (n.pkg in emergency) QUIET_EMERGENCY_MS else QUIET_MS
     val last = fold.lastActivityAt ?: n.atMs

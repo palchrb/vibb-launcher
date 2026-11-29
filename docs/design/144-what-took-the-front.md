@@ -883,6 +883,10 @@ no-access path is today's code, a **per-phone off switch** can run it with the a
   resuming the task under the glance's step aside): a screen that turned the screen on isn't put to sleep in its own
   dark (rev 10's H1 stays: resumed, or only paused, until the wake it is a cover), and in the dark the bound never
   reaches it (its RESUMED is after the last wake).
+- **The fixes' QA** (M1): while dark the wake bound is the last wake's, so rev 10's H1 test runs against the dark that
+  wake ended (`atDark.darkAt`), not the one open now - a cover that turned the screen on in the last dark and is up at
+  this screen-off stays a cover in the dark, and A-1's read never starts the glance over it. (L1) a source-order test
+  pins B-1's read before `ProcessStart`'s dispatch.
 
 ## 8. What remains (rev 8, usage access on)
 

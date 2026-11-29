@@ -469,4 +469,47 @@ class FrontReadTest {
         assertEquals(cover(phone, phoneDialer), hopFront)
         assertEquals(DarkRetry.DONE, lockUpDarkRetry(hopFront, hop, 1_500))
     }
+
+    private val x = "org.example.app.WakeScreen"
+    private val twoDarks = listOf(ScreenCast(true, 1_030), ScreenCast(false, 5_520), ScreenCast(true, 10_060), ScreenCast(false, 20_520))
+
+    @Test
+    fun `gate QA M1 - a cover that turned the screen on in the last dark stays a cover in the next dark`() {
+        // X resumed inside D1 just before its wake, nothing resumed after; a press with X up: in D2 the bound is the
+        // last wake's, and X is from inside the dark that wake ended - a cover, never the glance in the dark.
+        val f = fold(listOf(on(1_000), off(5_000), r(10_000, app, x), on(10_030), off(20_000), p(20_100, app, x), s(20_150, app, x)), twoDarks, now = 20_700)
+        assertTrue(f.dark)
+        assertFalse(f.nSleptInDark)
+        val state = FrontReadState(fold = f, lastReadAt = 20_700L, quietReads = 1, first = false)
+        val front = frontNow(state, FrontNeed.NOW, 20_700L, FrontOurs(us))
+        assertEquals(cover(app, x), front)
+        assertEquals(DarkRetry.DONE, lockUpDarkRetry(front, f, 700))
+        // Lit, after the next wake: X from before D2 that didn't come back - ended by the bound, as before the fix.
+        val lit = foldFront(f, listOf(on(30_000)), twoDarks + ScreenCast(true, 30_030), 0L, 40_000)
+        assertEquals(cover(app, x), frontOf(lit, 30_000 + WAKE_BOUND_MS - 1, FrontOurs(us), settled = true))
+        assertEquals(Front.NOTHING, frontOf(lit, 30_000 + WAKE_BOUND_MS, FrontOurs(us), settled = true))
+    }
+
+    @Test
+    fun `gate QA M1 - dark retries with a wake before the dark - only what was nothing while lit`() {
+        // E1 with a wake first: the SOS resumed after the wake, closed (its lit stop) into the keyguard, whose timeout
+        // turned the screen off within its quiet time - nothing in the dark once the quiet time is over.
+        val casts = listOf(ScreenCast(true, 1_030), ScreenCast(false, 20_700))
+        val e1 = fold(listOf(on(1_000), r(2_000, sos, sosAct), p(20_000, sos, sosAct), s(20_030, sos, sosAct), off(20_140)), casts, now = 21_000)
+        assertTrue(e1.dark)
+        assertEquals(DarkRetry.AGAIN, lockUpDarkRetry(frontOf(e1, 21_000, FrontOurs(us), true, setOf(sos)), e1, 300))
+        val later = frontOf(e1, 20_030 + QUIET_EMERGENCY_MS, FrontOurs(us), true, setOf(sos))
+        assertEquals(DarkRetry.START, lockUpDarkRetry(later, e1, 2_000))
+        // A cover from before the last dark that never came back was nothing while lit (the bound) - and still in the next.
+        val gone = fold(listOf(on(1_000), r(2_000, app, appMain), off(5_000), p(5_520, app, appMain), s(5_600, app, appMain), on(10_030), off(20_000)), twoDarks, now = 20_700)
+        assertEquals(Front.NOTHING, frontOf(gone.atDark!!, 20_000, FrontOurs(us), settled = true))
+        val goneFront = frontOf(gone, 20_700, FrontOurs(us), settled = true)
+        assertEquals(Front.NOTHING, goneFront)
+        assertEquals(DarkRetry.START, lockUpDarkRetry(goneFront, gone, 700))
+        // A cover resumed after the wake and still up at the press (14's countdown): a cover in the dark.
+        val up = fold(listOf(on(1_000), off(5_000), on(10_030), r(12_000, sos, sosAct), off(20_000), p(20_520, sos, sosAct), s(20_560, sos, sosAct)), twoDarks, now = 20_700)
+        val upFront = frontOf(up, 26_000, FrontOurs(us), settled = true, emergency = setOf(sos))
+        assertEquals(cover(sos, sosAct), upFront)
+        assertEquals(DarkRetry.DONE, lockUpDarkRetry(upFront, up, 700))
+    }
 }
