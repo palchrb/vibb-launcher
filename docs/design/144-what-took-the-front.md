@@ -1,7 +1,8 @@
 # 144 - What took the glance's front: every cover, every signal, and the classifier
 
-Status: design rev 3, 2026-11-28/29 (PLAN 1p), branch `glance-review`. Docs only; the measurement probe that fed it is
-reverted on the branch (§6). Rev 2 (b16ef8d12) had the usage-events classifier and its design QA (2H 4M 7L, §13). The
+Status: design rev 4, 2026-11-29 (PLAN 1p), branch `glance-review`. Docs only; the measurement probes that fed it
+are reverted on the branch (§6). Rev 3 (merged as b6676ea2a) had a design QA of 3H 5M 6L, all taken (§13); rev 2
+(b16ef8d12) the usage-events classifier and its design QA (2H 4M 7L). The
 owner (2026-11-28, translated): "how precise is the data from App usage data, and how much does it improve the glance? Does it only
 help for the SOS screen, and how good does it get? ... What I want is that we never see Android's lock screen and that
 the glance behaves right - never over call screens or SOS or that kind of thing. Do a thorough review rather than ask
@@ -17,24 +18,29 @@ this repo at 64eb5bcc8; **[assumed]** not checked.
 ## 0. Short answer
 
 - **What usage data sees, precisely:** every activity that comes in front, by package and class, in Android's order
-  - the SOS app, the emergency dialer, `BlockedAppActivity`, a clock's ringing screen, Telecom's screens. Measured on
-  14 and 16: the cover was in an app-side read **6-97 ms after the glance's pause** in 41 of 41 tries, and by today's
-  200 ms check in 40. It sees no windows: SystemUI's keyguard, bouncer and shade, dialogs, crash dialogs (§4, §6).
+  - the SOS app, the emergency dialer, `BlockedAppActivity`, a clock's ringing screen, Telecom's and our call screens.
+  Measured on 14 and 16: the cover was in an app-side read 6-97 ms after the glance's pause in 40 of 41 tries (one
+  +216 ms right after a boot), and by today's 200 ms check in 40 of 41. It sees no windows: SystemUI's keyguard,
+  bouncer and shade, dialogs, crash dialogs (§4, §6).
 - **Does it only help for SOS? No.** With it the glance becomes right for: SOS in every order (the known hole and a
-  new one found here, §3 C6: the plug change's look re-fronted over a running SOS 4 of 4), the emergency dialer with no
-  time bound, **a public emergency alert over a lit glance** (today covered - nothing else can see it), and Android's
-  lock after a blocked start early in a screen-on (today until the screen goes off; with it at most ~3.25 s). It also
-  shortens every re-front's glimpse of Android's lock (§7.5). §5 has the table per cover.
-- **What it can't fix:** windows (they aren't activities, and a re-front can't cover them anyway), the ~0.3 s
-  screen-off fade from an app, a crash of our own process, the cap, and a few ms after a settled read in which an SOS
-  could still start (§8). Calls are already exact without it (Telecom); the clock's alarms too (the listener).
-- **Without the access** everything stays as today (Q5), plus Q7 (another app's ringing alarm, from the listener).
-- **No other signal names the screen** (§4): an `AccessibilityService` is ruled out, the rest are guesses from timing.
-- **A covered SOS can't be brought back** (Vibb's own start of it is refused on 14 and 16, §6.3), so the decision
-  before a re-front is the whole protection.
-- **The real choices left are small** (§11): Q1 offer the access on every phone as an optional step (recommended),
-  Q3/Q6 keep the safe waits (recommended; measured cost ~0.1 s and ≤3.25 s in rare cases), Q7 third-party alarms
-  (recommended).
+  new form found here: the plug change's look re-fronts over a running SOS, 4 of 4, C6), our own lock-up over SOS, the
+  pad's emergency dialer or an alert at a power press (C27, found by the QA), **a public emergency alert over a lit
+  glance** (C8), Android's lock after a blocked start early in a screen-on (C11), and Android's lock left after an SOS
+  that followed a blocked start (C26, seen 2 of 2 on 14). It also shortens each blocked start's glimpse of Android's
+  lock (§7.5). §5 has the table per cover.
+- **What it can't fix:** windows, the ~0.3 s screen-off fade, our own crash, the cap - and one **B** that stays: an SOS
+  that starts less than one storage lag (~0.1 s idle, longer under load) before a re-front of a blocked start (R7).
+  That one can't be undone: Vibb can't start Google's SOS again, and stepping aside after the re-front left Android's
+  lock, not the SOS (it finishes itself once covered, §6.5). It needs the kid's last press and a plug change's blocked
+  start within ~0.1 s.
+- **Calls and the clock's alarms** are already exact without it (Telecom, our call screen, the listener), measured.
+- **Without the access** the B holes stay on every phone: C5/C6 (a lost SOS on Google's SOS; on the Jelly every
+  plug-in in the dark brings the blocked start), C27, C8. No other signal names the screen (§4). The only no-access
+  lever trades them for Android's lock (A): Q8.
+- **The owner's choices** (§11): **Q1** usage access optional (a) or required with an orange line until on (b) -
+  recommended (b); **Q8** without the access, the must-win screen over Android's lock (b) or today's (a) - recommended
+  (b), whose A cost lasts only until the access is on under Q1 (b); **Q7** another app's ringing alarm (recommended
+  yes); **Q3/Q6** the safe waits (recommended; measured ~0.1-0.2 s, and ≤3.25-3.75 s in a rare case).
 
 ## 1. The goal, and the two ways to fail
 
@@ -81,8 +87,8 @@ emulator (§6); the rest are read from code and AOSP.
 
 | # | Cover | Is | Must | Today |
 |---|---|---|---|---|
-| C1 | An incoming telephony call, calls managed (our dialer role): our `InCallActivity` | our activity, `showWhenLocked` | the call screen wins | `call` (and ours: `startOwn`); the glance back by `CallsEnded`. Right |
-| C2 | The same with the system dialer's screen (calls unmanaged, or Android 16 handing an emergency call to the preloaded dialer - `KidInCallService.kt:17-24`) | the dialer's in-call activity | the same | `system_call` from Telecom, which holds the call before any UI starts. After the call: no `CallsEnded` (ours only); the dialer's screen goes and WM resumes the next task (no system-dialer call was produced here: §6) |
+| C1 | An incoming telephony call, calls managed (our dialer role): our `InCallActivity` | our activity, `showWhenLocked` | the call screen wins | `call` (and ours: `startOwn`); the glance back by `CallsEnded`. Right - measured on 16: Telecom read in-call 2 ms after the glance's pause, our screen resumed at +6 ms, `call` yield; after the hang-up the glance resumed [meas] |
+| C2 | The same with the system dialer's screen (calls unmanaged, or Android 16 handing an emergency call to the preloaded dialer - `KidInCallService.kt:17-24`) | the dialer's in-call activity (16: `com.google.android.dialer/...InCallActivity`) | the same | `system_call` from Telecom. After the call: no `CallsEnded` (ours only); measured on 16 (the glance's Nødsamtale to 112, handed to the preloaded dialer): the dialer's screen stayed while the call lived, the lock-up was skipped (`call=true`), and at its End call WM resumed the glance [meas] |
 | C3 | An outgoing or emergency call: the glance's Nødsamtale, the SOS app's call, the pad's Emergency dialer | Telecom's and the dialer's activities | the call wins | `emergency` (2 min, or to the call's end), then `system_call`. Right |
 | C4 | A VoIP ring: an allowed app's full-screen intent (FSI) over the keyguard; its call screen | that app's activity | the ring and call win | `voip` from the listener's call-shaped notification (59b step 1). The clock's FSI (the same platform path) reached the listener 208-217 ms **before** its activity resumed, 3 of 3 [meas]; so `voip` is set before the pause's 200 ms check |
 
@@ -91,7 +97,7 @@ emulator (§6); the rest are read from code and AOSP.
 | # | Cover | Is | Must | Today |
 |---|---|---|---|---|
 | C5 | Emergency SOS (five presses): AOSP `com.android.emergency` (14; also on the 16 image), Google `safetyhub` (16 image), an OEM's (Unihertz: J1) | the SOS app's activity in a task of its own, pinned (`HelperKind.EMERGENCY_SOS`) | SOS wins until it leaves | the timing yield. Right from a lit glance and from the dark; **wrong (B) from the dark with a cable change near press 1** [gate]: the plug-in tags press 1's screen-on and the glance re-fronts 0.2 s after the SOS start |
-| C6 | SOS right after another cover (a blocked start at a plug-in; an alarm) | as C5 | as C5 | tagged: the first cover's re-front, then the SOS start is a fresh loss on a tagged screen-on - **re-fronted (B)**. **New [meas], 4 of 4 on 14 and 16:** a press-SOS from the dark with a plug-in at press 1 and a blocked start - the stamp comes late, so the glance first yields `sos`, the SOS starts 0.6-0.7 s later, then the plug change's look (`powerLook`, 1 s after the stamp) clears the mark as "set before a late stamp" and **re-fronts over the running SOS (B)**. Untagged: the `sos` yield (right) |
+| C6 | SOS right after another cover (a blocked start at a plug-in; an alarm) | as C5 | as C5 | tagged: the first cover's re-front, then the SOS start is a fresh loss on a tagged screen-on - **re-fronted (B)**. **New [meas], 4 of 4 on 14 and 16:** a press-SOS from the dark with a plug-in at press 1 and a blocked start - the stamp comes late, so the glance first yields `sos`, the SOS starts 0.6-0.7 s later, then the plug change's look (`powerLook`, 1 s after the stamp) clears the mark as "set before a late stamp" and **re-fronts over the running SOS (B)**. The look overturns a yield that was right (`powerRecheck`, `RefrontPolicy.kt:776-778`; `PinLockRuntime.kt:1588-1596`); it is not the `POWER_WAKE_BEFORE_MS` question Q5 answered. On the Jelly every plug-in in the dark brings the blocked start this needs (Unihertz's charging dialog). Untagged: the `sos` yield (right) |
 | C7 | The emergency dialer: the PIN pad's Emergency button | 14: `com.android.phone/.EmergencyDialer`; 16 image: `safetyhub`'s `EmergencyDialerActivity` -> `DialPadActivity` (the handler of `DIAL_EMERGENCY`) [meas] | wins until it leaves | ours for the ask's 2 min (`androidCancelledAskAt`); no fresh loss after. Right. Back: WM resumes the glance, 2 of 2 [meas] |
 | C8 | A public emergency alert (cell broadcast, "Nødvarsel") | `CellBroadcastAlertDialog`, started by `CellBroadcastAlertService` with `startActivity`; `FLAG_SHOW_WHEN_LOCKED` + `FLAG_DISMISS_KEYGUARD`, the screen turned on for an emergency alert [CellBroadcastReceiver `android14-release`]. A pinned helper (`HelperKind.CELL_BROADCAST`). A notification only in some configurations, category `SYSTEM`, no FSI | **the alert wins** | not exempt. From the dark the glance is already stopped and nothing re-fronts (right). **Over a lit glance: the pause's check re-fronts over the alert (B)** - its sound plays on, its text is behind the glance until the PIN. Not producible on the emulator (no cell broadcast in its modem) |
 
@@ -123,6 +129,7 @@ emulator (§6); the rest are read from code and AOSP.
 | # | Cover | Is | Must | Today |
 |---|---|---|---|---|
 | C22 | Our call screen, `VoipWakeActivity`, the pad's ask, the boot cover; the time-rule screen (not `showWhenLocked`: it waits for the unlock, 59d step A) | ours | ours | `androidLossOurs`. Right |
+| C27 | **Our own lock-up over a screen that must win** (rev 4, the QA's H1): a power press or the screen timeout while Google's SOS hold screen, the pad's emergency dialer, an emergency alert or another app's alarm (Q7) is in front; the `ScreenOn` backstop at the wake; a rule boundary's time-rule screen with Android open | our `PinLockActivity` start. `ScreenOff` sets `showLock = !systemCall` (`PinLockState.kt:183`); `lockUpStarts` starts the lock whenever `lockOnTop` is false (`LockUpPlan.kt:32-36`, `PinLockRuntime.kt:538-549`), and any interactive pause cleared it (`LockUpPlan.kt:83`); the backstop starts it at a screen-on that finds it not resumed (`PinLockState.kt:187-192`) | the must-win screen stays | **the glance on top at the next wake (B)**: Google's SOS hold hidden (it closes ~20 s later - a lost SOS), the dialer and the alert covered, another app's alarm ringing behind the glance with the shade disabled (C14). Not affected: a Telecom call (`systemCall` skips it), our call (`callLive`, and the call screen's own return), the clock's alarm (its ringing screen is re-sent, `AlarmNotices.screenKey`). The time-rule screen waits for the unlock while Android is locked (`LockActivity.start` -> `afterAndroidUnlock`, `ui/LockActivity.kt:673-677`); only with Android open does a rule boundary (`TimeRulesRuntime.kt:443-445`) start it over an emergency dialer the kid opened from Home |
 
 **Moments with no cover**
 
@@ -131,13 +138,13 @@ emulator (§6); the rest are read from code and AOSP.
 | C23 | The screen-off fade from an unlocked app (59d §6b) | ~0.3-0.4 s, SystemUI's face during the fade | no app hears the press first. Accepted (59d §6b) |
 | C24 | Every re-front | from the cover's start to the glance's resume: 205-302 ms (16), 206-266 ms (14) [meas] | the check waits 200 ms for the loss to settle |
 | C25 | The cap reached (2 per screen-on, 3 per power change, 4 changes) | until the screen goes off | by design: a cover that keeps coming back wins over a loop |
-| C26 | A cover that leaves into the keyguard instead of the glance | until the screen goes off | the yield's rechecks never re-front (B-3). Not seen in any row: SOS closing itself (16, 6 of 6), AOSP's SOS ending (14), the emergency dialer's Back, the timer's Stop - WM resumed the glance each time [meas]. Only a system-dialer call's end is unmeasured |
+| C26 | A cover that leaves into the keyguard instead of the glance | until the screen goes off | the yield's rechecks never re-front (B-3). **Seen on 14, 2 of 2:** an SOS after a blocked start - when the SOS ended, the blocked start's task was next and Android's lock stayed [meas §6.5]. Not seen without a task like that between: SOS closing itself (16, 6 of 6), AOSP's SOS ending (14), the emergency dialer's Back, the timer's Stop, a system-dialer call's End call - WM resumed the glance each time [meas] |
 
 ## 4. The signals
 
 | Signal | What it tells | Precision | Latency | Needs | 14-17 |
 |---|---|---|---|---|---|
-| **Usage events** (`UsageStatsManager.queryEvents`) | every activity's RESUMED/PAUSED/STOPPED, package and class, in Android's order; screen and keyguard-shown events | exact for activities; blind to windows (SystemUI's keyguard, bouncer, shade, dialogs, overlays) | a cover's RESUMED was in an app-side read **6-97 ms after the glance's pause** (41 tries, 14 and 16), its stamp 2-81 ms after the pause; read minus stamp at most 56 ms while polling every 20 ms [meas]. The query itself: median 1 ms, at most 206 ms (the first reads after a boot). Up to 17 s seen under a mass unsuspend (139) | "App usage data" (`GET_USAGE_STATS`), granted by the parent on the phone (design 139); a device owner can't grant it to itself | API 29 [sdk]; same path on 14 and 16 (§12) |
+| **Usage events** (`UsageStatsManager.queryEvents`) | every activity's RESUMED/PAUSED/STOPPED, package and class, in Android's order; screen and keyguard-shown events | exact for activities; blind to windows (SystemUI's keyguard, bouncer, shade, dialogs, overlays) | a cover's RESUMED was in an app-side read **6-97 ms after the glance's pause in 40 of 41 tries** (14 and 16; the 41st +216 ms, right after a boot, a resolver hop first), its stamp 2-81 ms after the pause; read minus stamp at most 56 ms while polling every 20 ms [meas]. The query itself: median 1 ms, at most 206 ms (the first reads after a boot). Up to 17 s seen under a mass unsuspend (139) | "App usage data" (`GET_USAGE_STATS`), granted by the parent on the phone (design 139); a device owner can't grant it to itself | API 29 [sdk]; same path on 14 and 16 (§12) |
 | `KEYGUARD_SHOWN`/`HIDDEN` events | the keyguard shown or gone - not whether it is occluded | no use for "what is in front" | as above | as above | same |
 | **Telecom** `isInManagedCall` / `isInCall` | a managed call: ringing, dialing, active, held - emergency calls included; never a self-managed VoIP call | exact for calls | Telecom holds the call before its UI starts (read; an incoming call couldn't be produced here, §6) | READ_PHONE_STATE (held) | same |
 | **Our `InCallService`** (the dialer role while calls are managed) | each call, its state, emergency or not | exact | at once | the dialer role | 16 may hand an emergency call to the preloaded dialer (E7's H1); Telecom still sees it |
@@ -147,7 +154,7 @@ emulator (§6); the rest are read from code and AOSP.
 | The screen broadcasts, `PowerManager.isInteractive` | screen on/off: the timing guess | coarse | the broadcast up to ~0.5 s late in the background (`RefrontPolicy.kt:688-694`) | none | same |
 | The power broadcasts | a plug change: (4i)'s tag | coarse | ~0.5 s late once the glance lost the front | none | same |
 | The glance's own `onPause`/`onStop`/`onTopResumedActivityChanged`/`onWindowFocusChanged` | that the front was lost, and whether to an activity (pause/stop) or a window (focus only) | exact for "lost", nothing about "to what" | at once | none | API 29 for top-resumed |
-| Ruled out (rev 2 §3): `getRunningTasks`/`getAppTasks` (own tasks only), lock task state (the cause, not the front), an `AccessibilityService` (the owner; restricted settings), the hidden `emergency_gesture_*` Secure keys (unreadable from S), the emergency gesture's broadcast (none for apps), security logs (batched), `isInEmergencyCall` (not public), `SMS_CB_RECEIVED` (signature permission) | | | | | |
+| Ruled out (rev 2 §3): `getRunningTasks`/`getAppTasks` (own tasks only), lock task state (the cause, not the front), an `AccessibilityService` (the owner; restricted settings), the hidden `emergency_gesture_*` Secure keys (unreadable from S), the emergency gesture's broadcast (none for apps), security logs (batched), `isInEmergencyCall` (not public), `SMS_CB_RECEIVED` (signature permission), the usage observers (`registerAppUsageObserver`, `registerUsageSessionObserver`: a device owner passes `hasObserverPermission`, but they are `@SystemApi` and count usage in minutes, not a front in ms) | | | | | |
 
 **Only usage events name the screen.** Everything else tells "a call", "an alarm notification", "a plug change" or
 "the screen came on" - signals about the world, from which the front is inferred. That inference is exact for calls
@@ -168,8 +175,9 @@ shows, for how long. **B** = the glance covers a screen that must win. **Unsure*
 | C5 | SOS from the dark with a cable change near press 1 | **B** (on 16 a lost SOS) | **B** (Q5: no tightening) | Right: the SOS was in the read 38-84 ms after the pause, 120-170 ms before today's re-front (4 of 4) |
 | C6 | SOS right after a blocked start, tagged - or with a late stamp: today first yields, then the plug change's look re-fronts ~1 s after the stamp, over the running SOS (4 of 4) | **B** | **B** | Right, but an SOS that starts in the ms between a settled read and the re-front is covered (R8) |
 | C6 | the same, untagged | Right | Right | Right |
+| C27 | Our lock-up at a screen-off (or the wake's backstop) while SOS, the pad's emergency dialer, an alert or another app's alarm is in front | **B** | **B** for SOS, the pad's dialer and the alert; the glance's own Nødsamtale flow and the `sos` yield skip it (§7.7, Q8); Q7's alarm comes back by its re-sends | Right (§7.7) |
 | C7 | The pad's emergency dialer | Right (2 min, then no fresh loss) | Right | Right, no time bound |
-| C8 | An emergency alert over a lit glance | **B** | **B** (no signal: §4) | Right (`EMERGENCY`) |
+| C8 | An emergency alert over a lit glance | **B** | **B** (no usage signal); with Q8 (b) Right: a pause with no stop is a floating `showWhenLocked` screen (§6.5, L6), never re-fronted | Right (`EMERGENCY`): the alert's dialog is in the receiver set's package (16 image: `com.google.android.cellbroadcastreceiver` for both) [meas]; an alert itself not produced [assumed] |
 | C9 | The clock's alarm or timer | Right | Right | Right |
 | C10 | Another app's alarm over a lit glance | **B** | Right with Q7 (its ringing FSI) | Right with Q7 |
 | C11 | `BlockedAppActivity` on a power change's wake | Right; A for ~0.2-0.3 s | the same | Right; A shorter with §7.5 |
@@ -181,13 +189,15 @@ shows, for how long. **B** = the glance covers a screen that must win. **Unsure*
 | C20 | Another app's FSI (not a call or alarm) | Right lit; woken: the app stays for that screen-on | the same | the same (`OTHER` is not trusted more than today) |
 | C23 | The screen-off fade | A ~0.3-0.4 s | the same | the same |
 | C25 | The cap | A until the screen goes off | the same | the same |
-| C26 | A cover leaves into the keyguard | Right in every row measured (WM resumes the glance) | the same | Right: one re-front on a settled `KEYGUARD` (§7.2) |
+| C26 | A cover leaves into the keyguard (an SOS after a blocked start, §6.5) | **A until the screen goes off** (14: 2 of 2) | the same | Right: one re-front on a settled `KEYGUARD` (§7.2) |
 
-**So usage access does not only help for SOS.** It is the only fix for: the SOS hole (C5, C6), an emergency alert over
-a lit glance (C8), Android's lock after a blocked start or a bare keyguard early in a screen-on (C11, C12), and a cover
-that leaves into Android's lock (C26). What it can't fix: windows (they aren't activities, and a re-front can't cover
-them anyway), our own crash, the screen-off fade, the cap. Without the access, rev 3 adds only Q7 (another app's
-alarm); the rest stays as today.
+**So usage access does not only help for SOS.** It is the only full fix for: the SOS holes (C5, C6 - on every phone
+without the access, and on the Jelly every plug-in in the dark brings the blocked start C6 needs), our lock-up over
+SOS, the pad's dialer or an alert (C27), an emergency alert over a lit glance (C8), Android's lock after a blocked
+start or a bare keyguard early in a screen-on (C11, C12), and a cover that leaves into Android's lock (C26). What it
+can't fix: windows (they aren't activities, and a re-front can't cover them anyway), our own crash, the screen-off
+fade, the cap. Without the access, rev 4 adds Q7 (another app's alarm) and, if the owner picks Q8 (b), trades the
+B of C6's new form, C27's SOS and C8 for more of Android's lock (A).
 
 ## 6. The measurements
 
@@ -229,7 +239,8 @@ Child PIN 2580.
 - 16's SOS (`safetyhub`) closes itself ~20 s after the start; WM resumed the glance each time (6 of 6). 14's AOSP SOS
   crashed at its call on this image (`Unknown authority com.android.settings.emergency`, as §6cl); the glance resumed.
 - The emergency dialer's Back, the timer's Stop: the glance resumed (14 and 16).
-- So no measured cover leaves into Android's lock (C26). The one re-front after a yield (§7.2) is kept as a safety net.
+- So no cover of §6.1 left into Android's lock - but rev 4's rows did (§6.5, C26: an SOS after a blocked start, on
+  14 2 of 2): the one re-front after a yield (§7.2) is a measured fix, not only a safety net.
 
 ### 6.3 Other rows
 
@@ -244,6 +255,22 @@ Child PIN 2580.
 - A crash dialog over the glance (14, the AOSP SOS's crash): a window, ~47 s, the glance stayed the focused app, no
   usage event - as C17 says.
 
+### 6.5 Rev 4's rows (2026-11-28/29, the design QA's M4, M5 and L6; `docs/testing/emulator.md` §6cp)
+
+A second probe build (`50ee2b259`, reverted in `d9c90845f`) added a step-aside action (the glance's
+`moveTaskToBack`) and two `showWhenLocked` probe covers in tasks of their own (a dialog theme, and full screen).
+
+| Row | Result |
+|---|---|
+| **M4 - step aside after covering Google's SOS** (16; the SOS hole, then the glance's `moveTaskToBack` 0.1-1.5 s later) | `moveTaskToBack` returned true under the kiosk's lock task, but the SOS never resumed: it was paused under the re-front, stopped 0.3-0.8 s later and its task was gone; Android's lock showed (`mKeyguardOccluded=false`) - 2 of 2 tries where the step-aside came after the re-front (70-80 ms after the glance's resume, the SOS paused, not yet stopped); a third try at 1.5 s found the task already gone. **A covered Google SOS can't be uncovered**; a step-aside only trades it for Android's lock |
+| **L6 - a floating `showWhenLocked` screen over the lit glance** (the probe's dialog-themed cover, 16) | the glance paused and **never stopped** in 4 s (2 of 2), `mKeyguardOccluded=true`, the glance visible under it; closed, the glance resumed. A full-screen `showWhenLocked` cover stopped it at +0.55-0.6 s (2 of 2); `BlockedAppActivity` at +0.29-0.38 s (§6.1). As the face (Recents refused on a locked keyguard), a pause with no stop is a floating screen over the keyguard - Q8's third place |
+| **M5 - the gesture's pace** (16) | the gesture needs presses less than ~0.3 s apart on this image: `input` calls with 0.40 s and 0.30 s sleeps (~0.43 and ~0.35 s apart) never triggered it (`1 consecutive power button taps` each time), 0.25 s (~0.3 s apart) did. At that slowest working pace the SOS came 1.0-1.1 s after a blocked start at press 1 (3 of 3), the blocked start read +12-25 ms |
+| **M5 - an incoming call** (16) | after an emergency call (the glance's Nødsamtale to 112; the emulator's modem only, handed to the preloaded dialer as E7's H1 found), Vibb's screening let the number through as a possible callback (`Telecom marks an emergency callback`): Telecom read in-call 2 ms after the glance's pause, our `InCallActivity` resumed at +6 ms, `call` yield; after the hang-up the glance resumed (`CallsEnded`). An incoming call during the emergency call was dropped by Telecom |
+| **C2 - the system dialer's emergency call** (16) | `com.google.android.dialer/...InCallActivity` resumed +20 ms, `system_call` yield; the lock-up at the screen timeout was skipped (`call=true`); at End call WM resumed the glance |
+| **M5 - the alert** | no test-alert path on the 16 image: the alert dialog refuses a start from the shell (permission denial), its package exports only a secret-code receiver; the emulator's modem sends no cell broadcast. The dialog's package is the receiver set's (`com.google.android.cellbroadcastreceiver`, both) [meas]; how an alert's events look stays [assumed] |
+| 14 rows | the gesture's pace the same (~0.3 s apart triggers it, ~0.35 s doesn't); SOS 0.95-1.1 s after a blocked start at the slowest pace (2 of 2); the floating cover paused the glance with no stop, the full one stopped it at +0.57 s; the alert's dialog in the receiver set's package (`com.google.android.cellbroadcastreceiver`) |
+| **C26 - a cover leaves into Android's lock** (14) | **seen, 2 of 2**: a blocked start, then the SOS ~0.7-1 s later; when the SOS ended (this image's crash at its call, ~7 s), WM did not resume the glance - the blocked start's task was next, it can't show over the keyguard, and Android's lock stayed (`mKeyguardOccluded=false` at +8 and +10 s) until the screen went off. Without a blocked start before it the glance came back (§6.2). On 16 not run to the SOS's end; the same task order is assumed |
+
 ### 6.4 Still for the Jelly (rev 2's J rows, unchanged; release build, no probe)
 
 | Row | Command | Read |
@@ -252,7 +279,7 @@ Child PIN 2580.
 | J2 | plug in and unplug with the glance in front, then `adb shell dumpsys usagestats -c android com.agui.settings me.vibb.launcher \| grep -E "ACTIVITY_(RESUMED\|PAUSED\|STOPPED)" \| tail -30` and `adb shell dumpsys window \| grep -E "mCurrentFocus\|ChargingDialog"` | is `ChargingDialog` an activity (then it joins `notSos`) or a window |
 | J3 | the owner's "yes" (Q4): only with a cancel or a hold before any call, the owner holding the phone. The gesture, cancel at once, then `adb shell dumpsys usagestats -c <J1's package>` | its class; countdown or hold |
 
-## 7. The design (rev 3)
+## 7. The design (rev 4)
 
 ### 7.1 Three layers, one rule
 
@@ -277,6 +304,8 @@ Pure `lock/FrontClass.kt`: `frontOf(events, ownScreens, sosPackages, emergencyPa
   and `android.intent.action.DIAL_EMERGENCY` (`calls/EmergencyDialer.kt:26`), and the cell broadcast receivers
   already resolved for lock task (`HelperKind.CELL_BROADCAST`, `AppEnforcer.kt:883-887`).
 - `notSos`: `BlockedAppActivity`, plus any power screen J2 proves to be an activity (`com.agui.settings`).
+  `SOS` is decided before `notSos`, so a package in both (an OEM that handles SOS in its settings app) is SOS. The
+  resolver is new: `sosPackages` lists **every** system handler, where `emergencySosPackage` today keeps one.
 - `ownScreens`: our `showWhenLocked` screens only (`PinLockActivity`, `VoipWakeActivity`, `calls.InCallActivity`).
 
 As the face with Android locked and the screen on, after the Open/Wait rows; the calls, the emergency flow, the alarm
@@ -300,8 +329,9 @@ and VoIP keep their place first. The SOS window = 3 s from the raw `lastScreenOn
 - No 15 s cap while `SOS` or `EMERGENCY` is in front; the screen-off ends the yield.
 - **After any yield ends** - the SOS or emergency screen left, a call ended (Telecom shows none for 2 s), the alarm
   stopped, the VoIP phase ended - the glance re-fronts once (from the screen-on's cap) when the front is a settled
-  `KEYGUARD`. `BLOCKED`, `OTHER` or `UNSETTLED` keep today's stop. No row produced C26 (§6): this is a safety net
-  for what wasn't measured (a system-dialer call's end, an OEM's SOS), not a measured fix.
+  `KEYGUARD`. `BLOCKED`, `OTHER` or `UNSETTLED` keep today's stop. Measured need (§6.5, C26): when an SOS that
+  followed a blocked start ends, the blocked start's task is next and Android's lock stays - its events read as
+  `KEYGUARD` (the blocked start's STOPPED, no RESUMED after), so this re-front brings the glance back.
 
 ### 7.3 Reading, anchoring, settling (rev 2's §4.2, kept)
 
@@ -317,29 +347,36 @@ and VoIP keep their place first. The SOS window = 3 s from the raw `lastScreenOn
   it; the check at today's times uses the newest result, `UNSETTLED` when there is none, and a late result posts its
   own check. `UNSETTLED` rechecks keep `androidLossPending`. Measured: the query costs about 1 ms (at most ~0.2 s,
   the first reads after a boot), and the cover was in a read by the 200 ms check in 40 of 41 tries; the one late (16,
-  post-boot, a resolver hop first) was read 16 ms after the check. **A check that would re-front reads once more just
-  before the start** (about 1 ms) and re-fronts only if that read is still a settled `BLOCKED`/`KEYGUARD`: the gap in
-  which an SOS could start unseen (R7) is then the start itself, ~6-12 ms measured from the re-front line to the
-  glance's resume, not the time since an earlier read.
+  post-boot, a resolver hop first) was read 16 ms after the check. **A check that would re-front asks the read executor
+  for one more read** and re-fronts only when that read, posted back to main, is still a settled `BLOCKED`/`KEYGUARD`
+  - never a `queryEvents` on main (it takes ~1 ms, but up to ~0.2 s after a boot and seconds under a mass unsuspend).
+  That removes the age of an earlier read, not the storage lag: an SOS whose start WM began less than one lag before
+  the read is not in it. Measured, a cover's event was readable 20-97 ms after its start (one +216 ms after a boot), so
+  the unseen window before each re-front is about 0.1 s idle and as long as the lag under load (R7).
 - **Logs:** `AndroidLock: front: <class>`, the package only for `SOS`, `EMERGENCY` and `BLOCKED`; `front: unsettled
   (<n> reads)`; `front: SOS covered` when a later read finds an SOS RESUMED after a re-front. Events are held for one
   check, never stored or sent (139 D11).
 
 ### 7.4 Without usage access
 
-Today's rules, unchanged (Q5). One addition, Q7: a notification with `CATEGORY_ALARM` and a full-screen intent, posted
+Today's rules (Q5), and Q8's choice (§11): with (b) the look keeps a mark set before a late stamp, the lock-up waits
+while the `sos` yield runs, and as the face only a stop re-fronts (a pause alone is a floating `showWhenLocked` screen,
+§6.5). One more addition, Q7: a notification with `CATEGORY_ALARM` and a full-screen intent, posted
 by an allowed app that isn't a clock (`ringingAlarmShape` already reads the shape, `RefrontPolicy.kt:352`), opens the
 `alarm` yield as a clock's does, with the same bounds (`ALARM_NOTICE_MAX_MS`, spent at the glance's resume). With the
-access, `OTHER` must also be that notification's package. What it costs: an allowed app with an FSI permission (14+:
-granted by default only to call and alarm apps, `NotificationManager.canUseFullScreenIntent`) can keep its own
-`showWhenLocked` ringing screen over the locked keyguard for up to 15 min per ring - never past the PIN. Not taken: the
-re-sends of the ringing screen (`AlarmNotices.screenKey`) stay the clocks' only.
+access, `OTHER` must also be that notification's package. Since our lock-up at a screen-off covers
+it otherwise (C27), such an app also gets the clock's re-sends of its ringing screen (`AlarmNotices.screenKey`: at most
+5 per screen-on, inside the 15 min bound, only while its ringing notification is posted). What it costs: an allowed app
+that may use a full-screen intent can keep its own `showWhenLocked` ringing screen over the locked keyguard for up to
+15 min per ring, brought back up to 5 times per screen-on - never past the PIN. `USE_FULL_SCREEN_INTENT` is a normal
+permission with an app-op: on 14+ Play revokes it at install from apps that aren't call or alarm apps; an app installed
+outside Play keeps it (Vibb blocks those unless the parent allows them, `outside_play`).
 
 ### 7.5 A shorter re-front (optional, with the access)
 
 Today every re-front waits 200 ms after the pause or stop (C24) - Android's lock shows for ~0.2-0.3 s at each
-blocked start [meas]. With the access, a settled read is there 6-61 ms after the pause for `BlockedAppActivity`
-[meas]. Where the table says re-front (`BLOCKED`/`KEYGUARD` tagged or outside the window), the check may run as soon
+blocked start [meas]. With the access, a settled read is there 6-69 ms after the pause for `BlockedAppActivity`
+(one +216 ms right after a boot) [meas]. Where the table says re-front (`BLOCKED`/`KEYGUARD` tagged or outside the window), the check may run as soon
 as a read settles instead of at 200 ms, with today's 200 ms as the latest. That would cut the glimpse to roughly
 50-100 ms (not measured: an estimate from the read times plus the measured ~10 ms from the re-front to the resume).
 It changes nothing in the SOS window's untagged rows. Optional: it shortens an A, doesn't fix one; on the Jelly it
@@ -355,16 +392,38 @@ re-front, sooner, on the same certainty).
 - `PinLockRuntime`: the read executor started at `onLockPaused`/`onLockStopped`, the coalesced 250 ms recheck, the
   yield until the screen leaves, the one re-front after a yield. The comment at `RefrontPolicy.kt:589-592` ("usage
   events need a permission a device owner can't grant itself") is corrected.
-- Q7: `AlarmNoticeReader`'s ringing set takes an allowed app's ringing-alarm post into the yield (not the re-sends).
+- Q7: `AlarmNoticeReader`'s ringing set takes an allowed app's ringing-alarm post into the yield and the re-sends.
+- §7.7: `lockUpStarts(.., mustWin)` and the `ScreenOn` backstop's input; the runtime's last settled front; the
+  time-rule start deferred behind a read; Q8 (b) if chosen (`powerRecheck` never clears a mark; `mustWin` from the
+  `sos` yield). Rows in `LockUpPlanTest`, `PowerGlanceTest`.
 - Tests: `FrontClassTest` from the event lists recorded in §6 (14 and 16): each class; the anchor on both; 16's PAUSED
   at STOPPING; resume-while-pausing never settles; an empty read; an SOS after `BLOCKED`; a floating dialog over the
   SOS. `RefrontPolicyTest`/`PowerGlanceTest` rows: the covered SOS with the access yields, without it re-fronts as
   today; an untagged `BLOCKED` re-fronts only after the window; `OTHER` in a tagged window yields; 1o-f with the access
   gives no SOS line; the one re-front after each kind of yield; `EMERGENCY` for the alert.
 
+### 7.7 Our own starts of the glance over a must-win screen (C27, rev 4)
+
+- **With the access.** The runtime keeps the last settled front: its class, package, and whether its STOPPED came
+  since (the yield's 250 ms rechecks keep it fresh while `SOS` or `EMERGENCY` is in front). At a screen-off,
+  `lockUpStarts` gets `mustWin` - that front is `SOS`, `EMERGENCY` or a Q7 alarm's package and hasn't stopped - and
+  starts nothing. Android's keyguard locks as always; at the wake the `showWhenLocked` screen is in front again. The
+  `ScreenOn` backstop takes the same input from a fresh read on the executor: if the screen left while dark (16's SOS
+  closes ~20 s after its start), the read shows its STOPPED and the backstop starts the glance, so Android's lock
+  doesn't stay. A rule boundary's time-rule start with Android open asks the executor for a read first and waits while
+  the front is `SOS` or `EMERGENCY`, until its STOPPED.
+- **Without the access.** The lock-up skips the glance's own `emergency` flow (the Nødsamtale was tapped less than
+  2 min ago and its call hasn't ended: a dialer we opened), and with Q8 (b) the `sos` yield (at most 15 s). The pad's
+  emergency dialer (its cancel can't tell Emergency from Back), an emergency alert, and Google's SOS after the 15 s
+  yield (its hold screen lives ~20 s) stay **B** (R10). Q7's alarm comes back by its re-sends, as the clock's.
+- Pure: `lockUpStarts(showLock, lockOnTop, callLive, interactive, mustWin)`, the backstop's `showLock` likewise.
+- Not measured [assumed]: whether Google's SOS screen survives a screen-off on its own. Covered, it finished itself
+  within ~0.5 s (§6.5); if a sleep's stop does the same, a power press during the hold loses it whatever Vibb does,
+  and §7.7 only keeps Vibb from adding to it. A gate row for the build: the hold screen, a power press, a wake.
+
 ## 8. What remains: Android's lock can still show, or a screen can still be covered
 
-Sized for a phone with rev 3 and the access on, then what is left without it. "How often" is a judgement from the
+Sized for a phone with rev 4 and the access on, then what is left without it. "How often" is a judgement from the
 inventory and the owner's Jelly logs, not a measurement.
 
 | # | What | Kind, how long | How often | Why it stays |
@@ -372,15 +431,17 @@ inventory and the owner's Jelly logs, not a measurement.
 | R1 | The screen-off fade from an unlocked app (C23) | A, ~0.3-0.4 s | every screen-off from an app | no app hears the press first (59d §6b) |
 | R2 | Every re-front (C11, C12) | A, ~0.2-0.3 s today [meas]; ~0.05-0.1 s with §7.5 [estimate] | each blocked start - on the Jelly each plug-in or unplug with the screen dark | the keyguard un-occludes the moment a non-`showWhenLocked` screen comes up; the glance needs a start and a frame |
 | R3 | An untagged blocked start or bare keyguard early in a screen-on (C11, C12; Q6) | A, up to ~3.25 s | rare: a press 2-3 s before a plug-in, or a start no plug change explains | an SOS gesture may still be running |
-| R4 | Events late (load) in the SOS window (Q3) | A, as long as the lag; inside 15 s | not seen: 41 of 41 covers read within 97 ms of the pause, post-boot included [meas]; a mass unsuspend (139: up to 17 s) | unsure must yield |
+| R4 | Events late (load) in the SOS window (Q3) | A, as long as the lag; inside 15 s | not seen: 40 of 41 covers read within 97 ms of the pause, one at +216 ms right after a boot [meas]; a mass unsuspend (139: up to 17 s) | unsure must yield |
 | R5 | The cap reached (C25) | A, until the screen goes off | a cover that keeps coming back (3+ blocked starts on one screen-on beyond the power budgets) | a bound against a loop |
 | R6 | Our process crashing (C17) | A, until the next screen-off | rare; the crash guard | nothing of ours runs |
-| R7 | An SOS that starts in the ms between a settled `BLOCKED` read and the re-front, in a tagged window (C6) | B, the SOS covered (lost on Google's SOS) | very rare: press 5 inside a window of ~10-20 ms between the read and the re-front, on a screen-on a plug change woke | the read can't see the future; logged `front: SOS covered` and the screen can't be brought back: Vibb's own start of it is refused (16: `EmergencySosActivity` not exported; 14: `MANAGE_SENSOR_PRIVACY`) [meas] |
+| R7 | An SOS whose start falls inside the storage lag before a re-front of `BLOCKED`/`KEYGUARD` in a tagged window or after the window (C6) | **B**, the SOS covered - lost on Google's SOS and Vibb can't undo it: stepping aside after the re-front left Android's lock, not the SOS (§6.5, 2 of 2) | rare: the gesture's last press less than one lag (~0.1 s idle, measured 20-97 ms; seconds under a mass unsuspend) before a blocked start's re-front on a plug-change-woken screen | the read can't hold an event not yet stored (the fresh read before the start removes only the read's age, §7.3); Vibb can't start the SOS again (16: not exported; 14: `MANAGE_SENSOR_PRIVACY`) [meas]; Google's SOS finishes itself once covered (its task gone within ~0.5 s), so a step-aside finds nothing to resume (§6.5) |
+| R10 | Our lock-up at a screen-off over SOS, the pad's emergency dialer or an alert, without the access (C27) | **B** | a power press or the screen timeout while one is up | nothing names the screen; Q8 (b) narrows it to the pad's dialer, the alert and an SOS past the 15 s yield |
+| R11 | A rule boundary's time-rule screen over an emergency dialer the kid opened from Home with Android open, without the access (C27) | **B** until the kid leaves it (the time-rule screen has its own Nødsamtale) | rare: a rule boundary in those seconds | the dialer opened from Home leaves no flow of ours to read |
 | R8 | A window over the glance (C21; Unihertz's `ChargingDialog` if a window, J2) | neither A nor B: the glance stays under it | at plug-ins on the Jelly | windows aren't activities; nothing to re-front |
 | R9 | Android 15 and 17 not measured | - | - | no image set up here; the AOSP path is the same on 14 and 16 |
 
-Without the access, also: the SOS hole (C5 with a cable change, C6 tagged: **B**, Q5), an emergency alert over a lit
-glance (C8: **B**), and C11/C12 early in a screen-on (**A until the screen goes off**).
+Without the access, also: the SOS holes (C5 with a cable change, C6 tagged and C6's new form: **B**, Q8), R10, an
+emergency alert over a lit glance (C8: **B**; Q8 (b) fixes it), and C11/C12 early in a screen-on and C26 (**A until the screen goes off**).
 
 ## 9. Android 14-17
 
@@ -389,7 +450,8 @@ glance (C8: **B**), and C11/C12 early in a screen-on (**A until the screen goes 
 | `queryEvents(long,long)`, RESUMED/PAUSED/STOPPED, `getClassName` | API 21/29 [sdk] | same | same | same [sdk 37] |
 | The reporting path (§12) | read [aosp14]; hop 2 on `BackgroundThread` | not read [assumed: between 14 and 16] | read [aosp16]; hop 2 on a dedicated thread or `BackgroundThread` by flag; PAUSED also at STOPPING | not read [assumed] |
 | Measured (§6) | `compat34` | none | `jelly36` | none (not run here) |
-| The usage switch | not restricted | restricted settings: "Allow restricted settings" first (`setup.how.usage_access`) | same | same |
+| The usage switch | not restricted | may be greyed by restricted settings for a Vibb that updated itself; the Jelly check is owed (`139-app-groups.md:746-749`; on-phone path 139 §5.3) | same | same [assumed] |
+| Unverified on 15 and 17 [assumed] | - | the reporting path and PAUSED at STOPPING (§12), `BlockedAppActivity`'s class name, `safetyhub` as the SOS and dialer, the restricted-settings guard, `CellBroadcastAlertDialog`'s flags | 16's handler-thread flag (§12 item 3) is the build's | as 15 |
 | A covered AOSP SOS still calls | source + gate | [assumed] | AOSP source same; Google's `safetyhub`: lost [gate] | [assumed] |
 | `canUseFullScreenIntent` (Q7's bound) | API 34 | same | same | same |
 | `CellBroadcastAlertDialog` `FLAG_SHOW_WHEN_LOCKED` | read (`android14-release`) | [assumed] | [assumed]; the module updates through mainline | [assumed] |
@@ -401,9 +463,12 @@ Every API used is public at or under minSdk 34; no version gate. The 35+ `UsageE
 - Launcher: `lock/FrontClass.kt` (~170 lines, pure, with `EMERGENCY`) + `FrontClassTest` (~220). Glue in
   `PinLockRuntime` (~130: the read, the coalesced recheck, the yield until it leaves, the one re-front after a yield)
   and `RefrontPolicy` (~80), with test rows (~150). Q7: ~30 lines in `AlarmNoticeReader`/`AlarmNotices` and ~40 of
-  tests. No contract, no policy JSON.
-- Server, for Q1 only: the `step!` macro gives a step one fixed kind (`server/src/setup_status.rs:255-266`), so either
-  two entries or a conditional kind, an nb/en (i) line and a test (~40).
+  tests (with the re-sends). §7.7: ~40 lines (`lockUpStarts`' `mustWin`, the backstop, the deferred time-rule start)
+  and ~60 of tests. Q8 (b): ~30 lines in `powerRecheck`/the pause check and ~60 of tests. No contract, no policy
+  JSON.
+- Server, for Q1: (a) the `step!` macro gives a step one fixed kind (`server/src/setup_status.rs:255-266`), so either
+  two entries or a conditional kind, an nb/en (i) line and a test (~40); (b) the step required for every phone, its
+  orange line and (i), and a test (~40).
 - After the build: one gate on 14 and 16 (§6's rows as pass/fail rows, with the access on and off), then the Jelly
   rows J1-J3 (§6.4).
 
@@ -413,23 +478,61 @@ Answered (2026-11-28, kept): **Q2** yes (one re-front after a certain SOS closes
 to every yield, §7.2, same conditions); **Q4** yes (J3 on the Jelly only with a cancel or hold before any call, the
 owner holding the phone); **Q5** yes (without the access no tightening of `POWER_WAKE_BEFORE_MS`).
 
-Open - each with the recommendation and its concrete cost:
-- **Q1 - usage access for every phone, as an optional setup step.** The access is what makes SOS, the emergency
-  dialer, an emergency alert, a blocked start and a bare keyguard certain (§5). Recommended: the `usage_access` step
-  applies to every phone as **optional** (required with app groups, as now); off is the parent's choice - no orange
-  line, no warning (CLAUDE.md "Words in the UI"). One line behind its (i): nb "Med denne på ser låseskjermen hva som
-  kom foran den: Nød-SOS, nødvarsel og samtaler får alltid være foran.", en "With it on, the lock screen sees what came
-  in front of it: Emergency SOS, emergency alerts and calls always stay in front." Cost: a server step (~40 lines) and
-  one more switch for the parent at setup (Android 15+: "Allow restricted settings" first).
-- **Q3 - in the SOS window, a read that hasn't settled yields** (rechecks every 250 ms). Recommended: yes.
-  Cost: Android's lock for as long as the events are late, inside today's 15 s yield; measured: every cover was in a read within ~0.1 s, so in practice ~0.1 s at most outside a mass unsuspend.
+Open - each a real choice, with the recommendation and its concrete cost:
+- **Q1 - usage access: optional or required on every phone?** The access is what makes SOS, the emergency dialer, an
+  emergency alert, a blocked start and a bare keyguard certain (§5).
+  - **(a) Optional** (rev 3's proposal): a setup step with no warning; off is the parent's choice. Phones without it
+    keep these **B** holes: a lost SOS on Google's SOS when a cable change meets the gesture (C5, and C6's new form -
+    on the Jelly every plug-in in the dark brings the blocked start it needs), our lock-up over SOS, the pad's
+    emergency dialer or an alert at a power press or timeout (C27), an emergency alert covered over a lit glance (C8);
+    and the **A** of C11/C12 (Android's lock until the screen goes off).
+  - **(b) Required**: the step is undone until the access is on - one short orange line on the phone's page, how to
+    turn it on behind its (i), as for any undone step. On Android 15+ the switch may be greyed by restricted settings
+    for a Vibb that updated itself (the Jelly check is owed, `139-app-groups.md:746-749`); 139 §5.3 has the on-phone
+    path. This follows the rule that a needed grant is a requirement, not a weaker fallback with a loophole.
+  - Recommended: **(b)**. Cost: one more step at every phone's setup and an orange line until it is done; on 15+
+    possibly the restricted-settings detour; the server step (~40 lines).
+  - The (i) line either way: nb "Med denne på kjenner låseskjermen igjen Nød-SOS og nødvarsler.", en "With it on, the
+    lock screen recognises Emergency SOS and emergency alerts."
+- **Q3 - in the SOS window, a read that hasn't settled yields** (rechecks every 250 ms). Recommended: yes. Cost:
+  Android's lock for as long as the events are late, inside today's 15 s yield; measured, 40 of 41 covers were in a
+  read within ~0.1 s (one +216 ms after a boot), so in practice ~0.1-0.2 s, longer only under a mass unsuspend.
 - **Q6 - an untagged `BlockedAppActivity` or bare keyguard in the SOS window waits for the window's end** before the
-  re-front. Recommended: as designed. Cost: Android's lock for up to ~3.25 s in that case (today: until the screen goes
-  off). The alternative - re-front at once - would cover an SOS whose gesture is still running; measured, such a gesture's SOS came 0.6-0.7 s after the blocked start (8 of 8), long after the read that would re-front.
-- **Q7 (new) - another allowed app's ringing alarm** (its `CATEGORY_ALARM` FSI) opens the `alarm` yield as the clock's
-  does. Recommended: yes. Cost: such an app's own ringing screen can stay over the locked keyguard for up to 15 min
-  per ring (never past the PIN; the re-sends stay the clocks' only). Without it, a third-party alarm over a lit glance
-  is covered (C10).
+  re-front. Recommended: as designed. Cost: Android's lock for up to ~3.25 s in that case, counted from the screen-on
+  broadcast as received - it can come ~0.5 s late, so up to ~3.75 s from the real wake (today: until the screen goes
+  off). The alternative - re-front at once - would cover an SOS whose gesture is still running: measured, the gesture needs presses under ~0.3 s apart on the 16
+  image (0.30 s sleeps between `input` calls, ~0.35 s apart, never triggered it; ~0.3 s did), and at that slowest
+  working pace the SOS came 1.0-1.1 s after a blocked start at press 1 (3 of 3), long after the read that would
+  re-front.
+- **Q7 - another allowed app's ringing alarm** (its `CATEGORY_ALARM` FSI) opens the `alarm` yield and gets the clock's
+  re-sends (§7.4). Recommended: yes. Cost: such an app's own ringing screen can stay over the locked keyguard for up
+  to 15 min per ring and is brought back up to 5 times per screen-on - never past the PIN. Without it, a third-party
+  alarm over a lit glance is covered (C10) and our lock-up covers it at every screen-off (C27).
+- **Q8 (new) - without the access, when a screen that must win may be in front, does it win over Android's lock?**
+  Three places, one trade:
+  1. the plug change's look clears a probable-SOS mark set before a late stamp (`powerRecheck`,
+     `RefrontPolicy.kt:776-778`; `PinLockRuntime.kt:1588-1596`) - right when the loss was the charging dialog's, a
+     covered SOS when it was the SOS (C6's new form, 4 of 4 on 14 and 16);
+  2. our lock-up at a screen-off while the `sos` yield runs (C27);
+  3. a pause of the glance re-fronts after 200 ms even when no stop follows (`PAUSE_REFRONT_MS`) - over a floating
+     `showWhenLocked` screen such as the emergency alert (C8). Measured (§6.5): a floating `showWhenLocked` cover
+     leaves the glance paused and never stopped (4 s, 2 of 2, the keyguard occluded); a full-screen one stops it at
+     +0.55-0.6 s; `BlockedAppActivity` at +0.29-0.38 s. So "paused, no stop" names a floating screen over the
+     keyguard - without the access.
+  - **(a) As today**: the look clears the mark, the lock-up runs, a pause re-fronts. Cost: on every phone without the
+    access, C6's new form and C27 stay **B** (a lost SOS on Google's SOS), and an alert over a lit glance is covered.
+  - **(b) The must-win screen wins**: the look never clears a mark (a late stamp still tags the screen-on for later
+    losses); no lock-up while the `sos` yield runs; and as the face a pause alone never re-fronts - only a stop does,
+    checked at once instead of 200 ms later. Cost: **A** - Android's lock until the screen goes off at every plug
+    change whose blocked start pauses the glance before the late stamp arrives (the 1o-f case: 2 of 6 in §6cl's
+    nearest row; on the Jelly every dark plug-in has a blocked start, so perhaps a third of them [estimate]); one more
+    screen-on of Android's lock when a guessed SOS was none; ~0.1-0.2 s more of Android's lock at each blocked start
+    (its stop comes ~0.3 s after the pause, today's re-front 0.2 s); and a floating `showWhenLocked` screen of an
+    allowed app stays over the glance until it closes (the glance visible under it - neither A nor B).
+  - Recommended: **(b) together with Q1 (b)** - B is worse than A, and with the access required the cost lasts only
+    until a phone's access is on (with the access the classifier decides all three, §7.2, §7.7). With Q1 (a), (b) is
+    the safe choice and its A stays on every phone without the access; (a) only if the owner finds that A at plug-ins
+    worse than the rare lost SOS.
 
 ## 12. The AOSP path of a usage event (rev 2's §2.1, kept)
 
@@ -488,6 +591,27 @@ unsuspended. At a screen-on with a plug-in: §6 (6-97 ms after the glance's paus
 
 
 ## 13. Revisions
+
+### Revision 4 (the design QA of rev 3, b6676ea2a: 3H 5M 6L, all taken)
+
+| Finding | Where taken |
+|---|---|
+| H1 our screen-off lock-up (and the `ScreenOn` backstop, a rule boundary's time-rule start) starts the glance over a must-win screen | §3 C27; §5 C27 row; §7.7 (with the access: `mustWin` from the last settled front; without: the `emergency` flow, and the `sos` yield under Q8 (b)); R10, R11; Q7 gets the re-sends |
+| H2 R7 was sized too small; which thread reads before the start | §7.3: the fresh read runs on the read executor, never main; it removes the read's age, not the storage lag; R7 restated (~0.1 s idle, the lag under load, a lost SOS on Google's SOS); M4's probe shows it can't be undone |
+| H3 Q1 and C6's new form decided quietly; the late-stamp form is not Q5 | §11 Q1 as a real choice (a) optional with its B holes listed, (b) required with an orange line and the 15+ path; Q8 new (the look's clear, the lock-up during the `sos` yield, and L6's pause rule); §3 C6 no longer folds into Q5 |
+| M1 "41 of 41" | §0, §4, §8 R4, Q3: 40 of 41 within 97 ms, one +216 ms after a boot; §7.5 6-69 ms |
+| M2 the (i) line | Q1: nb "Med denne på kjenner låseskjermen igjen Nød-SOS og nødvarsler.", en "With it on, the lock screen recognises Emergency SOS and emergency alerts." |
+| M3 restricted settings stated as fact | §9 and Q1: may be greyed on 15+, the Jelly check owed, 139 §5.3's path |
+| M4 a covered SOS's step-aside | probed on 16 (§6.5): `moveTaskToBack` works under the kiosk, but the SOS doesn't resume - it finishes itself once covered; R7 stays a lost SOS |
+| M5 thin measurements | the gesture's pace (needs presses < ~0.3 s apart on 14 and 16; the SOS 0.95-1.1 s after a blocked start at the slowest pace); an incoming call (in an emergency callback window, 16); the system dialer's call end (16); no test-alert path on either image, the alert's package checked; C8 "Right" marked [assumed] for the alert's own events |
+| L1 FSI permission wording | §7.4 |
+| L2 the usage observers | §4 ruled-out row |
+| L3 every SOS handler; SOS before `notSos` | §7.2 |
+| L4 Q6 counts from the received screen-on | Q6: up to ~3.75 s from the real wake |
+| L5 what is unverified on 15 and 17 | §9 row |
+| L6 "paused, never stopped" | probed (§6.5): a floating `showWhenLocked` cover never stops the glance, a full one does at ~0.55 s - Q8's third place, a no-access fix for C8 |
+
+New in rev 4's rows: C26 seen on 14 (2 of 2) - the one re-front after a yield is a measured fix (§7.2).
 
 ### Revision 3 (the whole review, 2026-11-28/29)
 

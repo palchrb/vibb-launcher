@@ -4211,3 +4211,26 @@ depends on the Android version.
 | d | 170 m at ±20, 0 sats; Locate | `gps held reason=nosat`, `vibb_wifi` |
 | e | After a, a heartbeat (a PWA save as the nudge, the clock past the interval) | `ZoneWatch: Passive fix dropped reason=own` (and `reason=fused` if AOSP's fused relays the feed); no new `gps` or `fused` row on the server |
 
+
+## 6cp. Design 144 rev 4: the design QA's probes M4, M5, L6 (branch `glance-review`) - run 2026-11-28/29
+
+Rev 4's rows (design 144 §6.5 has what they mean) on **Android 16** (`jelly36`, 23:41-23:52 UTC) and then **Android 14**
+(`compat34`, 23:56-23:59 UTC), one emulator at a time on port 5556, each session under `/home/palchrb/heavy.lock`,
+started only with no other emulator running and at least 7000 MB free. Cold boots without a wipe over §6cm's state, the
+Child PIN 2580 typed once after the boot, no server. The build: a second probe, `50ee2b259` (§6cm's probe plus a
+step-aside broadcast - the glance's `moveTaskToBack` - and two `showWhenLocked` probe covers of our package in tasks of
+their own, a dialog theme and full screen), reverted in `d9c90845f` - never merged. Scripts and logs in `~/emu-gate-144/`
+(`stepaside.sh`, `cover.sh`, `callback.sh`, `row.sh` with the press pace `PG`; not committed).
+
+| Row | Steps | Android 16 | Android 14 |
+|---|---|---|---|
+| M4 step aside | §6cm's covered SOS (`unplug`, 4.5 s dark, `set usb 1`, five presses), then `am broadcast -a me.vibb.probe.FRONT --es act back` 0-1.5 s later | `moveTaskToBack=true` under the kiosk; after the re-front the SOS paused, then stopped 0.3-0.8 s later and its task was gone; it never resumed; `mKeyguardOccluded=false` (Android's lock) - 2 of 2 where the step-aside came after the re-front (70-80 ms after the glance's resume); at 1.5 s the task was already gone; 2 more tries not counted (the step-aside came before the re-front, or the tag missed and nothing covered the SOS) | not run (the AOSP SOS is `noHistory`) |
+| L6 covers | the lit glance, `am start -n me.vibb.launcher.debug/com.kidslauncher.mdm.lock.FloatingProbeActivity` (or `FullProbeActivity`), 4 s, a tap | floating: the glance paused, never stopped, occluded, 2 of 2; full: stopped at +0.55-0.6 s, 2 of 2 | floating: paused, never stopped (1 of 1); full: stopped at +0.57 s (1 of 1) |
+| M5 pace | §6cm's SOS from a lit glance with `sleep` 0.25 / 0.30 / 0.40 s between `input` calls | triggers at 0.25 (~0.3 s apart); never at 0.30 or 0.40 (`1 consecutive power button taps`) | the same |
+| M5 blocked then SOS | §6cm's row at the slowest working pace (`PG=0.25`) | SOS 1.0-1.1 s after the blocked start, 3 of 3; the blocked start read +12-25 ms | SOS 0.95-1.1 s after, 2 of 2 |
+| M5 an incoming call | the glance's Nødsamtale -> Call 112 (the emulator's modem only), End call on the dialer's screen, then `adb emu gsm call 5551234` | the emergency call went to `com.google.android.dialer/...InCallActivity` (+20 ms), `system_call` yield, the lock-up at the timeout skipped (`call=true`), End call -> the glance; the later call passed Vibb's screening as a possible callback (`Telecom marks an emergency callback`), Telecom in-call 2 ms after the glance's pause, our `InCallActivity` +6 ms, `call` yield, the hang-up -> the glance (`CallsEnded`). An incoming call during the emergency call was dropped by Telecom | not run |
+| M5 the alert | look for a test path | none: a shell start of `CellBroadcastAlertDialog` is refused, its package exports a secret-code receiver only, the modem sends no cell broadcast; the dialog's package `com.google.android.cellbroadcastreceiver` is the `SMS_CB_RECEIVED` receiver's | the same package check |
+| C26 | blocked then SOS, left to the SOS's end (this image's crash at its call, ~7 s) | not run to the end | **Android's lock stayed** after the SOS ended (`mKeyguardOccluded=false` at +8 s and +10 s), 2 of 2 - the blocked start's task was next |
+
+No product code changed (the probe is reverted). Each emulator was shut down at once after its last row (Android 16
+at 23:52, Android 14 at 23:59 UTC) and the lock released.
