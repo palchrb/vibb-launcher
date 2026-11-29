@@ -17,7 +17,6 @@ import com.kidslauncher.mdm.server.chromeWriteOrder
 import com.kidslauncher.mdm.server.ruleClocksIn
 import com.kidslauncher.mdm.server.fallbackKioskPackages
 import com.kidslauncher.mdm.server.lockTaskWhileLocked
-import com.kidslauncher.mdm.server.sosNarrowedPackages
 import com.kidslauncher.mdm.server.unpinFeatures
 
 private const val LOG_TAG = "LockTaskChrome"
@@ -97,24 +96,10 @@ object LockTaskChrome {
     @Volatile
     private var storedClockPins: Set<String>? = null
 
-    /** The "sos" yield runs (qa-25b-25f H1): a LOCKED pass with the kiosk on writes [sosNarrowedPackages]. */
-    @Volatile
-    private var sosNarrowing = false
-
-    /** The "sos" yield began or ended ([PinLockRuntime], main thread): one pass now - no
-     * PackageManager work (the helpers and the SOS app are cached). */
-    fun sosYield(context: Context, on: Boolean) {
-        synchronized(this) {
-            if (sosNarrowing == on) return
-            sosNarrowing = on
-            if (plan == null) applyFallback(context) else applyNow(context)
-        }
-    }
-
     /** Who holds a route window ([routeWindow]): design 98's Flymodus route, design 122's Bluetooth pairing window. */
     enum class RouteOwner { AIRPLANE, BT_PAIRING }
 
-    /** Design 98 §2.2 step 4: Settings for a Flymodus turn-on's window - an input like [sosNarrowing], set and cleared
+    /** Design 98 §2.2 step 4: Settings for a Flymodus turn-on's window - an input set and cleared
      * only by [com.kidslauncher.mdm.assistant.AirplaneRoute] through [routeWindow]. Design 122: the Bluetooth pairing
      * window ([com.kidslauncher.mdm.server.BtPairingWindow]) holds its own entry, so neither window's close ends the
      * other's. Never pinned while LOCKED. Under the monitor. */
@@ -149,9 +134,6 @@ object LockTaskChrome {
         applyNow(context)
         true
     }
-
-    private fun sosNarrowed(context: Context, locked: Boolean, kioskOn: Boolean): Set<String>? =
-        if (sosNarrowing && locked && kioskOn) sosNarrowedPackages(context.packageName, helpers, PinLockRuntime.sosPackage) else null
 
     /**
      * Design 105 §2.2: the screen came on ([on], at [atMs], elapsed realtime) or went off (cleared, code QA L1) -
@@ -216,7 +198,7 @@ object LockTaskChrome {
         // path never has to query PackageManager - and before taking the monitor (qa-16c-code #1):
         // a LOCKED pass the lock waits for must never wait for PackageManager work.
         val ticket = helperTickets.incrementAndGet()
-        // Also with the kiosk on: the "sos" yield narrows the kiosk's list to them (qa-25b-25f H1).
+        // Also with the kiosk on, so a kiosk turned off has them cached.
         val resolved = runCatching(pinLockHelpers).getOrNull()
         synchronized(this) {
             plan = Plan(kioskPackages, features, restrictCreateWindows, recentsPin, ruleClockPins)
@@ -365,7 +347,6 @@ object LockTaskChrome {
             fenced = UpdateFence.fenced,
             voipPackages = if (locked && !kioskOn) voipPackages() else emptySet(),
             recentsPin = current.recentsPin,
-            sosNarrowed = sosNarrowed(context, locked, kioskOn),
             routePin = routePin,
             routeClosing = routeClosing,
             ruleClockPins = current.ruleClockPins,
@@ -411,7 +392,6 @@ object LockTaskChrome {
             fenced = UpdateFence.fenced,
             voipPackages = if (locked && !kiosk) voipPackages() else emptySet(),
             recentsPin = pin,
-            sosNarrowed = sosNarrowed(context, locked, kiosk),
         )
         return apply(context, dpm, setting, heal, kioskOn = kiosk, locked = locked)
     }

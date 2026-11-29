@@ -189,6 +189,43 @@ internal fun emergencySosPackage(context: Context): String? = try {
     null
 }
 
+/**
+ * Design 144 §7.5: every system handler of [ACTION_LAUNCH_EMERGENCY] ([emergencySosPackage] returns one, for lock
+ * task; the 16 image has two). Off the main thread.
+ */
+internal fun emergencySosHandlers(context: Context): Set<String> = try {
+    context.packageManager.queryIntentActivities(
+        Intent(ACTION_LAUNCH_EMERGENCY),
+        PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_SYSTEM_ONLY.toLong()),
+    ).mapNotNullTo(mutableSetOf()) { it.activityInfo?.packageName }
+} catch (e: Exception) {
+    emptySet()
+}
+
+/**
+ * Design 144 §7.5's emergency set, the system part: every system handler of SOS ([emergencySosHandlers]), of the
+ * emergency dialer's actions ([com.kidslauncher.mdm.calls.EmergencyDialer.ACTIONS]) and the cell broadcast receivers.
+ * (An app whose ringing alarm's full-screen intent is posted now joins it live.) Off the main thread.
+ */
+internal fun emergencyFrontPackages(context: Context): Set<String> {
+    val pm = context.packageManager
+    fun activities(action: String): List<String> = try {
+        pm.queryIntentActivities(Intent(action), PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_SYSTEM_ONLY.toLong()))
+            .mapNotNull { it.activityInfo?.packageName }
+    } catch (e: Exception) {
+        emptyList()
+    }
+    val cellBroadcast = listOf(android.provider.Telephony.Sms.Intents.SMS_CB_RECEIVED_ACTION, ACTION_SMS_EMERGENCY_CB_RECEIVED).flatMap { action ->
+        try {
+            pm.queryBroadcastReceivers(Intent(action), PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_SYSTEM_ONLY.toLong()))
+                .mapNotNull { it.activityInfo?.packageName }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+    return emergencySosHandlers(context) + com.kidslauncher.mdm.calls.EmergencyDialer.ACTIONS.flatMap(::activities) + cellBroadcast
+}
+
 /** SystemUI's `config_preferredEmergencySosPackage` (empty on AOSP, set by an OEM overlay), if readable. */
 private fun preferredEmergencySosPackage(pm: PackageManager): String? = try {
     val res = pm.getResourcesForApplication("com.android.systemui")

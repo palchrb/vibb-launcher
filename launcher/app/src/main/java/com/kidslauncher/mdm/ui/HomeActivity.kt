@@ -538,7 +538,7 @@ class HomeActivity : UIObjectActivity() {
             // The time-rule screen from the stored reason: it brings the PIN lock back on top.
             if (redirectToLockScreenIfLocked()) return
             // The lock (step 10): Home in front while LOCKED means the glance lost the front.
-            if (PinLockRuntime.mode == LockMode.LOCKED) PinLockRuntime.show(this, ask = LockAsk.BOOT)
+            if (PinLockRuntime.mode == LockMode.LOCKED) PinLockRuntime.showFromHome(this)
             return
         }
         // Fresh check against the clock every time the home screen comes to the foreground, on

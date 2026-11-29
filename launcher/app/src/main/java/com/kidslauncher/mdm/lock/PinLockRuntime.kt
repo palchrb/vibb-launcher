@@ -29,6 +29,7 @@ import com.kidslauncher.mdm.server.reevaluateLockReasonFromCache
 import com.kidslauncher.mdm.timerules.ScreenTimeTracker
 import com.kidslauncher.mdm.timerules.TimeRulesRuntime
 import com.kidslauncher.mdm.ui.LockActivity
+import com.kidslauncher.mdm.server.emergencyFrontPackages
 import com.kidslauncher.mdm.server.emergencySosPackage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -145,6 +146,44 @@ object PinLockRuntime {
     /** Our resumed activities other than the lock (bug 25b-H). Main thread. */
     private var ownOthersResumed = 0
 
+    // ---- design 144: what is in front, from the usage events ([FrontReads], [frontLossStep]) -----------------------
+
+    /** Our activities resumed now by our own lifecycle (class names; §7.2's `OURS`). Main thread. */
+    private val ownResumed = mutableSetOf<String>()
+
+    /** §7.8's loop bound and ceiling (with the access on; a new one at the screen-off and `USER_PRESENT`). Main thread. */
+    private var loopBound = LoopBound()
+
+    /** §7.5's emergency set, the system part ([emergencyFrontPackages]), resolved off the main thread. */
+    @Volatile
+    private var emergencyPackages: Set<String> = emptySet()
+
+    /** §7.5: the front kept from our own callbacks with Android open ([keptFrontOf]); `null` = unknown. Main thread. */
+    var keptFront: KeptFront? = null
+        private set
+
+    /** The kept front's reads run until this (elapsed; `0` = none). Main thread. */
+    private var keptReadsUntil = 0L
+
+    /** The last screen-off broadcast's stamp (wall): the follow-up read's fence (§7.5). Main thread. */
+    private var screenOffCastAt = 0L
+
+    /** §7.2: the last check read `NOTHING` once - a re-front asks one more read and goes only if it still says so. */
+    private var nothingOnce = false
+
+    /** The pending check's sequence: a read's answer for an older check is dropped. Main thread. */
+    private var checkSeq = 0
+
+    /** The front last logged (a line only when it changes), and the poll's reads since the glance left. Main thread. */
+    private var frontLogged: String? = null
+    private var pollReads = 0
+    private var pollSince = 0L
+
+    /** §7.11 (risk 8): the screen-on (its screen-off count) of this VoIP call's reopen, and no more reopens once a
+     * settled read said nothing after it. Main thread. */
+    private var voipReopenOffs: Int? = null
+    private var voipNoMoreReopen = false
+
     // ---- design 59b §3: the face's loss rule ([androidLossStep]) ----------------------------------------------------
 
     /** The face's re-front counts - per screen-on (new at the screen-off and `USER_PRESENT`) and the power change's own
@@ -210,11 +249,21 @@ object PinLockRuntime {
     }
     private val ownScreens = object : android.app.Application.ActivityLifecycleCallbacks {
         override fun onActivityResumed(activity: android.app.Activity) {
-            if (activity !is PinLockActivity) ownOthersResumed++
+            ownResumed += activity.javaClass.name
+            if (activity !is PinLockActivity) {
+                ownOthersResumed++
+                // Design 144 §7.5: one of our screens back in front - the kept front goes.
+                keptFrontCleared()
+            }
         }
 
         override fun onActivityPaused(activity: android.app.Activity) {
-            if (activity !is PinLockActivity) ownOthersResumed = (ownOthersResumed - 1).coerceAtLeast(0)
+            ownResumed -= activity.javaClass.name
+            if (activity !is PinLockActivity) {
+                ownOthersResumed = (ownOthersResumed - 1).coerceAtLeast(0)
+                // Design 144 §7.5: Home or another of our screens paused with Android open - what comes over it is kept.
+                ownScreenLeft(activity.applicationContext)
+            }
         }
 
         override fun onActivityCreated(activity: android.app.Activity, savedInstanceState: android.os.Bundle?) {}
@@ -351,6 +400,8 @@ object PinLockRuntime {
             },
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
+        // Design 144 §7.2: screen events before this count as paired (no broadcast of ours could pair them).
+        FrontReads.started()
         // Design 59 (the run's bug 1): SystemUI sends USER_PRESENT from its own uid, and a NOT_EXPORTED receiver
         // only hears system_server, root and us (AOSP BroadcastSkipPolicy) - so it never reached the filter above.
         // Its own receiver, EXPORTED for this one action: USER_PRESENT is a <protected-broadcast> (frameworks/base
@@ -381,6 +432,17 @@ object PinLockRuntime {
             ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         OngoingCalls.addListener(callsListener)
+        // Design 144 §7.2: a wall-clock change starts the fold again (protected broadcasts).
+        ContextCompat.registerReceiver(
+            app,
+            clockReceiver,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_TIME_CHANGED)
+                addAction(Intent.ACTION_TIMEZONE_CHANGED)
+            },
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        watchCallState(app)
         // Design 17: a VoIP call's stored exemption keeps its package pinned from the first chrome
         // refresh on, until the notification listener reports again (QA #4).
         VoipCalls.init(app)
@@ -394,6 +456,9 @@ object PinLockRuntime {
             LockTaskChrome.prefetchHelpers(app)
             LockTaskChrome.prefetchRecentsPin(app)
             sosPackage = runCatching { emergencySosPackage(app) }.getOrNull()
+            // Design 144 §7.5: the emergency set, and usage access as it is now.
+            emergencyPackages = runCatching { emergencyFrontPackages(app) }.getOrDefault(emptySet())
+            FrontReads.refreshAccess(app)
             // Round 7 §3: the parent's switch from the cached policy (never over a sync's).
             noticeWakeFromCache()
             // Design 59 §3.2: the restart line goes at the boot's first CE start (the face was set in decide).
@@ -464,9 +529,15 @@ object PinLockRuntime {
         // while dark, or nothing when the lock is on top already. The ScreenOn backstop belongs to
         // the same lock-up ([lockOnTopAfter]).
         if (event is LockEvent.ScreenOff) {
-            lockUpAtScreenOff(context, event, result)
+            lockUpAtScreenOff(context, event, result, before)
         } else if (result.showLock) {
-            show(context, wake = WakeKind.VOIP.takeIf { result.wake }, ask = lockAsk(event), sameLockUp = event is LockEvent.ScreenOn)
+            // Design 144 §7.5: every start asks the one input (a wake's read reaches the paired wake; with Android open
+            // the last hour; a process start that can't settle relocks Android instead).
+            val need = if (event is LockEvent.ScreenOn) FrontNeed.WAKE else FrontNeed.NOW
+            val relock = event is LockEvent.ProcessStart
+            gatedStart(context, event.javaClass.simpleName, need, relockIfRefused = relock) {
+                show(context, wake = WakeKind.VOIP.takeIf { result.wake }, ask = lockAsk(event), sameLockUp = event is LockEvent.ScreenOn)
+            }
         } else if (screenOnUnshown(event, result.showLock)) {
             // qa-32-s1-code M1: the lock isn't resumed and nothing starts it (a system-dialer or VoIP
             // call came over the sleep-stopped lock) - nobody knows what is on top now.
@@ -478,7 +549,7 @@ object PinLockRuntime {
         // Home was started first (design 16): the re-front check shows the lock if Home didn't.
         if (result.showLockLater) {
             refrontAttempt = 0
-            handler.removeCallbacks(refrontCheck)
+            cancelRefrontCheck()
             handler.postDelayed(refrontCheck, LOCK_FALLBACK_MS)
         }
         if (before != result.mode) {
@@ -488,6 +559,11 @@ object PinLockRuntime {
             if ((before == LockMode.LOCKED) != (result.mode == LockMode.LOCKED)) {
                 // Design 32: unlocked (or switched off) - the next lock-up starts the lock again.
                 if (result.mode != LockMode.LOCKED) lockOnTop = lockOnTopAfter(lockOnTop, LockTopEvent.UNLOCKED)
+                // Design 144 §7.11: the VoIP reopen's marks live while LOCKED.
+                if (result.mode != LockMode.LOCKED) {
+                    voipReopenOffs = null
+                    voipNoMoreReopen = false
+                }
                 if (!lockedEdge) refreshChrome(context)
                 // The camera gesture must not open a camera over the lock (background thread).
                 CameraLock.onLockChanged(context)
@@ -507,7 +583,7 @@ object PinLockRuntime {
         // the lock back after it.
         if (result.recheck && !lockResumed) {
             refrontAttempt = 0
-            handler.removeCallbacks(refrontCheck)
+            cancelRefrontCheck()
             handler.postDelayed(refrontCheck, refrontDelayMs(0))
         }
         // Our call screen at once (showWhenLocked).
@@ -516,16 +592,24 @@ object PinLockRuntime {
         // the VoIP call are still there (L5).
         if (result.showVoipCall && mode == LockMode.LOCKED && !ourCall() && VoipCalls.phase == VoipPhase.IN_CALL) {
             // Design 59b §4 (Q59b-9): only a call (IN_COMMUNICATION) - never a ring that flipped to IN_CALL.
+            // Design 144 §7.11 (risk 8): with the access on and Android locked, at most once per call per screen-on, and
+            // none once a settled read said nothing after it - the glance stays, the call goes on.
+            val reads = frontOn()
+            val androidLocked = reads && AndroidLock.androidLocked(context)
             if (!VoipCalls.inCommunication(context)) {
                 AndroidLock.note(context, "VoIP IN_CALL without IN_COMMUNICATION - no call screen sent")
+            } else if (!voipReopenAllowed(reads, androidLocked, voipReopenOffs == screenOffs, voipNoMoreReopen)) {
+                Log.i(ANDROID_LOCK_TAG, "VoIP call screen: not reopened (once per screen-on)")
             } else if (!VoipCalls.reopenCall(context)) {
                 Log.i(LOG_TAG, "No VoIP call screen to bring back")
+            } else if (androidLocked) {
+                voipReopenOffs = screenOffs
             }
         }
         // LOCKED but not shown (the system dialer's call): the re-front loop waits for it to end.
         if (result.mode == LockMode.LOCKED && !result.showLock && !result.showLockLater && !lockResumed && before != LockMode.LOCKED) {
             refrontAttempt = 0
-            handler.removeCallbacks(refrontCheck)
+            cancelRefrontCheck()
             handler.postDelayed(refrontCheck, refrontDelayMs(0))
         }
         if (result.recheckTimeRules) afterUnlock(context)
@@ -535,7 +619,7 @@ object PinLockRuntime {
      * Design 32 step 1: the screen-off's lock-up, planned by [lockUpStarts] and carried out by [lockUp]. A call is
      * ours, Telecom's (the event's reads, no new binder calls before the start) or VoIP.
      */
-    private fun lockUpAtScreenOff(context: Context, event: LockEvent.ScreenOff, result: LockStep) {
+    private fun lockUpAtScreenOff(context: Context, event: LockEvent.ScreenOff, result: LockStep, before: LockMode) {
         val callLive = event.ourCall || event.systemCall || event.voip != VoipPhase.NONE
         val interactive = interactive(context)
         // The keyguard read (a binder call) only as the face: it feeds sawLocked (S3-3).
@@ -545,11 +629,59 @@ object PinLockRuntime {
         // the wait for USER_PRESENT is the longer one (a fingerprint from dark).
         if (kg && AndroidLock.faceOn) AndroidLock.sawLocked(screenOffs)
         // Design 59d step C, design 132: the lock alone whatever kg read (kg still feeds sawLocked above).
-        val start = lockUpStarts(result.showLock, lockOnTop, callLive, interactive)
+        var start = lockUpStarts(result.showLock, lockOnTop, callLive, interactive)
+        // Design 144 §7.5 (the design QA's M6): still synchronous and first - field reads only, no binder call.
+        val reads = frontOn()
+        var followUp = false
+        var skipped: String? = null
+        if (reads && start != LockUpStart.NONE && result.mode == LockMode.LOCKED && !lockResumed) {
+            if (before == LockMode.LOCKED) {
+                // A cover over the keyguard at the screen-off: the fold in memory, kept fresh by the poll.
+                val front = frontFrom(FrontReads.latest, FrontNeed.NOW)
+                if (!glanceStartAllowed(front, guards = false, androidLocked = true, emergency = emergencyNow(context))) {
+                    skipped = "front $front"
+                    start = LockUpStart.NONE
+                }
+            } else if (lockUpSkipsForKept(keptFront, emergencyNow(context))) {
+                // Android open: the front kept from our own callbacks (Home, our screens) is a screen of the emergency set.
+                skipped = "kept front ${keptFront?.pkg}/${keptFront?.cls}"
+                start = LockUpStart.NONE
+            } else {
+                followUp = true
+            }
+        }
         lockUp(context, start, lockAsk(event))
+        skipped?.let { Log.i(ANDROID_LOCK_TAG, "lock-up skipped: $it") }
         AndroidLock.note(context, "screen-off, lock-up $start")
         if (result.mode == LockMode.LOCKED) Log.i(LOG_TAG, "Lock-up at screen-off: $start (call=$callLive, interactive=$interactive, cover=$cover, kg=$kg)")
+        // §7.5: what none of our callbacks sees (an alert, the power menu's SOS over another app) - the follow-up read,
+        // fenced at the screen-off, on the executor; an emergency-set cover makes the glance step aside.
+        if (followUp && start != LockUpStart.NONE) handler.post { lockUpFollowUp(context.applicationContext, screenOffCastAt, 0) }
     }
+
+    /** §7.5's follow-up read after the lock-up with Android open: the front at the paired screen-off event
+     * ([frontAtDark]); unsettled, read again every [FRONT_POLL_MS] up to [SCREEN_PAIR_MS] past the fence; an
+     * emergency-set cover -> the glance steps aside ([stepAsideAfterLockUp]). Main thread. */
+    private fun lockUpFollowUp(app: Context, castAt: Long, tries: Int) {
+        FrontReads.read(app) { st ->
+            if (mode != LockMode.LOCKED || castAt != screenOffCastAt) return@read
+            val front = frontAtDark(st, castAt, FrontOurs(app.packageName), emergencyNow(app))
+            when {
+                stepAsideAfterLockUp(front, emergencyNow(app)) -> {
+                    val aside = stepAsideHook?.invoke() == true
+                    lockOnTop = false
+                    Log.i(ANDROID_LOCK_TAG, "lock-up: step aside for $front (${if (aside) "done" else "no glance to move"})")
+                }
+                front.kind == FrontKind.UNSETTLED && (tries + 1) * FRONT_POLL_MS <= SCREEN_PAIR_MS + 500L ->
+                    handler.postDelayed({ lockUpFollowUp(app, castAt, tries + 1) }, FRONT_POLL_MS)
+                front.kind == FrontKind.UNSETTLED -> Log.i(ANDROID_LOCK_TAG, "lock-up: follow-up read unsettled - the glance stays")
+                else -> Unit
+            }
+        }
+    }
+
+    /** `PinLockActivity`'s step aside (`moveTaskToBack`), set while it exists (design 144 §7.5). Main thread. */
+    var stepAsideHook: (() -> Boolean)? = null
 
     /**
      * Every lock-up at a screen-off, in one place (design 32 step 1 item 1, QA L6): the lock alone, on this thread,
@@ -715,6 +847,8 @@ object PinLockRuntime {
                 androidAskAt = null
                 androidCancelledAskAt = null
                 androidWaited = false
+                // Design 144 §7.2: our broadcast's stamp (a field; the pairing's list is written after the lock-up).
+                screenOffCastAt = System.currentTimeMillis()
                 // The lock-up first ([lockUp]). This broadcast comes after the display is off, and the
                 // lock can't draw while dark: it is drawn only after the next screen-on (design 32).
                 rememberAlarm(app)
@@ -724,6 +858,10 @@ object PinLockRuntime {
                     silencedRing = VoipCalls.ringId
                 }
                 dispatch(app, LockEvent.ScreenOff(ourCall(), systemCall(app), VoipCalls.phase))
+                FrontReads.screenCast(on = false, atMs = screenOffCastAt)
+                // Design 144 §7.8: the loop bound and its ceiling are per screen-on.
+                loopBound = LoopBound()
+                endPoll("the screen went off")
                 // Design 105 §2.2: a rule's clocks are back in the kiosk's list while dark - one pass now (a LOCKED edge's
                 // pass above already added them; LOCKED keeps them in).
                 handler.removeCallbacks(clockSettlePass)
@@ -749,6 +887,9 @@ object PinLockRuntime {
                 // own re-checks follow; a status-bar heal now would be visible).
                 handler.removeCallbacks(screenOffWork)
                 if (intent.action == Intent.ACTION_SCREEN_ON) {
+                    // Design 144 §7.2: our broadcast for the pairing, and the wake the next wake read must reach.
+                    FrontReads.screenCast(on = true, atMs = System.currentTimeMillis())
+                    FrontReads.refreshAccess(app)
                     lastScreenOnElapsed = SystemClock.elapsedRealtime()
                     // PLAN 1o: a new screen-on's tag - from the last stamp; later stamps may set it, none clears it.
                     screenOnPowerWake = powerWakeTag(false, powerChangedAt, lastScreenOnElapsed, lastScreenOffElapsed)
@@ -818,8 +959,9 @@ object PinLockRuntime {
             // rides the background queue) never marks the next wake.
             if (!interactive(app)) return
             AndroidLock.userPresent()
-            // Design 59b §3: Android open - the face's re-front count starts again.
+            // Design 59b §3: Android open - the face's re-front count starts again (design 144 §7.8: the loop bound too).
             faceRefronts = FaceRefronts()
+            loopBound = LoopBound()
             androidWaited = false
             AndroidLock.note(app, "USER_PRESENT")
             if (mode != LockMode.LOCKED) return
@@ -905,6 +1047,9 @@ object PinLockRuntime {
             if (platform) handler.postDelayed(voipGrace, VOIP_PLATFORM_GRACE_MS)
         }
         if (after == VoipPhase.NONE && before != VoipPhase.NONE) {
+            // Design 144 §7.11: the reopen's marks are this call's.
+            voipReopenOffs = null
+            voipNoMoreReopen = false
             dispatch(app, LockEvent.VoipEnded(interactive(app), ours, !ours && telecom, emergency, alarm))
             BootHome.callMayHaveEnded(app)
         }
@@ -996,7 +1141,7 @@ object PinLockRuntime {
             VoipGraceAct.WAKE -> {
                 voipFsiTry = VoipFsiTry(ringId, now, sent = false)
                 Log.i(ANDROID_LOCK_TAG, "VoIP ring: still dark after the grace - the wake and the card")
-                show(app, wake = WakeKind.VOIP)
+                gatedStart(app, "VoipRinging's wake") { show(app, wake = WakeKind.VOIP) }
             }
         }
         // The glance renders the ring again (the card after PLATFORM or WAKE).
@@ -1200,6 +1345,14 @@ object PinLockRuntime {
         noticeWakeFresh = true
         setNoticeWake(ui?.lockWakeOnNotification == true)
         setNoticeAlert(noticeAlertOf(ui?.lockNoticeAlert))
+        setFrontReads(ui?.lockFrontReads == true)
+    }
+
+    /** Design 144 §7.14: the parent's off switch (`launcher_ui.lock_front_reads`; missing = off, today's path). */
+    private fun setFrontReads(on: Boolean) {
+        if (on != FrontReads.switchOn) Log.i(ANDROID_LOCK_TAG, "front reads: ${if (on) "on" else "off"}")
+        FrontReads.switchOn = on
+        appContext?.let { FrontReads.refreshAccess(it) }
     }
 
     /** Process start (off the main thread): the `Ok` cached policy's switch, unless a sync came first. */
@@ -1211,6 +1364,7 @@ object PinLockRuntime {
         }
         if (!noticeWakeFresh) setNoticeWake(ui?.lockWakeOnNotification == true)
         if (!noticeWakeFresh) setNoticeAlert(noticeAlertOf(ui?.lockNoticeAlert))
+        if (!noticeWakeFresh) setFrontReads(ui?.lockFrontReads == true)
     }
 
     private fun setNoticeWake(on: Boolean) {
@@ -1416,8 +1570,9 @@ object PinLockRuntime {
                 }
                 noticeWakes = wakesAfter(noticeWakes, now)
                 Log.i(LOG_TAG, "Notice wake (proximity=${near ?: "unknown"})")
-                // Design 59d step E: the phone's own screen timeout ends the wake (no lockNow of ours).
-                show(app, wake = WakeKind.NOTICE)
+                // Design 59d step E: the phone's own screen timeout ends the wake (no lockNow of ours). Design 144 §7.5:
+                // never over a cover up before the dark.
+                gatedStart(app, "the notice wake") { show(app, wake = WakeKind.NOTICE) }
             }
         } catch (e: Exception) {
             proximityReading = false
@@ -1490,7 +1645,13 @@ object PinLockRuntime {
      */
     fun showIfLocked(context: Context) {
         val app = context.applicationContext
-        handler.postDelayed({ if (mode == LockMode.LOCKED && !lockResumed) show(app) }, LOCK_FALLBACK_MS)
+        handler.postDelayed({ if (mode == LockMode.LOCKED && !lockResumed) gatedStart(app, "showIfLocked") { show(app) } }, LOCK_FALLBACK_MS)
+    }
+
+    /** Home's resume while LOCKED shows the glance (design 16), through the one input (design 144 §7.5). Main thread. */
+    fun showFromHome(context: Context) {
+        val app = context.applicationContext
+        gatedStart(app, "Home's locked resume") { show(context, ask = LockAsk.BOOT) }
     }
 
     /** The lock is active - in memory, else as the last apply stored it (a receiver in a new
@@ -1553,10 +1714,214 @@ object PinLockRuntime {
         } catch (e: Exception) {
             Log.w(LOG_TAG, "Couldn't start the lock screen", e)
         }
+        // Design 144 §7.6, the confirm (K7): with the access on and the screen lit, the glance must resume within
+        // CONFIRM_MS; a start that threw goes the same way at once.
+        if (!fromLockUp && frontOn()) {
+            handler.removeCallbacks(confirmCheck)
+            handler.postDelayed(confirmCheck, if (started) CONFIRM_MS else 0L)
+        }
         return started
     }
 
-    private val refrontCheck = Runnable { runRefrontCheck() }
+    /** Design 144 §7.6: the confirm after our start - the glance didn't resume: counted in the loop bound, then the rule
+     * on a fresh read (`NOTHING` -> one more start; a cover -> left; unsettled -> read again, the poll). Main thread. */
+    private val confirmCheck = Runnable {
+        val app = appContext ?: return@Runnable
+        if (lockResumed || mode != LockMode.LOCKED || !interactive(app) || !frontOn()) return@Runnable
+        Log.i(ANDROID_LOCK_TAG, "confirm: no resume, again")
+        loopBound = loopBound.lost(SystemClock.elapsedRealtime())
+        refrontAttempt = 0
+        cancelRefrontCheck()
+        markAndroidLoss()
+        handler.post(refrontCheck)
+    }
+
+    private val refrontCheck = Runnable { startRefrontCheck() }
+
+    /** Drops the pending check and any read in flight for it. Main thread. */
+    private fun cancelRefrontCheck() {
+        handler.removeCallbacks(refrontCheck)
+        checkSeq++
+    }
+
+    /** Design 144: with the access on, the check runs on a fresh read ([FrontReads]); else at once, as today. */
+    private fun startRefrontCheck() {
+        val app = appContext ?: return
+        if (!frontOn()) {
+            runRefrontCheck()
+            return
+        }
+        val seq = ++checkSeq
+        val need = if (androidLossPending) FrontNeed.LOSS else FrontNeed.NOW
+        FrontReads.read(app, need) { state ->
+            if (seq != checkSeq) return@read
+            pollReads++
+            runRefrontCheck(frontFrom(state, need))
+        }
+    }
+
+    /** Whether the reads run now (design 144 §7.14: the switch, usage access, the glance as the face). */
+    private fun frontOn(): Boolean = frontReadsOn(FrontReads.switchOn, FrontReads.accessGranted, AndroidLock.faceOn)
+
+    /** §7.2's front from a read's [state] for [need], with our own lifecycle's facts now. Main thread. */
+    private fun frontFrom(state: FrontReadState, need: FrontNeed): Front {
+        val app = appContext ?: return Front.UNSETTLED
+        return frontNow(state, need, System.currentTimeMillis(), FrontOurs(app.packageName, ownResumed.toSet()), emergencyNow(app))
+    }
+
+    /** §7.5's emergency set now: the system part, and a clock whose ringing alarm's full-screen intent is posted. */
+    private fun emergencyNow(context: Context): Set<String> {
+        val clocks = clockPackages()
+        return if (com.kidslauncher.mdm.badges.AlarmNoticeReader.ringing(clocks)) emergencyPackages + clocks else emergencyPackages
+    }
+
+    /**
+     * Design 144 §7.5: every start of the glance but the screen-off's lock-up and the rule's own re-front asks the one
+     * input ([glanceStartAllowed]) - on a fresh read ([need]; with Android open the last hour). Without the access, or
+     * with the glance resumed, [start] runs at once (today's gate). Refused: with Android locked and the screen on the
+     * poll brings the glance once a read settles; with Android open [relockIfRefused] locks Android instead (its PIN
+     * secures it, the wake's read decides). Main thread.
+     */
+    private fun gatedStart(context: Context, why: String, need: FrontNeed = FrontNeed.NOW, relockIfRefused: Boolean = false, start: () -> Unit) {
+        val app = context.applicationContext
+        if (!frontOn() || lockResumed) {
+            start()
+            return
+        }
+        val androidLocked = AndroidLock.androidLocked(app)
+        FrontReads.read(app, need, deep = !androidLocked) { state ->
+            if (mode != LockMode.LOCKED) return@read
+            if (lockResumed) {
+                start()
+                return@read
+            }
+            val front = frontFrom(state, need)
+            if (glanceStartAllowed(front, guards = false, androidLocked = androidLocked, emergency = emergencyNow(app))) {
+                start()
+                return@read
+            }
+            Log.i(ANDROID_LOCK_TAG, "start skipped ($why): front $front")
+            when {
+                !androidLocked && relockIfRefused -> AndroidLock.relock(app, "$why, the front $front")
+                androidLocked && interactive(app) -> {
+                    refrontAttempt = 0
+                    cancelRefrontCheck()
+                    markAndroidLoss()
+                    handler.post(refrontCheck)
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    /** §7.5: Home or another of our screens paused with Android open and the screen lit - read every [FRONT_POLL_MS]
+     * until a screen not ours is the newest, [KEPT_FRONT_MAX_MS] at most; that front is what the lock-up reads. */
+    private fun ownScreenLeft(context: Context) {
+        if (!frontOn() || mode == LockMode.LOCKED || !interactive(context)) return
+        keptFront = null
+        keptReadsUntil = SystemClock.elapsedRealtime() + KEPT_FRONT_MAX_MS
+        handler.removeCallbacks(keptRead)
+        handler.post(keptRead)
+    }
+
+    private fun keptFrontCleared() {
+        keptFront = null
+        keptReadsUntil = 0L
+        handler.removeCallbacks(keptRead)
+    }
+
+    private val keptRead: Runnable = Runnable {
+        val app = appContext ?: return@Runnable
+        if (keptReadsUntil == 0L) return@Runnable
+        FrontReads.read(app) { state ->
+            if (keptReadsUntil == 0L) return@read
+            val kept = keptFrontOf(state.fold, app.packageName)
+            when {
+                kept != null -> {
+                    keptFront = kept
+                    keptReadsUntil = 0L
+                    Log.i(ANDROID_LOCK_TAG, "kept front: ${kept.pkg}/${kept.cls}")
+                }
+                SystemClock.elapsedRealtime() < keptReadsUntil -> handler.postDelayed(keptRead, FRONT_POLL_MS)
+                else -> {
+                    keptReadsUntil = 0L
+                    Log.i(ANDROID_LOCK_TAG, "kept front: unknown after ${KEPT_FRONT_MAX_MS / 1000} s")
+                }
+            }
+        }
+    }
+
+    /** The poll's summary line once it ends (the glance back, the screen off, Android open). Main thread. */
+    private fun endPoll(why: String) {
+        if (pollReads > 0) {
+            val secs = (SystemClock.elapsedRealtime() - pollSince) / 1000.0
+            Log.i(ANDROID_LOCK_TAG, "poll: $pollReads reads, ${"%.1f".format(java.util.Locale.ROOT, secs)} s ($why)")
+        }
+        pollReads = 0
+        frontLogged = null
+        nothingOnce = false
+    }
+
+    /**
+     * Design 144 §7.3: the glance's window focus - the instant trigger for what only windows do (the pad, the power menu,
+     * the assistant, a crash dialog, a SystemUI restart's keyguard): lost while resumed -> a read and a line naming
+     * what is in front; back -> the rule at once. `PinLockActivity.onWindowFocusChanged`. Main thread.
+     */
+    fun glanceFocus(context: Context, hasFocus: Boolean, resumed: Boolean) {
+        if (!frontOn() || mode != LockMode.LOCKED) return
+        val app = context.applicationContext
+        if (!hasFocus) {
+            if (!resumed) return
+            FrontReads.read(app) { state ->
+                val front = frontFrom(state, FrontNeed.NOW)
+                Log.i(ANDROID_LOCK_TAG, "focus: lost (${if (front.kind == FrontKind.OURS) "none" else front.toString()})")
+            }
+        } else {
+            Log.i(ANDROID_LOCK_TAG, "focus: back")
+            if (!lockResumed) {
+                refrontAttempt = 0
+                cancelRefrontCheck()
+                handler.post(refrontCheck)
+            }
+        }
+    }
+
+    /** Design 144 §7.3: `onTopResumedActivityChanged(false)` may come before the pause when another activity takes the
+     * top - the read starts there. Main thread. */
+    fun glanceTopLost(context: Context) {
+        if (!frontOn() || mode != LockMode.LOCKED) return
+        FrontReads.read(context.applicationContext) { }
+    }
+
+    /** A wall-clock change (design 144 §7.2): the fold starts again. */
+    private val clockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            FrontReads.reset()
+        }
+    }
+
+    /**
+     * Design 144 §7.4 (rev 6's M1): the system dialer's call end is a push - `TelephonyCallback`'s IDLE runs the rule
+     * when the check yields to Telecom's call (the default SIM only; the 2 s re-read of `isInManagedCall` covers the
+     * rest). Without READ_PHONE_STATE nothing is registered (the re-read stays).
+     */
+    private fun watchCallState(app: Context) {
+        val telephony = app.getSystemService(android.telephony.TelephonyManager::class.java) ?: return
+        val callback = object : android.telephony.TelephonyCallback(), android.telephony.TelephonyCallback.CallStateListener {
+            override fun onCallStateChanged(state: Int) {
+                if (state != android.telephony.TelephonyManager.CALL_STATE_IDLE || yielding != "system_call" || !frontOn()) return
+                Log.i(ANDROID_LOCK_TAG, "call state: idle - the rule runs")
+                refrontAttempt = 0
+                cancelRefrontCheck()
+                handler.post(refrontCheck)
+            }
+        }
+        try {
+            telephony.registerTelephonyCallback(app.mainExecutor, callback)
+        } catch (e: Exception) {
+            Log.w(ANDROID_LOCK_TAG, "Can't watch the call state: ${e.javaClass.simpleName}")
+        }
+    }
 
     /** (4i) `ACTION_POWER_CONNECTED`/`DISCONNECTED`: stamped, and the change's own look ([powerLook]) once,
      * [POWER_RECHECK_MS] later - each change its own (PLAN 1o's code QA L2: a re-plug no longer cancels the unplug's
@@ -1587,6 +1952,17 @@ object PinLockRuntime {
      */
     private fun powerLook(powerAt: Long) {
         val app = appContext ?: return
+        // Design 144 §7.9 row 10: with the access on, a stamp that arrived only ends the SOS window's wait (§7.7) - the
+        // rule runs now; no mark to clear.
+        if (frontOn()) {
+            if (yielding == "sos_window" && screenOnPowerWake && chromeLocked && !lockResumed) {
+                AndroidLock.note(app, "power changed")
+                refrontAttempt = 0
+                cancelRefrontCheck()
+                handler.post(refrontCheck)
+            }
+            return
+        }
         val wake = screenOnPowerWake
         val marked = SystemClock.elapsedRealtime() < sosFlowUntilElapsed
         val step = powerRecheck(chromeLocked, lockResumed, powerAt, lockPausedAt, powerWake = wake, sosMarked = marked)
@@ -1597,7 +1973,7 @@ object PinLockRuntime {
         }
         AndroidLock.note(app, "power changed")
         refrontAttempt = 0
-        handler.removeCallbacks(refrontCheck)
+        cancelRefrontCheck()
         markAndroidLoss()
         runRefrontCheck()
     }
@@ -1616,12 +1992,15 @@ object PinLockRuntime {
         yielding = null
         sosFlowUntilElapsed = 0L
         sosMarkUnlogged = false
-        narrowForSos(context, false)
         // Back after a call the system dialer showed: the camera policy follows (qa-25b-25f M1).
         updateCallForCamera(context, telecomInCall(context))
-        handler.removeCallbacks(refrontCheck)
+        cancelRefrontCheck()
+        handler.removeCallbacks(confirmCheck)
         androidLossPending = false
         androidWaited = false
+        // Design 144 §7.8: the loop bound times how long the glance holds; the poll ends.
+        loopBound = loopBound.resumed(SystemClock.elapsedRealtime())
+        endPoll("the glance resumed")
         // During our call, the call screen goes back on top (qa-10-code #1).
         dispatch(context.applicationContext, LockEvent.LockResumed(ourCall(), VoipCalls.phase))
         // qa-16d-code #2: a desync that begins with the screen on (a quickstep restart, the lock back
@@ -1650,13 +2029,19 @@ object PinLockRuntime {
         lockOnTop = lockOnTopAfter(lockOnTop, LockTopEvent.PAUSE, interactive = interactiveOrUnknown())
         newIntentPauseHeld = !lockOnTop && newIntentPauseKept(wasOnTop, backstopOntoTopAt, SystemClock.elapsedRealtime())
         if (!pauseStartsRefront(chromeLocked, finishing)) return
+        // Design 144 §7.3: with the access on, a read at once and the check on it - the events name what came (rows 7,
+        // 12 and 15's 700 ms not used); the loop bound judges the last re-front.
+        if (frontOn()) {
+            frontLoss(System.currentTimeMillis())
+            return
+        }
         // The rc.2 run's R1: as Android's face a pause just after a screen-on (the SOS gesture's activity starting; a cold
         // one stops the glance only after ~1 s) is a probable SOS at once - never re-fronted over before its stop.
         val pausedNow = SystemClock.elapsedRealtime()
         val ours = androidLossOurs(androidAskAt ?: androidCancelledAskAt, androidAnsweredAt, ownStartAt, ownOthersResumed > 0, pausedNow)
         if (sosMarkAtPause(ours, sosScreenOn(lastScreenOnElapsed, screenOnPowerWake), pausedNow, sosPackage != null)) noteProbableSos(pausedNow)
         refrontAttempt = 0
-        handler.removeCallbacks(refrontCheck)
+        cancelRefrontCheck()
         // Just after a screen-on the stop that marks Emergency SOS may still come (bug 25b-H).
         markAndroidLoss()
         handler.postDelayed(refrontCheck, pauseRefrontDelayMs(sosScreenOn(lastScreenOnElapsed, screenOnPowerWake), SystemClock.elapsedRealtime()))
@@ -1676,13 +2061,36 @@ object PinLockRuntime {
         backstopOntoTopAt = null
         lockOnTop = lockOnTopAfter(lockOnTop, LockTopEvent.STOP, interactive = interactiveOrUnknown())
         if (!stopStartsRefront(chromeLocked, changingConfigurations, finishing)) return
+        // Design 144: the pause started the reads (a stop with no pause of ours seen starts them here).
+        if (frontOn()) {
+            if (lockPausedAt == null) frontLoss(System.currentTimeMillis()) else if (!androidLossPending && yielding == null) {
+                refrontAttempt = 0
+                cancelRefrontCheck()
+                markAndroidLoss()
+                handler.post(refrontCheck)
+            }
+            return
+        }
         noteProbableSos(SystemClock.elapsedRealtime())
         refrontAttempt = 0
-        handler.removeCallbacks(refrontCheck)
+        cancelRefrontCheck()
         // As quick as the pause's check (bug 25b-A): whatever came over the lock - Recents, a
         // SystemUI restart, an app - is covered again within PAUSE_REFRONT_MS.
         markAndroidLoss()
         handler.postDelayed(refrontCheck, PAUSE_REFRONT_MS)
+    }
+
+    /** Design 144 §7.3: the glance lost the front at [atWall] - the loss read reaches its PAUSED, the loop bound judges
+     * the last re-front, the check runs on a read at once and polls from there. Main thread. */
+    private fun frontLoss(atWall: Long) {
+        FrontReads.loss(atWall)
+        loopBound = loopBound.lost(SystemClock.elapsedRealtime())
+        if (pollReads == 0) pollSince = SystemClock.elapsedRealtime()
+        nothingOnce = false
+        refrontAttempt = 0
+        cancelRefrontCheck()
+        markAndroidLoss()
+        handler.post(refrontCheck)
     }
 
     /** qa-59b-code B-3/B-5: the check just scheduled is a fresh loss of the front; a new loss waits for USER_PRESENT anew. */
@@ -1711,9 +2119,6 @@ object PinLockRuntime {
     @Volatile
     var sosPackage: String? = null
 
-    /** The "sos" yield narrows lock task ([LockTaskChrome.sosYield]) - set on the main thread. */
-    private var sosNarrowed = false
-
     /** The lock left the front: probably the Emergency SOS gesture ([sosGestureLikely], bug 25b-H)? Marked silently: the
      * line waits for a check that yields to it ([sosMarkLogDue] - design 59d N1, E7's L2), so neither the wake's own
      * pause/resume pair nor an alarm's screen coming up just after a screen-on logs a probable SOS. */
@@ -1727,23 +2132,14 @@ object PinLockRuntime {
         sosMarkUnlogged = true
     }
 
-    /** The "sos" yield's narrowed lock task on or off (qa-25b-25f H1). Main thread. */
-    private fun narrowForSos(context: Context, on: Boolean) {
-        if (sosNarrowed == on) return
-        sosNarrowed = on
-        Log.i(LOG_TAG, if (on) "SOS yield: lock task narrowed to the lock's helpers and the SOS app" else "SOS yield over: lock task as before")
-        try {
-            LockTaskChrome.sosYield(context.applicationContext, on)
-        } catch (e: Exception) {
-            Log.w(LOG_TAG, "Couldn't change lock task for the SOS yield", e)
-        }
-    }
-
-    private fun runRefrontCheck() {
+    /** The check ([refrontAction]); [front] is the read's (design 144 §7.2; [Front.NO_ACCESS]: today's rows). Main thread. */
+    private fun runRefrontCheck(front: Front = Front.NO_ACCESS) {
         val context = appContext ?: return
         val telecom = telecomInCall(context)
         updateCallForCamera(context, telecom)
         val now = SystemClock.elapsedRealtime()
+        val reads = front.kind != FrontKind.NO_ACCESS
+        if (reads) logFront(front)
         val inputs = RefrontInputs(
             locked = chromeLocked,
             lockResumed = lockResumed,
@@ -1753,15 +2149,36 @@ object PinLockRuntime {
             emergencyFlow = emergencyFlowNow(telecom),
             alarmRinging = alarmNow(context),
             voipCall = VoipCalls.phase != VoipPhase.NONE,
-            sosFlow = sosFlowNow(sosFlowUntilElapsed, now, ownOthersResumed > 0),
+            // Design 144 row 7: SOS by timing only without the access (the events name SOS).
+            sosFlow = !reads && sosFlowNow(sosFlowUntilElapsed, now, ownOthersResumed > 0),
             // Design 59b §3 (P59-3): the face's loss rule - Android locked under it, or open with USER_PRESENT (no binder
             // call without the face, or with the glance in front).
             android = if (chromeLocked && !lockResumed) AndroidLock.loss(context) else null,
-            androidOurs = androidLossOurs(androidAskAt ?: androidCancelledAskAt, androidAnsweredAt, ownStartAt, ownOthersResumed > 0, now),
+            // Design 144 §7.9 row 14: with the access the cancelled ask's 2 min end at a read with nothing in front (its
+            // emergency dialer stopped).
+            androidOurs = androidLossOurs(
+                androidAskAt ?: androidCancelledAskAt.takeUnless { reads && front.kind == FrontKind.NOTHING },
+                androidAnsweredAt, ownStartAt, ownOthersResumed > 0, now,
+            ),
             androidFreshLoss = androidLossPending,
             androidWaited = androidWaited,
+            front = front,
+            loopAllows = loopBound.allows(),
+            sosWindowWaitMs = if (reads) sosWindowWaitMs(lastScreenOnElapsed, screenOnPowerWake, now) else 0L,
         )
         androidLossPending = false
+        // Design 144 §7.2: a re-front asks one more read and goes only if it still says nothing.
+        if (reads && front.kind == FrontKind.NOTHING && !nothingOnce && refrontAction(inputs, refrontAttempt) is RefrontAction.Refront) {
+            nothingOnce = true
+            handler.post(refrontCheck)
+            return
+        }
+        if (front.kind != FrontKind.NOTHING) nothingOnce = false
+        // §7.11 (risk 8): a settled read said nothing after the VoIP call screen's reopen - no more reopens while LOCKED.
+        if (reads && front.kind == FrontKind.NOTHING && voipReopenOffs != null && !voipNoMoreReopen) {
+            voipNoMoreReopen = true
+            Log.i(ANDROID_LOCK_TAG, "VoIP call screen: nothing in front after its reopen - no more reopens while locked")
+        }
         // Design 59b §3 step 6, glance-replug: the face's count and cap for this loss - the screen-on's, or the power change's
         // budget when the loss is the change's.
         val (action, refronts) = faceRefrontStep(inputs, faceRefronts, lockPausedAt, refrontAttempt)
@@ -1773,11 +2190,13 @@ object PinLockRuntime {
         // package, the helpers and the SOS app stay in lock task.
         val sos = sosMarkKept(action)
         if (!sos) sosFlowUntilElapsed = 0L
-        // 59d D (qa-59b-code B-2): as the face SOS is an exemption only - Android's locked keyguard holds, so lock task
-        // isn't narrowed for it.
-        narrowForSos(context, sos && inputs.android == null)
         when (action) {
-            RefrontAction.Stop -> yielding = null
+            RefrontAction.Stop -> {
+                // Design 144 §7.8: the loop bound or its ceiling stopped it - Android's lock until the screen goes off.
+                if (reads && front.kind == FrontKind.NOTHING) loopBound.reached()?.let { Log.i(ANDROID_LOCK_TAG, it) }
+                if (reads) endPoll("stopped")
+                yielding = null
+            }
             is RefrontAction.Yield -> {
                 if (yielding != action.reason) {
                     exemptYields++
@@ -1788,8 +2207,17 @@ object PinLockRuntime {
                 handler.postDelayed(refrontCheck, action.recheckMs)
             }
             is RefrontAction.Refront -> {
-                yielding = null
+                // Design 144 §7.4: a guard a quiet read ended early - the resume ends its yield as after it.
+                yielding = action.endedGuard
                 refrontAttempt++
+                if (reads) {
+                    // Design 144 §7.8: counted for the loop bound; the confirm (in show) follows, no recheck of its own.
+                    loopBound = loopBound.refronted(now)
+                    nothingOnce = false
+                    Log.i(ANDROID_LOCK_TAG, "re-front #${loopBound.total} (front: nothing; $androidLossWhy${action.endedGuard?.let { ", the $it guard ended" } ?: ""})")
+                    show(context, ask = LockAsk.BOOT, noUserAction = true)
+                    return
+                }
                 // Design 59b §3: the face's re-front, counted for the cap.
                 if (action.noUserAction) {
                     val power = if (faceRefronts.powerCovers(lockPausedAt)) " of the power change" else ""
@@ -1812,6 +2240,24 @@ object PinLockRuntime {
                 if (hook != null) hook() else dispatch(context, LockEvent.Unlocked(screenOffs, screenOffs))
             }
         }
+    }
+
+    /** Design 144 §7.11's log: `front: <what>` when it changes (the package and class for a cover), `front: unsettled
+     * (<n> reads)`. Events are held for one check, never stored or sent (139 D11). */
+    private fun logFront(front: Front) {
+        val line = if (front.kind == FrontKind.UNSETTLED) "unsettled" else front.toString()
+        if (line == frontLogged) return
+        frontLogged = line
+        Log.i(ANDROID_LOCK_TAG, if (front.kind == FrontKind.UNSETTLED) "front: unsettled ($pollReads reads)" else "front: $line")
+    }
+
+    /** Design 144 §7.5: a rule boundary's time-rule screen waits while the front kept with Android open is a screen of
+     * the emergency set ([lockUpSkipsForKept]); its next re-check (Home, the screen-on) brings it. Main thread. */
+    fun timeRuleStartHeld(context: Context): Boolean {
+        if (!frontOn() || mode == LockMode.LOCKED) return false
+        val held = lockUpSkipsForKept(keptFront, emergencyNow(context.applicationContext))
+        if (held) Log.i(ANDROID_LOCK_TAG, "time-rule screen held: kept front ${keptFront?.pkg}/${keptFront?.cls}")
+        return held
     }
 
     /** "Emergency call" was tapped on the lock less than [EMERGENCY_FLOW_MS] ago (the self-update

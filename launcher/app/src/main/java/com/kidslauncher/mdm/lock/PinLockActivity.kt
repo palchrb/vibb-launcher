@@ -292,6 +292,8 @@ class PinLockActivity : AppCompatActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        // Design 144 §7.3: the instant trigger for windows over the glance (the pad, the power menu, a crash dialog).
+        PinLockRuntime.glanceFocus(this, hasFocus, resumed)
         if (hasFocus && askedAt != null) {
             handler.removeCallbacks(askCheck)
             val wait = ANDROID_ASK_TIMEOUT_MS - (askAge() ?: 0L)
@@ -472,6 +474,8 @@ class PinLockActivity : AppCompatActivity() {
         VoipCalls.addListener(voipListener)
         // Design 59: USER_PRESENT after Android's keyguard went comes here first.
         PinLockRuntime.androidUnlockHook = androidUnlockHook
+        // Design 144 §7.5: the lock-up's step aside for an emergency-set screen found only after it.
+        PinLockRuntime.stepAsideHook = stepAsideHook
         render()
         // Design 25, "Lock background": Home's wallpaper (or the parent's lock picture) behind
         // the glance once the store has worked it out; the plain ground until then.
@@ -655,6 +659,18 @@ class PinLockActivity : AppCompatActivity() {
         }
     }
 
+    /** Design 144 §7.5: the glance's task to the back (it works under the kiosk's lock task, rev 4 §6.5's M4) - the
+     * cover found after the lock-up is in front again. */
+    private val stepAsideHook: () -> Boolean = {
+        !isFinishing && runCatching { moveTaskToBack(true) }.getOrDefault(false)
+    }
+
+    /** Design 144 §7.3: another activity took the top - the read starts here, before the pause. */
+    override fun onTopResumedActivityChanged(isTopResumedActivity: Boolean) {
+        super.onTopResumedActivityChanged(isTopResumedActivity)
+        if (!isTopResumedActivity) PinLockRuntime.glanceTopLost(this)
+    }
+
     override fun onPause() {
         resumed = false
         handler.removeCallbacks(voipAnswerCheck)
@@ -682,6 +698,7 @@ class PinLockActivity : AppCompatActivity() {
         PinLockRuntime.removeChromeListener(chromeListener)
         VoipCalls.removeListener(voipListener)
         if (PinLockRuntime.androidUnlockHook === androidUnlockHook) PinLockRuntime.androidUnlockHook = null
+        if (PinLockRuntime.stepAsideHook === stepAsideHook) PinLockRuntime.stepAsideHook = null
         handler.removeCallbacksAndMessages(null)
         // Its dialogs go with it (a leaked window fires no dismiss listener).
         openDialogs.clear()

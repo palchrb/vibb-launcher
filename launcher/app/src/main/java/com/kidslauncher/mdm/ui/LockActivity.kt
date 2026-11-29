@@ -671,6 +671,8 @@ class LockActivity : UIObjectActivity() {
          * this screen. One instance (E6's L5): a redirect while one is in Home's task reuses it -
          * [startNow]'s CLEAR_TOP | SINGLE_TOP, what it opened above it there (the phone book) closes. */
         fun start(context: Context) {
+            // Design 144 §7.5: not over an emergency-set screen the kid opened from Home (its next re-check brings it).
+            if (PinLockRuntime.timeRuleStartHeld(context)) return
             // Design 59d step A (qa-59b-code B-1): not showWhenLocked - as Android's face with its keyguard locked it
             // waits for the unlock (it would land behind the keyguard and un-occlude it); at once otherwise.
             com.kidslauncher.mdm.lock.KeyguardCover.afterAndroidUnlock(context, "the time-rule screen") { startNow(it) }

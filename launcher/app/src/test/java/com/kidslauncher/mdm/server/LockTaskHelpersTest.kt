@@ -268,15 +268,15 @@ class LockTaskHelpersTest {
     }
 
     /** Design 105 §2.1: the rule's clocks are in the kiosk-on LOCKED row always, in the not-LOCKED rows only while dark;
-     * the SOS-narrowed row and the kiosk off don't take them; the fallback uses the stored ones. */
+     * the kiosk off doesn't take them; the fallback uses the stored ones. */
     @Test
     fun `the rule clock pins are in the list while LOCKED or dark only`() {
         val own = "me.vibb.launcher"
         val clock = "org.fossify.clock"
         val kiosk = setOf(own, "org.example.game")
         val pins = setOf(clock)
-        fun packages(locked: Boolean, dark: Boolean, kioskPackages: Set<String>? = kiosk, sos: Set<String>? = null, route: String? = null, closing: Boolean = false) =
-            lockTaskWhileLocked(kioskPackages, 127, false, locked, own, setOf("com.android.phone"), sosNarrowed = sos, routePin = route, routeClosing = closing, ruleClockPins = pins, dark = dark).packages
+        fun packages(locked: Boolean, dark: Boolean, kioskPackages: Set<String>? = kiosk, route: String? = null, closing: Boolean = false) =
+            lockTaskWhileLocked(kioskPackages, 127, false, locked, own, setOf("com.android.phone"), routePin = route, routeClosing = closing, ruleClockPins = pins, dark = dark).packages
         assertEquals(kiosk + clock, packages(locked = true, dark = false))
         assertEquals(kiosk + clock, packages(locked = true, dark = true))
         assertEquals(kiosk, packages(locked = false, dark = false))
@@ -284,8 +284,7 @@ class LockTaskHelpersTest {
         assertEquals(kiosk + settings, packages(locked = false, dark = false, route = settings))
         assertEquals(kiosk + clock + settings, packages(locked = false, dark = true, route = settings))
         assertEquals(kiosk, packages(locked = false, dark = false, closing = true))
-        // SOS-narrowed and the kiosk off: as before.
-        assertEquals(setOf(own, "com.android.phone"), packages(locked = true, dark = true, sos = setOf("com.android.phone")))
+        // The kiosk off: as before.
         assertEquals(setOf(own, "com.android.phone"), packages(locked = true, dark = true, kioskPackages = null))
         assertEquals(null, packages(locked = false, dark = true, kioskPackages = null))
         // The fallback: out unlocked and lit, in LOCKED or dark.

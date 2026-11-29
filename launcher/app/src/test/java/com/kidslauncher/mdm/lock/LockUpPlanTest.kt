@@ -171,7 +171,7 @@ class LockUpPlanTest {
         val dispatch = body(code, "dispatch")
         val routed = dispatch.indexOf("if (event is LockEvent.ScreenOff) {")
         assertTrue(dispatch, routed >= 0)
-        assertTrue(dispatch.substring(routed).substringBefore("} else if (result.showLock) {").contains("lockUpAtScreenOff(context, event, result)"))
+        assertTrue(dispatch.substring(routed).substringBefore("} else if (result.showLock) {").contains("lockUpAtScreenOff(context, event, result, before)"))
         assertTrue(dispatch.contains("show(context, wake = WakeKind.VOIP.takeIf { result.wake }, ask = lockAsk(event), sameLockUp = event is LockEvent.ScreenOn)"))
         val atScreenOff = body(code, "lockUpAtScreenOff")
         assertTrue(atScreenOff.contains("val callLive = event.ourCall || event.systemCall || event.voip != VoipPhase.NONE"))

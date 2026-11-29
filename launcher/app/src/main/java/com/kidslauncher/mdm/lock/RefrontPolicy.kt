@@ -44,6 +44,13 @@ data class RefrontInputs(
     /** qa-59b-code B-5: Android read open with no `USER_PRESENT` once already ([AndroidLoss.WAIT]) - this check is the
      * wait's end: the RELOCK backstop ([relockBackstop]). */
     val androidWaited: Boolean = false,
+    /** Design 144 §7.2: what the usage events say is in front ([Front.NO_ACCESS]: no access or the off switch - every row
+     * of today, unchanged, §7.12). Any other value takes [frontLossStep]. */
+    val front: Front = Front.NO_ACCESS,
+    /** Design 144 §7.8: the loop bound and its ceiling allow a re-front ([LoopBound.allows]). */
+    val loopAllows: Boolean = true,
+    /** Design 144 §7.7: a `NOTHING` read waits this long for the SOS gesture's window to end ([sosWindowWaitMs]). */
+    val sosWindowWaitMs: Long = 0L,
 )
 
 /** Design 59b §3: what Android's keyguard is while the face lost the front. */
@@ -199,8 +206,9 @@ sealed interface RefrontAction {
 
     /** Bring the lock back now and look again in [nextCheckMs]. [noUserAction]: the face's re-front (design 59b §3
      * step 5) - `FLAG_ACTIVITY_NO_USER_ACTION`, so the covered app gets no user-leave hint (no PiP, no Element
-     * hang-up, design 57). */
-    data class Refront(val nextCheckMs: Long, val noUserAction: Boolean = false) : RefrontAction
+     * hang-up, design 57). [endedGuard]: design 144 §7.4 - a guard (the emergency flow, the alarm, VoIP) a settled,
+     * quiet read ended early; the glance's resume ends its yield as after that yield. */
+    data class Refront(val nextCheckMs: Long, val noUserAction: Boolean = false, val endedGuard: String? = null) : RefrontAction
 
     /** Design 59b §2 (Q59b-6): as the face, Android is open with a `USER_PRESENT` since the LOCKED edge - the leave
      * without Home (the glance's `USER_PRESENT` path), never a re-front. */
@@ -227,6 +235,8 @@ fun refrontAction(inputs: RefrontInputs, attempt: Int): RefrontAction = when {
     !inputs.locked || inputs.lockResumed -> RefrontAction.Stop
     inputs.android == null -> RefrontAction.Stop
     inputs.android == AndroidLoss.WAIT && inputs.androidWaited -> relockBackstop(inputs, attempt)
+    // Design 144 §7.1: with usage access the events say what is in front.
+    inputs.front.kind != FrontKind.NO_ACCESS -> frontLossStep(inputs)
     else -> androidLossStep(inputs, attempt)
 }
 
@@ -588,8 +598,9 @@ fun guardRearm(guard: CrashGuard, nowMs: Long): CrashGuard {
 /**
  * Bug 25b-H: Emergency SOS. Five quick power presses make SystemUI start the SOS activity (Personal
  * Safety's countdown, AOSP's Emergency information) as a task of its own - pinned - and the
- * re-front would cover it within [PAUSE_REFRONT_MS]. No app can see which activity is in front
- * (usage events need a permission a device owner can't grant itself), so the timing tells: AOSP
+ * re-front would cover it within [PAUSE_REFRONT_MS]. Without usage access no app sees which activity is in front (a
+ * device owner can't grant that access itself: the parent's on-phone step, design 144 §7.10 - with it the events name
+ * the SOS, [frontLossStep]), so the timing tells: AOSP
  * 16's GestureLauncherService counts presses at most 500 ms apart and, once two came quickly,
  * swallows the rest while the screen is on - the screen turns on at the first or second press and
  * stays on, and the fifth comes at most about 2 s later. A *stop* of the lock within

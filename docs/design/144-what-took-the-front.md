@@ -1,6 +1,8 @@
 # 144 - What took the glance's front: every cover, every signal, and the one rule
 
-Status: design rev 10, 2026-11-29 (PLAN 1p), branch `glance-rev5`. Docs only. Rev 10 takes the focused QA of rev 9's
+Status: design rev 10, 2026-11-29 (PLAN 1p), branch `glance-rev5`; built 2026-11-29 (the build corrected §7.5's
+wording after §6.6: 16's emergency dialer and Google's SOS don't survive a screen-off stop - no logic change; the
+pairing is by order, §7.2). Rev 10 takes the focused QA of rev 9's
 closed rule (1f455d7a3: 1H 2M 4L, all taken; §13.1); rev 9 took rev 8's QA and restated the fold as one closed rule
 (§7.2); rev 8 took rev 7's
 (77757734d), rev 7 took rev 6's (0fa3cb6a2), rev 6 took rev 5's (f7430c149: 4H 6M 5L - every kind of read
@@ -413,7 +415,7 @@ pre-fence special case and the per-kind fences go; the same cases come out of th
 | PAUSED of anything else | nothing |
 | STOPPED of `N`'s class, `dark` closed, `pausedSince` | `ended` = true. Matched by class, so the PAUSED is what ties the STOPPED to *this* instance: WM reports an activity's PAUSED before its STOPPED (§12 item 1, 14 and 16); a hop within one class (A starting a new A) leaves the old A's PAUSED *before* the new RESUMED, so the old one's later STOPPED finds `pausedSince` false and ends nothing (rev 10's M2) |
 | STOPPED of anything while `dark` is open, or of another activity | nothing (the sleep's stops never end a cover; an older activity's stop doesn't matter) |
-| `SCREEN_NON_INTERACTIVE` paired with our `ACTION_SCREEN_OFF` (within 2 s) | `dark` = open, `darkAt` = its stamp |
+| `SCREEN_NON_INTERACTIVE` paired with our `ACTION_SCREEN_OFF` (within 2 s; paired by order - the first unused broadcast of its kind from 250 ms before it on, never "the newest": §6.6's finding 3) | `dark` = open, `darkAt` = its stamp |
 | `SCREEN_NON_INTERACTIVE` not yet paired and younger than 2 s (our broadcast comes ~0.5 s after it) | the fold stops there: events after it wait, the read is `UNSETTLED` until the pairing is decided (rev 10's L1) |
 | `SCREEN_INTERACTIVE` paired with our `ACTION_SCREEN_ON` | `dark` = closed, `wakeAt` = its stamp |
 | either screen event unpaired (a dream's start or end, the phone still interactive) | nothing |
@@ -564,13 +566,18 @@ Nødsamtale; a rule must not hang on a lag) - only its *glance* start (`TimeRule
     phone start from Home - the emergency dialer, and Google's SOS screen from the power menu's Emergency button, which
     the power menu offers under lock task when the server turns on `GLOBAL_ACTIONS` (`LockTaskHelpers.kt:192-201`). The
     lock-up skips the start when that front is in the emergency set and not stopped - a field read on main, so the order
-    holds. This matters most for Google's SOS: covered, it closes itself and a step aside can't bring it back (rev 4
-    §6.5) - whether a cover in the dark does the same is rev 4 §7.7's open row, so it must not be covered at all.
+    holds. For Google's SOS on 16 the skip saves nothing at this screen-off: it closes itself at any screen-off stop,
+    covered or not (rev 4 §6.5, and E10/E19 in §6.6) - the skip still keeps the glance off any screen of the set that
+    does survive a dark (an OEM's, an alert).
   - *What none of our callbacks sees* (an alert or the power menu's SOS over another app, a screen opened from such an
     app): the glance starts as today, and the read above follows on the executor, fenced at the screen-off. If it finds
     an emergency-set cover, **the glance steps aside while still dark** (`moveTaskToBack`, which works under the kiosk's
-    lock task - rev 4 §6.5's M4 row) and `lockOnTop` becomes false (rev 8's L4); at the wake the cover is in front again
-    (a dialer or an alert survives being stopped [E19, §6.6: **not 16's emergency dialer** - Google's dialer ends itself when it stops at a screen-off, covered or not; the probe cover survives and is back 2-3 ms after the wake; an alert not measured]). If the screen came back on first (a quick double
+    lock task - rev 4 §6.5's M4 row) and `lockOnTop` becomes false (rev 8's L4); at the wake a cover that survives being
+    stopped is in front again (the probe cover is back 2-3 ms after the wake [E19, §6.6]). 16's emergency dialer and
+    Google's SOS hold screen don't survive it: each ends itself when it stops at a screen-off, covered or not [E10, E19,
+    §6.6], so for them the step aside saves nothing - the rule still answers right (they leave no RESUMED at the wake:
+    the glance, or the wake bound's nothing); an alert is not measured, the Jelly's (Unihertz's) dialer and SOS are
+    open. If the screen came back on first (a quick double
     press), the glance steps aside at once on the read's verdict - a frame or two of the glance over it. An unsettled
     read there leaves the glance (today's lock-up). When the cover later closes into Home behind the keyguard, that is
     K4 (R16). Rows E14, E17, E18, E19.
