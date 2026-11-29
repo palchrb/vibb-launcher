@@ -196,6 +196,8 @@ class Application : android.app.Application() {
             com.kidslauncher.mdm.portal.preparePortalProcess()
             return
         }
+        // Design 144 rev 10's probe (never merged): the hop cover's own process runs nothing of ours.
+        if (getProcessName()?.endsWith(":probehop") == true) return
         instance = this
         // First, and on its own: the call services (screening, redirection, in-call) run in this
         // process and read the rules from memory. If anything below throws, they must still have

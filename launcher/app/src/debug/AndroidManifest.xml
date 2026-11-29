@@ -45,5 +45,27 @@
             android:name="com.kidslauncher.mdm.places.PlacesDebugReceiver"
             android:exported="true"
             android:permission="android.permission.DUMP" />
+        <!-- Design 144's probe (rev 4, rev 10; never merged): showWhenLocked covers in tasks of their own. -->
+        <activity
+            android:name="com.kidslauncher.mdm.lock.FloatingProbeActivity"
+            android:exported="true"
+            android:taskAffinity="me.vibb.probe.floating"
+            android:theme="@android:style/Theme.DeviceDefault.Dialog" />
+        <activity
+            android:name="com.kidslauncher.mdm.lock.FullProbeActivity"
+            android:exported="true"
+            android:taskAffinity="me.vibb.probe.full"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+        <activity
+            android:name="com.kidslauncher.mdm.lock.RwpProbeActivity"
+            android:exported="true"
+            android:resumeWhilePausing="true"
+            android:taskAffinity="me.vibb.probe.rwp"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+        <activity
+            android:name="com.kidslauncher.mdm.lock.HopProbeActivity"
+            android:exported="true"
+            android:process=":probehop"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
     </application>
 </manifest>
