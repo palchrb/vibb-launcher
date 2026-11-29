@@ -4234,3 +4234,42 @@ their own, a dialog theme and full screen), reverted in `d9c90845f` - never merg
 
 No product code changed (the probe is reverted). Each emulator was shut down at once after its last row (Android 16
 at 23:52, Android 14 at 23:59 UTC) and the lock released.
+
+## 6cq. Design 144 rev 10: the rows the closed rule rests on (E10, E16, E4, E20, E19, E21) - run 2026-11-29
+
+Rev 10's rows (design 144 §8.2; §6.6 there has what they mean) on **Android 16** (`jelly36`, 15:27-15:59 UTC) and then
+**Android 14** (`compat34`, 16:00-16:09 UTC), one emulator at a time on port 5556, each session under
+`/home/palchrb/heavy.lock`, started only with no other emulator running and at least 7000 MB free, with the owner's OK.
+Cold boots without a wipe over §6cp's state, the Child PIN 2580 typed once after the boot, no server, the battery at 80 %
+(`adb emu power capacity 80`), usage access `appops set ... GET_USAGE_STATS allow`, the SOS gesture at `PG=0.25`. The
+build: a third probe, `1886ed597` on branch `probe-144c` (§6cm's and §6cp's probe; the screen events and our
+`ACTION_SCREEN_ON`/`OFF` logged with elapsed and wall stamps, a poll at each screen-off too; a probe cover that hops after
+2 s to `HopProbeActivity` in a cold process of its own, `android:process=":probehop"`, in four modes; a
+`resumeWhilePausing` cover; a `hold` broadcast that skips the lock-up and the re-front for N s, so a cover stays in front
+through a dark), reverted in `c5ef28f40` - never merged. Scripts and logs in `~/emu-gate-144c/` (`lib.sh`, `rows.sh`,
+`ev.py`; not committed). A plug change wakes neither image (§6cl), so "a plug-in's wake" is `unplug` before the dark,
+then `set usb 1; input keyevent KEYCODE_WAKEUP`. Times are the usage events' stamps.
+
+| Row | Steps | Android 16 | Android 14 |
+|---|---|---|---|
+| E10 a cover through a dark | the lit glance, `am start -f 0x10008000 -n .../FullProbeActivity`, `hold 60`, `KEYCODE_POWER`; a press (or the plug-in's wake) after 5 s or 25 s | `SCREEN_NON_INTERACTIVE` first; the sleep's PAUSED +0.50-0.54 s, STOPPED +0.53-0.57 s; our screen-off +0.51-0.55 s; the lock-up NONE (held). At the wake the cover RESUMED 1-9 ms after `SCREEN_INTERACTIVE` (read 3-40 ms), our screen-on 7-45 ms after - press 5 s and 25 s, plug-in 5 s and 25 s (4 of 4) | the same: sleep PAUSED +0.50-0.54 s, STOPPED +0.54-0.57 s, our screen-off +0.53-0.57 s; the cover RESUMED 4-42 ms after (3 of 3, read up to 102 ms), our screen-on 43-82 ms after |
+| E10 the clock's timer | `SET_TIMER` 6 s `SKIP_UI`, ringing over the glance, then the row above | `ExpiredTimersActivity` survives: RESUMED 6 ms after `SCREEN_INTERACTIVE` (1 of 1); afterwards `am force-stop` / `pm clear` of the clock | not run |
+| E10 Google's SOS through a dark | the SOS from the lit glance, 2 s, `hold 60`, `KEYCODE_POWER` (try 1) / `KEYCODE_SLEEP` (try 2), a wake 4-5 s later | **ends itself at its stop** (`Activity reported stop, but no longer stopping ... DESTROYING`), 2 of 2; at the wake WM resumed the glance. Try 1: the press 2 s after the gesture didn't turn the screen off, the next did | not run (14's SOS crashes at its call) |
+| E10 the SOS gesture from a dark phone | 4.5 s dark, five presses | the first press wakes (`SCREEN_INTERACTIVE`, the glance RESUMED 2-5 ms after); the SOS RESUMED 1.10-1.11 s after `SCREEN_INTERACTIVE` (3 of 3) | the same, 1.14-1.15 s (2 of 2) |
+| E10 quick toggle | §6cm's lit SOS (the presses 0.25 s apart) | once our screen-off came 278 ms after `SCREEN_NON_INTERACTIVE` and 5 ms after the next `SCREEN_INTERACTIVE` | not seen |
+| E16 hops | `hold 14`, the probe cover with `--es hop normal\|tramp\|finishfirst\|self --ei hopDelay 2000 --ei hopLife 3000` over the lit glance | A PAUSED, B RESUMED 93-118 ms later (cold process), A STOPPED 0.28-0.63 s after B's RESUMED - normal, tramp, finishfirst alike (2 of 2 each); self: A' RESUMED 2 ms after A's PAUSED, A STOPPED 12-19 ms after (2 of 2). A closing cover: the one under RESUMED 0-2 ms after its PAUSED | B RESUMED 72-82 ms after A's PAUSED, A STOPPED 0.33-0.82 s after (1 each); self 1 ms, A STOPPED 33 ms after |
+| E16 others | a floating cover (`life 2000`) over the full one; the pad's Emergency, 5 s, Back | floating: the full cover RESUMED 6 ms after the floating's PAUSED, the floating STOPPED 0.28 s later (2 of 2); the dialer: `EmergencyDialerActivity` RESUMED, PAUSED +10 ms, `DialPadActivity` RESUMED +2 ms, the first STOPPED +0.76 s; Back: the first RESUMED 1 ms after the pad's PAUSED, the glance 25 ms later | floating: 1 ms, STOPPED 15 ms later; the dialer not produced (the tap hit the glance's own Emergency call) |
+| E16 a start's bounce | every `showWhenLocked` start over the lit glance | often RESUMED, PAUSED, RESUMED of the new screen within 1-4 ms | the same; also the dream |
+| E4 a dream | `screensaver_enabled 1`, `screensaver_activate_on_sleep 1`, AC, the 60 s timeout (the launcher keeps it at 60 s), a tap after 70 s | after `pm clear` of the clock (a stale timer woke the first try at once): `SCREEN_NON_INTERACTIVE` at the dream's start with no `ACTION_SCREEN_OFF`; `deskclock/android.service.dreams.DreamActivity` RESUMED +70 ms; today's re-fronts dropped (twice); the tap: the dream PAUSED, the glance RESUMED +3 ms, `SCREEN_INTERACTIVE` with no `ACTION_SCREEN_ON`, the dream STOPPED +43 ms (1 of 1) | the same (+65 ms, the dream's bounce, STOPPED +41 ms; 1 of 1). Settings restored after |
+| E20 resume-while-pausing | `am start -n .../RwpProbeActivity` over the lit glance, 3 s, a tap | the glance's PAUSED 0-1 ms before the cover's RESUMED, then its PAUSED and RESUMED (3 of 3) | 2-3 ms before; the same bounce (2 of 2) |
+| E21 a blocked start over a cover | the probe cover (or the SOS) in front, `hold 20`, `unplug; set usb 1` and §6cm's blocked start | probe: `BlockedAppActivity` RESUMED 59-79 ms after the cover's PAUSED, the cover's lit STOPPED 0.46-0.56 s after that, `mKeyguardOccluded=false`, the cover a stopped record under the blocked task (2 of 2). SOS: RESUMED 0-6 ms after, the SOS STOPPED 0.30-0.34 s after, destroyed ~6.4 s later (2 of 2) | probe: 50 ms, STOPPED 0.38 s after (1 of 1); SOS: 58 ms, STOPPED 0.51 s after, gone at its stop (1 of 1) |
+| E19 covered in the dark | a cover in front, `KEYCODE_SLEEP` (today's lock-up starts the glance over it), the probe's `act back` 1 s later, `WAKEUP` 3 s after; "uncovered": `hold 15` first, no step aside | probe cover: `moveTaskToBack=true`, back at the wake 2-3 ms after `SCREEN_INTERACTIVE` (2 of 2). **The emergency dialer: ended itself at its stop at the screen-off** (covered 1, uncovered 1). **Google's SOS: gone** (covered 1). The power menu: `GLOBAL_ACTIONS` already set (113); `adb emu event send EV_KEY:KEY_POWER:1 EV_SYN:0:0`, 1.6 s, `...:0` - no menu: **not producible** | probe cover: back 3 ms after (1 of 1); 14's SOS: gone (1 of 1) |
+
+**Read:** every row the closed rule rests on held on both images (E10's order and gaps, E16's next-RESUMED-first, E4's
+unpaired screen events, E20). Two outcomes go against §7.5's assumptions: 16's emergency dialer and Google's SOS end
+themselves when they stop at a screen-off, covered or not, so the step aside can't bring them back (design 144 §6.6
+items 1-2, Q12). The probe's own process (`:probehop`) first ran our `Application` start and re-fronted the glance; the
+probe was rebuilt with that process skipped before the counted tries.
+
+No product code changed (the probe is reverted). Each emulator was shut down (`adb shell sync`, `emu kill`) right after its
+last row (Android 16 at 15:59:40, Android 14 at 16:09:16 UTC) and the lock released.
