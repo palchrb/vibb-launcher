@@ -91,6 +91,12 @@ object FrontReads {
         executor.execute { accessGranted = UsageAccess.granted(app) }
     }
 
+    /** Usage access read now, on the caller's thread (the gate's B-1: before `ProcessStart`'s gate reads it; one AppOps
+     * check). */
+    fun refreshAccessNow(context: Context) {
+        accessGranted = UsageAccess.granted(context.applicationContext)
+    }
+
     /**
      * A read for [need] ([deep]: Android open, §7.5 - the last hour folded afresh); [done] gets the state on the main
      * thread. Coalesced: one read in flight, the requests meanwhile ride the next.

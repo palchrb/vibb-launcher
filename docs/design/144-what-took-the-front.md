@@ -869,6 +869,21 @@ no-access path is today's code, a **per-phone off switch** can run it with the a
 - **The guards** (L2) the start sites' own gates may lack (a ringing alarm, the emergency flow) are the input's; a read
   short only of its one quiet read is taken again after 50 ms (L3); without usage access a read is `NO_ACCESS` (L6).
 
+### 7.16 The gate's fixes (§6cr: B-1, A-1, A-2)
+
+- **B-1**: `ProcessStart` reads the cached policy's switch and usage access on main right before its dispatch (a sync's
+  switch is never overwritten), so a restarted process with Android open never takes today's path over the emergency
+  dialer while the switch is cached On.
+- **A-1**: the LOCKED lock-up reads a fold stopped at this screen-off's own off event as it stands whatever the read's
+  age (the events are stored in order; the off event is in). When it still skips (in doubt, or a cover), it reads again
+  in the dark every 200 ms, up to 5 s after our screen-off: `NOTHING` - the paired off, a cover's lit stop and its quiet
+  time - starts the glance in the dark as today's lock-up would; a cover not stopped while lit (16's SOS hold screen,
+  the dialer, 14's countdown, which survives the dark) is left to the wake's read.
+- **A-2**: the wake bound also ends an `N` that resumed inside the dark and was PAUSED and STOPPED in that same dark (WM
+  resuming the task under the glance's step aside): a screen that turned the screen on isn't put to sleep in its own
+  dark (rev 10's H1 stays: resumed, or only paused, until the wake it is a cover), and in the dark the bound never
+  reaches it (its RESUMED is after the last wake).
+
 ## 8. What remains (rev 8, usage access on)
 
 | # | What | Kind, how long | How often | Why it stays |

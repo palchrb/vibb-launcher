@@ -10,6 +10,10 @@ package com.kidslauncher.mdm.lock
  * and the glance as Android's face; else every rule runs as today (§7.12). */
 fun frontReadsOn(switchOn: Boolean, usageAccess: Boolean?, face: Boolean): Boolean = switchOn && usageAccess == true && face
 
+/** The gate's B-1: the switch as `ProcessStart` reads it - a sync's ([syncSeen]: [current] is the parent's, never
+ * overwritten) or else the cached policy's ([cached]; `null` = no cached policy or no key: off, today's path). */
+fun frontSwitchAtStart(syncSeen: Boolean, current: Boolean, cached: Boolean?): Boolean = if (syncSeen) current else cached == true
+
 /**
  * §7.5: may the glance start now? [front] is the read's ([Front.NO_ACCESS]: today's own gate decides alone); [guards]:
  * a live call, the glance's own emergency flow, a ringing alarm, a VoIP ring or call; [androidLocked]: Android's

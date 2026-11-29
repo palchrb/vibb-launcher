@@ -490,6 +490,8 @@ object PinLockRuntime {
                 Log.w(LOG_TAG, "Boot Home check failed", e)
                 false
             }
+            // The gate's B-1: the reads' switch and usage access before the start's own gate reads them.
+            frontReadsAtStart(app)
             // Counted from DISABLED, the process's real start ([decide] only set the mode early),
             // so a LOCKED start refreshes the chrome and the camera lock once, as before.
             dispatch(
@@ -641,14 +643,17 @@ object PinLockRuntime {
         val reads = frontOn()
         var followUp = false
         var skipped: String? = null
+        var darkRetry = false
         if (reads && start != LockUpStart.NONE && result.mode == LockMode.LOCKED && !lockResumed) {
             if (before == LockMode.LOCKED) {
                 // A cover over the keyguard at the screen-off: the fold in memory, kept fresh by the poll - a stale one is
-                // in doubt, one stopped at this screen-off's own off event is read as it stands (QA M2).
+                // in doubt, one stopped at this screen-off's own off event is read as it stands (QA M2, the gate's A-1).
                 val front = frontAtLockUp(FrontReads.latest, System.currentTimeMillis(), FrontOurs(context.packageName, ownResumed.toSet()), emergencyNow(context))
                 if (!glanceStartAllowed(front, guards = false, androidLocked = true, emergency = emergencyNow(context))) {
                     skipped = "front $front"
                     start = LockUpStart.NONE
+                    // The gate's A-1: in doubt, or a cover - read again in the dark ([lockUpInDark]).
+                    darkRetry = front.kind == FrontKind.UNSETTLED || front.kind == FrontKind.COVER
                 }
             } else if (lockUpSkipsForKept(keptFront, emergencyNow(context))) {
                 // Android open: the front kept from our own callbacks (Home, our screens) is a screen of the emergency set.
@@ -665,7 +670,47 @@ object PinLockRuntime {
         // §7.5: what none of our callbacks sees (an alert, the power menu's SOS over another app) - the follow-up read,
         // fenced at the screen-off, on the executor; an emergency-set cover makes the glance step aside.
         if (followUp && start != LockUpStart.NONE) handler.post { lockUpFollowUp(context.applicationContext, screenOffCastAt, 0) }
+        if (darkRetry) {
+            val ask = lockAsk(event)
+            val castAt = screenOffCastAt
+            handler.postDelayed({ lockUpInDark(context.applicationContext, castAt, ask) }, FRONT_POLL_MS)
+        }
     }
+
+    /**
+     * The gate's A-1: the LOCKED lock-up was skipped (in doubt, or for a cover), so the next wake would show Android's
+     * lock until its read. While still dark, read every [FRONT_POLL_MS] ([lockUpDarkRetry]): once the off event is
+     * paired and a stopped cover's quiet time is over, `NOTHING` starts the glance in the dark, as today's lock-up would
+     * have; a cover still up (not stopped while lit - it may survive the dark, 14's SOS countdown), ours, or
+     * [LOCK_UP_DARK_RETRY_MS] past our screen-off leave it to the wake's read. Main thread.
+     */
+    private fun lockUpInDark(app: Context, castAt: Long, ask: LockAsk) {
+        if (!lockUpInDarkDue(app, castAt)) return
+        FrontReads.read(app) { state ->
+            if (!lockUpInDarkDue(app, castAt)) return@read
+            val now = System.currentTimeMillis()
+            val front = frontNow(state, FrontNeed.NOW, now, FrontOurs(app.packageName, ownResumed.toSet()), emergencyNow(app))
+            when (lockUpDarkRetry(front, state.fold, now - castAt)) {
+                DarkRetry.START -> {
+                    val callLive = ourCall() || systemCall(app) || VoipCalls.phase != VoipPhase.NONE
+                    val guards = alarmNow(app) || emergencyFlowNow(telecomInCall(app))
+                    if (callLive || !glanceStartAllowed(front, guards = guards, androidLocked = true, emergency = emergencyNow(app))) {
+                        Log.i(ANDROID_LOCK_TAG, "lock-up in the dark: front $front, a guard open - left")
+                        return@read
+                    }
+                    lockUp(app, LockUpStart.LOCK, ask)
+                    Log.i(ANDROID_LOCK_TAG, "lock-up in the dark: front $front - the glance")
+                }
+                DarkRetry.AGAIN -> handler.postDelayed({ lockUpInDark(app, castAt, ask) }, FRONT_POLL_MS)
+                DarkRetry.DONE -> Log.i(ANDROID_LOCK_TAG, "lock-up in the dark: front $front - left")
+            }
+        }
+    }
+
+    /** [lockUpInDark] still applies: the same dark ([castAt]), still LOCKED and dark, the reads on, and nothing of ours
+     * on top since (a notice wake, a VoIP card, the glance resumed). Main thread. */
+    private fun lockUpInDarkDue(app: Context, castAt: Long): Boolean =
+        mode == LockMode.LOCKED && castAt == screenOffCastAt && !interactive(app) && !lockResumed && !lockOnTop && frontOn()
 
     /** §7.5's follow-up read after the lock-up with Android open: the front at the paired screen-off event
      * ([frontAtDark]); unsettled, read again every [FRONT_POLL_MS] up to [SCREEN_PAIR_MS] past the fence; an
@@ -1361,6 +1406,24 @@ object PinLockRuntime {
         if (on != FrontReads.switchOn) Log.i(ANDROID_LOCK_TAG, "front reads: ${if (on) "on" else "off"}")
         FrontReads.switchOn = on
         appContext?.let { FrontReads.refreshAccess(it) }
+    }
+
+    /**
+     * The gate's B-1: on main, right before `ProcessStart`'s dispatch - the cached policy's `lock_front_reads` (unless a
+     * sync came first, [frontSwitchAtStart]) and usage access as it is now. Read only off the main thread, they came
+     * 18-24 ms after the start on 16 (§6cr), which then took today's path over the emergency dialer. The cached policy is
+     * decoded once and memoised (`cachedPolicy`); the start-up path decodes it on main already. Main thread.
+     */
+    private fun frontReadsAtStart(app: Context) {
+        val cached = try {
+            (com.kidslauncher.mdm.server.cachedPolicy() as? com.kidslauncher.mdm.server.CachedPolicy.Ok)?.policy?.launcherUi?.lockFrontReads
+        } catch (e: Exception) {
+            null
+        }
+        val on = frontSwitchAtStart(noticeWakeFresh, FrontReads.switchOn, cached)
+        if (on != FrontReads.switchOn) Log.i(ANDROID_LOCK_TAG, "front reads: ${if (on) "on" else "off"}")
+        FrontReads.switchOn = on
+        FrontReads.refreshAccessNow(app)
     }
 
     /** Process start (off the main thread): the `Ok` cached policy's switch, unless a sync came first. */

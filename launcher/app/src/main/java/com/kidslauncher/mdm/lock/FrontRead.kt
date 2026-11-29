@@ -118,6 +118,10 @@ data class FrontFold(
     val blockedAt: Long? = null,
     /** The glance's own last RESUMED (QA M1: a loss is reached only by a PAUSED newer than it). */
     val glanceResumedAt: Long? = null,
+    /** [n] resumed inside the open dark and was then PAUSED and STOPPED in that same dark (the gate's A-2: WM resumes the
+     * task under the glance's step aside while dark and puts it to sleep again) - a screen that turned the screen on is
+     * never put to sleep in its own dark, so the wake bound may end it. */
+    val nSleptInDark: Boolean = false,
     /** The open dark's off event was paired by assumption (stamped before our receiver: QA L5). */
     val darkAssumed: Boolean = false,
     /** The last screen event that found no broadcast of ours (the log; QA M3). */
@@ -204,6 +208,7 @@ private fun activityEvent(f: FrontFold, e: FrontEvent, glanceClass: String): Fro
                 n = FrontActivity(e.pkg, e.cls, e.atMs),
                 ended = false,
                 pausedSince = false,
+                nSleptInDark = false,
                 resumedSinceWake = g.resumedSinceWake || (g.wakeAt != null && e.atMs >= g.wakeAt),
             )
         }
@@ -218,7 +223,13 @@ private fun activityEvent(f: FrontFold, e: FrontEvent, glanceClass: String): Fro
             val h = if (e.cls == glanceClass) g.copy(glanceStoppedAt = e.atMs) else g
             // Only a lit STOPPED of N's class after its own PAUSED ends it (rev 10's M2: a new instance's old STOPPED
             // finds pausedSince false); the sleep's stops never end a cover.
-            if (!h.dark && h.pausedSince && h.n != null && e.cls == h.n.cls && e.pkg == h.n.pkg) h.copy(ended = true) else h
+            val nStopped = h.pausedSince && h.n != null && e.cls == h.n.cls && e.pkg == h.n.pkg
+            when {
+                nStopped && !h.dark -> h.copy(ended = true)
+                // The gate's A-2: N resumed inside this dark and put to sleep in it - the wake bound may end it.
+                nStopped && h.darkAt != null && (h.n?.atMs ?: Long.MIN_VALUE) >= h.darkAt -> h.copy(nSleptInDark = true)
+                else -> h
+            }
         }
         else -> g
     }
@@ -250,8 +261,9 @@ fun frontOf(fold: FrontFold, nowMs: Long, ours: FrontOurs, settled: Boolean, eme
         }
     }
     // A cover from before the dark that didn't come back has ended (no STOPPED of its own: ACTIVITY_DESTROYED isn't in
-    // the SDK); one resumed inside the dark (it turned the screen on) ends only by a lit STOPPED (rev 10's H1).
-    val endedByBound = bound && fold.darkAt != null && n.atMs < fold.darkAt
+    // the SDK); one resumed inside the dark (it turned the screen on) ends only by a lit STOPPED (rev 10's H1) - unless it
+    // was put to sleep in that same dark (the gate's A-2: the task under the glance's step aside), then as one from before.
+    val endedByBound = bound && fold.darkAt != null && (n.atMs < fold.darkAt || fold.nSleptInDark)
     if (!fold.ended && !endedByBound) return Front(FrontKind.COVER, n.pkg, n.cls)
     val quiet = if (n.pkg in emergency) QUIET_EMERGENCY_MS else QUIET_MS
     val last = fold.lastActivityAt ?: n.atMs
@@ -379,19 +391,52 @@ fun frontNow(state: FrontReadState, need: FrontNeed, nowMs: Long, ours: FrontOur
 const val LOCK_UP_READ_FRESH_MS = 2 * FRONT_POLL_MS
 
 /**
- * §7.5: the LOCKED lock-up's front from the fold in memory, a field read on main. A read older than
- * [LOCK_UP_READ_FRESH_MS] (the poll stopped - the loop bound, the ceiling) is [Front.UNSETTLED] (QA M2); a fold that
- * stopped at this screen-off's own off event (its pairing undecided - our broadcast is what runs this) is read as it
- * stands, at that event's stamp: the state at the dark.
+ * §7.5: the LOCKED lock-up's front from the fold in memory, a field read on main. A fold that stopped at this
+ * screen-off's own off event (its pairing undecided - our broadcast is what runs this; an off event no older than
+ * [SCREEN_PAIR_MS]) is read as it stands, at that event's stamp: the state at the dark - whatever the read's age (the
+ * gate's A-1: the poll stops at the off event, our broadcast comes ~0.5 s later), since the events are stored in order
+ * and the off event is in. Otherwise a read older than [LOCK_UP_READ_FRESH_MS] (the poll stopped - the loop bound, the
+ * ceiling) is [Front.UNSETTLED] (QA M2).
  */
 fun frontAtLockUp(state: FrontReadState, nowMs: Long, ours: FrontOurs, emergency: Set<String> = emptySet()): Front {
     if (!state.access) return Front.NO_ACCESS
     val last = state.lastReadAt ?: return Front.UNSETTLED
-    if (nowMs - last > LOCK_UP_READ_FRESH_MS) return Front.UNSETTLED
     val pending = state.fold.pending
+    val off = pending.firstOrNull()?.takeIf { it.kind == FrontEventKind.SCREEN_OFF }
+    if (off != null && nowMs - off.atMs <= SCREEN_PAIR_MS) return frontOf(state.fold, off.atMs, ours, frontSettled(state), emergency)
+    if (nowMs - last > LOCK_UP_READ_FRESH_MS) return Front.UNSETTLED
     if (pending.isEmpty()) return frontNow(state, FrontNeed.NOW, nowMs, ours, emergency)
-    if (pending.first().kind != FrontEventKind.SCREEN_OFF) return Front.UNSETTLED
-    return frontOf(state.fold, pending.first().atMs, ours, frontSettled(state), emergency)
+    return Front.UNSETTLED
+}
+
+/** The gate's A-1: after a LOCKED lock-up skipped in doubt (or for a cover in its quiet time), the reads in the dark run
+ * this long at most after our screen-off (the pairing, then the emergency set's quiet time, then a margin). */
+const val LOCK_UP_DARK_RETRY_MS = SCREEN_PAIR_MS + QUIET_EMERGENCY_MS + 1_000L
+
+/** What a read in the dark after a skipped LOCKED lock-up does (the gate's A-1). */
+enum class DarkRetry {
+    /** The bare keyguard: start the glance in the dark, as today's lock-up would have. */
+    START,
+
+    /** Read again ([FRONT_POLL_MS]): the read isn't settled, or the cover has stopped and its quiet time runs. */
+    AGAIN,
+
+    /** Leave it: a cover still up (it may survive the dark - 14's SOS countdown), ours, no access, or too late. */
+    DONE,
+}
+
+/**
+ * The gate's A-1: a read in the dark after the LOCKED lock-up was skipped. Only `NOTHING` starts the glance - the same
+ * verdict the poll's re-front needs while lit (an ended cover after its quiet time, or our own screen settled); a cover
+ * that hasn't stopped while lit ([FrontFold.ended] false: its sleep's stop ends nothing) is never started over in the
+ * dark; [sinceOffMs]: since our screen-off.
+ */
+fun lockUpDarkRetry(front: Front, fold: FrontFold, sinceOffMs: Long): DarkRetry = when {
+    front.kind == FrontKind.NOTHING -> DarkRetry.START
+    sinceOffMs >= LOCK_UP_DARK_RETRY_MS -> DarkRetry.DONE
+    front.kind == FrontKind.UNSETTLED -> DarkRetry.AGAIN
+    front.kind == FrontKind.COVER && fold.ended -> DarkRetry.AGAIN
+    else -> DarkRetry.DONE
 }
 
 /** QA H1/M4: a start refused with Android open locks Android instead only where the start was meant to lock it
