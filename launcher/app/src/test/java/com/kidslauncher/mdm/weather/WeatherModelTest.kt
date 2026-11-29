@@ -1,5 +1,6 @@
 package com.kidslauncher.mdm.weather
 
+import com.kidslauncher.mdm.R
 import com.kidslauncher.mdm.lock.weatherHitRect
 import com.kidslauncher.mdm.server.dto.WeatherAnswer
 import com.kidslauncher.mdm.server.dto.WeatherAnswerDark
@@ -141,6 +142,22 @@ class WeatherModelTest {
         for (event in WeatherEvent.entries - WeatherEvent.TAP) assertFalse(event.name, weatherFold(true, event, hasCard = true))
     }
 
+    /** Item 1q (b): scrolling the page down folds the open card - at the gesture's first vertical movement past the slop,
+     * up, in the scroller, with the page able to scroll down; nothing else, and nothing opens it. */
+    @Test
+    fun `scrolling the page down folds the open card`() {
+        assertTrue(weatherScrollFolds(open = true, vertical = true, dyDp = 9f, inScroller = true, scrollsDown = true))
+        assertFalse("folded already", weatherScrollFolds(open = false, vertical = true, dyDp = 9f, inScroller = true, scrollsDown = true))
+        assertFalse("sideways (a row's dismiss)", weatherScrollFolds(open = true, vertical = false, dyDp = 9f, inScroller = true, scrollsDown = true))
+        assertFalse("the finger down: the page scrolls up", weatherScrollFolds(open = true, vertical = true, dyDp = -9f, inScroller = true, scrollsDown = true))
+        assertFalse("from the bottom block or the handle", weatherScrollFolds(open = true, vertical = true, dyDp = 9f, inScroller = false, scrollsDown = true))
+        assertFalse("a page that can't scroll down: the swipe up is the unlock", weatherScrollFolds(open = true, vertical = true, dyDp = 9f, inScroller = true, scrollsDown = false))
+        // The glue: the gesture's axis decided vertical asks the panel.
+        val glance = java.io.File("src/main/java/com/kidslauncher/mdm/lock/GlancePanel.kt").readText()
+            .substringAfter("private fun swipeNow(").substringBefore("private fun swipeReset(")
+        assertTrue(glance, glance.contains("weather.scrolled(dy, hit(scroll, down), scroll.canScrollVertically(1))"))
+    }
+
     @Test
     fun `the nowcast line goes in within 1 s, for the card opened, with no finger on the rows`() {
         assertTrue(weatherNowShown(1_000, 1_000 + WEATHER_NOW_INSERT_MS, 3, 3, rowsHeld = false))
@@ -154,6 +171,13 @@ class WeatherModelTest {
         assertNull(weatherNowLine(WeatherNow(1, "ok", null), k))
         assertNull(weatherNowLine(WeatherNow(1, "ok", WeatherNowLine("hail_in", 5)), k))
         assertNull(weatherNowLine(WeatherNow(1, "none"), k))
+        // Item 1q: the "nedbør" keys map; a key this launcher doesn't know is no line, never a crash.
+        assertEquals(R.string.weather_now_precip_in, WeatherWords.nowRes("precip_in"))
+        assertEquals(R.string.weather_now_precip_all, WeatherWords.nowRes("precip_all"))
+        assertEquals("precip_in" to 5, weatherNowLine(WeatherNow(1, "ok", WeatherNowLine("precip_in", 5))))
+        assertEquals("precip_all" to null, weatherNowLine(WeatherNow(1, "ok", WeatherNowLine("precip_all"))))
+        assertNull(WeatherWords.nowRes("hail_all"))
+        assertNull(weatherNowLine(WeatherNow(1, "ok", WeatherNowLine("hail_all"))))
     }
 
     /** Code QA M1 (D9: at most every 2 min): no ask while one runs, none within 2 min of the last ask's start - a

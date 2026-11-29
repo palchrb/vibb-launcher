@@ -1,5 +1,7 @@
 package com.kidslauncher.mdm.lock
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.graphics.Rect
 import android.os.Bundle
@@ -15,6 +17,7 @@ import android.view.TouchDelegate
 import android.view.View
 import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.animation.DecelerateInterpolator
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -50,6 +53,7 @@ import com.kidslauncher.mdm.weather.weatherNowLine
 import com.kidslauncher.mdm.weather.weatherNowShown
 import com.kidslauncher.mdm.weather.weatherNumber
 import com.kidslauncher.mdm.weather.weatherPlace
+import com.kidslauncher.mdm.weather.weatherScrollFolds
 import com.kidslauncher.mdm.weather.weatherWordsFit
 import kotlinx.coroutines.launch
 import java.time.ZoneId
@@ -69,7 +73,8 @@ import kotlin.math.roundToInt
  *   its own line without words; between those moments a model whose words don't fit the place shows without them -
  *   the mark never moves while the screen is on, and words are never cut.
  * - **The card** opens and folds by [weatherFold]: a tap on the mark or the card; a lock-up, leaving the glance, `stop`,
- *   the line hiding, the card going and the VoIP ring card fold it. Opening asks for the nowcast line (3 s), inserted
+ *   the line hiding, the card going and the VoIP ring card fold it; scrolling the page down folds it too, in
+ *   [COLLAPSE_MS] ([scrolled], item 1q (b)). Opening asks for the nowcast line (3 s), inserted
  *   only within [WEATHER_NOW_INSERT_MS] of the open, for the card opened, with no finger on the rows ([weatherNowShown]).
  * - **Re-picks** at every minute of the clock and at resume ([repick]); a bind only when the model changed.
  *
@@ -85,6 +90,8 @@ class WeatherLockPanel(
     private val afterLayout: AfterLayout,
     /** A finger is on the rows (the glance's dismiss): the nowcast line waits. */
     private val rowsHeld: () -> Boolean,
+    /** What the list's margin takes back once the card is gone (px): the scroll's fold ends there ([collapseCard]). */
+    private val foldGives: () -> Int,
     /** The card opened or folded, or the own line came or went: the glance places the list and the "Neste" line. */
     private val onChanged: () -> Unit,
 ) {
@@ -179,6 +186,12 @@ class WeatherLockPanel(
 
     fun voip() = guarded("voip") { fold(WeatherEvent.VOIP) }
 
+    /** A gesture's axis was just decided vertical ([dyDp] dp up since the down, begun [inScroller], the page able to
+     * scroll down by [scrollsDown]): scrolling down to what is under the open card folds it ([weatherScrollFolds]). */
+    fun scrolled(dyDp: Float, inScroller: Boolean, scrollsDown: Boolean) = guarded("scroll") {
+        if (weatherScrollFolds(open, vertical = true, dyDp = dyDp, inScroller = inScroller, scrollsDown = scrollsDown)) fold(WeatherEvent.SCROLL)
+    }
+
     /** The open card's height with its margins (the glance's "Neste" rule measures without it), 0 while folded. */
     fun cardHeight(): Int {
         val view = card.root
@@ -187,8 +200,14 @@ class WeatherLockPanel(
         return view.height + (margins?.topMargin ?: 0) + (margins?.bottomMargin ?: 0)
     }
 
-    /** Whether the card is open (the glance's list sits 14 dp under it). */
-    fun cardOpen(): Boolean = open
+    /** Whether the card is open or still folding (the glance's list sits 14 dp under it). */
+    fun cardOpen(): Boolean = open || collapsing != null
+
+    /** The scroll's fold runs ([collapseCard]): it owns the card's margins until its end. */
+    fun folding(): Boolean = collapsing != null
+
+    /** Code QA L1: a lift that will fling - the fold ends now, before the fling's scroll would undo its scroll-back. */
+    fun lifting() = guarded("lift") { endCollapse() }
 
     // ---- the model ------------------------------------------------------------------------------
 
@@ -233,7 +252,8 @@ class WeatherLockPanel(
         bindMark(mark, model, at, cardModel != null)
         if (at.beside()) showBeside(View.VISIBLE) else mark.root.visibility = View.VISIBLE
         slotHeld = false
-        if (open && cardModel != null) bindCard(cardModel, now) else card.root.visibility = View.GONE
+        // A fold by the scroll runs to its end (it sets the card gone itself).
+        if (open && cardModel != null) bindCard(cardModel, now) else if (collapsing == null) card.root.visibility = View.GONE
         onChanged()
     }
 
@@ -445,6 +465,8 @@ class WeatherLockPanel(
     }
 
     private fun openCard() {
+        // A fold by the scroll still running ends first (its margins, clip and alpha back).
+        endCollapse()
         open = true
         generation++
         val opened = SystemClock.elapsedRealtime()
@@ -504,17 +526,97 @@ class WeatherLockPanel(
         val next = weatherFold(open, event, line?.card != null)
         if (!open && !next) {
             if (event != WeatherEvent.TAP) generation++
+            // A lock-up, `stop`, the stage leaving, ...: a fold by the scroll still running ends at once.
+            endCollapse()
             return
         }
         open = next
         generation++
-        card.root.visibility = View.GONE
-        card.weatherCardNow.visibility = View.GONE
         shownFor = null
         turnChevron()
         for (mark in listOf(beside, ownLine)) {
             if (mark.root.tag == true) mark.root.stateDescription = activity.getString(R.string.weather_collapsed)
         }
+        if (event == WeatherEvent.SCROLL && collapseCard()) return
+        endCollapse()
+        card.root.visibility = View.GONE
+        card.weatherCardNow.visibility = View.GONE
+        onChanged()
+    }
+
+    // ---- the fold by the scroll (item 1q (b)) ---------------------------------------------------------------------
+
+    /** The scroll's fold while it runs (null: none). */
+    private var collapsing: ValueAnimator? = null
+
+    /** What [collapseCard] changed, put back by [finishCollapse]. */
+    private var collapseTopMargin = 0
+    private var collapseBottomMargin = 0
+
+    /**
+     * The card folds away under the finger in [COLLAPSE_MS], decelerating: the room it takes (its margins and height)
+     * shrinks to what the list's margin takes back after it ([foldGives]), its content kept whole and cut from the
+     * bottom up (its clip bounds; a negative bottom margin draws what follows up over the rest) while it fades. What
+     * the room gives up the scroll gives back as far as it can (never above the top), so what the finger is on stays
+     * under it. False (fold at once) with "Remove animations", a card not shown or not laid out.
+     */
+    private fun collapseCard(): Boolean {
+        endCollapse()
+        val view = card.root
+        val height = view.height
+        if (!ValueAnimator.areAnimatorsEnabled() || !view.isShown || height <= 0) return false
+        val params = view.layoutParams as? ViewGroup.MarginLayoutParams ?: return false
+        collapseTopMargin = params.topMargin
+        collapseBottomMargin = params.bottomMargin
+        val from = collapseTopMargin + height + collapseBottomMargin
+        val to = foldGives().coerceIn(0, from)
+        val scroll = glance.lockGlanceScroll
+        var taken = from
+        val animator = ValueAnimator.ofFloat(1f, 0f)
+        animator.duration = COLLAPSE_MS
+        animator.interpolator = DecelerateInterpolator()
+        animator.addUpdateListener { a ->
+            guarded("collapse") {
+                val f = a.animatedValue as Float
+                val room = (to + (from - to) * f).roundToInt()
+                val top = (collapseTopMargin * f).roundToInt()
+                val shown = (room - top).coerceIn(0, height)
+                params.topMargin = top
+                params.bottomMargin = room - top - height
+                view.layoutParams = params
+                view.clipBounds = Rect(0, 0, view.width, shown)
+                view.alpha = f
+                val back = minOf(taken - room, scroll.scrollY)
+                if (back > 0) scroll.scrollBy(0, -back)
+                taken = room
+            }
+        }
+        animator.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) = guarded("collapse") { if (collapsing === animation) finishCollapse() }
+        })
+        collapsing = animator
+        animator.start()
+        return true
+    }
+
+    /** The scroll's fold, if one runs, ends now (at its end state). */
+    private fun endCollapse() {
+        collapsing?.end()
+    }
+
+    /** The fold's end: the card gone, its margins, clip and alpha back, the glance told. */
+    private fun finishCollapse() {
+        collapsing = null
+        val view = card.root
+        view.visibility = View.GONE
+        card.weatherCardNow.visibility = View.GONE
+        (view.layoutParams as? ViewGroup.MarginLayoutParams)?.let {
+            it.topMargin = collapseTopMargin
+            it.bottomMargin = collapseBottomMargin
+            view.layoutParams = it
+        }
+        view.clipBounds = null
+        view.alpha = 1f
         onChanged()
     }
 
@@ -631,6 +733,9 @@ class WeatherLockPanel(
         const val HIT_MIN_DP = 48f
         const val HIT_SIDE_DP = 8f
         const val TURN_MS = 150L
+
+        /** Item 1q (b): the scroll's fold of the open card - short and decelerating, calm beside the chevron's 150 ms turn. */
+        const val COLLAPSE_MS = 200L
 
         /** L4: the own line's room is held for a line that went stale less than this past its 3 h. */
         const val HOLD_EXTRA_MS = 3_600_000L

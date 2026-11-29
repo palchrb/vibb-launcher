@@ -263,6 +263,79 @@ fn the_nowcast_vectors() {
     }
 }
 
+/// Item 1q: sleet, and a code that names neither rain nor snow at an unsure temperature, say "nedbør"; the bounds are
+/// [NOW_SNOW_BELOW] (snow below) and [NOW_RAIN_FROM] (rain from); a code that names rain or snow keeps its word.
+#[test]
+fn the_nowcast_word_for_sleet_and_an_unsure_temperature() {
+    let t0 = utc(NOWCAST_T0);
+    let line_of = |sym: Option<&str>, temp: Option<f32>, wet_now: bool| {
+        let steps = (0..18)
+            .map(|i| NowStep {
+                t: t0.timestamp() + i * 300,
+                rate: Some(if wet_now || i >= 5 { 0.6 } else { 0.0 }),
+                sym: if i == 0 {
+                    sym.map(str::to_string)
+                } else {
+                    None
+                },
+                temp: if i == 0 { temp } else { None },
+            })
+            .collect();
+        let line = nowcast_line(
+            &Nowcast {
+                coverage: "ok".to_string(),
+                steps,
+            },
+            t0,
+        )
+        .unwrap();
+        (line.key, line.minutes)
+    };
+    let soon = |key| (key, Some(25));
+    assert_eq!(
+        line_of(Some("lightsleet"), Some(3.0), false),
+        soon("precip_in")
+    );
+    assert_eq!(
+        line_of(Some("sleet"), Some(-3.0), true),
+        ("precip_all", None)
+    );
+    assert_eq!(line_of(Some("cloudy"), Some(0.5), false), soon("precip_in"));
+    assert_eq!(line_of(None, Some(0.5), true), ("precip_all", None));
+    assert_eq!(line_of(Some("cloudy"), Some(-3.0), false), soon("snow_in"));
+    assert_eq!(line_of(Some("cloudy"), Some(4.0), false), soon("rain_in"));
+    assert_eq!(line_of(Some("cloudy"), Some(4.0), true), ("rain_all", None));
+    // The bounds.
+    assert_eq!(line_of(Some("cloudy"), Some(-1.1), false), soon("snow_in"));
+    assert_eq!(
+        line_of(Some("cloudy"), Some(-1.0), false),
+        soon("precip_in")
+    );
+    assert_eq!(line_of(Some("cloudy"), Some(1.9), false), soon("precip_in"));
+    assert_eq!(line_of(Some("cloudy"), Some(2.0), false), soon("rain_in"));
+    // In the band the code's word yields (code QA H2: MET's first-step code already names the coming rain); outside
+    // it the code's rain or snow wins over the temperature.
+    assert_eq!(
+        line_of(Some("lightrain"), Some(0.5), false),
+        soon("precip_in")
+    );
+    assert_eq!(line_of(Some("snow"), Some(1.0), true), ("precip_all", None));
+    assert_eq!(line_of(Some("rain"), Some(-1.0), false), soon("precip_in"));
+    assert_eq!(
+        line_of(Some("lightrain"), Some(-3.0), false),
+        soon("rain_in")
+    );
+    assert_eq!(line_of(Some("snow"), Some(4.0), true), ("snow_all", None));
+    assert_eq!(line_of(Some("rain"), Some(2.0), false), soon("rain_in"));
+    // No temperature: the code's rain or snow, else unsure.
+    assert_eq!(line_of(Some("cloudy"), None, false), soon("precip_in"));
+    assert_eq!(line_of(Some("rain"), None, false), soon("rain_in"));
+    assert_eq!(line_of(Some("heavysnow"), None, true), ("snow_all", None));
+    for key in ["precip_in", "precip_all"] {
+        assert!(NOW_KEYS.contains(&key), "{key}");
+    }
+}
+
 fn recorded_hours() -> Vec<Hour> {
     parse_forecast(&std::fs::read("testdata/weather/met_complete.json").unwrap()).unwrap()
 }

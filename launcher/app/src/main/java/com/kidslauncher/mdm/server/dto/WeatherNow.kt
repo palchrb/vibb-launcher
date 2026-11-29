@@ -10,6 +10,7 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class WeatherNow(val v: Int = 0, val status: String = "", val line: WeatherNowLine? = null)
 
-/** `rain_in`, `snow_in` and `dry_in` with [minutes] ("Regn om ca. 25 min"), `rain_all` and `snow_all` without. */
+/** `rain_in`, `snow_in`, `precip_in` and `dry_in` with [minutes] ("Regn om ca. 25 min"), `rain_all`, `snow_all` and
+ * `precip_all` without. */
 @Serializable
 data class WeatherNowLine(val key: String = "", val minutes: Int? = null)

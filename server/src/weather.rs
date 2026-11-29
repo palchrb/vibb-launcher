@@ -451,7 +451,15 @@ const DAY_FORMS: [Form; 2] = [Form::Today, Form::Tomorrow];
 
 /// The nowcast line's keys (`weather.json`'s `now_keys`).
 #[cfg(test)]
-pub const NOW_KEYS: [&str; 5] = ["rain_in", "snow_in", "dry_in", "rain_all", "snow_all"];
+pub const NOW_KEYS: [&str; 7] = [
+    "rain_in",
+    "snow_in",
+    "precip_in",
+    "dry_in",
+    "rain_all",
+    "snow_all",
+    "precip_all",
+];
 
 fn local(tz: Tz, t: DateTime<Utc>) -> NaiveDateTime {
     t.with_timezone(&tz).naive_local()
@@ -1057,8 +1065,9 @@ const NOWCAST_MINUTES: i64 = 90;
 const WET_RATE: f32 = 0.1;
 
 /// The line at `now` (D9): the steps from `now` to `now + 90 min` (a step that ended before it dropped); coverage
-/// not `ok`, no step or none wet → none. Wet now: the first dry step's minutes (`dry_in`) or `rain_all`/`snow_all`;
-/// dry now: the first wet step's (`rain_in`/`snow_in`). Minutes from `now`, rounded to 5, at least 5.
+/// not `ok`, no step or none wet → none. Wet now: the first dry step's minutes (`dry_in`) or `rain_all`/`snow_all`/
+/// `precip_all`; dry now: the first wet step's (`rain_in`/`snow_in`/`precip_in`), the kind by [NowFall]. Minutes from
+/// `now`, rounded to 5, at least 5.
 pub fn nowcast_line(nowcast: &Nowcast, now: DateTime<Utc>) -> Option<NowLine> {
     if nowcast.coverage != "ok" {
         return None;
@@ -1073,12 +1082,7 @@ pub fn nowcast_line(nowcast: &Nowcast, now: DateTime<Utc>) -> Option<NowLine> {
     if !steps.iter().any(|s| wet(s)) {
         return None;
     }
-    let snow = nowcast.steps.first().is_some_and(|first| {
-        match first.sym.as_deref().and_then(Kind::named) {
-            Some(kind) => kind == Kind::Snow,
-            None => first.temp.is_some_and(|t| t < 0.0),
-        }
-    });
+    let fall = nowcast.steps.first().map_or(NowFall::Precip, NowFall::of);
     let minutes = |s: &NowStep| {
         let m = ((s.t - now_s).max(0) as f64 / 60.0 / 5.0).round() as i64 * 5;
         Some(m.max(5))
@@ -1087,11 +1091,62 @@ pub fn nowcast_line(nowcast: &Nowcast, now: DateTime<Utc>) -> Option<NowLine> {
     if wet(steps[0]) {
         match steps.iter().find(|s| !wet(s)) {
             Some(dry) => line("dry_in", minutes(dry)),
-            None => line(if snow { "snow_all" } else { "rain_all" }, None),
+            None => line(fall.all(), None),
         }
     } else {
         let first = steps.iter().find(|s| wet(s))?;
-        line(if snow { "snow_in" } else { "rain_in" }, minutes(first))
+        line(fall.in_key(), minutes(first))
+    }
+}
+
+/// The unsure band's lower bound: from here up to [NOW_RAIN_FROM] the nowcast's line says "nedbør" (°C).
+pub const NOW_SNOW_BELOW: f32 = -1.0;
+/// The unsure band's upper bound, not in it (°C). Item 1q (the owner's Jelly: "Regn om ca. 5 min" at 0 °C under
+/// "Kanskje litt snø"; the owner: "si nedbør om temp er slik at vi er usikker").
+pub const NOW_RAIN_FROM: f32 = 2.0;
+
+/// What the nowcast's line calls the wet steps, by the first step: sleet is "nedbør"; so is a temperature in the unsure
+/// band ([NOW_SNOW_BELOW] ≤ t < [NOW_RAIN_FROM]) whatever the code says (MET's first-step code already names the
+/// coming rain, code QA H2); outside it the code's rain or snow, else snow below the band and rain above it; with no
+/// temperature the code's rain or snow, else "nedbør", the word that is never wrong.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NowFall {
+    Rain,
+    Snow,
+    Precip,
+}
+
+impl NowFall {
+    pub fn of(step: &NowStep) -> NowFall {
+        let named = step.sym.as_deref().and_then(Kind::named);
+        let unsure = step
+            .temp
+            .is_some_and(|t| (NOW_SNOW_BELOW..NOW_RAIN_FROM).contains(&t));
+        match (named, step.temp) {
+            (Some(Kind::Sleet), _) => NowFall::Precip,
+            _ if unsure => NowFall::Precip,
+            (Some(Kind::Rain), _) => NowFall::Rain,
+            (Some(Kind::Snow), _) => NowFall::Snow,
+            (None, Some(t)) if t < NOW_SNOW_BELOW => NowFall::Snow,
+            (None, Some(_)) => NowFall::Rain,
+            (None, None) => NowFall::Precip,
+        }
+    }
+
+    fn in_key(self) -> &'static str {
+        match self {
+            NowFall::Rain => "rain_in",
+            NowFall::Snow => "snow_in",
+            NowFall::Precip => "precip_in",
+        }
+    }
+
+    fn all(self) -> &'static str {
+        match self {
+            NowFall::Rain => "rain_all",
+            NowFall::Snow => "snow_all",
+            NowFall::Precip => "precip_all",
+        }
     }
 }
 

@@ -858,9 +858,11 @@
     <!-- The card's top line (MET Nowcast, asked when the card opens). -->
     <string name="weather_now_rain_in">Rain in about %1$d min</string>
     <string name="weather_now_snow_in">Snow in about %1$d min</string>
+    <string name="weather_now_precip_in">Precipitation in about %1$d min</string>
     <string name="weather_now_dry_in">Dry in about %1$d min</string>
     <string name="weather_now_rain_all">Rain for the next 90 minutes</string>
     <string name="weather_now_snow_all">Snow for the next 90 minutes</string>
+    <string name="weather_now_precip_all">Precipitation for the next 90 minutes</string>
     <string name="weather_part_morning">Morning</string>
     <string name="weather_part_afternoon">Afternoon</string>
     <string name="weather_part_evening">Evening</string>
