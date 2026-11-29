@@ -1,7 +1,8 @@
 # 144 - What took the glance's front: every cover, every signal, and the one rule
 
-Status: design rev 8, 2026-11-29 (PLAN 1p), branch `glance-rev5`. Docs only. Rev 8 takes the design QA of rev 7
-(77757734d: 2H 4M 6L, all taken; §13.1); rev 7 took rev 6's (0fa3cb6a2), rev 6 took rev 5's (f7430c149: 4H 6M 5L - every kind of read
+Status: design rev 9, 2026-11-29 (PLAN 1p), branch `glance-rev5`. Docs only. Rev 9 takes the design QA of rev 8
+(b71c83ebb: 1H 2M 5L, all taken) and restates the fold as one closed rule (§7.2, §13.1); rev 8 took rev 7's
+(77757734d), rev 7 took rev 6's (0fa3cb6a2), rev 6 took rev 5's (f7430c149: 4H 6M 5L - every kind of read
 gets a fence) and the owner's choices of 2026-11-29. Rev 5
 was built around the owner's simpler goal of 2026-11-29 (below); rev 4 (merged as 8458d4644) is kept as evidence - its
 measurements (§6), the inventory (§3), the signals (§4) and the AOSP path (§12) stand as written, its design and
@@ -31,22 +32,20 @@ Marks: **[aosp14]** / **[aosp16]** read in `android.googlesource.com` (`android1
   (a guard for the whole call). One exception: a bare keyguard read within 3 s of a screen-on that no power change
   explains waits for that window's end and reads again (rev 4's Q6).
 - **"Bare keyguard", precisely:** nothing in front. With the keyguard showing and not occluded WM holds a sleep token
-  and every activity is paused and stopped [aosp14 `KeyguardController.java:538-545`; aosp16 `:579-586`]. So a settled
-  read in which every activity since the read's **fence** has its STOPPED (a PAUSED is not leaving) and none is resumed
-  is the bare keyguard; a resumed activity that isn't ours shows over the lock and is left alone. `BlockedAppActivity`,
+  and every activity is paused and stopped [aosp14 `KeyguardController.java:538-545`; aosp16 `:579-586`]. So when the
+  newest resumed activity (not ours) was stopped while the screen was lit, the bare keyguard is in front; while it
+  isn't, it shows over the lock and is left alone (a PAUSED is not leaving). `BlockedAppActivity`,
   which can never show over the lock, counts as nothing - a loss to it alone settles on its RESUMED and one more read
   (~0.2-0.3 s of Android's lock at a Jelly plug-in, as today). **Doubt never starts the glance**: an unsettled or late
   read means no start - with one exception, the screen-off's lock-up from an unlocked phone, which stays synchronous and
   first and decides from a front kept in memory (§7.5); a cover found only after it makes the glance step aside.
-- **Every read has a fence (rev 6 and 7):** the glance's own PAUSED or STOPPED after a loss; our screen-off and the
-  stream's `SCREEN_INTERACTIVE` paired with our screen-on for a wake (the sleep's pauses and stops never end a cover; a
-  cover from before the dark gets up to 3 s to show again); the last `SCREEN_INTERACTIVE`, however old, for a read with
-  Android open; our LOCKED edge after a skipped start; and in the poll a quiet time (400 ms, 2 s after an SOS or dialer
-  screen) before a re-front, so a cover hopping between its own screens isn't read as gone. "Dark" is our own screen
-  broadcasts, not the stream's events (a dream writes them with the screen on). Any RESUMED with no STOPPED in the
-  fold is a cover, whether before the fence or after it; a cover from before a wake that doesn't resume within 3 s of it
-  is gone. The lock-up at a screen-off stays synchronous and first: with Android open it reads a front our own screens'
-  pauses keep in memory, and steps aside while still dark only for what none of our callbacks sees.
+- **One closed rule for the front (rev 9, §7.2):** *what is in front is the newest activity that was resumed
+  (`BlockedAppActivity` aside), unless it was stopped while the screen was lit.* The dark is the stream's screen events
+  paired with our own broadcasts (a dream's unpaired ones don't count); a cover from before a wake that doesn't resume
+  within 3 s of it has ended. A re-front from the poll waits a quiet time (400 ms; 2 s after an SOS or dialer screen),
+  so a cover hopping between its own screens isn't read as gone. Each read differs only in how far it must reach. The
+  lock-up at a screen-off stays synchronous and first: with Android open it reads a front our own screens' pauses keep
+  in memory, and steps aside while still dark only for what none of our callbacks sees.
 - **Can Android's lock come up without us seeing it? Yes - and each way is now covered** (§5): a cover that leaves
   while the glance is stopped and the next task can't show over the lock (no callback to any app) - **the poll**, about
   every 200 ms while the glance is out of front with the screen on and Android locked (the owner, 2026-11-29); our own
@@ -65,7 +64,8 @@ Marks: **[aosp14]** / **[aosp16]** read in `android.googlesource.com` (`android1
 - **Release (§7.14):** its own launcher RC with nothing else in it. **Q11** proposes a per-phone off switch from the
   server (recommended: yes) - a rollback RC would reach the phone only in the night's self-update window.
 - **Owner questions left** (§11): **Q10** the loop bound with a per-screen-on ceiling (recommended), **Q11** the off
-  switch (recommended). Q9 is answered (200 ms).
+  switch (recommended); **Q12** only if row E19 shows Google's SOS is lost when covered in the dark (then recommended:
+  a slow read while unlocked in an app). Q9 is answered (200 ms).
 
 ## 1. The goal, and the two ways to fail (rev 5 and 6)
 
@@ -214,7 +214,7 @@ Device Owner; for each the signal we get, what rev 8 does, and where there is no
 "Push" = a callback reaches our code at once. "None" = no callback reaches any non-system app. Worst case = with usage
 access on, rev 8 as designed. The fences are §7.2's.
 
-| # | How the bare keyguard comes up | Signal | Rev 6 does | Worst case (A) | Evidence |
+| # | How the bare keyguard comes up | Signal | Rev 9 does | Worst case (A) | Evidence |
 |---|---|---|---|---|---|
 | K1 | **Something not `showWhenLocked` starts over the glance**: `BlockedAppActivity` at a refused start (Unihertz's charging dialog), an allowed app's ordinary activity, one of ours. The keyguard un-occludes, the sleep token pauses and stops it | push: the glance's `onPause`/`onStop`; the events: the cover's RESUMED, PAUSED, STOPPED | a read at the loss, fenced by the glance's PAUSED; `BlockedAppActivity` alone settles on its RESUMED plus one more read (no quiet time, no wait for the glance's STOPPED); any other cover reads `COVER` at its RESUMED and counts as gone only at its STOPPED (then the poll's quiet time) | `BlockedAppActivity`: ~0.2-0.3 s [meas: read +8-56 ms, re-front +201-233 ms]; another app's ordinary activity: its sleep stop (~0.5-0.7 s [estimate]) + the quiet time + a poll: ~1-1.3 s; ~3.25 s in the exception's window (§7.7) | [meas] 14, 16; [aosp14] `KeyguardController.java:538-545`, [aosp16] `:579-586` |
 | K2 | **A `showWhenLocked` cover goes over the glance** (a call screen, SOS, the emergency dialer, an alarm, an alert, an allowed app's own screen, a dream) | push: pause/stop; the events name it | left alone; the poll starts (K4) | none while it is in front | [meas] §6.1 |
@@ -224,7 +224,7 @@ access on, rev 8 as designed. The fences are §7.2's.
 | K6 | **A cover leaves while the screen is off** (16's SOS closes ~20 s after its start; a call ends in the dark) | none while dark; push at the wake (`ACTION_SCREEN_ON`) | the wake's read is fenced by `SCREEN_INTERACTIVE` paired with our screen-on: it settles on the first RESUMED after it (the cover that survived, or the glance); none within `WAKE_SETTLE_MS` (1 s, E10) -> nothing - but when the front before the dark was a cover, the wait goes on to 3 s after the wake, tagged wakes too; still no RESUMED then -> nothing, and the fold drops every cover from before the wake (a cover that finished in the dark leaves no STOPPED of its own). The sleep's own pauses and stops never end a cover | ~1 s at such a wake [assumed until E10]; up to ~3 s after a cover, or with a press's wake (the exception) | [code] `PinLockState.kt:186-192`; row E10 |
 | K7 | **Our own start of the glance refused or dropped**. Background starts: a device owner is exempt (`"Device Owner"`, [aosp14] `BackgroundActivityStartController.java:340-346`, [aosp16] `:1125-1127`), so is the home app ([aosp14] `:220-223`, [aosp16] `:1104`); lock task: our package is always on the list. A start can still throw (caught: `show` returns `false`, `PinLockRuntime.kt:1533-1557`) or come to nothing | a throw: push; a silent drop: none | **the confirm** (§7.6): the glance must resume within 1 s, else a fenced read - nothing in front -> one more start, inside the loop bound | ~1.3 s per lost start, at most the loop bound's three | [aosp] 14, 16; 15 and 17 [assumed]; a silent drop not produced (unit tests) |
 | K8 | **A start of ours was skipped over a cover, and the cover goes** (the lock-up at a screen-off over SOS, a remote lock over the dialer) - the glance never lost the front, so no loss anchors a read | none from the glance (it isn't there) | the poll runs from the skip with a **second anchor** - the LOCKED edge or the last `SCREEN_INTERACTIVE` (§7.2) - so its reads settle without a glance loss | as K4 | the design QA's H3; rows E13, E14 |
-| K9 | **Our process dies** | none until the process starts again | `ProcessStart` with the screen on: the first read (§7.2) - settled and nothing or ours in front -> the glance; a cover -> left alone, the poll; unsettled -> no glance (LOCKED: the poll; Android open: the relock). The old glance's loss is fenced by its STOPPED on every version (a killed glance may leave no PAUSED [assumed], E11); the sticky services bring the process back (`CommandListenerService.kt:197`); the crash guard bounds repeats | until the restart [assumed: about a second; longer if Android backs the restart off] | [code]; row E11 |
+| K9 | **Our process dies** | none until the process starts again | `ProcessStart` with the screen on: the first read (§7.2) - settled and nothing or ours in front -> the glance; a cover -> left alone, the poll; unsettled -> no glance (LOCKED: the poll; Android open: the relock). No instance of the glance is alive in a new process, so the old glance counts as lost whatever events its death left (§7.2) - no fence of its own needed; the sticky services bring the process back (`CommandListenerService.kt:197`); the crash guard bounds repeats | until the restart [assumed: about a second; longer if Android backs the restart off] | [code]; row E11 |
 | K10 | **SystemUI restarts** (its crash): the new SystemUI isn't told the keyguard is occluded and draws its keyguard *window* over the still-resumed glance | no activity changes, no usage event; **the glance's window may lose focus** [assumed] | the focus loss triggers a read (§7.3); with no activity change and no ask, rev 6 can't tell it from the power menu or a dialog, so it only logs it (`focus lost, no cover`) - E2 decides whether a later step may act on it | until the occlusion changes: the glance's next loss and resume, or the next screen-off and wake [aosp read] | `docs/notes/launcher/lock-and-glance.md`, "A SystemUI restart under the glance"; seen in the 16 image's SystemUI crash loop (2026-11-17); row E2 |
 | K11 | **A user switch** | - | n/a: one user; adding users is a hardening switch (`server/Hardening.kt:16`, `DISALLOW_ADD_USER`); the switcher is out of reach under lock task with the shade disabled | - | [code] |
 | K12 | **Boot**: before the first unlock Android asks for its PIN on its own screen; the glance isn't `directBootAware` (`AndroidManifest.xml:214`), usage data isn't readable then (§12 item 5) | - | as today: the boot cover (`AndroidManifest.xml:231-233`); after the first unlock our lock is UNLOCKED | by Android's design | [code] |
@@ -331,7 +331,7 @@ A second probe build (`50ee2b259`, reverted in `d9c90845f`) added a step-aside a
 | J2 | plug in and unplug with the glance in front, then `adb shell dumpsys usagestats -c android com.agui.settings me.vibb.launcher \| grep -E "ACTIVITY_(RESUMED\|PAUSED\|STOPPED)" \| tail -30` and `adb shell dumpsys window \| grep -E "mCurrentFocus\|ChargingDialog"` | is `ChargingDialog` an activity (then it joins `notSos`) or a window |
 | J3 | the owner's "yes" (Q4): only with a cancel or a hold before any call, the owner holding the phone. The gesture, cancel at once, then `adb shell dumpsys usagestats -c <J1's package>` | its class; countdown or hold |
 
-## 7. The design (rev 6-8)
+## 7. The design (rev 6-9)
 
 ### 7.1 One rule
 
@@ -355,64 +355,101 @@ Android's own rule, and the owner leaves all of it alone. One platform class is 
 `BlockedAppActivity` (it can never show over the lock). Package names stay for logs and for the starts with Android
 open (§7.5).
 
-### 7.2 Reading the front: the fold, the fences, settled
+### 7.2 Reading the front: one closed rule (rev 9)
 
-Pure `lock/FrontRead.kt`: one in-memory **fold** of usage events (RESUMED, PAUSED, STOPPED, `SCREEN_INTERACTIVE`,
-`SCREEN_NON_INTERACTIVE`; public since API 28 [sdk]) in Android's order, and `frontOf(fold, fence, nowWallMs) -> Front`.
+Rev 5-8 patched the fold rule by rule, and each patch opened a new edge (a phantom Home cover, a cover that never ends,
+resume-while-pausing). Rev 9 replaces it with one small definition: **what is in front is the newest activity that was
+resumed, unless it was stopped while the screen was lit.** Rev 8's per-activity "any RESUMED without STOPPED" set, the
+pre-fence special case and the per-kind fences go; the same cases come out of the one rule (table below).
 
-**Time.** Usage stamps are wall time (`convertToSystemTimeLocked`, [aosp14] `UserUsageStatsService.java:312`), not
-`elapsedRealtime` (rev 4's §12 item 3 says otherwise for the stamp's source; what an app reads is wall time). So query
-windows and every comparison of a stamp with a fence are in wall time; our own bounds (`WAKE_SETTLE_MS`, `QUIET_MS`,
-the exception's window) are measured in `elapsedRealtime` between our reads. A wall-clock change (network time; a
-manual change is blocked by `DISALLOW_CONFIG_DATE_TIME` while managed) resets the fold: the next read is a first read.
+**The state** (pure `lock/FrontRead.kt`): `N` - the newest RESUMED in the fold whose activity isn't
+`android/com.android.internal.app.BlockedAppActivity`, with its stamp and an `ended` flag; `dark` - open or closed;
+`wakeAt` - the last paired `SCREEN_INTERACTIVE`; `blockedSince` - a `BlockedAppActivity` RESUMED read after our loss.
 
-**Dark** is ours, not the stream's (the design QA's M2): the screen is dark from our `ACTION_SCREEN_OFF` to our
-`ACTION_SCREEN_ON` (`isInteractive()` false). The stream's screen events come from `ActivityManagerService
-.onWakefulnessChanged` ([aosp14] `:7051-7066`, [aosp16] `:7469-7484`) at the start of the change - before
-`ACTION_SCREEN_OFF` and the display's pauses, and at a wake before the resume (the QA, read on 14 and 16) - and a dream
-writes `SCREEN_NON_INTERACTIVE` while the phone stays interactive (`PowerManagerInternal.java:96-97`) with no screen
-broadcast, and its end no `SCREEN_INTERACTIVE` broadcast. So a screen event is a fence only when it pairs with our own
-broadcast (within 2 s); one without (a dream's start or end) fences nothing - the dream is a cover by its activity, and
-its end is read by the poll (the phone stays interactive). E4 records both.
+**What an event does to the fold** (in Android's order; stamps are wall time):
 
-**An activity is in front from its RESUMED to its STOPPED.** A PAUSED is not leaving (rev 2's H2): a cover that hops to
-its next screen (16's `EmergencyDialerActivity` -> `DialPadActivity`, §6.1; SOS to its call screen; Telecom's
-`UserCallActivity` to the dialer; an alarm to its snooze screen; a VoIP full-screen intent to its call screen; a
-new-intent pause and resume) usually pauses first and stops after the next one resumed [assumed per app: E16]. Not
-always: a trampoline that finishes before its next screen's process is up stops first. The guards (§7.4) hold for
-calls, alarms and VoIP; what is left are the SOS apps' and the emergency dialer's own hops, so the quiet time is longer
-for them (below). The exceptions to STOPPED: `android/com.android.internal.app.BlockedAppActivity` (not
-`showWhenLocked`, pauses and stops itself 12-430 ms after its RESUMED [meas]) counts as nothing at once; our own glance's
-loss is fenced by its PAUSED or its STOPPED.
+| Event | Effect |
+|---|---|
+| RESUMED of `BlockedAppActivity` | `blockedSince` = true; `N` unchanged (it can never show over the lock: transparent to the rule) |
+| RESUMED of any other activity `a` | `N` = `a`, `ended` = false (a hop's next screen, a cover over a cover, a floating cover, resume-while-pausing, the glance itself - all just "newer") |
+| PAUSED of anything | nothing (a PAUSED is never leaving) |
+| STOPPED of `N`'s activity, `dark` closed | `ended` = true |
+| STOPPED of anything while `dark` is open, or of another activity | nothing (the sleep's stops never end a cover; an older activity's stop doesn't matter) |
+| `SCREEN_NON_INTERACTIVE` paired with our `ACTION_SCREEN_OFF` (within 2 s) | `dark` = open |
+| `SCREEN_INTERACTIVE` paired with our `ACTION_SCREEN_ON` | `dark` = closed, `wakeAt` = its stamp |
+| either screen event unpaired (a dream's start or end, the phone still interactive) | nothing |
+| the wake bound: 3 s after `wakeAt` (by our clock) with no RESUMED after `wakeAt` other than `BlockedAppActivity`'s, and `N` from before `wakeAt` | `ended` = true (a cover that finished in the dark leaves no STOPPED of its own - `ACTIVITY_DESTROYED` isn't in the SDK [sdk 37]) |
+| a stamp later than now + 1 s, a wall-clock change, a gap over 60 s with nothing kept | the fold resets |
 
-**The fence** - every read has exactly one:
+**The front**, read from the state:
 
-| Read | Fence | Settled when |
+| `N` | `Front` |
+|---|---|
+| ours (`PinLockActivity`, `VoipWakeActivity`, `calls.InCallActivity`), alive in this process and resumed by our own lifecycle | `OURS` |
+| ours, but not resumed now (the glance lost the front) or no instance alive (a new process) | `NOTHING` once **settled** (below), else `UNSETTLED` |
+| not ours, not `ended` | `COVER(N)` |
+| not ours, `ended` | `NOTHING` - in the poll only after the quiet time: no new activity event for 400 ms, 2 s when an emergency-set activity resumed since the read's fence |
+| none in the fold | `UNSETTLED` |
+| usage access off, or the off switch (§7.14) | `NO_ACCESS` - today's code |
+
+**Settled** (when a read may say `NOTHING` with `N` ours): after the glance's loss, the read holds the glance's STOPPED,
+or a `BlockedAppActivity` RESUMED after the glance's PAUSED plus one more read with nothing new (so a cover whose
+RESUMED is still in the storage lag isn't missed: by §12's single-handler order, an activity resumed before the glance
+stopped is stored before the glance's STOPPED). A new process (no instance alive) is settled by its first read.
+
+**Which read, up to when** - every read is the same fold; the reads differ only in how far they must reach:
+
+| Read | Must reach | Uses |
 |---|---|---|
-| after the glance's loss (pause/stop) | the glance's last PAUSED **or STOPPED** with no RESUMED of it after, on every version (the fence proves only that the read is fresh: a cover whose RESUMED came *before* the glance's PAUSED - resume-while-pausing - is in the fold with no STOPPED, so it is a cover, never nothing; rev 8's M2) (the design QA's M4: a glance whose process died may leave RESUMED, then STOPPED with no PAUSED [assumed, `UserUsageStatsService.java:331-341`]; on 16 also the PAUSED at STOPPING) | **a cover**: its RESUMED after the fence is read - `COVER` at once, a floating one included (the glance's STOPPED isn't needed: leaving is the safe outcome; the design QA's M3); **only `BlockedAppActivity`**: its RESUMED plus one more read with nothing new - `NOTHING`, no quiet time (M3); **nothing resumed**: the glance's STOPPED read and nothing after it |
-| at a screen-off (the lock-up, §7.5) | our `ACTION_SCREEN_OFF` | from the front kept in memory - never a read on main (rev 7's M6); while LOCKED it is usable only if a read settled after the glance's last loss, else `UNSETTLED` -> no start (rev 8's L1) |
-| after a wake (the backstop, a plug change's wake, a notice wake, the confirm at a wake) | the stream's `SCREEN_INTERACTIVE` paired with our `ACTION_SCREEN_ON` | a RESUMED stamped after it (the cover that survived the dark, the glance, `BlockedAppActivity`). The sleep's own PAUSED and STOPPED never end a cover. None within `WAKE_SETTLE_MS` = 1 s [assumed until E10]: if the front before the dark was nothing, `NOTHING`; **if it was a cover, the wait goes on to 3 s after the wake** - tagged wakes too (rev 7's M1: a lag past 1 s would otherwise read as nothing over a surviving SOS hold screen); **still no RESUMED at 3 s -> `NOTHING`, and the fold drops every cover from before the wake fence** (rev 8's M3: no public event ends a cover that finishes without its own STOPPED - `ACTIVITY_DESTROYED` isn't in the SDK [sdk 37] - so without this a cover gone in the dark would stay a cover for good). A surviving cover is resumed by WM at the wake, before anything of ours: its RESUMED was stored 6-97 ms after the start in 40 of 41 tries (one +216 ms after a boot) [meas], far inside 3 s; only a lag like 139's mass unsuspend (17 s) passes it - then the glance covers a surviving cover (B, R17), E10 measures the wake's own lag |
-| with Android open (a start from UNLOCKED: the lock-up's follow-up read, `RemoteLock`, a rule boundary, `ProcessStart`) | from the last `SCREEN_INTERACTIVE` paired with our screen-on, **however old** (rev 7's H2), **up to the moment of the start** - for the lock-up's follow-up read the paired `SCREEN_NON_INTERACTIVE` or our `ACTION_SCREEN_OFF`'s stamp; events after it (the sleep's pauses and stops, the glance's own start) are ignored, as the wake fence ignores the sleep's (rev 8's H2) | the read reaches that moment; the front is what was in front then - the newest RESUMED with no STOPPED before it; `UNSETTLED` means only "the read doesn't reach that moment yet" |
-| that follows a skipped start (K8) or no loss while LOCKED | our LOCKED edge, else the last paired `SCREEN_INTERACTIVE` | the read holds the fence |
-| in the poll (the glance already stopped) | as the read it continues | as above, **and** the quiet time: a re-front needs two reads at least `QUIET_MS` apart that both say nothing in front, with no new activity event between them - 400 ms, **2 s when the last cover to stop was in the emergency set** (§7.5) |
+| a loss (the glance paused/stopped) | the glance's PAUSED (then settled as above) | §7.1 |
+| the poll | now | §7.6 |
+| a wake (the backstop, a notice or plug wake, the confirm at a wake) | `wakeAt`, then the first RESUMED after it or the wake bound | §7.5 |
+| the LOCKED lock-up | nothing new: the state in memory, if a read settled after the glance's last loss; else `UNSETTLED` | §7.5 |
+| the Android-open lock-up's follow-up read | the paired `SCREEN_NON_INTERACTIVE`, and the front is the state **at that event** (events after it - the sleep's, the glance's own start - not folded in); not reached, or unpaired -> `UNSETTLED` (rev 9's L2: never our own screen-off stamp, ~0.5 s late) | §7.5 |
+| the kept front with Android open (after Home or our screen pauses) | now, every 200 ms until settled, **10 s at most** (rev 9's L1), then unknown | §7.5 |
+| `RemoteLock`, a rule boundary, `ProcessStart` with Android open | now, back to the last paired `SCREEN_INTERACTIVE` however old (an hour at most) | §7.5 |
 
-| `Front` | Meaning | Rule |
+The window: while the fold is kept, each read asks from `max(last newest stamp - 1 s, now - 60 s)` to now + 1 s; a read
+that must reach further back (a first read, Android open) asks from its point. Reads run on the read executor, never on
+main (rev 4 §7.3); a re-front asks one more read and goes only if it still says `NOTHING`.
+
+**Every case, checked against the rule:**
+
+| Case | Events | Answer |
 |---|---|---|
-| `NOTHING` (the bare keyguard) | settled; **every activity RESUMED in the fold** - before the fence or after it - has its STOPPED after it (`BlockedAppActivity` aside; covers from before a wake dropped as above), and in the poll the quiet time held | the glance (§7.1 step 4) |
-| `COVER(pkg, cls)` | an activity that isn't ours is in front (RESUMED read, no STOPPED since) - a floating one over the glance included (rev 4 §6.5, L6) | leave it |
-| `OURS` | one of our `showWhenLocked` screens is in front (`PinLockActivity`, `VoipWakeActivity`, `calls.InCallActivity`) | nothing |
-| `UNSETTLED` | the read doesn't reach its fence or its follow-up, or came too late | **no start of the glance** (§7.5's one rule); read again in 200 ms |
-| `NO_ACCESS` | usage access off, or the off switch (§7.14) | today's code |
+| K1 a blocked start over the glance (a Jelly plug-in) | `BlockedAppActivity` RESUMED, PAUSED, STOPPED | `N` = the glance, not resumed; settled on the blocked start's RESUMED + one read -> `NOTHING` (~0.2-0.3 s, as today) |
+| K1 an ordinary app over the glance | X RESUMED, then its sleep STOPPED (lit: the keyguard is bare, the screen on) | `COVER(X)`, then `ended` -> `NOTHING` after the quiet time (~1-1.3 s) |
+| K2 a `showWhenLocked` cover; a floating one over the lit glance (C8) | X RESUMED | `COVER(X)` |
+| resume-while-pausing (rev 8's M2) | X RESUMED before the glance's PAUSED | X is newer than the glance's RESUMED -> `COVER(X)` |
+| a hop A -> B (16's emergency dialer, SOS to its call screen) | A PAUSED, B RESUMED, A STOPPED | `COVER(A)` then `COVER(B)`; A's STOPPED is not `N`'s |
+| a trampoline that finishes first | A STOPPED, then B RESUMED (later) | `NOTHING` for the gap - held by the quiet time (2 s for the emergency set) [assumed long enough: E16] |
+| K3 a cover leaves and WM resumes the glance | X STOPPED, glance RESUMED | `OURS` |
+| K4 a cover leaves into a task that can't show (C26) | X STOPPED (lit) | `NOTHING` after the quiet time -> the glance |
+| K6 a cover finishes in the dark | its STOPPED in the dark ignored; at the wake no RESUMED of it | the glance's RESUMED (if its task is next) -> `OURS`; else the wake bound at 3 s -> `NOTHING` |
+| K6 a cover survives the dark | its sleep STOPPED ignored; WM resumes it after `wakeAt` | `COVER(X)` (its RESUMED within 3 s [assumed: E10]) |
+| rev 9's M1: a cover finished in the dark, then another cover or a blocked start at the wake | an alarm's FSI RESUMED / `BlockedAppActivity` RESUMED | the alarm is newer -> `COVER(alarm)`, the old cover gone; a blocked start is transparent -> the wake bound at 3 s -> `NOTHING` |
+| rev 9's H1: the lock-up from Home or an app, then a lit loss | Home's PAUSED/STOPPED in the dark; the glance RESUMED at the wake; `BlockedAppActivity` | `N` = the glance (newer than Home) -> the blocked start's loss reads `NOTHING` - no phantom cover |
+| a blocked start over a running cover (a plug-in during SOS) | X resumed earlier; `BlockedAppActivity` RESUMED; X's lit STOPPED | the bare keyguard is what shows (the blocked start sleeps on top): `NOTHING` once X's STOPPED is read -> the glance, per the owner's rule; whether X survives under it is Android's [assumed: E21] |
+| K7 our start dropped | no glance RESUMED | `N` as before the start: ended or ours-not-resumed -> retry |
+| K8 a skipped start, then the cover goes | X STOPPED (lit) | as K4 |
+| K9 a new process | no instance of the glance alive | `N` = the old glance -> settled by the first read -> `NOTHING` (no need for the dead glance's own events) |
+| K14 a dream | its screen events unpaired; the dream's activity RESUMED, later STOPPED | `COVER(dream)`, then as K4 |
+| K18 events late | the read doesn't reach its point | `UNSETTLED` |
+| the Android-open lock-up (rev 8's H2) | up to the paired `SCREEN_NON_INTERACTIVE`: the app or dialer RESUMED | `COVER(app)` -> the emergency set decides |
 
-**The window** (rev 6's M3): while LOCKED, each read asks from `max(the last read's newest stamp - 1 s, now - 60 s)`
-to `now + 1 s` - every window ends at now plus that slack, and a stamp later than it (a clock moved back stamps recent
-events in the future) resets the fold, as a clock change does (rev 8's L3) - and folds into the kept state - a cover resumed an hour ago (a dream, a long call) stays known. A read
-with Android open asks back to its fence (above), however old; that read is rare (one per start with Android open) and
-runs on the executor, so a long window (an hour of use: thousands of events, in memory unless it crosses the usage
-day's rollover - `UserUsageStatsService.java:484-489`, hundreds of ms from disk) costs only that read. **The first
-read** of a process (or after a gap, or a wall-clock change) asks back to the last `SCREEN_INTERACTIVE` it can find in
-the last hour; with none, `UNSETTLED`. Reads run on the read executor, never on main (rev 4 §7.3); a check that would
-re-front asks for one more read and re-fronts only if it still says `NOTHING`.
+**What the rule rests on that only the emulator can settle** (marked [assumed] above):
+1. the paired screen events bracket the sleep's PAUSED/STOPPED and come before the wake's RESUMED (the QA read them as
+   posted at the start of the wakefulness change on 14 and 16; the order against activity events is a different
+   path) - **E10**;
+2. a surviving cover's RESUMED after a wake is stored within 3 s (measured lags 6-97 ms, one +216 ms) - **E10**;
+3. a hopping cover's next RESUMED comes before its STOPPED, or within the quiet time - **E16** (the SOS apps' and the
+   dialer's own hops; calls, alarms and VoIP are behind guards);
+4. a dream's screen events don't pair with our broadcasts - **E4**;
+5. resume-while-pausing and the floating cover stamp as the rule says - **E20**, rev 4 §6.5 (L6, measured);
+6. a cover under a blocked start, and one covered in the dark, survive or not (the outcome, not the rule) - **E21**,
+   **E19**.
+The rest is measured (the blocked start's own pause and stop, the single-handler order of §12, the storage lag) or our
+own lifecycle.
 
 ### 7.3 When the rule runs
 
@@ -471,8 +508,10 @@ Nødsamtale; a rule must not hang on a lag) - only its *glance* start (`TimeRule
     poll has kept it fresh within 200 ms while the glance was out of front - a field read on main, no binder call; a
     fold with no settled read since the glance's last loss is `UNSETTLED` -> no start (rev 8's L1);
   - *Android open*: a **front kept in memory from our own callbacks** (rev 8's M1): when Home (`HomeActivity`) or one
-    of our other screens pauses or stops with Android open, the executor reads every 200 ms until the read settles, and
-    keeps the front (package, class, whether stopped); Home's resume clears it. Most screens the kid opens over the
+    of our other screens pauses or stops with Android open (`HomeActivity.onPause` `ui/HomeActivity.kt:579`,
+    `onStop` `:699`), the executor reads every 200 ms until a RESUMED newer than Home's is read - 10 s at most, then the
+    front is unknown (today's lock-up and the step aside) - and keeps the front (`PinLockRuntime.keptFront`: package,
+    class, ended); Home's resume (`:513`) clears it. Most screens the kid opens over the
     phone start from Home - the emergency dialer, and Google's SOS screen from the power menu's Emergency button, which
     the power menu offers under lock task when the server turns on `GLOBAL_ACTIONS` (`LockTaskHelpers.kt:192-201`). The
     lock-up skips the start when that front is in the emergency set and not stopped - a field read on main, so the order
@@ -494,9 +533,9 @@ Nødsamtale; a rule must not hang on a lag) - only its *glance* start (`TimeRule
 
 The ten start paths (five of them new to 144):
 
-| Start | Where | Today's own gate | Rev 7 |
+| Start | Where | Today's own gate | Rev 9 |
 |---|---|---|---|
-| the screen-off lock-up | `PinLockRuntime.kt:538-569`, `LockUpPlan.kt:32-36` | a call, `lockOnTop` | + the input from the fold (LOCKED) or the follow-up read and the step aside (Android open) |
+| the screen-off lock-up | `PinLockRuntime.kt:538-569`, `LockUpPlan.kt:32-36` | a call, `lockOnTop` | + the input: the fold in memory (LOCKED); the kept front, then the follow-up read and the step aside (Android open) |
 | the `ScreenOn` backstop | `PinLockState.kt:186-192` | resumed, `faceOnTop`, a call, VoIP | + the input from the wake's fenced read (K6) |
 | `CallsEnded` (new to 144) | `PinLockState.kt:208-212`, dispatched `PinLockRuntime.kt:876` | LOCKED | + the input |
 | `VoipEnded` (new) | `PinLockState.kt:232-239` | `otherScreen` (calls, the emergency flow, an alarm) | + the input |
@@ -578,7 +617,7 @@ that only gains §7.5's input is KEEP (the design QA's L: one rule for rows 16-2
 | 13 | `EXEMPT_RECHECK_MS` 2 s (RP:190) | SIMPLIFY | the 200 ms poll (§7.6) |
 | 14 | `androidLossOurs` (RP:180-184): the open ask 2 min, its 1 s settle, our own start 2 s, `ownOthersResumed` | SIMPLIFY | all kept as lag guards (the pad is a window); the cancelled ask's 2 min (RT:197-210) ends at a read that shows the pad's emergency dialer STOPPED |
 | 15 | `PAUSE_REFRONT_MS` 200 ms; 700 ms in the window (RP:290, :617-620) | SIMPLIFY | the check when a read settles, 200 ms at the latest; the 700 ms not used with the access |
-| 16 | the screen-off lock-up (`LockUpPlan.kt:32-36`; RT:538-569) | KEEP | + the input: the fold while LOCKED, the follow-up read and the step aside with Android open (§7.5) |
+| 16 | the screen-off lock-up (`LockUpPlan.kt:32-36`; RT:538-569) | KEEP | + the input: the fold while LOCKED; with Android open the kept front, then the follow-up read and the step aside (§7.5) |
 | 17 | `lockOnTop` / `newIntentPauseKept` (`LockUpPlan.kt:66-90`) | KEEP | only skips needless restarts |
 | 18 | the `ScreenOn` backstop (ST:186-192) | KEEP | + the input from the wake's fenced read |
 | 19 | `CallsEnded`'s start (ST:208-212; RT:876) | KEEP | + the input |
@@ -623,13 +662,15 @@ counts it. So, in one commit:
   "lock-front-reads"}` next to `glance` (`:41`); the `report` example (`:52`) gains `"usage_access": true`; case `:102`
   becomes "design 144: App usage data off, no group with a limit, the reads on: missing" with `missing:
   ["usage_access"]`, `count` 0 -> 1, `setup_row` false -> true (inputs gain `"front_reads": true`); a new case "the reads
-  off and no group: doesn't apply" (`missing: []`); a new case "no groups, the access off in the phone's setup report:
-  missing" whose reading comes from the report's `setup` part, not `time_state`; every other case gains
-  `"front_reads": true`;
+  off and no group: doesn't apply" (`missing: []`); a new case "the reads on, no Android lock: doesn't apply"; every
+  other case gains `"front_reads": true`. The reading's path (the access off in the `setup` report with no
+  `time_state`) can't be a contract case - cases take readings directly - so it is a server unit test of
+  `readings_of` from a stored `setup_json` with no `time_state` (rev 9's L3);
 - **when it applies** (rev 8's M4 - with the off switch Off and no groups, an orange line for something the parent
   turned off would break "a choice is never a warning"): a new `When::GroupsOrFrontReads` /
-  `StepWhen.GROUPS_OR_FRONT_READS` (`"groups_or_front_reads"`) - app groups with a limit, or the reads on
-  (`launcher_ui.lock_front_reads`, §7.14; with Q11 (a), no switch, the reads count as on and the step is `Always`). A new
+  `StepWhen.GROUPS_OR_FRONT_READS` (`"groups_or_front_reads"`) - `app_groups || (front_reads && android_lock)`: app
+  groups with a limit, or the reads on with Android's lock in use (no Child PIN means no glance, so no line for it; rev
+  9's L4) (`launcher_ui.lock_front_reads`, §7.14; with Q11 (a), no switch, `front_reads` counts as true). A new
   input `front_reads` (the policy's key) beside `app_groups` on both sides. The feature `lock_front` is in use only
   while the reads are on, so its warn line "Data om appbruk er av" shows on the Lock Screen page at the switch
   (rendered by `device_pages.rs:1723-1728`, `page_warnings(.., "lock")`). The existing `glance` feature (anchor
@@ -672,6 +713,14 @@ Nothing on the kid's phone.
   ends the `system_call` guard; `narrowForSos` and `LockTaskChrome.sosYield` deleted (row 8).
 - `PinLockActivity`: `onWindowFocusChanged` and `onTopResumedActivityChanged(false)` hand their edges to the runtime.
 - `setup/SetupReadings.kt`: `usage_access` in `ownReadings`; `SetupSteps.kt` per §7.10.
+- `ui/HomeActivity.kt`: `onPause` (`:579`) and `onStop` (`:699`) start the kept-front reads with Android open, `onResume`
+  (`:513`) clears them; `PinLockRuntime.keptFront` (main-thread field) is what the lock-up reads.
+- Rev 9's test rows: `FrontReadTest` - the closed rule's table row by row: the lock-up from Home, the wake, then a
+  blocked start -> `NOTHING` (rev 9's H1); a cover finished in the dark, then an alarm's RESUMED or a blocked start at
+  the wake (M1); resume-while-pausing (rev 8's M2); a hop and a trampoline against the quiet time; the wake bound; an
+  unpaired screen event; a new process; the Android-open read cut at `SCREEN_NON_INTERACTIVE`. `GlanceStartTest` - the
+  lock-up with a kept front in the emergency set (skip), a kept front unknown after 10 s (start, then the step aside),
+  Android open with the follow-up read unsettled.
 - VoIP (risk 8): `showVoipCall`'s reopen (`PinLockRuntime.kt:515-525`) at most once per call per screen-on while
   Android is locked; if the next settled read says `NOTHING`, no more reopens while LOCKED - the glance stays, the call
   goes on, its screen comes after the unlock.
@@ -750,7 +799,7 @@ no-access path is today's code, a **per-phone off switch** can run it with the a
 | R13 | A call screen gone mid-call (Telecom's, or ours if it can't come back) | A for the rest of the call, as today | rare | a call is a guard for the whole call (§7.4) |
 | R14 | A window over the glance (K13; Unihertz's `ChargingDialog` if a window, J2) | neither: the glance under it | the pad, the power menu, plug-ins on the Jelly | windows aren't activities; focus only tells that one came |
 | R15 | 15 and 17 not measured | - | - | no image here; the AOSP paths read the same on 14 and 16 |
-| R16 | A cover found only after the lock-up with Android open (the step aside), or a start with Android open whose read can't settle | A: the phone locks without the glance; at the wake Android's lock until the wake's read; a double press shows a frame or two of the glance over the cover before it steps aside; after a step aside `lockOnTop` is false, and when the cover later closes into Home behind the keyguard that is K4 - ~2.5 s of Android's lock with the 2 s quiet time [estimate] | rare: an alert or the power menu's SOS over another app; a lag at a screen-off; a new process | doubt never starts the glance; no callback of ours sees those covers |
+| R16 | A cover found only after the lock-up with Android open (the step aside), or a start with Android open whose read can't settle | **A - or B for Google's SOS opened from the power menu over another app** (no pause of Home, so the kept front is stale; covered in the dark it may close itself, and a step aside can't bring it back - pending E19; Q12): the phone locks without the glance; at the wake Android's lock until the wake's read; a double press shows a frame or two of the glance over the cover before it steps aside; after a step aside `lockOnTop` is false, and when the cover later closes into Home behind the keyguard that is K4 - ~2.5 s of Android's lock with the 2 s quiet time [estimate] | rare: an alert or the power menu's SOS over another app; a lag at a screen-off; a new process | doubt never starts the glance; no callback of ours sees those covers |
 | R17 | A surviving cover whose RESUMED after a wake is stored more than 3 s late | **B**: the glance over it (Google's SOS hold screen lost) | not seen: wake-time reads 6-97 ms; only a lag like 139's mass unsuspend (17 s) | a cover that doesn't come back must end somewhere (§7.2, rev 8's M3); E10 measures the wake's lag |
 
 **Without the access, or with the off switch**: today's holes, unchanged (§7.12).
@@ -798,7 +847,8 @@ part of the gate build, removed after:
 | E16 | **the hop** (H2): the probe cover over the stopped glance hopping to its second activity in a cold process while the poll runs - pausing first, and finishing first (a trampoline); 16's `EmergencyDialerActivity` -> `DialPadActivity`; Google's and AOSP's SOS to their call screens; the timer's Stop to the clock's main screen | the order of PAUSED, the next RESUMED and STOPPED; the gaps against the 0.4 s and 2 s quiet times; the poll never re-fronts in a gap |
 | E17 | **the lock-up's order** (rev 7's M6): a quick double press from an unlocked app, and from the dialer opened from Home | the lock-up still first on main (`Lock-up at screen-off` before any other screen-off line); with the dialer, the glance steps aside on the read's verdict, lit or dark |
 | E18 | **the power menu's Emergency** (rev 8's M1; `GLOBAL_ACTIONS` on): unlocked on Home, a long press where it can be produced (on the Jelly by hand), Emergency, then a power press during 16's 20 s hold | Home's pause -> the kept front names the SOS; the lock-up skipped; at the wake the hold screen, not the glance |
-| E19 | **a cover covered in the dark** (rev 8's M1): the emergency dialer and the probe cover, the glance started over them while dark, then `moveTaskToBack` | does each survive and come back at the wake (Google's SOS: rev 4 §7.7's open row) |
+| E19 | **a cover covered in the dark** (rev 8's M1): the emergency dialer, the probe cover and **Google's SOS hold screen opened from the power menu over an allowed app** (16), the glance started over each while dark, then `moveTaskToBack` | does each survive and come back at the wake - Google's SOS decides Q12 |
+| E21 | **a blocked start over a running cover** (rev 9's closed rule): a plug-in while the probe cover, and 16's SOS hold screen, are in front | the blocked start's RESUMED, the cover's lit STOPPED, the glance after it; does the cover survive under the blocked start |
 | E20 | **resume-while-pausing** (rev 8's M2): the probe cover with `resumeWhilePausing` over the glance | its RESUMED before the glance's PAUSED; read as a cover, never re-fronted |
 
 On the Jelly (Android 16, release build, the owner's OK for each): **J1-J3** (rev 4 §6.4, kept); **J4** a plug-in and an
@@ -903,6 +953,13 @@ Open - each a real choice, with the recommendation and its concrete cost:
     migration), one more line on the Lock Screen page, and - since a missing key means off - a removal in two steps
     later (a launcher RC that ignores the key, then the server drops it), or keeping it as the face's choice.
   - Recommended: **(b)**, on by default (the column); removed in its two steps after the owner's yes on the Jelly.
+- **Q12 (conditional - ask only if E19 shows Google's SOS is lost when covered in the dark)**: Google's SOS opened from
+  the power menu over an allowed app is seen by no callback of ours, so the screen-off's lock-up covers it (R16).
+  - **(a)** accept it: a power press during the 20 s hold, while unlocked in an app, with the power menu's SOS.
+  - **(b)** a slow read while unlocked with the screen on and an app (not Home) in front - every 1 s, so the lock-up's
+    kept front is never more than ~1 s old. Cost: ~0.1 % of one core whenever the kid uses an app, a read of usage data
+    while unlocked (it is read today only for the app groups), and a hole of up to ~1 s.
+  - Recommendation then: **(b)** if E19 shows the loss, since it is a lost SOS; nothing to ask if E19 shows it survives.
 
 ## 12. The AOSP path of a usage event (rev 2's §2.1, kept)
 
@@ -960,7 +1017,21 @@ unsuspended. At a screen-on with a plug-in: §6 (6-97 ms after the glance's paus
 
 ## 13. Revisions
 
-### 13.1 Revision 8 (the design QA of rev 7, 77757734d: 2H 4M 6L, all taken)
+### 13.1 Revision 9 (the design QA of rev 8, b71c83ebb: 1H 2M 5L, all taken; the fold as one closed rule)
+
+| Finding | Where taken |
+|---|---|
+| (the round's ask) the fold's rule patched five times | §7.2 replaced by one closed definition - the newest RESUMED (`BlockedAppActivity` aside) unless stopped while lit - with its event table, its front table, every K case and E row checked against it, and the [assumed] orderings it rests on (E10, E16, E4, E20; outcomes E19, E21) |
+| H1 a phantom cover after every lock-up from Home or an app | the closed rule: the glance's RESUMED at the wake is newer than Home's; `FrontReadTest` case |
+| M1 a cover finished in the dark, then a plug-in or another cover at the wake | the closed rule: a newer RESUMED replaces it, a blocked start is transparent and the wake bound ends it at 3 s |
+| M2 R16 can be B (Google's SOS from the power menu over an app) | R16; E19 with Google's SOS; Q12, conditional on E19 |
+| L1 the kept-front chain unbounded | §7.2, §7.5: 10 s, then unknown |
+| L2 the Android-open read fell back to our late screen-off stamp | §7.2: the paired stream event only, else unsettled |
+| L3 a reading path can't be a contract case | §7.10: a server unit test of `readings_of` |
+| L4 the step with the reads on and no Android lock | §7.10: `app_groups \|\| (front_reads && android_lock)`, a case |
+| L5 the kept front missing from rows and code; stale "Rev 6/7" headers | §7.5 row 1, §7.9 row 16, §7.11 (`HomeActivity` hooks, `keptFront`, test rows), §5.1's and §7.5's headers |
+
+### 13.1b Revision 8 (the design QA of rev 7, 77757734d: 2H 4M 6L, all taken)
 
 | Finding | Where taken |
 |---|---|
@@ -977,7 +1048,7 @@ unsuspended. At a screen-on with a plug-in: §6 (6-97 ms after the glance's paus
 | L5 §0's "everywhere" | §0 names the Android-open lock-up as the exception |
 | L6 "rev 6" left in §5 and §8; R16's place | §5, §7, §8 headings; R16 after R15 |
 
-### 13.1a Revision 7 (the design QA of rev 6, 0fa3cb6a2: 2H 6M and the L list, all taken)
+### 13.1c Revision 7 (the design QA of rev 6, 0fa3cb6a2: 2H 6M and the L list, all taken)
 
 Rev 6's own text is in its commit (0fa3cb6a2). Rev 6's QA confirmed the screen events are written for every
 `queryEvents` reader on 14 and 16, at the start of the wakefulness change; their order against activity events stays
@@ -1001,7 +1072,7 @@ Rev 6's own text is in its commit (0fa3cb6a2). Rev 6's QA confirmed the screen e
 | L `onTopResumedActivityChanged(true)` is a no-op; system windows don't take top-resumed | §7.3, K13, §7.11 |
 | L Q10: a dream's screen-on lasts hours | §7.8: the ceiling starts again after 5 min held; Q10 |
 
-### 13.1b Revision 6 (the design QA of rev 5, f7430c149: 4H 6M 5L, all taken; and the owner's choices of 2026-11-29)
+### 13.1d Revision 6 (the design QA of rev 5, f7430c149: 4H 6M 5L, all taken; and the owner's choices of 2026-11-29)
 
 Rev 5's own text is in its commit (f7430c149); rev 6 replaces §0, §5, §7, §8, §10 and §11.
 
