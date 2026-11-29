@@ -71,7 +71,7 @@ class AndroidLockFaceTest {
         assertEquals(RefrontAction.Refront(2_000L), refrontAction(open.copy(androidWaited = true), 0))
         assertEquals(RefrontAction.Yield("voip"), refrontAction(open.copy(androidWaited = true, voipCall = true), 0))
         val runtime = code("$lock/PinLockRuntime.kt")
-        val check = runtime.substringAfter("private fun runRefrontCheck() {").substringBefore("\n    }\n")
+        val check = runtime.substringAfter("private fun runRefrontCheck(front: Front = Front.NO_ACCESS) {").substringBefore("\n    }\n")
         val wait = check.substringAfter("RefrontAction.AndroidWait -> {").substringBefore("\n            }")
         assertTrue(wait.contains("androidWaited = true") && wait.contains("handler.postDelayed(refrontCheck, ANDROID_ANSWER_WAIT_MS)"))
         assertTrue(check.contains("androidWaited = androidWaited,"))
@@ -87,11 +87,13 @@ class AndroidLockFaceTest {
         val runtime = code("$lock/PinLockRuntime.kt")
         assertEquals("the pause and the stop", 2, Regex("markAndroidLoss\\(\\)\\n        handler.postDelayed\\(refrontCheck").findAll(runtime).count())
         assertEquals(1, Regex("androidLossPending = true").findAll(runtime).count())
-        val check = runtime.substringAfter("private fun runRefrontCheck() {").substringBefore("\n    }\n")
-        assertTrue(check.contains("androidFreshLoss = androidLossPending,\n            androidWaited = androidWaited,\n        )\n        androidLossPending = false"))
+        val check = runtime.substringAfter("private fun runRefrontCheck(front: Front = Front.NO_ACCESS) {").substringBefore("\n    }\n")
+        assertTrue(check.contains("androidFreshLoss = androidLossPending,\n            androidWaited = androidWaited,\n            front = front,"))
+        assertTrue(check.contains("sosWindowWaitMs = if (reads) sosWindowWaitMs(lastScreenOnElapsed, screenOnPowerWake, now) else 0L,\n        )\n        androidLossPending = false"))
         assertTrue(runtime.substringAfter("fun onLockResumed(").substringBefore("\n    }\n").contains("androidLossPending = false"))
         // A cancelled ask (the pad's Emergency button) stays ours for the ask's window, from the ask.
-        assertTrue(check.contains("androidLossOurs(androidAskAt ?: androidCancelledAskAt, androidAnsweredAt, ownStartAt, ownOthersResumed > 0, now)"))
+        // Design 144 row 14: with the access the cancelled ask ends at a read with nothing in front.
+        assertTrue(check.contains("androidAskAt ?: androidCancelledAskAt.takeUnless { reads && front.kind == FrontKind.NOTHING },\n                androidAnsweredAt, ownStartAt, ownOthersResumed > 0, now,"))
         val note = runtime.substringAfter("fun noteAndroidAsk(").substringBefore("\n    }\n")
         assertTrue(note.contains("if (cancelled) androidCancelledAskAt = androidAskAt"))
         assertTrue("a new ask clears it", note.contains("androidAskAt = now\n            androidCancelledAskAt = null"))
@@ -106,8 +108,9 @@ class AndroidLockFaceTest {
     @Test
     fun `B-2 - as the face a probable SOS is an exemption only - lock task isn't narrowed for it`() {
         assertEquals(RefrontAction.Yield("sos"), refrontAction(face.copy(sosFlow = true), 0))
-        val check = code("$lock/PinLockRuntime.kt").substringAfter("private fun runRefrontCheck() {").substringBefore("\n    }\n")
-        assertTrue(check.contains("narrowForSos(context, sos && inputs.android == null)"))
+        val check = code("$lock/PinLockRuntime.kt").substringAfter("private fun runRefrontCheck(front: Front = Front.NO_ACCESS) {").substringBefore("\n    }\n")
+        // Design 144 row 8: nothing narrows it any more.
+        assertFalse(check.contains("narrowForSos"))
     }
 
     @Test
@@ -131,7 +134,7 @@ class AndroidLockFaceTest {
         // glance-replug: the power change opens its budget ([PowerGlanceTest]); the check moves the counts; nothing else.
         assertEquals("assigned four times", 4, Regex("(?<!var )faceRefronts = ").findAll(runtime).count())
         // Counted (and logged) only for the face's re-front; the flag reaches show().
-        val check = runtime.substringAfter("private fun runRefrontCheck() {").substringBefore("private ")
+        val check = runtime.substringAfter("private fun runRefrontCheck(front: Front = Front.NO_ACCESS) {").substringBefore("private ")
         assertTrue(check.contains("val (action, refronts) = faceRefrontStep(inputs, faceRefronts, lockPausedAt, refrontAttempt) faceRefronts = refronts"))
         assertTrue(check.contains("if (action.noUserAction) { val power = if (faceRefronts.powerCovers(lockPausedAt)) \" of the power change\" else \"\""))
         assertTrue(check.contains("Log.i(ANDROID_LOCK_TAG, \"re-front #\${faceRefronts.forLoss(lockPausedAt).first}\$power (\$androidLossWhy)\")"))
@@ -144,7 +147,7 @@ class AndroidLockFaceTest {
         assertEquals(RefrontAction.AndroidLeave, refrontAction(open, 0))
         assertEquals(RefrontAction.AndroidLeave, refrontAction(open.copy(voipCall = true, androidOurs = true, androidRefronts = 9), 0))
         assertEquals(RefrontAction.Stop, refrontAction(open.copy(interactive = false), 0))
-        val check = code("$lock/PinLockRuntime.kt").substringAfter("private fun runRefrontCheck() {").substringBefore("\n    }\n")
+        val check = code("$lock/PinLockRuntime.kt").substringAfter("private fun runRefrontCheck(front: Front = Front.NO_ACCESS) {").substringBefore("\n    }\n")
         val leave = check.substringAfter("RefrontAction.AndroidLeave -> {").substringBefore("\n            }")
         assertTrue(leave.contains("if (hook != null) hook() else dispatch(context, LockEvent.Unlocked(screenOffs, screenOffs))"))
         // The hook is the glance's USER_PRESENT path: an open ask first, LEAVE only on faceStep's verdict, one re-read.
@@ -363,7 +366,7 @@ class AndroidLockFaceTest {
         val note = runtime.substringAfter("private fun noteProbableSos(leftFrontAt: Long) {").substringBefore("\n    }\n")
         assertTrue(note, note.contains("sosMarkUnlogged = true"))
         assertEquals("the check's line only", 1, Regex("Log\\.i\\(LOG_TAG, SOS_MARK_LINE\\)").findAll(runtime).count())
-        val check = runtime.substringAfter("private fun runRefrontCheck() {").substringBefore("\n    }\n")
+        val check = runtime.substringAfter("private fun runRefrontCheck(front: Front = Front.NO_ACCESS) {").substringBefore("\n    }\n")
         val log = check.indexOf("if (sosMarkLogDue(sosMarkUnlogged, action)) Log.i(LOG_TAG, SOS_MARK_LINE)")
         assertTrue(check, log in check.indexOf("val action = refrontAction(inputs, refrontAttempt)") until check.indexOf("if (!sos) sosFlowUntilElapsed = 0L"))
         // The resume clears the mark and the unlogged flag together.

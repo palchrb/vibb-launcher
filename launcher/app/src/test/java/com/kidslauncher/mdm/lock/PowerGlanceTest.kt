@@ -123,7 +123,7 @@ class PowerGlanceTest {
         assertTrue(check.contains("powerRecheck(chromeLocked, lockResumed, powerAt, lockPausedAt, powerWake = wake, sosMarked = marked)"))
         assertTrue(check.contains("refrontAttempt = 0"))
         // A yield's pending recheck is replaced, not doubled: removed, then the check (which reposts one).
-        assertTrue(check.indexOf("handler.removeCallbacks(refrontCheck)") in 0 until check.indexOf("markAndroidLoss()"))
+        assertTrue(check.indexOf("cancelRefrontCheck()") in 0 until check.indexOf("markAndroidLoss()"))
         assertTrue(check.indexOf("markAndroidLoss()") < check.indexOf("runRefrontCheck()"))
     }
 

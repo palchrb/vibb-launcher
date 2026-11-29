@@ -226,6 +226,9 @@ pub struct DevicePolicy {
     /// Device › Weather's "Weather on the lock screen" (design 75, migrations/0122, default off), sent as
     /// `launcher_ui.lock_weather`.
     pub lock_weather: bool,
+    /// Lock Screen & PINs' "Usage data on the lock screen" (design 144 §7.14, migrations/0189, default on), sent as
+    /// `launcher_ui.lock_front_reads`: the per-phone off switch of the lock screen's usage reads.
+    pub lock_front_reads: bool,
     /// The zone whose centre stands in for the weather when the phone has no fresh fix (design 75 D5): since design 135
     /// (migrations/0182) a family zone, linked to this phone or not; `None` by default. Never in the policy JSON. The
     /// old `weather_zone_id` (0122) stays in the table, NULL and unread.
@@ -347,6 +350,9 @@ pub struct LauncherUi {
     /// "Weather on the lock screen" (design 75 D17): the glance shows yr's symbol and the degrees by the date and asks
     /// `GET /api/devices/weather`. Always sent; a launcher without the key reads it as off.
     pub lock_weather: bool,
+    /// Design 144 §7.14: the lock screen reads which app is in front through Android's usage data. Always sent, on by
+    /// default; a launcher reads a missing key as off (the lock screen as before).
+    pub lock_front_reads: bool,
 }
 
 /// One allowed wallpaper in `launcher_ui.wallpapers` - every key always present.

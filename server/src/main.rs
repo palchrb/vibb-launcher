@@ -1744,6 +1744,11 @@ pub fn build_admin_router(
             "/devices/{id}/lock-alert",
             post(handlers::lock_glance::save_alert),
         )
+        // Design 144 §7.14: "Usage data on the lock screen", the lock screen's usage reads on or off.
+        .route(
+            "/devices/{id}/lock-front-reads",
+            post(handlers::lock_glance::save_front_reads),
+        )
         .route(
             "/apps/tracked/{id}/display",
             post(handlers::tracked_apps::save_display),

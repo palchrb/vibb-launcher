@@ -37,6 +37,9 @@ async fn launcher_settings(app: &TestApp, token: &str) -> serde_json::Value {
     // Design 75: always sent; Device › Weather sets it, never this form.
     assert!(ui["lock_weather"].is_boolean());
     ui.as_object_mut().unwrap().remove("lock_weather");
+    // Design 144 §7.14: always sent; Lock Screen & PINs sets it, never this form.
+    assert!(ui["lock_front_reads"].is_boolean());
+    ui.as_object_mut().unwrap().remove("lock_front_reads");
     ui.as_object_mut().unwrap().remove("wallpapers");
     ui.as_object_mut().unwrap().remove("app_display");
     ui.as_object_mut().unwrap().remove("lock_wallpaper");

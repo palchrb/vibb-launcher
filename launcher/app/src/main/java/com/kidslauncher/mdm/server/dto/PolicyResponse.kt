@@ -291,6 +291,10 @@ data class LauncherUi(
     /** Device › Weather's "Weather on the lock screen" (design 75 D17): the glance shows yr's symbol and the degrees by
      * the date and asks `GET /api/devices/weather`. Missing = off. */
     val lockWeather: Boolean = false,
+    /** Design 144 §7.14: Lock Screen's "Usage data on the lock screen" - with usage access on, the glance reads what is
+     * in front from the usage events ([com.kidslauncher.mdm.lock.FrontRead]). The server sends it always (column default
+     * on); missing = off: today's path, the safe one for a launcher talking to an older server. */
+    val lockFrontReads: Boolean = false,
 )
 
 /** One entry of `launcher_ui.wallpapers` - see kid-phone-server's `PolicyWallpaper`. Checked by

@@ -278,7 +278,6 @@ fun lockTaskWhileLocked(
     fenced: Boolean = false,
     voipPackages: Set<String> = emptySet(),
     recentsPin: String? = null,
-    sosNarrowed: Set<String>? = null,
     routePin: String? = null,
     routeClosing: Boolean = false,
     ruleClockPins: Set<String> = emptySet(),
@@ -291,11 +290,6 @@ fun lockTaskWhileLocked(
         !locked && kioskPackages != null && routeClosing ->
             LockTaskSetting(kioskPackages + darkPins, routeWindowFeatures(baseFeatures), statusBarDisabled = true, createWindowsBlocked = restrictCreateWindows)
         !locked -> LockTaskSetting(kioskPackages?.plus(darkPins), baseFeatures, statusBarDisabled = fenced, createWindowsBlocked = restrictCreateWindows)
-        // qa-25b-25f H1: during the "sos" yield the kiosk's list shrinks to the kiosk-off one, so Android
-        // removes every other locked task (an allowed app brought up in the SOS window).
-        kioskPackages != null && sosNarrowed != null -> LockTaskSetting(
-            setOf(ownPackage) + (sosNarrowed - PLAY_CORE), featuresWhileLocked(baseFeatures, true), statusBarDisabled = true, createWindowsBlocked = true,
-        )
         kioskPackages != null -> LockTaskSetting(
             kioskPackages + ruleClockPins - setOfNotNull(recentsPin), featuresWhileLocked(baseFeatures, true), statusBarDisabled = true, createWindowsBlocked = true,
         )
@@ -427,10 +421,3 @@ fun chromeWriteOrder(locked: Boolean): List<ChromeWrite> =
         listOf(ChromeWrite.LOCK_TASK, ChromeWrite.STATUS_BAR, ChromeWrite.CREATE_WINDOWS)
     }
 
-/**
- * The lock-task list during the "sos" yield (qa-25b-25f H1): our package, the lock's helpers
- * ([lockHelpers]: [pinLockHelpers] - emergency dialer, Telecom, the system dialer, the clock app, the
- * SOS app) and the [sosPackage] - never Play core, never an allowed app or the recents provider.
- */
-fun sosNarrowedPackages(ownPackage: String, lockHelpers: Set<String>?, sosPackage: String?): Set<String> =
-    setOf(ownPackage) + lockHelpers.orEmpty() + setOfNotNull(sosPackage) - PLAY_CORE

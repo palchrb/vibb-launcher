@@ -308,3 +308,62 @@ pub async fn save_alert(
         }
     }
 }
+
+/// `POST /devices/{id}/lock-front-reads` (design 144 §7.14): the radio `reads` - `on` or `off` (anything else, or
+/// none, a 400 with nothing written) - "Usage data on the lock screen", the per-phone off switch of the lock screen's
+/// usage reads, sent as `launcher_ui.lock_front_reads`. As [`save_wake`]: back to `#lock-front-reads`, the phone
+/// nudged, a `lock_front_reads_changed` line when the value changed; 404 for an unknown device, 500 on a DB error -
+/// each with nothing written.
+pub async fn save_front_reads(
+    State(state): State<AppState>,
+    lang: Lang,
+    Extension(CurrentAdmin(admin)): Extension<CurrentAdmin>,
+    Path(id): Path<i64>,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let on = match form.get("reads").map(String::as_str) {
+        Some("on") => true,
+        Some("off") => false,
+        _ => return crate::i18n::error(lang, StatusCode::BAD_REQUEST, "error.unknown_setting"),
+    };
+    let before: Option<bool> = match sqlx::query_scalar(
+        "SELECT lock_front_reads FROM device_policy WHERE device_id = ?",
+    )
+    .bind(id)
+    .fetch_optional(&state.db)
+    .await
+    {
+        Ok(before) => before,
+        Err(err) => {
+            tracing::error!(device_id = id, %err, "couldn't read the lock screen's usage data switch");
+            return failed(lang);
+        }
+    };
+    let Some(before) = before else {
+        return crate::i18n::error(lang, StatusCode::NOT_FOUND, "error.device_not_found");
+    };
+    let result = sqlx::query("UPDATE device_policy SET lock_front_reads = ? WHERE device_id = ?")
+        .bind(on)
+        .bind(id)
+        .execute(&state.db)
+        .await;
+    match result {
+        Ok(_) => {
+            if before != on {
+                security::record_security_event(
+                    &state.db,
+                    "lock_front_reads_changed",
+                    Some(&admin.username),
+                    None,
+                    Some(lock_glance::front_reads_log_line(id, on)),
+                )
+                .await;
+            }
+            saved(&state, id, "lock-front-reads")
+        }
+        Err(err) => {
+            tracing::error!(device_id = id, %err, "couldn't save the lock screen's usage data switch");
+            failed(lang)
+        }
+    }
+}

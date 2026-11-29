@@ -535,6 +535,7 @@ async fn policy_json_keys_snapshot() {
             "clock_format",
             "home_columns",
             "language",
+            "lock_front_reads",
             "lock_notice_alert",
             "lock_wake_on_notification",
             "lock_wallpaper",
@@ -544,6 +545,9 @@ async fn policy_json_keys_snapshot() {
     );
     // Design 75 D17: always sent, off for a new phone (the launcher reads a missing key as off).
     assert_eq!(launcher_ui["lock_weather"], serde_json::json!(false));
+    // Design 144 §7.14: always sent, on for every phone (migration 0189's default; the launcher reads a missing key as
+    // off).
+    assert_eq!(launcher_ui["lock_front_reads"], serde_json::json!(true));
     // Launcher round 7 §3: always sent, off for a new phone (the launcher reads a missing key as off).
     assert_eq!(
         launcher_ui["lock_wake_on_notification"],

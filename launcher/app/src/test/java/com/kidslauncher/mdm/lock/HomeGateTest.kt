@@ -136,8 +136,8 @@ class HomeGateTest {
         val resume = body(home, "onResume")
         val locked = resume.substringAfter("if (!gate()) {").substringBefore("\n            return\n        }")
         // (16e: as a boot ask - at the first start of a boot it waits while the mark shows.)
-        assertTrue(locked.contains("PinLockRuntime.show(this, ask = LockAsk.BOOT)"))
-        assertTrue(locked.indexOf("reconcileKioskMode()") in 0 until locked.indexOf("PinLockRuntime.show(this, ask = LockAsk.BOOT)"))
+        assertTrue(locked.contains("PinLockRuntime.showFromHome(this)"))
+        assertTrue(locked.indexOf("reconcileKioskMode()") in 0 until locked.indexOf("PinLockRuntime.showFromHome(this)"))
         for (slow in listOf("reevaluateLockReasonFromCache", "render", "resumeContent", "loadMissedCalls", "promptForCallRoleIfNeeded")) {
             assertFalse("locked resume: $slow", locked.contains(slow))
         }
@@ -216,7 +216,7 @@ class HomeGateTest {
         // (16e, qa-16e-code #3: while the boot's mark may hold the lock the chrome goes first -
         // BootMarkPlanTest; otherwise the lock's start first, then the chrome.)
         // (Design 32: a screen-off's starts are its lock-up's - LockUpPlanTest.)
-        val lockUp = dispatch.indexOf("lockUpAtScreenOff(context, event, result)")
+        val lockUp = dispatch.indexOf("lockUpAtScreenOff(context, event, result, before)")
         val show = dispatch.indexOf("show(context, wake = WakeKind.VOIP.takeIf { result.wake }, ask = lockAsk(event), sameLockUp = event is LockEvent.ScreenOn)")
         val now = dispatch.indexOf("if (lockedEdge) refreshChromeNow(context)")
         assertTrue(lockUp in 0 until now)

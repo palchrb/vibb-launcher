@@ -58,8 +58,9 @@ pub enum When {
     LinkGate,
     /// Location is Regularly (`location_mode` `interval`): design 125's Wi-Fi places learn there.
     LocationInterval,
-    /// Design 139 §5.3: the phone has an app group with a limit on some day.
-    AppGroups,
+    /// Design 144 §7.10: the phone has an app group with a limit on some day (design 139 §5.3), or the lock screen's
+    /// usage reads are on (`launcher_ui.lock_front_reads`) with Android's lock in use.
+    GroupsOrFrontReads,
 }
 
 /// In the summary's N, or its own Attention row (§2.1).
@@ -251,15 +252,15 @@ pub const STEPS: &[Step] = &[
         Some("setup.warn.write_settings")
     ),
     // Design 139 §5.3: Android's "App usage data" for Vibb One - the app groups count with it, and without it their
-    // apps are closed (D6).
+    // apps are closed (D6). Design 144 §7.10: the lock screen reads the front with it while its reads are on.
     step!(
         "usage_access",
         Required,
         Phone,
-        AppGroups,
+        GroupsOrFrontReads,
         Count,
         Action,
-        ["app_groups"],
+        ["app_groups", "lock_front"],
         "setup.step.usage_access",
         "setup.how.usage_access",
         Some("setup.warn.usage_access")
@@ -547,6 +548,12 @@ pub const FEATURES: &[Feature] = &[
         page: "lock",
         anchor: "notifications",
     },
+    // Design 144 §7.10: the Lock Screen page's "Usage data on the lock screen" switch.
+    Feature {
+        key: "lock_front",
+        page: "lock",
+        anchor: "lock-front-reads",
+    },
     Feature {
         key: "music_card",
         page: "music",
@@ -610,6 +617,8 @@ pub struct Inputs {
     pub location_interval: bool,
     /// Design 139: an app group limits some day (`app_groups::setup_input`, carried in the setup part's inputs).
     pub app_groups: bool,
+    /// Design 144 §7.14: the lock screen's usage reads are on (`device_policy.lock_front_reads`).
+    pub front_reads: bool,
 }
 
 /// The readings: step key to `Some(true)`/`Some(false)`, `None` unreadable; a key left out is absent (not on this
@@ -654,7 +663,9 @@ pub fn applies(step: &Step, inputs: &Inputs, readings: &Readings) -> bool {
         When::MapLinks => inputs.map_links_on && inputs.map_app_installed,
         When::LinkGate => inputs.link_gate,
         When::LocationInterval => inputs.location_interval,
-        When::AppGroups => inputs.app_groups,
+        When::GroupsOrFrontReads => {
+            inputs.app_groups || (inputs.front_reads && inputs.android_lock)
+        }
     }
 }
 
@@ -704,6 +715,9 @@ const REPORT_READINGS: &[&str] = &[
     "full_screen_intent",
     "fingerprint",
     "location_private",
+    // Design 144 §7.10: read on every phone; the report's `time_state.usage_access` (a phone with app groups) still
+    // overrides it in [readings_of].
+    "usage_access",
 ];
 
 /// The report's `setup`, cleaned field by field (the contract's `clean`): the readings kept as booleans or `null`,
@@ -795,6 +809,7 @@ pub fn inputs_of(policy: &DevicePolicy, latest: Option<&DeviceStatus>, part: &Se
         link_gate: browser_role(latest).is_some(),
         location_interval: policy.location_mode == "interval",
         app_groups: part.inputs.contains(&APP_GROUPS_INPUT),
+        front_reads: policy.lock_front_reads,
     }
 }
 
@@ -884,7 +899,8 @@ pub fn readings_of(
         put("call_filter_early", Some(Some(screening && redirection)));
     }
     put("vibb_browser", browser_role(Some(latest)).map(Some));
-    // Design 139 §4.4: the report's `time_state.usage_access`, left out by the phone when unreadable.
+    // Design 139 §4.4: the report's `time_state.usage_access`, left out by the phone when unreadable; over the `setup`
+    // report's own (design 144 §7.10) only when present.
     put(
         "usage_access",
         crate::app_groups::usage_access(latest.time_state_json.as_deref()).map(Some),
@@ -1389,6 +1405,7 @@ fn feature_on(feature: &str, choices: &Choices) -> bool {
         "calls" => inputs.calls_managed,
         "map_links" => inputs.map_links_on,
         "app_groups" => inputs.app_groups,
+        "lock_front" => inputs.front_reads,
         _ => true,
     }
 }
@@ -1430,7 +1447,7 @@ mod tests {
             When::MapLinks => "map_links",
             When::LinkGate => "link_gate",
             When::LocationInterval => "location_interval",
-            When::AppGroups => "app_groups",
+            When::GroupsOrFrontReads => "groups_or_front_reads",
         }
     }
 
@@ -1512,6 +1529,7 @@ mod tests {
             link_gate: row["link_gate"].as_bool().unwrap(),
             location_interval: row["location_interval"].as_bool().unwrap(),
             app_groups: row["app_groups"].as_bool().unwrap(),
+            front_reads: row["front_reads"].as_bool().unwrap(),
         }
     }
 
@@ -1571,6 +1589,57 @@ mod tests {
         assert_eq!(hold_until(Some(r#"{"hold_until_ms": 10}"#), 100), Some(10));
         assert_eq!(hold_until(Some(r#"{"device_owner": true}"#), 100), None);
         assert_eq!(hold_until(None, 100), None);
+    }
+
+    /// Design 144 §7.10 (rev 9's L3): usage access read from the `setup` report alone - a phone without app groups
+    /// sends no `time_state` - kept by [clean] and missing while the reads are on with a Child PIN stored; off, the
+    /// step doesn't apply; a `time_state` reading overrides it.
+    #[test]
+    fn usage_access_from_the_setup_report() {
+        let stored = clean(&json!({"device_owner": true, "usage_access": false})).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&stored).unwrap(),
+            json!({"device_owner": true, "usage_access": false})
+        );
+        let policy = DevicePolicy {
+            lock_front_reads: true,
+            kid_pin_hash: Some("aGFzaA".to_string()),
+            kid_pin_salt: Some("c2FsdA".to_string()),
+            kid_pin_length: Some(4),
+            ..Default::default()
+        };
+        let latest = DeviceStatus {
+            setup_json: Some(stored),
+            ..Default::default()
+        };
+        let part = SetupPart::default();
+        let keys = |policy: &DevicePolicy, latest: &DeviceStatus| -> Vec<&'static str> {
+            let inputs = inputs_of(policy, Some(latest), &part);
+            let readings = readings_of(policy, Some(latest), &part);
+            missing(&inputs, &readings, &[])
+                .iter()
+                .map(|step| step.key)
+                .collect()
+        };
+        assert_eq!(
+            readings_of(&policy, Some(&latest), &part).get("usage_access"),
+            Some(&Some(false))
+        );
+        assert!(keys(&policy, &latest).contains(&"usage_access"));
+        let off = DevicePolicy {
+            lock_front_reads: false,
+            ..policy.clone()
+        };
+        assert!(!keys(&off, &latest).contains(&"usage_access"));
+        let with_groups = DeviceStatus {
+            time_state_json: Some(r#"{"usage_access":true}"#.to_string()),
+            ..latest.clone()
+        };
+        assert_eq!(
+            readings_of(&policy, Some(&with_groups), &part).get("usage_access"),
+            Some(&Some(true))
+        );
+        assert!(!keys(&policy, &with_groups).contains(&"usage_access"));
     }
 
     /// Design 114b (code QA M2): the server's `child_pin` from the phone's reading and whether a Child PIN is stored

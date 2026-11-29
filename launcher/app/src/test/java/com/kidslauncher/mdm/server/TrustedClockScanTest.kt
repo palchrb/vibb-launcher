@@ -149,6 +149,21 @@ class TrustedClockScanTest {
             "com.kidslauncher.mdm.badges.AlarmNoticeReader.ringing(clockPackages()), rememberedAlarmMs, System.currentTimeMillis(),",
             "val guard = guardRearm(PinLockStore.guard(app), System.currentTimeMillis())",
             "rememberedAlarmMs, next?.triggerTime, next?.showIntent?.creatorPackage, clockPackages(), System.currentTimeMillis(),",
+            // Design 144 §7.2: Android's usage events are stamped by the wall clock, so our screen broadcasts, the glance's
+            // loss and the front's "now" are too (the fold resets at a clock change or a stamp in the future)
+            "screenOffCastAt = System.currentTimeMillis()",
+            "FrontReads.screenCast(on = true, atMs = System.currentTimeMillis())",
+            "return frontNow(state, need, System.currentTimeMillis(), FrontOurs(app.packageName, ownResumed.toSet()), emergencyNow(app))",
+            "frontLoss(System.currentTimeMillis())",
+            "val front = frontAtLockUp(FrontReads.latest, System.currentTimeMillis(), FrontOurs(context.packageName, ownResumed.toSet()), emergencyNow(context))",
+            "if (lockPausedAt == null) frontLoss(System.currentTimeMillis()) else if (!androidLossPending && yielding == null) {",
+        ),
+        // Design 144 §7.2: the usage events' wall-clock window and our broadcasts' stamps for the pairing
+        "lock/FrontReads.kt" to listOf(
+            "private var castsSince = System.currentTimeMillis()",
+            "castsSince = System.currentTimeMillis()",
+            "val now = System.currentTimeMillis()",
+            "val next = frontAfterRead(state, events, snapshot, castsSince, System.currentTimeMillis(), deep)",
         ),
         // display, the glance's calendar and alarm, the boot cover's and the legacy lock's guards and the VoIP cap window (started and checked on the wall clock, bounded by elapsed realtime)
         "lock/PinLockStore.kt" to listOf(

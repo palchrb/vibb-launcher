@@ -1,8 +1,5 @@
 package com.kidslauncher.mdm.lock
 
-import com.kidslauncher.mdm.server.LOCK_TASK_FEATURE_BLOCK_ACTIVITY_START_IN_TASK
-import com.kidslauncher.mdm.server.lockTaskWhileLocked
-import com.kidslauncher.mdm.server.sosNarrowedPackages
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -10,29 +7,13 @@ import org.junit.Test
 import java.io.File
 
 /**
- * qa-25b-25f H1: the "sos" yield must never keep anything but the SOS app (or an emergency call)
- * over the lock. QA's bypass scenarios, each as the decision it now gets.
+ * qa-25b-25f H1: the "sos" yield (without usage access, design 144 §7.12) - QA's scenarios, each as the decision it now
+ * gets. Design 144 row 8: lock task is no longer narrowed for it (dead as the face, Android's locked keyguard holds).
  */
 class SosYieldTest {
-    private val own = "me.vibb.launcher"
-    private val sos = "com.android.emergency"
-    private val element = "io.element.android.x"
-    private val timerApp = "org.example.timer"
-    private val recents = "com.google.android.apps.nexuslauncher"
-    private val dialer = "com.android.dialer"
-    private val helpers = setOf("com.android.phone", "com.android.server.telecom", dialer, "com.google.android.deskclock", sos)
-    private val kiosk = setOf(own, element, timerApp, recents, dialer)
-    private val features = 63 or LOCK_TASK_FEATURE_BLOCK_ACTIVITY_START_IN_TASK
-
     private val base = RefrontInputs(locked = true, lockResumed = false, interactive = true, ourCall = false,
         android = AndroidLoss.WAIT, androidWaited = true,
         telecomInCall = false, emergencyFlow = false, alarmRinging = false)
-
-    /** The list while the "sos" yield runs, kiosk on. */
-    private fun narrowed(): Set<String> = lockTaskWhileLocked(
-        kiosk, features, false, locked = true, ownPackage = own, lockHelpers = emptySet(),
-        recentsPin = recents, sosNarrowed = sosNarrowedPackages(own, helpers, sos),
-    ).packages!!
 
     private fun code(path: String) = listOf("src/main/$path", "app/src/main/$path").map(::File).first { it.exists() }.readText()
         .replace(Regex("/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL), "")
@@ -46,27 +27,12 @@ class SosYieldTest {
     }
 
     @Test
-    fun `the narrowed list is the kiosk-off one - our package, the helpers, the SOS app`() {
-        assertEquals(setOf(own) + helpers, narrowed())
-        // Unknown helpers (not resolved yet): our package and the SOS app.
-        assertEquals(setOf(own, sos), sosNarrowedPackages(own, null, sos))
-        assertEquals(setOf(own), sosNarrowedPackages(own, null, null))
-        assertFalse("never Play core", "com.google.android.gms" in sosNarrowedPackages(own, setOf("com.google.android.gms"), sos))
-        // Not narrowed: the kiosk's list as it is (minus the recents pin, qa-16d-code #1).
-        assertEquals(kiosk - recents, lockTaskWhileLocked(kiosk, features, false, true, own, emptySet(), recentsPin = recents).packages)
-        // Unlocked, it has no effect.
-        assertEquals(kiosk, lockTaskWhileLocked(kiosk, features, false, false, own, emptySet(), sosNarrowed = setOf(own, sos)).packages)
-    }
-
-    @Test
-    fun `1 - Recents to an allowed app's thumbnail in the window - the app's task is closed`() {
+    fun `1 - Recents to an allowed app's thumbnail in the window - the sos yield`() {
         // The stop of the lock in the window marks SOS and the check yields to it ...
         assertTrue(sosGestureLikely(lastScreenOnAtMs = 10_000L, leftFrontAtMs = 10_900L, sosAppPresent = true))
         val action = refrontAction(base.copy(sosFlow = true), 0)
         assertEquals(RefrontAction.Yield("sos"), action)
         assertTrue(sosMarkKept(action))
-        // ... but lock task now holds only the helpers: Element X's task goes (removeLockedTask).
-        assertFalse(element in narrowed())
         // The pause before it (Recents itself) waits the grace only, then re-fronts.
         assertEquals(SOS_PAUSE_GRACE_MS, pauseRefrontDelayMs(10_000L, 10_200L))
         assertTrue(refrontAction(base, 0) is RefrontAction.Refront)
@@ -82,8 +48,7 @@ class SosYieldTest {
     }
 
     @Test
-    fun `3 - an allowed app's full-screen intent in the window - closed by the narrowed list`() {
-        assertFalse(timerApp in narrowed())
+    fun `3 - an allowed app's full-screen intent in the window - the sos yield`() {
         assertEquals(RefrontAction.Yield("sos"), refrontAction(base.copy(sosFlow = true), 0))
     }
 
@@ -96,8 +61,7 @@ class SosYieldTest {
     }
 
     @Test
-    fun `5 - quickstep after a SystemUI restart - the recents provider is not in the narrowed list`() {
-        assertFalse(recents in narrowed())
+    fun `5 - VoIP and our own call screen are never SOS`() {
         // VoIP and our own call screen are never SOS either.
         assertFalse(sosMarkKept(refrontAction(base.copy(voipCall = true, sosFlow = true), 0)))
         assertFalse(sosMarkKept(refrontAction(base.copy(ourCall = true, sosFlow = true), 0)))
@@ -112,19 +76,12 @@ class SosYieldTest {
     }
 
     @Test
-    fun `the runtime narrows lock task with the yield and widens it when it ends`() {
+    fun `design 144 row 8 - the runtime no longer narrows lock task for the yield`() {
         val runtime = code("java/com/kidslauncher/mdm/lock/PinLockRuntime.kt")
         val check = body(runtime, "runRefrontCheck")
         assertTrue(check.contains("val sos = sosMarkKept(action)"))
         assertTrue(check.contains("if (!sos) sosFlowUntilElapsed = 0L"))
-        // 59d D (qa-59b-code B-2): own mode only - as the face the yield narrows nothing.
-        assertTrue(check.contains("narrowForSos(context, sos && inputs.android == null)"))
-        assertTrue(body(runtime, "onLockResumed").contains("narrowForSos(context, false)"))
-        assertTrue(body(runtime, "narrowForSos").contains("LockTaskChrome.sosYield(context.applicationContext, on)"))
-        val chrome = code("java/com/kidslauncher/mdm/lock/LockTaskChrome.kt")
-        assertTrue(chrome.contains("sosNarrowedPackages(context.packageName, helpers, PinLockRuntime.sosPackage)"))
-        assertEquals("both passes narrow", 2, Regex("""sosNarrowed = sosNarrowed\(context, locked, kiosk(On)?\)""").findAll(chrome).count())
-        // The helpers are cached with the kiosk on too.
-        assertTrue(body(chrome, "applyPlan").contains("val resolved = runCatching(pinLockHelpers).getOrNull()"))
+        assertFalse(runtime.contains("narrowForSos"))
+        assertFalse(code("java/com/kidslauncher/mdm/lock/LockTaskChrome.kt").contains("sosYield"))
     }
 }

@@ -1400,6 +1400,91 @@ async fn the_alert_choice_saves_logs_nudges_and_reaches_the_policy() {
     assert_eq!(events(&app, "lock_alert_changed").await.len(), 4);
 }
 
+/// Design 144 §7.14: "Usage data on the lock screen" - On by default (migration 0189), the policy's
+/// `launcher_ui.lock_front_reads` follows the column, each save lands on `#lock-front-reads` and nudges the phone, a
+/// security line only for a change; Off is no warning.
+#[tokio::test]
+async fn the_usage_data_switch_saves_logs_nudges_and_reaches_the_policy() {
+    let app = TestApp::new().await;
+    let cookie = app.admin_cookie().await;
+    let (id, token) = app.enrolled_device("Telefon 1").await;
+    assert_eq!(
+        app.policy(&token).await["launcher_ui"]["lock_front_reads"],
+        json!(true)
+    );
+    let group = |html: &str| {
+        let start = html
+            .find(r#"<section id="lock-front-reads""#)
+            .expect("the group");
+        let end = html[start..].find("</section>").unwrap() + start;
+        html[start..end].to_string()
+    };
+    let html = group(&app.get_page(&lock_page(id), &cookie).await.text());
+    assert!(html.contains(">Usage data on the lock screen<"), "{html}");
+    assert!(
+        html.contains(r#"value="on" checked data-autosave"#),
+        "{html}"
+    );
+    assert!(html.contains(r#"value="off" data-autosave"#), "{html}");
+    assert!(html.contains("Off: the lock screen works as before."));
+    assert!(!html.contains("row-sub"), "{html}");
+
+    let mut nudges = app.state.command_notify.subscribe();
+    for reads in ["off", "off", "on", "off"] {
+        let res = app
+            .request_form(
+                Method::POST,
+                &format!("/devices/{id}/lock-front-reads"),
+                Some(&cookie),
+                &[("reads", reads)],
+            )
+            .await;
+        super::assert_redirect(&res, &lock_page(id), Some("lock-front-reads"));
+        app.assert_lands(&res, &cookie).await;
+        assert_eq!(nudges.try_recv().ok(), Some(id));
+        assert_eq!(
+            app.policy(&token).await["launcher_ui"]["lock_front_reads"],
+            json!(reads == "on")
+        );
+    }
+    assert_eq!(
+        events(&app, "lock_front_reads_changed").await,
+        ["off", "on", "off"].map(|s| (
+            format!("phone {id}: usage data on the lock screen: {s}"),
+            Some("parent".to_string())
+        ))
+    );
+    // Off: the page shows it, and no orange line.
+    let html = group(&app.get_page(&lock_page(id), &cookie).await.text());
+    assert!(
+        html.contains(r#"value="off" checked data-autosave"#),
+        "{html}"
+    );
+    assert!(!html.contains("attention"), "{html}");
+
+    for fields in [&[("reads", "maybe")][..], &[("on", "on")][..], &[][..]] {
+        let res = app
+            .request_form(
+                Method::POST,
+                &format!("/devices/{id}/lock-front-reads"),
+                Some(&cookie),
+                fields,
+            )
+            .await;
+        assert_eq!(res.status, StatusCode::BAD_REQUEST, "{fields:?}");
+    }
+    let res = app
+        .request_form(
+            Method::POST,
+            "/devices/999/lock-front-reads",
+            Some(&cookie),
+            &[("reads", "on")],
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND);
+    assert_eq!(events(&app, "lock_front_reads_changed").await.len(), 3);
+}
+
 /// Design 130's migration (0173): a stored buzz switch on becomes `buzz`, off `off`, and the old column is gone.
 #[tokio::test]
 async fn the_buzz_switch_becomes_the_alert_choice() {
