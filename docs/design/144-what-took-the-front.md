@@ -385,6 +385,13 @@ power menu), QA H2 (the SMS is held by Vibb's SMS engine, the call screened out)
   screen-on (13.3-13.5 s, both images; `FrontRead.kt:252-255`). Small fix (end it at the wake bound when it was also
   paused and stopped in that dark).
 
+**The re-run with the fixes (§7.16, `1474445ca`; §6cs)**: B-1 holds (4 of 4: the switch read before `ProcessStart`, the
+dialer left alone); A-2 holds (E14b: Android's lock 3.65-3.67 s at the wake, the wake bound, not 13 s); A-1 holds
+where the cover had stopped while lit (E1 on 16, M2's clock on 14 and 16, plug changes: the glance started in the dark,
+none at the next wake). Left as designed: a cover still up at the screen-off (the dialer, 16's SOS hold screen, the
+timer, a clock whose lit stop hadn't come) keeps the wake bound's ~3.1 s; every dark read over one said "left". Seen
+once on 14: the AOSP SOS's crash leaves no STOPPED, so Android's lock stayed ~3.5 s until the keyguard's timeout (C26).
+
 ## 7. The design (rev 6-9)
 
 ### 7.1 One rule

@@ -4353,3 +4353,31 @@ a read happened to fall within 0.4 s. With the glance itself on top the skip is 
 
 Each emulator was shut down (`adb shell sync`, `emu kill`) right after its last row (Android 16 at 21:56:20, Android 14
 at 22:10:12 UTC) and the lock released; the debug server was stopped after the last row.
+
+## 6cs. Design 144: §6cr's rows again with the fixes (B-1, A-1, A-2, the fixes' QA) - run 2026-11-29
+
+The fixes (design 144 §7.16; `55c4466e4` and `1474445ca` on `worktree-agent-a9c5bfd433699e20a`) on **Android 16**
+(`jelly36`, 22:37-22:51 UTC) and then **Android 14** (`compat34`, 22:51-22:59 UTC), as §6cr: one emulator at a time on
+port 5556 under `/home/palchrb/heavy.lock`, at least 7000 MB free, with the owner's OK; the debug launcher
+(`assembleDebug testDebugUnitTest lintDebug`, `-PwarningsAsErrors=true`: 3285 tests, 0 failed) installed with
+`install -r`, the debug server on §6cr's data. The first Android 16 boot crashed in the emulator itself (`Segmentation
+fault` of `qemu`, 1 min in, after one M4 try); it was cold-booted again and the rows run on the second boot. The clock's
+timer was cleared with `pm clear` between rows (a stale timer rang again, as §6cq). The new lines:
+`lock-up in the dark: front nothing - the glance` / `... front cover <pkg/cls> - left`.
+
+| Row | Android 16 | Android 14 |
+|---|---|---|
+| M4 (`kill -9` in the dialer, Android open) | **2 of 2 pass**: `front reads: on` 27-29 ms before `ProcessStart`, `start skipped (ProcessStart): front cover phone/...EmergencyDialer`, the dialer stayed (a third try didn't start unlocked: not counted) | **2 of 2 pass** (49-75 ms before) |
+| Basics: SOS, a timer, a plug-in and unplug in the dark | SOS: a cover 20 s, the glance by WM; the timer: `alarm`; the plug-in: re-front 0.24 s after the blocked start; the unplug's dark: `lock-up skipped: front unsettled`, then `lock-up in the dark: front nothing - the glance` 0.2 s later | the same (SOS to its crash; the plug-in's dark read 0.2 s after the skip) |
+| E1 (blocked start at press 1, the SOS) | 2 of 3 tries gave the SOS. Try 1: the SOS closed, the keyguard's timeout turned the screen off 0.1 s later, `lock-up skipped: front cover safetyhub/...` (the quiet time), **`lock-up in the dark: front nothing - the glance`** 1.8 s later; at the next wake the glance at once (was 3.8 s). Try 2: the SOS's stop came 0.1 s **inside** the dark (only its PAUSED lit): a cover, `... - left`; the next wake +3.1 s, Android's lock 3.6 s (as designed). Try 3 (no SOS): the dark read started the glance | 1 of 2 gave the SOS: its crash at the call (+7 s) leaves no STOPPED, so the SOS stayed a cover while `BlockedAppActivity` slept on top: **Android's lock 3.5 s** until the keyguard's timeout (C26, the 14 image's crash), then the wake bound; try 1 (no SOS) and both next wakes: the glance |
+| M2 (the clock over the lit glance, a press 0.8 s later) | the clock's lit STOPPED before the press: `lock-up skipped: front cover deskclock/...DeskClock` (the quiet time), `lock-up in the dark: front nothing - the glance` 0.2 s later; at the wake the glance (was 3.6 s). A first try with the stale timer ringing: the clock still a cover, `... - left` | the same: the glance in the dark 0.2 s after the skip (was 3.8 s) |
+| E14 (the dialer from Home, 10 s, a press) | `lock-up skipped: kept front`, the dialer ended at the screen-off; the wake +3.1 s, 3.7 s (unchanged: Android open, not A-1's path) | not run |
+| E14b (the clock, the dialer over it, 40 s, a press) | the step aside; WM resumed the clock in the dark; at the wake **re-front +3.07 s, Android's lock 3.65 s** (was 13.5 s) | the same: +3.06 s, 3.67 s (was 13.3 s) |
+| H1's dialer (the PWA's Lock in the dialer) | `start skipped (RemoteLock): front unsettled` (the command's own `lockNow` had locked Android first: no relock line); the lock-up skipped, `lock-up in the dark: front cover phone/...EmergencyDialer - left`; the next wake +3.2 s | `start skipped (RemoteLock): front cover phone/...EmergencyDialer` (no relock: QA M4); the same dark read and wake |
+| The fixes' QA M1 (a timer rings in the dark, a press while it is up, a wake 5 s later) | the timer woke the screen itself and RESUMED after that wake (not inside the dark); `lock-up skipped: front cover deskclock/...ExpiredTimersActivity`, **`lock-up in the dark: front cover ... - left`**; at the wake the timer RESUMED 12 ms after, not the glance | the same; at the wake `start skipped (ScreenOn): ... a guard open` |
+
+**Over both images** the dark reads gave 22 `front nothing - the glance` and 8 `front cover ... - left` (the dialer 2,
+16's SOS 1, the clock 1, the timer 4); no glance started over a cover in the dark, none over a cover at a wake. No B.
+
+Each emulator was shut down (`adb shell sync`, `emu kill`) right after its last row (Android 16 at 22:51:04, Android 14
+at 22:59:34 UTC) and the lock released; the debug server was stopped after the last row.
