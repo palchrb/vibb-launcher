@@ -385,6 +385,13 @@ power menu), QA H2 (the SMS is held by Vibb's SMS engine, the call screened out)
   screen-on (13.3-13.5 s, both images; `FrontRead.kt:252-255`). Small fix (end it at the wake bound when it was also
   paused and stopped in that dark).
 
+**The re-run with the fixes (§7.16, `1474445ca`; §6cs)**: B-1 holds (4 of 4: the switch read before `ProcessStart`, the
+dialer left alone); A-2 holds (E14b: Android's lock 3.65-3.67 s at the wake, the wake bound, not 13 s); A-1 holds
+where the cover had stopped while lit (E1 on 16, M2's clock on 14 and 16, plug changes: the glance started in the dark,
+none at the next wake). Left as designed: a cover still up at the screen-off (the dialer, 16's SOS hold screen, the
+timer, a clock whose lit stop hadn't come) keeps the wake bound's ~3.1 s; every dark read over one said "left". Seen
+once on 14: the AOSP SOS's crash leaves no STOPPED, so Android's lock stayed ~3.5 s until the keyguard's timeout (C26).
+
 ## 7. The design (rev 6-9)
 
 ### 7.1 One rule
@@ -868,6 +875,25 @@ no-access path is today's code, a **per-phone off switch** can run it with the a
   budget is charged only by a wake that went.
 - **The guards** (L2) the start sites' own gates may lack (a ringing alarm, the emergency flow) are the input's; a read
   short only of its one quiet read is taken again after 50 ms (L3); without usage access a read is `NO_ACCESS` (L6).
+
+### 7.16 The gate's fixes (§6cr: B-1, A-1, A-2)
+
+- **B-1**: `ProcessStart` reads the cached policy's switch and usage access on main right before its dispatch (a sync's
+  switch is never overwritten), so a restarted process with Android open never takes today's path over the emergency
+  dialer while the switch is cached On.
+- **A-1**: the LOCKED lock-up reads a fold stopped at this screen-off's own off event as it stands whatever the read's
+  age (the events are stored in order; the off event is in). When it still skips (in doubt, or a cover), it reads again
+  in the dark every 200 ms, up to 5 s after our screen-off: `NOTHING` - the paired off, a cover's lit stop and its quiet
+  time - starts the glance in the dark as today's lock-up would; a cover not stopped while lit (16's SOS hold screen,
+  the dialer, 14's countdown, which survives the dark) is left to the wake's read.
+- **A-2**: the wake bound also ends an `N` that resumed inside the dark and was PAUSED and STOPPED in that same dark (WM
+  resuming the task under the glance's step aside): a screen that turned the screen on isn't put to sleep in its own
+  dark (rev 10's H1 stays: resumed, or only paused, until the wake it is a cover), and in the dark the bound never
+  reaches it (its RESUMED is after the last wake).
+- **The fixes' QA** (M1): while dark the wake bound is the last wake's, so rev 10's H1 test runs against the dark that
+  wake ended (`atDark.darkAt`), not the one open now - a cover that turned the screen on in the last dark and is up at
+  this screen-off stays a cover in the dark, and A-1's read never starts the glance over it. (L1) a source-order test
+  pins B-1's read before `ProcessStart`'s dispatch.
 
 ## 8. What remains (rev 8, usage access on)
 

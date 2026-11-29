@@ -157,6 +157,8 @@ class TrustedClockScanTest {
             "frontLoss(System.currentTimeMillis())",
             "val front = frontAtLockUp(FrontReads.latest, System.currentTimeMillis(), FrontOurs(context.packageName, ownResumed.toSet()), emergencyNow(context))",
             "if (lockPausedAt == null) frontLoss(System.currentTimeMillis()) else if (!androidLossPending && yielding == null) {",
+            // the gate's A-1: the read in the dark after a skipped lock-up, against the same wall-clock stamps
+            "val now = System.currentTimeMillis()",
         ),
         // Design 144 §7.2: the usage events' wall-clock window and our broadcasts' stamps for the pairing
         "lock/FrontReads.kt" to listOf(
