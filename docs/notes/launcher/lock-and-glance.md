@@ -349,7 +349,11 @@ Moved from launcher/CLAUDE.md on 2026-11-01.
   (`PinLockActivity`'s `moveTaskToBack`), the focus edges, `TelephonyCallback`'s IDLE for the system dialer's call.
   The SOS-by-timing rules, the fresh-loss rule and the power budgets run only without the access; lock task is no
   longer narrowed for the "sos" yield (row 8).
-- **Logs** (tag `AndroidLock`): `front: <what>`, `front: unsettled (<n> reads)`, `focus: lost/back`, `poll: <n> reads`,
+- **After the code QA** (design 144 §7.15): screen on events wait for our broadcast too; a loss needs a glance PAUSED
+  newer than its last RESUMED; the LOCKED lock-up reads only a fold at most 0.4 s old; a refused `RemoteLock` or
+  `ProcessStart` with Android open relocks only when unsettled; a dark start right after this screen-off's lock-up
+  (`lockOnTop`) takes no read (`darkStartWithoutRead`).
+- **Logs** (tag `AndroidLock`): `emergency set: ...` once per process, `front: unpaired <kind>`, `front: <what>`, `front: unsettled (<n> reads)`, `focus: lost/back`, `poll: <n> reads`,
   `confirm: no resume, again`, `loop bound` / `ceiling reached`, `lock-up skipped`, `lock-up: step aside`, `kept front`.
 - **Setup**: `usage_access` is read in every `setup` report; the step applies with app groups or with the reads on and
   a Child PIN (`StepWhen.GROUPS_OR_FRONT_READS`, the contract `contracts/core/setup_steps.json`).

@@ -174,6 +174,9 @@ object PinLockRuntime {
     /** The pending check's sequence: a read's answer for an older check is dropped. Main thread. */
     private var checkSeq = 0
 
+    /** QA L3: the quick re-reads taken for this loss ([QUICK_READ_MS], at most [QUICK_READS_MAX]). Main thread. */
+    private var quickReads = 0
+
     /** The front last logged (a line only when it changes), and the poll's reads since the glance left. Main thread. */
     private var frontLogged: String? = null
     private var pollReads = 0
@@ -458,6 +461,9 @@ object PinLockRuntime {
             sosPackage = runCatching { emergencySosPackage(app) }.getOrNull()
             // Design 144 §7.5: the emergency set, and usage access as it is now.
             emergencyPackages = runCatching { emergencyFrontPackages(app) }.getOrDefault(emptySet())
+            // QA L4: the resolved set, once per process (an everyday system app that declares an emergency action
+            // would join it - the Jelly check).
+            Log.i(ANDROID_LOCK_TAG, "emergency set: ${emergencyPackages.sorted().joinToString()}")
             FrontReads.refreshAccess(app)
             // Round 7 §3: the parent's switch from the cached policy (never over a sync's).
             noticeWakeFromCache()
@@ -534,7 +540,8 @@ object PinLockRuntime {
             // Design 144 §7.5: every start asks the one input (a wake's read reaches the paired wake; with Android open
             // the last hour; a process start that can't settle relocks Android instead).
             val need = if (event is LockEvent.ScreenOn) FrontNeed.WAKE else FrontNeed.NOW
-            val relock = event is LockEvent.ProcessStart
+            // QA H1: RemoteLock too - with Android open and the read in doubt Android locks instead.
+            val relock = event is LockEvent.ProcessStart || event is LockEvent.RemoteLock
             gatedStart(context, event.javaClass.simpleName, need, relockIfRefused = relock) {
                 show(context, wake = WakeKind.VOIP.takeIf { result.wake }, ask = lockAsk(event), sameLockUp = event is LockEvent.ScreenOn)
             }
@@ -636,8 +643,9 @@ object PinLockRuntime {
         var skipped: String? = null
         if (reads && start != LockUpStart.NONE && result.mode == LockMode.LOCKED && !lockResumed) {
             if (before == LockMode.LOCKED) {
-                // A cover over the keyguard at the screen-off: the fold in memory, kept fresh by the poll.
-                val front = frontFrom(FrontReads.latest, FrontNeed.NOW)
+                // A cover over the keyguard at the screen-off: the fold in memory, kept fresh by the poll - a stale one is
+                // in doubt, one stopped at this screen-off's own off event is read as it stands (QA M2).
+                val front = frontAtLockUp(FrontReads.latest, System.currentTimeMillis(), FrontOurs(context.packageName, ownResumed.toSet()), emergencyNow(context))
                 if (!glanceStartAllowed(front, guards = false, androidLocked = true, emergency = emergencyNow(context))) {
                     skipped = "front $front"
                     start = LockUpStart.NONE
@@ -1568,11 +1576,13 @@ object PinLockRuntime {
                     if (near == true) Log.i(LOG_TAG, "Notice wake: the phone is in a pocket")
                     return@read
                 }
-                noticeWakes = wakesAfter(noticeWakes, now)
-                Log.i(LOG_TAG, "Notice wake (proximity=${near ?: "unknown"})")
                 // Design 59d step E: the phone's own screen timeout ends the wake (no lockNow of ours). Design 144 §7.5:
-                // never over a cover up before the dark.
-                gatedStart(app, "the notice wake") { show(app, wake = WakeKind.NOTICE) }
+                // never over a cover up before the dark - the hourly budget is charged only by a wake that went (QA H2).
+                gatedStart(app, "the notice wake") {
+                    noticeWakes = wakesAfter(noticeWakes, SystemClock.elapsedRealtime())
+                    Log.i(LOG_TAG, "Notice wake (proximity=${near ?: "unknown"})")
+                    show(app, wake = WakeKind.NOTICE)
+                }
             }
         } catch (e: Exception) {
             proximityReading = false
@@ -1756,7 +1766,14 @@ object PinLockRuntime {
         FrontReads.read(app, need) { state ->
             if (seq != checkSeq) return@read
             pollReads++
-            runRefrontCheck(frontFrom(state, need))
+            val front = frontFrom(state, need)
+            // QA L3: unsettled only for the one more read with nothing new (a blocked start) - that read soon.
+            if (front.kind == FrontKind.UNSETTLED && quickReads < QUICK_READS_MAX && frontOneQuietReadShort(state)) {
+                quickReads++
+                handler.postDelayed(refrontCheck, QUICK_READ_MS)
+                return@read
+            }
+            runRefrontCheck(front)
         }
     }
 
@@ -1779,30 +1796,34 @@ object PinLockRuntime {
      * Design 144 §7.5: every start of the glance but the screen-off's lock-up and the rule's own re-front asks the one
      * input ([glanceStartAllowed]) - on a fresh read ([need]; with Android open the last hour). Without the access, or
      * with the glance resumed, [start] runs at once (today's gate). Refused: with Android locked and the screen on the
-     * poll brings the glance once a read settles; with Android open [relockIfRefused] locks Android instead (its PIN
-     * secures it, the wake's read decides). Main thread.
+     * poll brings the glance once a read settles; with Android open and the read in doubt [relockIfRefused] locks Android
+     * instead (its PIN secures it, the wake's read decides; QA H1/M4, [relockOnRefusal]). With the screen off right after
+     * this screen-off's lock-up put the glance on top, no read (QA H2, [darkStartWithoutRead]). Main thread.
      */
     private fun gatedStart(context: Context, why: String, need: FrontNeed = FrontNeed.NOW, relockIfRefused: Boolean = false, start: () -> Unit) {
         val app = context.applicationContext
-        if (!frontOn() || lockResumed) {
+        if (!frontOn() || lockResumed || darkStartWithoutRead(interactive(app), lockOnTop)) {
             start()
             return
         }
         val androidLocked = AndroidLock.androidLocked(app)
         FrontReads.read(app, need, deep = !androidLocked) { state ->
             if (mode != LockMode.LOCKED) return@read
-            if (lockResumed) {
+            if (lockResumed || darkStartWithoutRead(interactive(app), lockOnTop)) {
                 start()
                 return@read
             }
             val front = frontFrom(state, need)
-            if (glanceStartAllowed(front, guards = false, androidLocked = androidLocked, emergency = emergencyNow(app))) {
+            // QA L2: the guards §7.5 lists that a start site's own gate may not hold (a ringing alarm, the emergency flow).
+            val telecom = telecomInCall(app)
+            val guards = alarmNow(app) || emergencyFlowNow(telecom)
+            if (glanceStartAllowed(front, guards = guards, androidLocked = androidLocked, emergency = emergencyNow(app))) {
                 start()
                 return@read
             }
-            Log.i(ANDROID_LOCK_TAG, "start skipped ($why): front $front")
+            Log.i(ANDROID_LOCK_TAG, "start skipped ($why): front $front${if (guards) ", a guard open" else ""}")
             when {
-                !androidLocked && relockIfRefused -> AndroidLock.relock(app, "$why, the front $front")
+                relockOnRefusal(front, androidLocked, relockIfRefused) -> AndroidLock.relock(app, "$why, the front $front")
                 androidLocked && interactive(app) -> {
                     refrontAttempt = 0
                     cancelRefrontCheck()
@@ -2084,6 +2105,7 @@ object PinLockRuntime {
      * the last re-front, the check runs on a read at once and polls from there. Main thread. */
     private fun frontLoss(atWall: Long) {
         FrontReads.loss(atWall)
+        quickReads = 0
         loopBound = loopBound.lost(SystemClock.elapsedRealtime())
         if (pollReads == 0) pollSince = SystemClock.elapsedRealtime()
         nothingOnce = false

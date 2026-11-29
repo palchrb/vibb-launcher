@@ -279,12 +279,12 @@ class FrontReadTest {
     @Test
     fun `K18 - a loss read that hasn't reached the glance's pause is unsettled`() {
         val state = FrontReadState(fold = fold(listOf(r(0, us, glance))), lossAt = 5_000L, first = false)
-        assertFalse(frontReached(state, FrontNeed.LOSS))
+        assertFalse(frontReached(state, FrontNeed.LOSS, 5_100L))
         assertEquals(Front.UNSETTLED, frontNow(state, FrontNeed.LOSS, 5_100, FrontOurs(us)))
         val reached = state.copy(fold = foldFront(state.fold, listOf(p(5_002, us, glance)), emptyList(), 0L, 6_000L))
-        assertTrue(frontReached(reached, FrontNeed.LOSS))
+        assertTrue(frontReached(reached, FrontNeed.LOSS, 6_000L))
         // A wake read before the paired SCREEN_INTERACTIVE is folded: unsettled.
-        assertFalse(frontReached(state.copy(wakeCastAt = 9_000L), FrontNeed.WAKE))
+        assertFalse(frontReached(state.copy(wakeCastAt = 9_000L), FrontNeed.WAKE, 9_100L))
     }
 
     @Test
@@ -304,5 +304,89 @@ class FrontReadTest {
         val again = foldFront(f, listOf(p(100, app, appMain), s(500, app, appMain)), emptyList(), 0L, 100_000L)
         assertTrue(again.ended)
         assertEquals(f.recentKeys.size + 1, again.recentKeys.size)
+    }
+
+    // ---- the code QA of 2026-11-29 (docs/review/2026-11-29-144-code-qa.md) ---------------------------------------
+
+    @Test
+    fun `QA M1 - the previous loss's pause never settles a new loss`() {
+        // A blocked start pauses the glance at p0 = 1 000; it is re-fronted and resumes at r1 = 1 300; 0.6 s later the
+        // power menu's SOS pauses it again - its PAUSED not stored yet when the reads run.
+        val f = fold(listOf(r(0, us, glance), p(1_000, us, glance)) + blocked(1_003) + listOf(r(1_300, us, glance)))
+        val read = FrontReadState(fold = f, lossAt = 1_900L, quietReads = 1, first = false)
+        assertFalse("the old PAUSED is older than the glance's newest RESUMED", frontSettled(read))
+        assertFalse(frontReached(read, FrontNeed.LOSS, 1_950L))
+        assertEquals(Front.UNSETTLED, frontNow(read, FrontNeed.LOSS, 1_950L, FrontOurs(us)))
+        // Once the new PAUSED is read, the SOS is the cover.
+        val next = read.copy(fold = foldFront(f, listOf(p(1_901, us, glance), r(1_960, sos, sosAct)), emptyList(), 0L, 100_000L), quietReads = 0)
+        assertTrue(frontReached(next, FrontNeed.LOSS, 2_000L))
+        assertEquals(cover(sos, sosAct), frontNow(next, FrontNeed.LOSS, 2_000L, FrontOurs(us)))
+    }
+
+    @Test
+    fun `QA M3 - an on event read before our broadcast waits for it, then closes the dark`() {
+        val events = listOf(r(0, app, appMain), off(10_000), p(10_520, app, appMain), s(10_600, app, appMain), on(20_000))
+        val early = fold(events, listOf(ScreenCast(false, 10_520)), now = 20_050)
+        assertEquals(listOf(on(20_000)), early.pending)
+        assertTrue(early.dark)
+        val late = foldFront(early, emptyList(), listOf(ScreenCast(false, 10_520), ScreenCast(true, 20_030)), 0L, 20_100L)
+        assertFalse(late.dark)
+        assertEquals(20_000L, late.wakeAt)
+        // Lit again: the cover's lit stop ends it.
+        val stopped = foldFront(late, listOf(r(21_000, app, appMain), p(22_000, app, appMain), s(22_400, app, appMain)), emptyList(), 0L, 30_000L)
+        assertTrue(stopped.ended)
+        // An on event no broadcast pairs (a dream's end) is unpaired after 2 s, and logged.
+        val dream = fold(listOf(on(20_000)), now = 22_001)
+        assertEquals(on(20_000), dream.lastUnpaired)
+    }
+
+    @Test
+    fun `QA L5 - a dark paired only by assumption (a restart in a dream) closes at the dream's unpaired end`() {
+        val f = foldFront(FrontFold(), listOf(r(39_000, clock, dream), off(40_000), on(55_000)), emptyList(), castsSince = 50_000L, nowMs = 58_000L)
+        assertFalse(f.dark)
+        // A dark our own broadcast paired stays open at an unpaired on.
+        val paired = fold(listOf(off(10_000), on(15_000)), listOf(ScreenCast(false, 10_500)), now = 30_000)
+        assertTrue(paired.dark)
+    }
+
+    @Test
+    fun `QA M2 - the LOCKED lock-up reads a fresh fold, as it stands at its own off event`() {
+        val ours = FrontOurs(us)
+        val ended = fold(listOf(r(0, app, appMain), p(100, app, appMain), s(500, app, appMain), off(10_000)), now = 10_300)
+        assertEquals(FrontEventKind.SCREEN_OFF, ended.pending.first().kind)
+        val state = FrontReadState(fold = ended, lastReadAt = 10_300L, first = false)
+        assertEquals("the pending check would say unsettled", Front.UNSETTLED, frontNow(state, FrontNeed.NOW, 10_520L, ours))
+        assertEquals(Front.NOTHING, frontAtLockUp(state, 10_520L, ours))
+        val up = fold(listOf(r(0, clock, timer), off(10_000)), now = 10_300)
+        assertEquals(cover(clock, timer), frontAtLockUp(FrontReadState(fold = up, lastReadAt = 10_300L, first = false), 10_520L, ours))
+        // Stale (the poll stopped at the loop bound): in doubt, whatever it said.
+        assertEquals(Front.UNSETTLED, frontAtLockUp(state.copy(lastReadAt = 10_520L - LOCK_UP_READ_FRESH_MS - 1), 10_520L, ours))
+        // Pending behind anything but an off event: in doubt.
+        val onFirst = FrontReadState(fold = fold(listOf(r(0, clock, timer), on(10_000)), now = 10_050), lastReadAt = 10_050L, first = false)
+        assertEquals(Front.UNSETTLED, frontAtLockUp(onFirst, 10_100L, ours))
+    }
+
+    @Test
+    fun `QA L1 - a wake read reaches the first RESUMED after the wake or the wake bound`() {
+        val casts = listOf(ScreenCast(false, 10_520), ScreenCast(true, 20_030))
+        val woken = FrontReadState(fold = fold(listOf(r(0, clock, timer), off(10_000), on(20_000)), casts), wakeCastAt = 20_030L, first = false)
+        assertFalse(frontReached(woken, FrontNeed.WAKE, 20_100L))
+        assertTrue(frontReached(woken, FrontNeed.WAKE, 20_000L + WAKE_BOUND_MS))
+        val back = woken.copy(fold = foldFront(woken.fold, listOf(r(20_006, clock, timer)), casts, 0L, 100_000L))
+        assertTrue(frontReached(back, FrontNeed.WAKE, 20_100L))
+        // The blocked start's RESUMED doesn't count.
+        val blockedOnly = woken.copy(fold = foldFront(woken.fold, blocked(20_010), casts, 0L, 100_000L))
+        assertFalse(frontReached(blockedOnly, FrontNeed.WAKE, 20_100L))
+    }
+
+    @Test
+    fun `QA L3 and L6 - one quiet read short, and no access`() {
+        val f = fold(listOf(r(0, us, glance), p(100, us, glance)) + blocked(103))
+        val read = FrontReadState(fold = f, lossAt = 100L, quietReads = 0, first = false)
+        assertTrue(frontOneQuietReadShort(read))
+        assertFalse(frontOneQuietReadShort(read.copy(quietReads = 1)))
+        assertFalse("nothing to settle on", frontOneQuietReadShort(FrontReadState(fold = fold(listOf(r(0, us, glance), p(100, us, glance))), lossAt = 100L, first = false)))
+        assertEquals(Front.NO_ACCESS, frontNow(read.copy(access = false), FrontNeed.NOW, 1_000L, FrontOurs(us)))
+        assertEquals(Front.NO_ACCESS, frontAtLockUp(read.copy(access = false, lastReadAt = 1_000L), 1_000L, FrontOurs(us)))
     }
 }

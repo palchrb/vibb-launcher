@@ -116,6 +116,12 @@ data class FrontFold(
     val glancePausedAt: Long? = null,
     val glanceStoppedAt: Long? = null,
     val blockedAt: Long? = null,
+    /** The glance's own last RESUMED (QA M1: a loss is reached only by a PAUSED newer than it). */
+    val glanceResumedAt: Long? = null,
+    /** The open dark's off event was paired by assumption (stamped before our receiver: QA L5). */
+    val darkAssumed: Boolean = false,
+    /** The last screen event that found no broadcast of ours (the log; QA M3). */
+    val lastUnpaired: FrontEvent? = null,
     val pending: List<FrontEvent> = emptyList(),
     val usedCasts: Set<ScreenCast> = emptySet(),
     val atDark: FrontFold? = null,
@@ -154,11 +160,19 @@ fun foldFront(fold: FrontFold, events: List<FrontEvent>, casts: List<ScreenCast>
         val e = queue[i]
         if (e.kind == FrontEventKind.SCREEN_OFF || e.kind == FrontEventKind.SCREEN_ON) {
             val cast = screenCastFor(e, casts, f.usedCasts, castsSince)
-            if (cast == null && e.kind == FrontEventKind.SCREEN_OFF && nowMs - e.atMs < SCREEN_PAIR_MS) {
+            // An off or on event whose broadcast hasn't come yet waits (QA M3: our screen-on comes 7-82 ms after its
+            // event - folded as unpaired it was lost for good and the dark stayed open).
+            if (cast == null && nowMs - e.atMs < SCREEN_PAIR_MS) {
                 f = f.copy(pending = queue.subList(i, queue.size).toList())
                 break
             }
-            if (cast != null) f = screenEvent(f, e, cast)
+            f = when {
+                cast != null -> screenEvent(f, e, cast).copy(darkAssumed = e.kind == FrontEventKind.SCREEN_OFF && e.atMs < castsSince - SCREEN_PAIR_BEFORE_MS)
+                // QA L5: a dark whose off was paired only by assumption (before our receiver - a dream's start in a
+                // restart) closes at an unpaired on.
+                e.kind == FrontEventKind.SCREEN_ON && f.dark && f.darkAssumed -> f.copy(dark = false, darkAssumed = false, lastUnpaired = e)
+                else -> f.copy(lastUnpaired = e)
+            }
         } else {
             f = activityEvent(f, e, glanceClass)
         }
@@ -186,7 +200,7 @@ private fun activityEvent(f: FrontFold, e: FrontEvent, glanceClass: String): Fro
         FrontEventKind.RESUMED -> when {
             // Transparent to the rule: it can never show over the lock.
             e.blocked -> g.copy(blockedAt = e.atMs)
-            else -> g.copy(
+            else -> (if (e.cls == glanceClass) g.copy(glanceResumedAt = e.atMs) else g).copy(
                 n = FrontActivity(e.pkg, e.cls, e.atMs),
                 ended = false,
                 pausedSince = false,
@@ -270,6 +284,8 @@ data class FrontReadState(
     val wakeCastAt: Long? = null,
     /** When the last read ran (wall; `null` = none since a reset). */
     val lastReadAt: Long? = null,
+    /** Usage access was granted at the last read (QA L6: off -> [Front.NO_ACCESS]). */
+    val access: Boolean = true,
 )
 
 /** Where the next read's query starts: a first read (or after a gap longer than [FRONT_WINDOW_MS]) reaches back an hour
@@ -301,7 +317,7 @@ fun frontAfterRead(state: FrontReadState, events: List<FrontEvent>, casts: List<
     val sane = events.filter { it.atMs <= nowMs + FRONT_FUTURE_MS }
     val fold = foldFront(base.fold, sane, casts, castsSince, nowMs)
     val nothingNew = !reset && fold.newest == base.fold.newest && fold.pending.size == base.fold.pending.size
-    return base.copy(fold = fold, quietReads = if (nothingNew) base.quietReads + 1 else 0, lastReadAt = nowMs)
+    return base.copy(fold = fold, quietReads = if (nothingNew) base.quietReads + 1 else 0, lastReadAt = nowMs, access = true)
 }
 
 /**
@@ -312,30 +328,81 @@ fun frontAfterRead(state: FrontReadState, events: List<FrontEvent>, casts: List<
 fun frontSettled(state: FrontReadState): Boolean {
     val fold = state.fold
     val loss = state.lossAt ?: return state.quietReads >= 1
-    val paused = fold.glancePausedAt?.takeIf { it >= loss - LOSS_STAMP_SLACK_MS } ?: return false
+    val paused = lossPause(fold, loss) ?: return false
     if (fold.glanceStoppedAt != null && fold.glanceStoppedAt >= paused) return true
     return fold.blockedAt != null && fold.blockedAt >= paused && state.quietReads >= 1
 }
 
-/** Whether the read reached what [need] asks (else its front is [Front.UNSETTLED]). */
-fun frontReached(state: FrontReadState, need: FrontNeed): Boolean = when (need) {
+/**
+ * The glance's PAUSED that answers the loss at [loss]: newer than the glance's own newest RESUMED (QA M1 - an older
+ * loss's PAUSED never answers a new one; within the slack a stale stamp did) and not older than the loss less the slack.
+ */
+private fun lossPause(fold: FrontFold, loss: Long): Long? {
+    val paused = fold.glancePausedAt ?: return null
+    if (fold.glanceResumedAt != null && paused <= fold.glanceResumedAt) return null
+    return paused.takeIf { it >= loss - LOSS_STAMP_SLACK_MS }
+}
+
+/** QA L3: the read lacks only the one more read with nothing new to settle (a blocked start) - read again soon, not at
+ * the poll's pace. */
+fun frontOneQuietReadShort(state: FrontReadState): Boolean =
+    state.fold.pending.isEmpty() && !frontSettled(state) && frontSettled(state.copy(quietReads = state.quietReads + 1))
+
+/** Whether the read reached what [need] asks at [nowMs] (else its front is [Front.UNSETTLED]). */
+fun frontReached(state: FrontReadState, need: FrontNeed, nowMs: Long): Boolean = when (need) {
     FrontNeed.NOW -> true
     FrontNeed.LOSS -> {
         val loss = state.lossAt
-        loss == null || (state.fold.glancePausedAt ?: Long.MIN_VALUE) >= loss - LOSS_STAMP_SLACK_MS ||
-            // A cover resumed after the loss is newer than the glance's pause whatever its stamp says.
-            (state.fold.n != null && state.fold.n.atMs >= loss - LOSS_STAMP_SLACK_MS)
+        val fold = state.fold
+        val n = fold.n
+        loss == null || lossPause(fold, loss) != null ||
+            // A cover resumed after the glance's own last RESUMED is newer than the loss whatever its stamp says.
+            (n != null && n.cls != GLANCE_CLASS && (fold.glanceResumedAt == null || n.atMs > fold.glanceResumedAt) && n.atMs >= loss - LOSS_STAMP_SLACK_MS)
     }
     FrontNeed.WAKE -> {
         val cast = state.wakeCastAt
-        cast == null || (state.fold.wakeAt ?: Long.MIN_VALUE) >= cast - SCREEN_PAIR_MS
+        val wakeAt = state.fold.wakeAt
+        // QA L1: the paired wake, then the first RESUMED after it or the wake bound (§7.2).
+        cast == null || (wakeAt != null && wakeAt >= cast - SCREEN_PAIR_MS && (state.fold.resumedSinceWake || nowMs - wakeAt >= WAKE_BOUND_MS))
     }
 }
 
-/** The read's front: [frontOf] once [need] is reached and nothing is pending, else [Front.UNSETTLED]. */
-fun frontNow(state: FrontReadState, need: FrontNeed, nowMs: Long, ours: FrontOurs, emergency: Set<String> = emptySet()): Front =
-    if (!frontReached(state, need) || state.fold.pending.isNotEmpty()) Front.UNSETTLED
-    else frontOf(state.fold, nowMs, ours, frontSettled(state), emergency)
+/** The read's front: [frontOf] once [need] is reached and nothing is pending, else [Front.UNSETTLED]; without usage
+ * access [Front.NO_ACCESS] (QA L6). */
+fun frontNow(state: FrontReadState, need: FrontNeed, nowMs: Long, ours: FrontOurs, emergency: Set<String> = emptySet()): Front = when {
+    !state.access -> Front.NO_ACCESS
+    !frontReached(state, need, nowMs) || state.fold.pending.isNotEmpty() -> Front.UNSETTLED
+    else -> frontOf(state.fold, nowMs, ours, frontSettled(state), emergency)
+}
+
+/** The LOCKED lock-up's read is fresh only this long after the last read (QA M2): the poll's pace, twice. */
+const val LOCK_UP_READ_FRESH_MS = 2 * FRONT_POLL_MS
+
+/**
+ * §7.5: the LOCKED lock-up's front from the fold in memory, a field read on main. A read older than
+ * [LOCK_UP_READ_FRESH_MS] (the poll stopped - the loop bound, the ceiling) is [Front.UNSETTLED] (QA M2); a fold that
+ * stopped at this screen-off's own off event (its pairing undecided - our broadcast is what runs this) is read as it
+ * stands, at that event's stamp: the state at the dark.
+ */
+fun frontAtLockUp(state: FrontReadState, nowMs: Long, ours: FrontOurs, emergency: Set<String> = emptySet()): Front {
+    if (!state.access) return Front.NO_ACCESS
+    val last = state.lastReadAt ?: return Front.UNSETTLED
+    if (nowMs - last > LOCK_UP_READ_FRESH_MS) return Front.UNSETTLED
+    val pending = state.fold.pending
+    if (pending.isEmpty()) return frontNow(state, FrontNeed.NOW, nowMs, ours, emergency)
+    if (pending.first().kind != FrontEventKind.SCREEN_OFF) return Front.UNSETTLED
+    return frontOf(state.fold, pending.first().atMs, ours, frontSettled(state), emergency)
+}
+
+/** QA H1/M4: a start refused with Android open locks Android instead only where the start was meant to lock it
+ * ([relockSite]: `RemoteLock`, `ProcessStart`) and only when the read is in doubt - never for a screen of the emergency
+ * set (Android's `lockNow` would end it, E19). */
+fun relockOnRefusal(front: Front, androidLocked: Boolean, relockSite: Boolean): Boolean =
+    relockSite && !androidLocked && front.kind == FrontKind.UNSETTLED
+
+/** QA H2: a start with the screen off right after this screen-off's lock-up put the glance on top (and it didn't step
+ * aside) needs no read: the dark's events name the app the kid left, not a cover. Today's start. */
+fun darkStartWithoutRead(interactive: Boolean, lockOnTop: Boolean): Boolean = !interactive && lockOnTop
 
 /**
  * The Android-open lock-up's follow-up read (§7.5, rev 9's L2): the front as it was at the paired off event at or after
@@ -343,6 +410,7 @@ fun frontNow(state: FrontReadState, need: FrontNeed, nowMs: Long, ours: FrontOur
  * start) not folded in. Not reached, or unpaired: [Front.UNSETTLED].
  */
 fun frontAtDark(state: FrontReadState, screenOffCastAt: Long, ours: FrontOurs, emergency: Set<String> = emptySet()): Front {
+    if (!state.access) return Front.NO_ACCESS
     val dark = state.fold.atDark ?: return Front.UNSETTLED
     val darkAt = state.fold.darkAt ?: return Front.UNSETTLED
     if (darkAt < screenOffCastAt - SCREEN_PAIR_MS) return Front.UNSETTLED

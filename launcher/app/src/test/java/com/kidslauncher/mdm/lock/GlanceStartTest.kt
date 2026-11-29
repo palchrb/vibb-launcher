@@ -156,4 +156,34 @@ class GlanceStartTest {
         // Without the access every row of today, unchanged (the front's default).
         assertEquals(Front.NO_ACCESS, RefrontInputs(true, false, true, false, false, false, false).front)
     }
+
+    @Test
+    fun `QA H1 and M4 - a refused RemoteLock or process start locks Android only when the read is in doubt`() {
+        // H1: RemoteLock with Android open after an hour in one app with no events - the deep read is empty: unsettled.
+        val empty = frontNow(frontAfterRead(FrontReadState(), emptyList(), emptyList(), 0L, 10_000_000L, deep = true), FrontNeed.NOW, 10_000_000L, FrontOurs("me.vibb.launcher"))
+        assertEquals(Front.UNSETTLED, empty)
+        assertFalse(glanceStartAllowed(empty, false, androidLocked = false, emergency = emergency))
+        assertTrue(relockOnRefusal(empty, androidLocked = false, relockSite = true))
+        // M4: the kid in the emergency dialer when the launcher restarts - no lockNow (it would end the dialer, E19).
+        assertFalse(relockOnRefusal(sosCover, androidLocked = false, relockSite = true))
+        assertFalse("Android locked: the poll", relockOnRefusal(Front.UNSETTLED, androidLocked = true, relockSite = true))
+        assertFalse("not a start meant to lock", relockOnRefusal(Front.UNSETTLED, androidLocked = false, relockSite = false))
+    }
+
+    @Test
+    fun `QA H2 - the notice wake and VoIP's wake after a lock-up from an app start without a read`() {
+        // A power press from an allowed app: the app's PAUSED/STOPPED come in the dark, the glance (started by the lock-up)
+        // isn't resumed in the dark - the fold names the app.
+        val app = "org.example.app"
+        val events = listOf(
+            FrontEvent(FrontEventKind.RESUMED, 0, app, "A"), FrontEvent(FrontEventKind.SCREEN_OFF, 10_000),
+            FrontEvent(FrontEventKind.PAUSED, 10_520, app, "A"), FrontEvent(FrontEventKind.STOPPED, 10_600, app, "A"),
+        )
+        val f = foldFront(FrontFold(), events, listOf(ScreenCast(false, 10_510)), 0L, 60_000L)
+        assertEquals(FrontKind.COVER, frontOf(f, 60_000L, FrontOurs("me.vibb.launcher"), settled = true).kind)
+        // So a dark start right after this screen-off's lock-up (the glance on top) takes no read: today's start.
+        assertTrue(darkStartWithoutRead(interactive = false, lockOnTop = true))
+        assertFalse("stepped aside or skipped: the read decides", darkStartWithoutRead(interactive = false, lockOnTop = false))
+        assertFalse("lit: the read decides", darkStartWithoutRead(interactive = true, lockOnTop = true))
+    }
 }

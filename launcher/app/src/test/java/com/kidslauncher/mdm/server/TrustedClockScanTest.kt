@@ -155,6 +155,7 @@ class TrustedClockScanTest {
             "FrontReads.screenCast(on = true, atMs = System.currentTimeMillis())",
             "return frontNow(state, need, System.currentTimeMillis(), FrontOurs(app.packageName, ownResumed.toSet()), emergencyNow(app))",
             "frontLoss(System.currentTimeMillis())",
+            "val front = frontAtLockUp(FrontReads.latest, System.currentTimeMillis(), FrontOurs(context.packageName, ownResumed.toSet()), emergencyNow(context))",
             "if (lockPausedAt == null) frontLoss(System.currentTimeMillis()) else if (!androidLossPending && yielding == null) {",
         ),
         // Design 144 §7.2: the usage events' wall-clock window and our broadcasts' stamps for the pairing
@@ -162,7 +163,7 @@ class TrustedClockScanTest {
             "private var castsSince = System.currentTimeMillis()",
             "castsSince = System.currentTimeMillis()",
             "val now = System.currentTimeMillis()",
-            "return frontAfterRead(state, events, snapshot, castsSince, System.currentTimeMillis(), deep)",
+            "val next = frontAfterRead(state, events, snapshot, castsSince, System.currentTimeMillis(), deep)",
         ),
         // display, the glance's calendar and alarm, the boot cover's and the legacy lock's guards and the VoIP cap window (started and checked on the wall clock, bounded by elapsed realtime)
         "lock/PinLockStore.kt" to listOf(

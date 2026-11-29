@@ -64,17 +64,25 @@ object FrontReads {
             while (casts.isNotEmpty() && now - casts.first().atMs > FRONT_DEEP_MS + SCREEN_PAIR_MS) casts.removeFirst()
             while (casts.size > 400) casts.removeFirst()
         }
-        if (on) executor.execute { state = state.copy(wakeCastAt = now) }
+        if (on) wakeCastAt = now
     }
+
+    /** The glance's last loss and our last screen-on (wall): fields each read takes as it starts (QA M1 - a task queued
+     * behind a read in flight left that read with the old loss). */
+    @Volatile
+    private var lossAt: Long? = null
+
+    @Volatile
+    private var wakeCastAt: Long? = null
 
     /** The glance lost the front at [atWall] (its pause; a stop with no pause seen): the loss read reaches its PAUSED. */
     fun loss(atWall: Long) {
-        executor.execute { state = state.copy(lossAt = atWall, quietReads = 0) }
+        lossAt = atWall
     }
 
     /** A wall-clock change: the fold starts again (§7.2). */
     fun reset() {
-        executor.execute { state = FrontReadState(lossAt = state.lossAt) }
+        executor.execute { state = FrontReadState() }
     }
 
     /** Usage access read again (off the main thread). */
@@ -124,10 +132,15 @@ object FrontReads {
     }
 
     private fun readOnce(app: Context, deep: Boolean): FrontReadState {
+        // QA M1: this read's loss and wake, as they are now; a new loss counts its quiet reads afresh.
+        val loss = lossAt
+        if (loss != state.lossAt) state = state.copy(lossAt = loss, quietReads = 0)
+        if (wakeCastAt != state.wakeCastAt) state = state.copy(wakeCastAt = wakeCastAt)
         val granted = UsageAccess.granted(app)
         accessGranted = granted
-        if (granted != true) return state
-        val usm = app.getSystemService(UsageStatsManager::class.java) ?: return state
+        // QA L6: without the access the front is NO_ACCESS, never the last read's.
+        if (granted != true) return state.copy(access = false)
+        val usm = app.getSystemService(UsageStatsManager::class.java) ?: return state.copy(access = false)
         val now = System.currentTimeMillis()
         val from = frontQueryStart(state, now, deep)
         val events = mutableListOf<FrontEvent>()
@@ -146,6 +159,9 @@ object FrontReads {
             events += FrontEvent(kind, event.timeStamp, event.packageName.orEmpty(), event.className.orEmpty())
         }
         val snapshot = synchronized(casts) { casts.toList() }
-        return frontAfterRead(state, events, snapshot, castsSince, System.currentTimeMillis(), deep)
+        val next = frontAfterRead(state, events, snapshot, castsSince, System.currentTimeMillis(), deep)
+        // QA M3: a screen event no broadcast of ours paired (a dream, or one lost) - logged once.
+        next.fold.lastUnpaired?.takeIf { it != state.fold.lastUnpaired }?.let { Log.i(TAG, "front: unpaired ${it.kind.name.lowercase()} at ${it.atMs}") }
+        return next
     }
 }

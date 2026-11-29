@@ -836,6 +836,23 @@ no-access path is today's code, a **per-phone off switch** can run it with the a
 - the setup step follows it (§7.10): with the reads Off and no app groups the step doesn't apply - no orange line for
   the parent's own choice.
 
+### 7.15 The build's code QA (2026-11-29, `docs/review/2026-11-29-144-code-qa.md`): what it sharpened
+
+- **Pairing** (M3): an on event waits for our `ACTION_SCREEN_ON` as an off event waits for its broadcast (up to 2 s);
+  a dark paired only by assumption (an off from before our receiver) closes at an unpaired on (L5).
+- **A loss** (M1) is reached only by a glance PAUSED newer than the glance's own newest RESUMED; the loss and the wake
+  are fields each read takes as it starts.
+- **A wake read** (L1) reaches the paired `SCREEN_INTERACTIVE`, then the first RESUMED after it or the wake bound.
+- **The LOCKED lock-up** (M2) reads the fold in memory only if the last read is at most 0.4 s old (else unsettled: no
+  start); a fold stopped at this screen-off's own off event is read as it stands, at that event.
+- **A refused start with Android open** (H1, M4) locks Android instead - `RemoteLock` and `ProcessStart` - only when
+  the read is unsettled, never over a screen of the emergency set.
+- **A dark start right after this screen-off's lock-up** put the glance on top (H2: the notice wake, VoIP's card and
+  wake, `CallsEnded`/`VoipEnded`) takes no read - the dark's events name the app the kid left; the notice wake's hourly
+  budget is charged only by a wake that went.
+- **The guards** (L2) the start sites' own gates may lack (a ringing alarm, the emergency flow) are the input's; a read
+  short only of its one quiet read is taken again after 50 ms (L3); without usage access a read is `NO_ACCESS` (L6).
+
 ## 8. What remains (rev 8, usage access on)
 
 | # | What | Kind, how long | How often | Why it stays |

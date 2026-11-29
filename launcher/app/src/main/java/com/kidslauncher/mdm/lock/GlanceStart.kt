@@ -60,6 +60,11 @@ fun stepAsideAfterLockUp(atDark: Front, emergency: Set<String>): Boolean = atDar
  * 2026-11-29). */
 const val FRONT_POLL_MS = 200L
 
+/** QA L3: a read that lacks only the one more read with nothing new is taken again this soon (§8 R2's 0.2-0.3 s for a
+ * blocked start), at most [QUICK_READS_MAX] times per loss. */
+const val QUICK_READ_MS = 50L
+const val QUICK_READS_MAX = 3
+
 /** §7.4: a call's guard is read again this often (Telecom's `isInManagedCall`: a second SIM's call end has no push). */
 const val CALL_GUARD_RECHECK_MS = 2_000L
 
