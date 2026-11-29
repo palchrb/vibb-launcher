@@ -369,6 +369,22 @@ Times are stamps of the usage events unless "read".
 | J2 | plug in and unplug with the glance in front, then `adb shell dumpsys usagestats -c android com.agui.settings me.vibb.launcher \| grep -E "ACTIVITY_(RESUMED\|PAUSED\|STOPPED)" \| tail -30` and `adb shell dumpsys window \| grep -E "mCurrentFocus\|ChargingDialog"` | is `ChargingDialog` an activity (then it joins `notSos`) or a window |
 | J3 | the owner's "yes" (Q4): only with a cancel or a hold before any call, the owner holding the phone. The gesture, cancel at once, then `adb shell dumpsys usagestats -c <J1's package>` | its class; countdown or hold |
 
+### 6.7 The build's gate (§6cr)
+
+The merged build (`69261051a`) on 16 and 14 with the server (the images' cached policy lacks `lock_front_reads`, read
+as Off). **Pass**: the basics (SOS, a timer, a plug-in and unplug: the re-front 0.07-0.17 s after the blocked start
+against today's 0.25 s), E6, E9 (+3.3-3.4 s), E13, E14, E17, E12 (access off and the switch Off: today's lines), QA H1,
+M1 (the dialer 0.33-0.64 s after a re-front left alone), M3 (no unpaired screen event). **Not producible**: E18 (the
+power menu), QA H2 (the SMS is held by Vibb's SMS engine, the call screened out), E1 on 14. **Found:**
+- **B-1** (QA M4, 16 2 of 2): a new process with Android open dispatches `ProcessStart` before the cached switch is
+  read (`PinLockRuntime.kt:469` vs `:474`/`:497`), so the glance starts over the emergency dialer as today. Small fix.
+- **A-1**: a skipped LOCKED lock-up leaves Android's lock 3.6-3.9 s at the next wake (the wake bound or the SOS window);
+  the skip is mostly "unsettled" because the poll stops at the off event and the lock-up comes ~0.5 s later, past
+  `LOCK_UP_READ_FRESH_MS`. Small-medium fix (a read in the dark after the quiet time, then the start).
+- **A-2**: after the step aside the app under the glance resumes in the dark and counts as a cover for the whole next
+  screen-on (13.3-13.5 s, both images; `FrontRead.kt:252-255`). Small fix (end it at the wake bound when it was also
+  paused and stopped in that dark).
+
 ## 7. The design (rev 6-9)
 
 ### 7.1 One rule

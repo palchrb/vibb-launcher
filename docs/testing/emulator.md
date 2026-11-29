@@ -4273,3 +4273,83 @@ probe was rebuilt with that process skipped before the counted tries.
 
 No product code changed (the probe is reverted). Each emulator was shut down (`adb shell sync`, `emu kill`) right after its
 last row (Android 16 at 15:59:40, Android 14 at 16:09:16 UTC) and the lock released.
+
+## 6cr. Design 144 build: the gate against the merged build - run 2026-11-29/30
+
+The merged build of design 144 rev 10 (§7, §7.15 with the code QA's fixes; `main` at `69261051a`) on **Android 16**
+(`jelly36`, 21:29-21:56 UTC) and then **Android 14** (`compat34`, 21:57-22:10 UTC), one emulator at a time on port 5556,
+each session under `/home/palchrb/heavy.lock`, started only with no other emulator running and at least 7000 MB free,
+with the owner's OK. Cold boots without a wipe over §6cq's state, the Child PIN 2580 typed once after the boot, the
+battery at 80 %, usage access `appops set ... GET_USAGE_STATS allow`, the SOS gesture at `PG=0.25`. The build: the
+debug launcher (`assembleDebug`, `-PwarningsAsErrors=true`) installed with `install -r`, and the debug server
+(`--features emulator_keys`) on a copy of §6cl's data, so both phones kept their enrolment. **The server is needed**:
+the images' cached policy (from §6cl) has no `launcher_ui.lock_front_reads`, which the launcher reads as Off - the
+reads came on (`AndroidLock: front reads: on`) only at the first sync. The emergency set logged at the start: 16
+`com.android.emergency, com.android.phone, com.google.android.apps.safetyhub, com.google.android.cellbroadcastreceiver`;
+14 the same without `safetyhub`. No probe: the activity lifecycle from the `events` buffer (`wm_on_*_called`), the
+lock's own lines (`AndroidLock`, `PinLock`), and **Android's lock** measured as `mWakefulness=Awake`,
+`isKeyguardShowing=true`, `mKeyguardOccluded=false`, sampled about every 50 ms on the phone into logcat (the flag
+trails the glance's RESUMED by its transition, ~0.3-0.5 s). A plug change wakes neither image (§6cl): a plug-in's wake
+is `unplug` before the dark, then `set usb 1; input keyevent KEYCODE_WAKEUP` and §6cm's blocked start. "The emergency
+dialer" is `am start -a com.android.phone.EmergencyDialer.DIAL` (AOSP's `com.android.phone/.EmergencyDialer` on both).
+Times are from the try's first step unless named. Scripts and logs in `~/emu-gate-144d/` (`lib.sh`, `rows.sh`, `tl.py`;
+not committed).
+
+| Row | Steps | Android 16 | Android 14 |
+|---|---|---|---|
+| Basics: the lit glance | `KEYCODE_SLEEP`, 4.5 s, `WAKEUP` | the glance resumed by WM, occluded | the same |
+| Basics: SOS | the gesture from the lit glance | `front: cover safetyhub/...EmergencySosActivity` 0.1 s after its RESUMED, the `cover` yield for its 20 s (`poll: 99 reads, 20.1 s`), WM resumed the glance when it closed; no Android's lock | `front: cover com.android.emergency/...EmergencyActionActivity`, its crash at the call (+6 s), WM resumed the glance |
+| Basics: a timer | `SET_TIMER` 6 s `SKIP_UI`, Stop on its screen | `alarm` yield, `front: cover deskclock/...ExpiredTimersActivity`; Stop -> WM resumed the glance (`poll: 28 reads, 5.6 s`) | the same |
+| Basics: plug-in and unplug in the dark | as above; then `SLEEP`, 4.5 s, `unplug; WAKEUP` and the blocked start | `front: nothing`, `re-front #1` 84 ms after `BlockedAppActivity` RESUMED, the glance RESUMED +0.23 s; Android's lock 0.67 s; unplug: 74 ms, 0.68 s | re-front ~0.17 s after, unplug 0.1 s; Android's lock 0.52 s. **Today's path (E12) on the same row: re-front 0.25 s after, Android's lock 0.87 s (both images)** |
+| E1 | 4.5 s dark; press 1, the blocked start in the background, presses 2-5 | 1 of 3 tries gave the SOS (the background start upsets the gesture's pace): blocked RESUMED +0.14 s, `front: nothing`, `sos_window`; the SOS RESUMED +1.08 s, `front: cover`, left alone 20 s. When it closed WM resumed `BlockedAppActivity` (its task next), the keyguard bare, and the keyguard's own 10 s timeout turned the screen off 0.14 s later (`Going to sleep due to timeout`) with the SOS still in its 2 s quiet time: **`lock-up skipped: front unsettled`**; the next power-press wake: `front: nothing`, `sos_window`, re-front +3.3 s, **Android's lock 3.8 s** (A-1). The other 2 tries were E9's row: re-front +3.3-3.4 s after the second wake, 3.8-3.9 s | not produced in 3 tries (the gesture didn't count, or the start was lost); the third gave the SOS alone: a cover, its crash, the glance by WM |
+| E6 | swipe up, the pad's Emergency, 5 s, Back | `focus: lost (none)` at the ask, no re-front over the pad; the dialer `safetyhub/...DialPadActivity` a cover; Back -> WM resumed the glance | the ask only (the tap hit the glance's own Emergency call, as §6cq); no re-front over the pad |
+| E9 | a press's wake, the blocked start 1 s later | `sos_window`, re-front +3.38 s after the wake, Android's lock 2.56 s | +3.29 s, 2.33 s |
+| E13 | unlocked on Home, the gesture (press 1 locks), a press while the SOS is up, a wake 4 s later | a press 2.5 s in is swallowed (`GestureLauncherService: Suppressing power button: within 3000ms cooldown`); the next, ~7 s in: **`lock-up skipped: front unsettled`**; the SOS ended at its stop (§6.6); at the wake WM resumed the glance | a press at 3.6 s: **`lock-up skipped: front cover com.android.emergency/...`**; the countdown survived the dark, RESUMED 33 ms after the wake, left alone; its crash -> the glance by WM |
+| E14 | unlocked, the dialer from Home, 10 s, a press, a wake 4 s later | `kept front: com.android.phone/...EmergencyDialer`, **`lock-up skipped: kept front`**; the dialer ended itself at the screen-off (PAUSED, STOPPED +0.5 s, gone); at the wake `front: cover` until the wake bound, re-front +3.1 s, Android's lock 3.65 s. With 2 min: the screen's 60 s timeout came first, that lock-up skipped by the kept front too; at the press's wake +3.1 s | the same (the dialer ended; +3.1 s, 3.66 s) |
+| E14b, the follow-up read | unlocked, the clock from Home, 12 s, the dialer over it (the kept front stays the clock), 2 min (16) / 40 s (14) kept awake, a press, a wake 4 s later | `Lock-up at screen-off: LOCK`, then **`lock-up: step aside for cover phone/...EmergencyDialer (done)`** (the dialer had already ended); WM resumed the clock **in the dark** (RESUMED, PAUSED, STOPPED); at the wake `front: cover deskclock/...DeskClock` for the whole screen-on: **Android's lock 13.5 s**, until the keyguard's timeout (`poll: 50 reads, 13.5 s`), that lock-up skipped (unsettled); the next press's wake +3.1 s (A-2) | the same: Android's lock 13.3 s |
+| E17 | a quick double press (0.3 s) from the clock unlocked, and from the dialer opened from Home | app: `Lock-up at screen-off: LOCK` the first line of the screen-off, Android's lock 0.2 s; dialer: `lock-up skipped: kept front` first, the dialer ended even in that toggle, Home's locked resume `start skipped ... unsettled`, the glance +0.6 s, no Android's lock seen | app: LOCK first, 0.74 s; dialer: the same order, the glance +0.8 s |
+| E18 | `input keyevent --longpress KEYCODE_POWER` on Home | nothing (no menu, the screen stayed on): **not producible** | not tried |
+| E12 | access `ignore`; then access on and the PWA's switch Off (`front reads: off` within seconds), then On | the lit blocked start: `re-front #1 (the glance paused)` +0.17-0.19 s, no `front:` line; the plug-in: `re-front #1 of the power change`, Android's lock 0.87 s. Switch Off: the same lines (the plug-in once with today's `sos` yield first and the late tag, re-front +1.2 s, as §6cl). The missing key: no `front:` line before the first sync (above), not run as its own row | the same, both ways |
+| QA H1 | unlocked on Home / in the clock / in the dialer, the PWA's Lock | the command's own `lockNow` turns the screen off first (`Going to sleep due to device_admin`). Home: the glance started. Clock: the glance started; `lock-up skipped: front cover deskclock/...` with the glance on top, WM resumed it at the wake. Dialer: `start skipped (RemoteLock): front unsettled`, **`Android's keyguard didn't lock under the glance - locked it (RemoteLock, the front unsettled)`**; the dialer ended at the screen-off; the next wake +3.1 s | the same three |
+| QA H2 | the notice wake On (PWA); unlocked in the clock, a press, then an SMS (`emu sms send`) or a call 5 s into the dark | the lock-up from the app: LOCK as before. **Not producible**: the SMS is held by Vibb's SMS engine (`SyncRunner: Sync for [sms_held]`) even with the number added to the phone book from the PWA; the call is rejected (`KidCallScreening: Rejecting an incoming call`) | not run |
+| QA M1 | the lit blocked start, the dialer 0.5 / 0.8 s after it | `re-front #1` 0.16-0.20 s after the blocked start, the glance resumed; the dialer 0.33 / 0.64 s after that resume: `front: cover phone/...EmergencyDialer`, left alone 6 s; Back -> the glance (2 of 2) | the same (2 of 2) |
+| QA M2 | a press 0.1 / 0.35 s after a lit blocked start; a press 0.8 s after the clock's main screen over the lit glance; a wake 4 s later | blocked start: the re-front (~0.14 s) came first, the glance on top, `lock-up skipped: front unsettled` harmless (2 of 2). The clock: still RESUMED at the press, **`lock-up skipped: front unsettled`**; at the wake `front: cover deskclock` until the wake bound, re-front +3.1 s, **Android's lock 3.6 s** (A-1) | blocked at 0.1 s: `Lock-up at screen-off: LOCK`. The clock: its lit STOPPED 0.1 s before the press, **`lock-up skipped: front cover deskclock/...`** (the quiet time); at the wake `front: nothing`, `sos_window`, +3.28 s, **3.8 s** (A-1) |
+| QA M3 | a plug-in's wake with the blocked start, then the clock's main screen 3 s later | re-front #1 +0.31 s after the wake (Android's lock 0.73 s); the clock RESUMED, its lit STOPPED, `front: nothing` and `re-front #2` 0.52 s after it (Android's lock 1.07 s). No `front: unpaired` line in the whole Android 16 log | +0.36 s (0.64 s); re-front #2 0.5 s after the clock's stop (1.32 s); no `front: unpaired` line |
+| QA M4 | unlocked in the dialer from Home, the launcher's process ended | `am crash` is refused (`Can not crash protected package`); `run-as ... kill -9`: **2 of 2 B** - `Process start: LOCKED`, `ProcessStart` dispatched 18-24 ms **before** `front reads: on`, so today's start: the glance RESUMED over the dialer, the dialer STOPPED, `Android's keyguard didn't lock under the glance - locked it (the glance's wait)`, the screen off | 1 of 1 pass: `front reads: on` 0.18 s before `ProcessStart`, `start skipped (ProcessStart): front cover phone/...EmergencyDialer`, the dialer stayed (a second try didn't start unlocked: not counted) |
+
+**The LOCKED lock-up's reads:** of the lock-ups that read the front, Android 16 logged 22 `lock-up skipped: front
+unsettled`, 1 `front cover`, 3 `kept front` (and 9 `LOCK`); Android 14 16, 4, 2 (11). The poll stops at the screen-off
+(`frontLossStep`: `!interactive -> Stop`, `GlanceStart.kt:103`), ~0.1 s after `SCREEN_NON_INTERACTIVE`, while our
+`ACTION_SCREEN_OFF` - so the lock-up - comes ~0.5 s after it (E10), past `LOCK_UP_READ_FRESH_MS` = 400 ms
+(`FrontRead.kt:379`, `:390`): the read "as it stands at the off event" (QA M2's fix, `:391-394`) was reached only where
+a read happened to fall within 0.4 s. With the glance itself on top the skip is harmless (WM resumes it at the wake).
+
+**Found (no product code changed):**
+- **B-1 (QA M4, 16, 2 of 2): a new process with Android open starts the glance over the emergency dialer.** The
+  switch is read from the cached policy in the start's background block (`noticeWakeFromCache()`,
+  `PinLockRuntime.kt:469`), while `ProcessStart` is dispatched from a `handler.post` on main (`:474`, `:497`); on 16 the
+  post ran first, `frontOn()` was false (`FrontReads.switchOn` still its default `false`, `FrontReads.kt:27`), and the
+  start took today's path; then the relock turned the screen off. Not a regression against today (today does the
+  same), but QA M4's fix works only when the race goes the other way (14, 1 of 1). Fix: small - read the cached
+  switch before the dispatch (on main, or dispatch `ProcessStart` from the end of that block); a test row.
+- **A-1: a LOCKED lock-up skipped by doubt leaves Android's lock at the next wake** for the wake bound (+3.1 s) or, at
+  a press's wake, the SOS window (+3.3 s): Android's lock 3.6-3.9 s (E1 on 16 after the SOS closed into the keyguard
+  and its own timeout; M2's clock on 14 and 16; after E14b and H1's dialer). Today's code started the glance at that
+  screen-off, so the next wake showed it at once - a regression in A, never a B. Two parts: the freshness check above
+  (small: count a read taken after the pending off event's stamp as fresh, whatever its age), and a cover still in its
+  quiet time at the screen-off (by design a cover, rev 10's L3). For both: small-medium - when the LOCKED lock-up is
+  skipped, read again in the dark once the quiet time is over and start the glance then (as the lock-up would have)
+  if the front is `NOTHING`.
+- **A-2: after the step aside, the task under the glance resumes in the dark and reads as a cover for the whole next
+  screen-on** (E14b, both images: 13.3-13.5 s of Android's lock, until the keyguard's timeout; then A-1 at the next
+  wake). WM resumes the next task (the clock) after `moveTaskToBack` while dark; its RESUMED is after `darkAt`, so the
+  wake bound takes it for a cover that turned the screen on and ends it only by a lit STOPPED (`FrontRead.kt:252-255`)
+  - but it was PAUSED and STOPPED in that same dark. Fix: small - let the wake bound also end an `N` resumed inside the
+  dark whose PAUSED and STOPPED both came before the wake (a screen that turned the screen on isn't put to sleep in
+  that dark); a test row. The dialer itself (AOSP's, on both images) had ended at its screen-off stop before the step
+  aside, as §6.6 found for 16's.
+- **No B over a cover in any other row**: SOS (16 and 14), the timer, the dialer 0.33-0.64 s after a re-front (M1), the
+  pad and the pad's dialer were always left alone; every re-front came on `front: nothing`.
+
+Each emulator was shut down (`adb shell sync`, `emu kill`) right after its last row (Android 16 at 21:56:20, Android 14
+at 22:10:12 UTC) and the lock released; the debug server was stopped after the last row.
