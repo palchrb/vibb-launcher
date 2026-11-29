@@ -1,7 +1,8 @@
 # 144 - What took the glance's front: every cover, every signal, and the one rule
 
-Status: design rev 9, 2026-11-29 (PLAN 1p), branch `glance-rev5`. Docs only. Rev 9 takes the design QA of rev 8
-(b71c83ebb: 1H 2M 5L, all taken) and restates the fold as one closed rule (§7.2, §13.1); rev 8 took rev 7's
+Status: design rev 10, 2026-11-29 (PLAN 1p), branch `glance-rev5`. Docs only. Rev 10 takes the focused QA of rev 9's
+closed rule (1f455d7a3: 1H 2M 4L, all taken; §13.1); rev 9 took rev 8's QA and restated the fold as one closed rule
+(§7.2); rev 8 took rev 7's
 (77757734d), rev 7 took rev 6's (0fa3cb6a2), rev 6 took rev 5's (f7430c149: 4H 6M 5L - every kind of read
 gets a fence) and the owner's choices of 2026-11-29. Rev 5
 was built around the owner's simpler goal of 2026-11-29 (below); rev 4 (merged as 8458d4644) is kept as evidence - its
@@ -363,39 +364,43 @@ resumed, unless it was stopped while the screen was lit.** Rev 8's per-activity 
 pre-fence special case and the per-kind fences go; the same cases come out of the one rule (table below).
 
 **The state** (pure `lock/FrontRead.kt`): `N` - the newest RESUMED in the fold whose activity isn't
-`android/com.android.internal.app.BlockedAppActivity`, with its stamp and an `ended` flag; `dark` - open or closed;
-`wakeAt` - the last paired `SCREEN_INTERACTIVE`; `blockedSince` - a `BlockedAppActivity` RESUMED read after our loss.
+`android/com.android.internal.app.BlockedAppActivity`, with its stamp and an `ended` flag, and `pausedSince` - a PAUSED of `N`'s class newer than `N`'s RESUMED; `dark` - open or closed,
+`darkAt` - the last paired `SCREEN_NON_INTERACTIVE`; `wakeAt` - the last paired `SCREEN_INTERACTIVE`; `blockedSince` - a
+`BlockedAppActivity` RESUMED read after our loss.
 
 **What an event does to the fold** (in Android's order; stamps are wall time):
 
 | Event | Effect |
 |---|---|
 | RESUMED of `BlockedAppActivity` | `blockedSince` = true; `N` unchanged (it can never show over the lock: transparent to the rule) |
-| RESUMED of any other activity `a` | `N` = `a`, `ended` = false (a hop's next screen, a cover over a cover, a floating cover, resume-while-pausing, the glance itself - all just "newer") |
-| PAUSED of anything | nothing (a PAUSED is never leaving) |
-| STOPPED of `N`'s activity, `dark` closed | `ended` = true |
+| RESUMED of any other activity `a` | `N` = `a`, `ended` = false, `pausedSince` = false (a hop's next screen, a cover over a cover, a floating cover, resume-while-pausing, the glance itself - all just "newer") |
+| PAUSED of `N`'s class | `pausedSince` = true; it never ends anything (a PAUSED is never leaving) |
+| PAUSED of anything else | nothing |
+| STOPPED of `N`'s class, `dark` closed, `pausedSince` | `ended` = true. Matched by class, so the PAUSED is what ties the STOPPED to *this* instance: WM reports an activity's PAUSED before its STOPPED (§12 item 1, 14 and 16); a hop within one class (A starting a new A) leaves the old A's PAUSED *before* the new RESUMED, so the old one's later STOPPED finds `pausedSince` false and ends nothing (rev 10's M2) |
 | STOPPED of anything while `dark` is open, or of another activity | nothing (the sleep's stops never end a cover; an older activity's stop doesn't matter) |
-| `SCREEN_NON_INTERACTIVE` paired with our `ACTION_SCREEN_OFF` (within 2 s) | `dark` = open |
+| `SCREEN_NON_INTERACTIVE` paired with our `ACTION_SCREEN_OFF` (within 2 s) | `dark` = open, `darkAt` = its stamp |
+| `SCREEN_NON_INTERACTIVE` not yet paired and younger than 2 s (our broadcast comes ~0.5 s after it) | the fold stops there: events after it wait, the read is `UNSETTLED` until the pairing is decided (rev 10's L1) |
 | `SCREEN_INTERACTIVE` paired with our `ACTION_SCREEN_ON` | `dark` = closed, `wakeAt` = its stamp |
 | either screen event unpaired (a dream's start or end, the phone still interactive) | nothing |
-| the wake bound: 3 s after `wakeAt` (by our clock) with no RESUMED after `wakeAt` other than `BlockedAppActivity`'s, and `N` from before `wakeAt` | `ended` = true (a cover that finished in the dark leaves no STOPPED of its own - `ACTIVITY_DESTROYED` isn't in the SDK [sdk 37]) |
-| a stamp later than now + 1 s, a wall-clock change, a gap over 60 s with nothing kept | the fold resets |
+| the wake bound: 3 s after `wakeAt` (by our clock) with no RESUMED after `wakeAt` other than `BlockedAppActivity`'s | **`N` resumed before `darkAt`** (from before the dark) -> `ended` = true (a cover that finished in the dark leaves no STOPPED of its own - `ACTIVITY_DESTROYED` isn't in the SDK [sdk 37]); **`N` resumed inside the dark** (after `darkAt`, before `wakeAt`: a cover that turned the screen on - SOS by the gesture from a dark phone, an OEM's SOS) -> nothing: it ends only by a lit STOPPED (worst case an A; rev 10's H1); **no `N`** (an empty fold) -> `N` = none-ended, the front `NOTHING` (rev 10's M1) |
+| a stamp later than now + 1 s, a wall-clock change, or the next read's window can't reach the last read's newest stamp (the fold not read for more than 60 s - the glance in front, Android open, a long dark - so events may be missing) | the fold resets; the next read is a first read (§"Which read") |
 
 **The front**, read from the state:
 
 | `N` | `Front` |
 |---|---|
-| ours (`PinLockActivity`, `VoipWakeActivity`, `calls.InCallActivity`), alive in this process and resumed by our own lifecycle | `OURS` |
-| ours, but not resumed now (the glance lost the front) or no instance alive (a new process) | `NOTHING` once **settled** (below), else `UNSETTLED` |
+| ours (`PinLockActivity`, `VoipWakeActivity`, `calls.InCallActivity`; and `HomeActivity`, `LockActivity`, which never show over the keyguard), alive in this process and resumed by our own lifecycle | `OURS` |
+| ours, but not resumed now (the glance lost the front, Home under the keyguard) or no instance alive (a new process) | `NOTHING` once **settled** (below), else `UNSETTLED` |
 | not ours, not `ended` | `COVER(N)` |
-| not ours, `ended` | `NOTHING` - in the poll only after the quiet time: no new activity event for 400 ms, 2 s when an emergency-set activity resumed since the read's fence |
-| none in the fold | `UNSETTLED` |
+| not ours, `ended` | `NOTHING` - in the poll, and for the LOCKED lock-up, only after the quiet time: no new activity event for 400 ms, **2 s when the ended `N` is in the emergency set** (§7.6's wording; rev 10's L2); inside the quiet time it counts as `COVER(N)` |
+| none in the fold | `UNSETTLED` - except after a paired wake with no RESUMED within 3 s (the wake bound): `NOTHING` |
 | usage access off, or the off switch (§7.14) | `NO_ACCESS` - today's code |
 
 **Settled** (when a read may say `NOTHING` with `N` ours): after the glance's loss, the read holds the glance's STOPPED,
 or a `BlockedAppActivity` RESUMED after the glance's PAUSED plus one more read with nothing new (so a cover whose
 RESUMED is still in the storage lag isn't missed: by §12's single-handler order, an activity resumed before the glance
-stopped is stored before the glance's STOPPED). A new process (no instance alive) is settled by its first read.
+stopped is stored before the glance's STOPPED). A new process (no instance alive) is settled by its first read plus
+one more read with nothing new (the storage lag; rev 10's L4).
 
 **Which read, up to when** - every read is the same fold; the reads differ only in how far they must reach:
 
@@ -404,10 +409,11 @@ stopped is stored before the glance's STOPPED). A new process (no instance alive
 | a loss (the glance paused/stopped) | the glance's PAUSED (then settled as above) | §7.1 |
 | the poll | now | §7.6 |
 | a wake (the backstop, a notice or plug wake, the confirm at a wake) | `wakeAt`, then the first RESUMED after it or the wake bound | §7.5 |
-| the LOCKED lock-up | nothing new: the state in memory, if a read settled after the glance's last loss; else `UNSETTLED` | §7.5 |
+| the LOCKED lock-up | nothing new: the state in memory, if a read settled after the glance's last loss; else `UNSETTLED`. An `N` ended within the quiet time is still a cover here (a power press in a dialer's trampoline gap must not start the glance in the dark over its next screen; rev 10's L3) | §7.5 |
 | the Android-open lock-up's follow-up read | the paired `SCREEN_NON_INTERACTIVE`, and the front is the state **at that event** (events after it - the sleep's, the glance's own start - not folded in); not reached, or unpaired -> `UNSETTLED` (rev 9's L2: never our own screen-off stamp, ~0.5 s late) | §7.5 |
 | the kept front with Android open (after Home or our screen pauses) | now, every 200 ms until settled, **10 s at most** (rev 9's L1), then unknown | §7.5 |
 | `RemoteLock`, a rule boundary, `ProcessStart` with Android open | now, back to the last paired `SCREEN_INTERACTIVE` however old (an hour at most) | §7.5 |
+| a first read with Android locked (a new process - every overnight launcher update - or after a reset) | now, back to the last paired `SCREEN_INTERACTIVE` (an hour at most), so the old glance's and any cover's events are in it; then the wake bound applies to it as to any wake (rev 10's M1) | §7.5, K9 |
 
 The window: while the fold is kept, each read asks from `max(last newest stamp - 1 s, now - 60 s)` to now + 1 s; a read
 that must reach further back (a first read, Android open) asks from its point. Reads run on the read executor, never on
@@ -422,8 +428,11 @@ main (rev 4 §7.3); a re-front asks one more read and goes only if it still says
 | K2 a `showWhenLocked` cover; a floating one over the lit glance (C8) | X RESUMED | `COVER(X)` |
 | resume-while-pausing (rev 8's M2) | X RESUMED before the glance's PAUSED | X is newer than the glance's RESUMED -> `COVER(X)` |
 | a hop A -> B (16's emergency dialer, SOS to its call screen) | A PAUSED, B RESUMED, A STOPPED | `COVER(A)` then `COVER(B)`; A's STOPPED is not `N`'s |
+| a hop within one class (A starts a new A) | A PAUSED, A' RESUMED, A STOPPED | `N` = A' with `pausedSince` false; the old A's STOPPED ends nothing -> `COVER(A')` (rev 10's M2) |
+| SOS by the gesture from a dark phone (rev 10's H1) | the SOS RESUMED, possibly before the paired `SCREEN_INTERACTIVE` [assumed: E10] | `N` resumed inside the dark: the wake bound doesn't end it -> `COVER(SOS)` until a lit STOPPED, also past §7.7's window |
 | a trampoline that finishes first | A STOPPED, then B RESUMED (later) | `NOTHING` for the gap - held by the quiet time (2 s for the emergency set) [assumed long enough: E16] |
-| K3 a cover leaves and WM resumes the glance | X STOPPED, glance RESUMED | `OURS` |
+| K3 a cover leaves and WM resumes the glance | the glance RESUMED, then X STOPPED (WM's normal order: the revealed activity resumes before the leaving one stops [assumed: E16]) | `OURS` |
+| a cover finishing into another cover (a floating dialog over SOS closes) | Y RESUMED over X; Y leaves: X RESUMED, then Y STOPPED - or Y STOPPED first, X RESUMED within the quiet time [assumed: E16] | `COVER(X)`; in the second order `NOTHING` only for the gap, held by the quiet time |
 | K4 a cover leaves into a task that can't show (C26) | X STOPPED (lit) | `NOTHING` after the quiet time -> the glance |
 | K6 a cover finishes in the dark | its STOPPED in the dark ignored; at the wake no RESUMED of it | the glance's RESUMED (if its task is next) -> `OURS`; else the wake bound at 3 s -> `NOTHING` |
 | K6 a cover survives the dark | its sleep STOPPED ignored; WM resumes it after `wakeAt` | `COVER(X)` (its RESUMED within 3 s [assumed: E10]) |
@@ -432,7 +441,7 @@ main (rev 4 §7.3); a re-front asks one more read and goes only if it still says
 | a blocked start over a running cover (a plug-in during SOS) | X resumed earlier; `BlockedAppActivity` RESUMED; X's lit STOPPED | the bare keyguard is what shows (the blocked start sleeps on top): `NOTHING` once X's STOPPED is read -> the glance, per the owner's rule; whether X survives under it is Android's [assumed: E21] |
 | K7 our start dropped | no glance RESUMED | `N` as before the start: ended or ours-not-resumed -> retry |
 | K8 a skipped start, then the cover goes | X STOPPED (lit) | as K4 |
-| K9 a new process | no instance of the glance alive | `N` = the old glance -> settled by the first read -> `NOTHING` (no need for the dead glance's own events) |
+| K9 a new process (an overnight update, a crash) | no instance of the glance alive; the first read reaches back to the last paired wake | `N` = the old glance or a cover from its events; the old glance -> `NOTHING` after the first read + one more; an empty fold -> the wake bound's `NOTHING` (rev 10's M1) |
 | K14 a dream | its screen events unpaired; the dream's activity RESUMED, later STOPPED | `COVER(dream)`, then as K4 |
 | K18 events late | the read doesn't reach its point | `UNSETTLED` |
 | the Android-open lock-up (rev 8's H2) | up to the paired `SCREEN_NON_INTERACTIVE`: the app or dialer RESUMED | `COVER(app)` -> the emergency set decides |
@@ -441,9 +450,12 @@ main (rev 4 §7.3); a re-front asks one more read and goes only if it still says
 1. the paired screen events bracket the sleep's PAUSED/STOPPED and come before the wake's RESUMED (the QA read them as
    posted at the start of the wakefulness change on 14 and 16; the order against activity events is a different
    path) - **E10**;
-2. a surviving cover's RESUMED after a wake is stored within 3 s (measured lags 6-97 ms, one +216 ms) - **E10**;
-3. a hopping cover's next RESUMED comes before its STOPPED, or within the quiet time - **E16** (the SOS apps' and the
-   dialer's own hops; calls, alarms and VoIP are behind guards);
+2. a surviving cover's RESUMED after a wake is stored within 3 s (measured lags 6-97 ms, one +216 ms), and a cover
+   that turns the screen on (SOS by the gesture from the dark) is stored either inside the dark or after the wake - the
+   rule is safe both ways, E10 tells which - **E10**;
+3. a cover finishing into another cover (a hop, a floating cover closing, the glance revealed) has the next RESUMED
+   before its STOPPED, or within the quiet time - **E16** (the SOS apps' and the dialer's own hops; calls, alarms and VoIP
+   are behind guards); a PAUSED before an activity's STOPPED is read in AOSP (§12 item 1), not measured per app;
 4. a dream's screen events don't pair with our broadcasts - **E4**;
 5. resume-while-pausing and the floating cover stamp as the rule says - **E20**, rev 4 §6.5 (L6, measured);
 6. a cover under a blocked start, and one covered in the dark, survive or not (the outcome, not the rule) - **E21**,
@@ -838,13 +850,13 @@ part of the gate build, removed after:
 | E7 | a call's end: rev 4 §6.5's emergency-callback trick (an incoming call after the Nødsamtale), hang up; the system dialer's emergency call's End call | the `TelephonyCallback` IDLE line, a read; the glance back by WM or the rule; nothing over a call screen |
 | E8 | the VoIP reopen with a probe whose call screen isn't `showWhenLocked` | one reopen, then the glance stays |
 | E9 | the exception: an untagged blocked start 1 s after a press; a press-SOS at the slowest pace with a blocked start at press 1 | A ≤ ~3.25 s then the glance; the SOS left alone |
-| E10 | **the wake's fence** (H1): the probe cover, the timer's ringing screen and Google's SOS hold screen (16) in front at a screen-off - by a power press, and by a plug-in's wake - then a wake ~5 s and ~25 s later | the lock-up skipped; the order of `SCREEN_NON_INTERACTIVE`/`SCREEN_INTERACTIVE` against the sleep's and the wake's activity events; the time from the wake to the cover's RESUMED (sets `WAKE_SETTLE_MS`); never the glance over a cover that survived; the glance when it didn't |
+| E10 | **the wake's fence** (H1): the probe cover, the timer's ringing screen and Google's SOS hold screen (16) in front at a screen-off - by a power press, and by a plug-in's wake - then a wake ~5 s and ~25 s later; and **the SOS gesture from a dark phone** (14 and 16): the SOS's RESUMED against the paired `SCREEN_INTERACTIVE` (rev 10's H1) | the lock-up skipped; the order of `SCREEN_NON_INTERACTIVE`/`SCREEN_INTERACTIVE` against the sleep's and the wake's activity events; the time from the wake to the cover's RESUMED (sets `WAKE_SETTLE_MS`); never the glance over a cover that survived; the glance when it didn't |
 | E11 | our process killed with the glance in front (`kill -9` of the pid), 14 and 16 | how long until the glance is back; which events the dead glance leaves (PAUSED? STOPPED? on 16 too) - the fence holds on both |
 | E12 | usage access off (`appops set ... GET_USAGE_STATS ignore`), and the off switch with the access on: §6cl's rows 1o-a..f | today's results, unchanged |
 | E13 | **A cover up at a screen-off while LOCKED**: the SOS gesture from unlocked (press 1 locks), then a power press while the SOS (14's countdown, 16's hold screen) is up | the lock-up decided from the fold, skipped; the poll from the second fence brings the glance when it ends |
 | E14 | **Android open + the emergency dialer or the probe cover** (H2, H3): unlocked, the dialer from Home, a power press - after 10 s and after 2 min with the cover up; a rule boundary and a remote lock while it is up | the follow-up read finds it (the old `SCREEN_INTERACTIVE` fence), the glance steps aside while dark; at the wake the dialer, not the glance; no time-rule screen over it; the glance after it closes |
 | E15 | **the focus edges**: the pad, the assistant, a crash dialog, the power menu where it can be opened (`input keyevent --longpress 26` wasn't one, rev 4 §3 C16) | what `onWindowFocusChanged` and `onTopResumedActivityChanged` say for each on 14 and 16, in the log |
-| E16 | **the hop** (H2): the probe cover over the stopped glance hopping to its second activity in a cold process while the poll runs - pausing first, and finishing first (a trampoline); 16's `EmergencyDialerActivity` -> `DialPadActivity`; Google's and AOSP's SOS to their call screens; the timer's Stop to the clock's main screen | the order of PAUSED, the next RESUMED and STOPPED; the gaps against the 0.4 s and 2 s quiet times; the poll never re-fronts in a gap |
+| E16 | **a cover finishing into another cover** (H2, rev 10): the probe cover over the stopped glance hopping to its second activity in a cold process while the poll runs - pausing first, finishing first (a trampoline), and a new instance of its own class; a floating probe over a cover, closed; a cover closed back to the glance; 16's `EmergencyDialerActivity` -> `DialPadActivity`; Google's and AOSP's SOS to their call screens; the timer's Stop to the clock's main screen | the order of PAUSED, the next RESUMED and STOPPED; the gaps against the 0.4 s and 2 s quiet times; the poll never re-fronts in a gap |
 | E17 | **the lock-up's order** (rev 7's M6): a quick double press from an unlocked app, and from the dialer opened from Home | the lock-up still first on main (`Lock-up at screen-off` before any other screen-off line); with the dialer, the glance steps aside on the read's verdict, lit or dark |
 | E18 | **the power menu's Emergency** (rev 8's M1; `GLOBAL_ACTIONS` on): unlocked on Home, a long press where it can be produced (on the Jelly by hand), Emergency, then a power press during 16's 20 s hold | Home's pause -> the kept front names the SOS; the lock-up skipped; at the wake the hold screen, not the glance |
 | E19 | **a cover covered in the dark** (rev 8's M1): the emergency dialer, the probe cover and **Google's SOS hold screen opened from the power menu over an allowed app** (16), the glance started over each while dark, then `moveTaskToBack` | does each survive and come back at the wake - Google's SOS decides Q12 |
@@ -1017,7 +1029,20 @@ unsuspended. At a screen-on with a plug-in: §6 (6-97 ms after the glance's paus
 
 ## 13. Revisions
 
-### 13.1 Revision 9 (the design QA of rev 8, b71c83ebb: 1H 2M 5L, all taken; the fold as one closed rule)
+### 13.1 Revision 10 (the focused QA of rev 9's closed rule, 1f455d7a3: 1H 2M 4L, all taken)
+
+| Finding | Where taken |
+|---|---|
+| H1 the wake bound could end an SOS that woke the screen (stored in the dark) at the moment §7.7's window ends | §7.2: the bound ends only an `N` resumed before the paired `SCREEN_NON_INTERACTIVE`; one resumed inside the dark ends only by a lit STOPPED; a case row; E10 adds the gesture from the dark |
+| M1 an empty fold never settled (a new process with Android locked: every overnight update) | §7.2: a first read with Android locked reaches back to the last paired wake; a paired wake with no RESUMED within 3 s gives `NOTHING` even with no `N`; K9 |
+| M2 a hop within one class ended the new screen | §7.2: a STOPPED ends `N` only after a PAUSED of its class newer than `N`'s RESUMED; a case row |
+| L1 a screen event paired late | §7.2: an unpaired `SCREEN_NON_INTERACTIVE` younger than 2 s stops the fold |
+| L2 the 2 s quiet-time trigger | §7.2: the ended `N` in the emergency set, as §7.6 |
+| L3 the LOCKED lock-up and the quiet time | §7.2: an `N` ended within the quiet time is a cover there |
+| L4 the 60 s gap, Home and the time-rule screen as ours, a new process's lag | §7.2 |
+| E16 widened, K3's order | §7.2's case rows and assumed list; §8.2 E16 |
+
+### 13.1a Revision 9 (the design QA of rev 8, b71c83ebb: 1H 2M 5L, all taken; the fold as one closed rule)
 
 | Finding | Where taken |
 |---|---|
