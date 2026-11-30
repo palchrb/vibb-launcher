@@ -67,14 +67,18 @@ count) with its store, Play or Aurora; **one at a time** - the other's row says 
 
 **2.4 Fail closed: close first, open last** (design QA M1's lesson - the close never waits for a later apply to
 succeed).
-- `apply()` reads the window at its top and, when it isn't open, suspends Aurora (with an allowlist) and sets both
-  restrictions (outside a pause) **as its first DPM writes**, before anything that may throw. The lift is the last of
-  the pass's restriction writes (`applySideloadRestriction`).
+- **The close** (`AuroraStore.close`) reads, then writes only what is open: Aurora and the package installer off lock
+  task's list, Aurora suspended (with an allowlist), both restrictions on (outside a pause - the pause lifts them).
+- `apply()` reads the window at its top and, when it isn't open (a pause counts as closed), closes **as its first DPM
+  writes**, before anything that may throw. The lift comes near the pass's end (`applySideloadRestriction`), and only
+  while the window still reads open then (an "Avslutt nå" during the pass wins).
 - A window cut short inside `apply()` (a lock, a pause, unverified) closes at once, there, before the rest of the pass.
 - "Avslutt nå" closes synchronously before its background apply.
-- **Every screen-on** (beside `suspendStoreAtScreenOn`): outside a pause and outside Aurora's window, it reads the two
-  restrictions and Aurora's suspension and writes what is open - nothing to write in the usual case. Catches an expiry
-  whose alarm or apply didn't run (Vibb killed), and the time after a reboot before the first apply.
+- **Every screen-on** (beside `suspendStoreAtScreenOn`) and **the first unlock after a boot**
+  (`Application.initUnlocked`, the first moment the window's CE prefs can be read - a screen-on before the unlock
+  can't read them): outside Aurora's window the close runs (in a pause without the restrictions). Nothing to write in
+  the usual case. Catches an expiry whose alarm or apply didn't run (Vibb killed), and a reboot inside the window (the
+  stored window reads closed by the boot count), before the first apply.
 - No other stored "open" flag: an unreadable signer, pin or allowlist reads unverified, and the window then closes.
 
 **2.5 The lift's reach, and why no other-holder check.** For up to 15 minutes the two restrictions are off device-wide:
@@ -164,7 +168,11 @@ None open: Q1-Q3 of rev 2 are moot or kept (B: never listed, the Settings row); 
 No night window for Aurora (G4); Play's window and install mode unchanged beyond taking a store; no "Oppdatert <dato>"
 line (the app page shows each app's version); Aurora's notifications not denied (suspension hides them); the window is
 not in the status report's `install_mode` (Play's) - the PIN event logs its start and planned end; install mode's
-notification channel keeps its name.
+notification channel keeps its name. An app Aurora installed that is also in the F-Droid catalog: the server's one
+source per package (`toggle_app`'s `from_play`) and the launcher's `catalogUpdateBlockedByPlay` look only at Play, so its
+catalog row can be ticked and Vibb's catalog update of the Aurora-owned copy then fails at Android (another key; on 14+
+Aurora as update owner) and is reported as an install failure - left so (a Play app rarely ships the same package on
+F-Droid).
 
 ## 9. History
 
@@ -173,3 +181,14 @@ screen-on close (kept, §2.4); M2 the other-holder read (dropped in rev 3: no un
 session - G4 the gate, which failed; M4 option B (kept). Rev 2 -> rev 3: the owner's A after G4 (2026-11-30); the
 night window, Play's 01:00-05:00 widening, the battery and hibernation requirements, the other-holder read and G2/G5
 dropped; the package installer pinned in the window; Aurora suspended in a pause decided (§2.2).
+
+## 10. Code QA (2026-11-30, 0 High, 1 Medium, 5 Low, 4 nits, all fixed)
+
+M1: a reboot inside the window left the lift, Aurora unsuspended and its pins until the first apply (the screen-on
+close can't read CE prefs before the unlock) - the close runs at `initUnlocked` and also drops Aurora and the package
+installer from lock task's list (§2.4). L1: a pause closes at `apply()`'s top and at screen-on (Aurora suspended, the
+restrictions left to the pause). L2: the lift re-reads the window. L3: the package installer is the one system package
+declaring the confirmation, never `android`'s resolver (`onlyInstaller`); none -> nothing extra pinned. L4: Aurora
+unverified mid-window brings Home to the front after the pass. L5: `AuroraStoreScanTest` pins the close's place, the
+lift's re-read, the unlock and screen-on closes and both trusted-installer sites. Nits: `ClockFormatTest` pins both
+titles; the Settings row verifies off the main thread; both rows keep their sub-line; the F-Droid overlap noted in §8.

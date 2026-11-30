@@ -256,7 +256,13 @@ class SettingsFragmentLauncher : PreferenceFragmentCompat() {
     private fun bindInstallRow(store: InstallStore) {
         val row = installRow(store) ?: return
         val aurora = store == InstallStore.AURORA
-        if (aurora) row.isVisible = AuroraStore.verified(requireContext())
+        if (aurora) {
+            // A package read and two prefs files: off the main thread (code QA nit); hidden until it says.
+            val app = requireContext().applicationContext
+            lifecycleScope.launch {
+                row.isVisible = withContext(Dispatchers.IO) { AuroraStore.verified(app) }
+            }
+        }
         updateInstallModeSummary(row, store)
         row.setOnPreferenceClickListener {
             val context = requireContext()

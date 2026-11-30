@@ -461,7 +461,8 @@ object AppEnforcer {
         // Design 150 §2.4 (design QA M1): outside Aurora's by-hand window the install restrictions (not in a pause) and
         // Aurora's suspension (with an allowlist, a pause too) are closed first - before anything below can throw, so
         // no later step has to succeed for the window to close. Its lift comes near the pass's end (applySideloadRestriction).
-        val auroraWindow = PlayRuntime.auroraModeActive(context)
+        // A pause ends the window (below), so it closes here at once too (code QA L1).
+        val auroraWindow = PlayRuntime.auroraModeActive(context) && !overrideActive
         if (!auroraWindow) {
             com.kidslauncher.mdm.play.AuroraStore.close(context, dpm, admin, restrictions = !overrideActive, suspend = policy?.allowlist != null)
         }
@@ -609,10 +610,13 @@ object AppEnforcer {
             PlayRuntime.cancelInstallMode(context)
             playState = playState.copy(installMode = false, auroraMode = false)
         }
-        // Design 150 §2.3: Aurora's window ends with a pause too, and once Aurora no longer verifies.
+        // Design 150 §2.3: Aurora's window ends with a pause too, and once Aurora no longer verifies - then Home comes to
+        // the front after the pass, as at its other ends but a lock's or a pause's (code QA L4).
+        var auroraUnverifiedEnd = false
         if (playState.auroraMode && (overrideActive || !com.kidslauncher.mdm.play.AuroraStore.verified(context, policy?.allowlist))) {
             PlayRuntime.cancelInstallMode(context)
             playState = playState.copy(auroraMode = false)
+            auroraUnverifiedEnd = !overrideActive
         }
         // §2.4: a window open at the pass's top but not now (cut short above, or expired since) closes here, at once.
         if (auroraWindow && !playState.auroraMode) {
@@ -856,6 +860,9 @@ object AppEnforcer {
             pinLockHelpers = { resolvePinLockHelpers(context) },
             ruleClockPins = plan.ruleClockPins,
         )
+        // Design 150 §2.3 (code QA L4): Aurora no longer the update store ended its window - Home to the front, once the
+        // list no longer pins Aurora.
+        if (auroraUnverifiedEnd) PlayRuntime.onInstallModeEnded(context)
 
         // The keyguard features (B2's camera bit) are written by the PIN lock's configure above - the one
         // keyguard writer (design 32 step 2, lock/KeyguardCover).
@@ -914,7 +921,8 @@ object AppEnforcer {
 
         // Design 150 §2.3-§2.4: lifted for Aurora's by-hand window too - here, near the pass's end, so a pass that threw
         // before here left them as its top closed them.
-        applySideloadRestriction(dpm, admin, blockSideloading = !overrideActive && !playState.auroraMode)
+        // The window read again (code QA L2): "Avslutt nå" while this pass ran closed it already - no lift after that.
+        applySideloadRestriction(dpm, admin, blockSideloading = !overrideActive && !(playState.auroraMode && PlayRuntime.auroraModeActive(context)))
 
         // Last, after the always-on VPN is in place (DISALLOW_CONFIG_VPN). Not lifted by the
         // override or pause - see hardeningPlan.

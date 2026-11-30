@@ -204,6 +204,7 @@ class ClockFormatTest {
         assertTrue(Regex("""getString\(title, time\)""").containsMatchIn(src("server/WindowRelock.kt")))
         // Design 150: Play's title or Aurora's, by the window's store.
         assertTrue(Regex("""getString\(title, time\)""").containsMatchIn(src("play/PlayRuntime.kt")))
+        assertTrue(Regex("""InstallStore\.PLAY -> R\.string\.notification_install_mode_title""").containsMatchIn(src("play/PlayRuntime.kt")))
         assertTrue(Regex("""InstallStore\.AURORA -> R\.string\.notification_aurora_mode_title""").containsMatchIn(src("play/PlayRuntime.kt")))
         assertEquals(3, Regex("""R\.string\.missed_when_\w+, (day, )?time\)""").findAll(src("ui/home/MissedCallText.kt")).count())
         // The lock screens follow a change of the format or the system locale while shown (N6).

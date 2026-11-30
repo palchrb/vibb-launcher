@@ -216,6 +216,30 @@ object LockTaskChrome {
         PinLockRuntime.chromePassLanded()
     }
 
+    /**
+     * Design 150 §2.4 (code QA M1): [drop] leaves lock task's list and this process's plan at once - Aurora and the
+     * package installer once its window is closed, without waiting for the next apply (a reboot mid-window keeps the
+     * platform's list). Only while [anchor] is on the list (they are pinned together); never empties the list (an unpin
+     * is [writeLockTask]'s ordered step) and never adds. Never throws.
+     */
+    fun dropPins(context: Context, anchor: String, drop: Set<String>) {
+        synchronized(this) {
+            plan = plan?.let { p -> if (p.kioskPackages?.contains(anchor) == true) p.copy(kioskPackages = p.kioskPackages - drop) else p }
+            try {
+                val dpm = dpm(context) ?: return
+                val admin = admin(context)
+                val pinned = dpm.getLockTaskPackages(admin)
+                if (anchor !in pinned) return
+                val kept = pinned.filterNot { it in drop }
+                if (kept.isEmpty()) return
+                dpm.setLockTaskPackages(admin, kept.toTypedArray())
+                Log.i(LOG_TAG, "Dropped $drop from lock task's list")
+            } catch (e: Exception) {
+                Log.w(LOG_TAG, "Couldn't drop $drop from lock task's list", e)
+            }
+        }
+    }
+
     /** Resolves the kiosk-off lock helpers ahead of the first screen-off (background thread). */
     fun prefetchHelpers(context: Context) {
         if (voipHelpers == null) {

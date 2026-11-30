@@ -87,23 +87,28 @@ object AuroraStore {
     }
 
     /** §2.3: the system package installer, pinned in the window - its confirmation (a first install; every update on
-     * 17) is refused by lock task otherwise. System apps only; `null` when none resolves. */
+     * 17) is refused by lock task otherwise. Exactly one system package declaring it, never `android` (the
+     * resolver); `null` otherwise - then nothing extra is pinned (code QA L3). */
     fun packageInstaller(context: Context): String? = try {
-        context.packageManager.resolveActivity(
-            Intent(ACTION_CONFIRM_INSTALL),
-            PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_SYSTEM_ONLY.toLong()),
-        )?.activityInfo?.packageName
+        onlyInstaller(
+            context.packageManager.queryIntentActivities(
+                Intent(ACTION_CONFIRM_INSTALL),
+                PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_SYSTEM_ONLY.toLong()),
+            ).mapNotNull { it.activityInfo?.packageName },
+        )
     } catch (e: Exception) {
         Log.w(LOG_TAG, "Couldn't resolve the package installer: ${e.javaClass.simpleName}")
         null
     }
 
     /**
-     * §2.4: closes what is open - both install restrictions on ([restrictions]: outside a pause) and Aurora suspended
-     * ([suspend]: the phone has an allowlist). Reads first and writes only what is open; a read that throws is written.
-     * Never throws.
+     * §2.4: closes what is open - both install restrictions on ([restrictions]: outside a pause), Aurora suspended
+     * ([suspend]: the phone has an allowlist), and Aurora with the package installer out of lock task's list (code QA
+     * M1: a list left by a reboot mid-window). Reads first and writes only what is open; a read that throws is
+     * written. Never throws.
      */
     fun close(context: Context, dpm: DevicePolicyManager, admin: ComponentName, restrictions: Boolean, suspend: Boolean) {
+        unpin(context, dpm, admin)
         if (restrictions) {
             val um = context.getSystemService(UserManager::class.java)
             for (restriction in listOf(UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY)) {
@@ -134,23 +139,48 @@ object AuroraStore {
         }
     }
 
-    /** [close] from the phone's own state now (no apply needed): "Avslutt nå" and every screen-on outside the window.
-     * A no-op when not device owner, in a pause, or while Aurora's window is open. Any thread; never throws. */
-    fun closeNow(context: Context) {
+    /** Aurora and the package installer leave lock task's list and the cached plan - only while Aurora is on the list
+     * (they are pinned together, in the window only), so an installer some other rule pins is never touched.
+     * LockTaskChrome stays the list's one writer; the installer is resolved only when Aurora is pinned. */
+    private fun unpin(context: Context, dpm: DevicePolicyManager, admin: ComponentName) {
+        val pinned = try {
+            dpm.getLockTaskPackages(admin)
+        } catch (e: Exception) {
+            null
+        }
+        // Unreadable: the drop reads it again under its monitor.
+        if (pinned != null && AURORA_STORE !in pinned) return
+        com.kidslauncher.mdm.lock.LockTaskChrome.dropPins(context, AURORA_STORE, setOfNotNull(AURORA_STORE, packageInstaller(context)))
+    }
+
+    /**
+     * [close] from the phone's own state now (no apply needed): "Avslutt nå", every screen-on, and the first unlock
+     * after a boot (code QA M1: a reboot mid-window leaves the lift, Aurora and its pins until then; the stored window
+     * reads closed by the boot count). In a pause Aurora is still suspended and unpinned, the restrictions left to the
+     * pause (code QA L1). A no-op when not device owner, before CE storage can be read ([ceReadable]: the caller
+     * knows it is, as `Application.ensureUnlockedInit` does; else `isUserUnlocked`), or while the window is open.
+     * Any thread; never throws.
+     */
+    fun closeNow(context: Context, ceReadable: Boolean = false) {
         try {
             val app = context.applicationContext
             val dpm = app.getSystemService(DevicePolicyManager::class.java) ?: return
             if (!dpm.isDeviceOwnerApp(app.packageName)) return
             // Before the first unlock the window's CE prefs can't be read - and Aurora, not direct-boot aware, can't run.
-            if (app.getSystemService(UserManager::class.java)?.isUserUnlocked != true) return
-            if (OfflineOverride.isActive() || RestrictionsPause.isActive()) return
-            if (PlayRuntime.auroraModeActive(app)) return
+            if (!ceReadable && app.getSystemService(UserManager::class.java)?.isUserUnlocked != true) return
+            val pause = OfflineOverride.isActive() || RestrictionsPause.isActive()
+            if (!pause && PlayRuntime.auroraModeActive(app)) return
             close(
                 app, dpm, ComponentName(app, MdmDeviceAdminReceiver::class.java),
-                restrictions = true, suspend = currentPolicyDecision().policy?.allowlist != null,
+                restrictions = !pause, suspend = currentPolicyDecision().policy?.allowlist != null,
             )
         } catch (e: Exception) {
             Log.w(LOG_TAG, "Couldn't close Aurora: ${e.javaClass.simpleName}")
         }
     }
 }
+
+/** Code QA L3: the package installer is the one system package declaring the confirmation, never `android` (whose
+ * ResolverActivity a resolve can return); none or several -> `null` (nothing extra pinned). Pure. */
+internal fun onlyInstaller(packages: List<String>): String? =
+    packages.filter { it != "android" }.distinct().singleOrNull()
