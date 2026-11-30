@@ -9,8 +9,9 @@ choices); Storytel (phase 2) is `26b-storytel.md` (§0-§6 the spec, §9 the dev
 choices); Spotify (phase 3, new ground: Spotify's Web Playback SDK in a headless WebView) is `26c-spotify.md` (§0-§10
 the spec, §12 the deviations from vibb, then each step's status with its fix round and the two merges of main - the
 status sections say what was built where the spec differs); a new entry as Nytt news is
-`29-music-news-new-entries.md` (ours, not vibb). Behaviour comes from
-palchrb/vibb (MIT), ported, never reinvented: each ported file credits it.
+`29-music-news-new-entries.md` (ours, not vibb). palchrb/vibb (MIT) is the reference
+where it already solves a case (ported code credits it), not a constraint: the owner (2026-11-30) wants the best
+behaviour, so a better design than vibb's is chosen and stated in the design note.
 
 ## Stack and layout
 
