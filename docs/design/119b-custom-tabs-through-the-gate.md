@@ -5,6 +5,10 @@ size S: one service, one switch in the apply, no policy key, no contract, no ser
 §4.1 ("no `CustomTabsService`") and takes design 143's stub idea (§3.4, W27) for the login role alone. Revision 2
 takes the design QA (1H 1M 4L 3 nits, §8). **The main risk is §3, not the stub**: E0 runs first.
 
+Built 2026-11-30 on branch `custom-tabs-119b` after E0 (`docs/testing/emulator.md` §6ct) and the owner's answers (§9);
+code QA 0H 0M 3L 3 nits, all taken (L1: the stub's own process `:cts`; L2: the source scan an allow-list; L3: E1
+gates the release). E1-E5 and J1 owed; **E1 before any release with the stub**.
+
 ## 1. The finding (the owner's Jelly Star, Android 16, 2026-11-30)
 
 - **Chrome ticked as a full app:** Vipps (`no.dnb.vipps`) registers with BankID in a Custom Tab. `BankIdBrowserActivity`
@@ -23,8 +27,9 @@ takes the design QA (1H 1M 4L 3 nits, §8). **The main risk is §3, not the stub
 **D1 - a stub provider, androidx's class.** `logins/CustomTabsStub` extends `androidx.browser.customtabs.
 CustomTabsService`. androidx.browser 1.9.0 is already on the classpath for the login window: no new dependency, no
 checksum change. A hand-made `Service` is rejected: callers speak `ICustomTabsService`'s AIDL, and a bare binder
-answers garbage. Manifest: `exported="true"`, `enabled="false"`, no permission, the main process, one filter with the
-action alone and **no category**:
+answers garbage. Manifest: `exported="true"`, `enabled="false"`, no permission, its own process `:cts` (built after
+code QA L1: `Application.onCreate` returns at once there, so nothing of Vibb's start-up runs next to the callers'
+sessions), one filter with the action alone and **no category**:
 - no `TRUSTED_WEB_ACTIVITY_CATEGORY`, so no TWA verifies against Vibb;
 - no `CATEGORY_AUTH_TAB`: `isAuthTabSupported(Vibb)` is false, so a caller that checks falls back to a Custom Tab
   (avoiding the https failure of design 119's code QA L6, §4.5). A caller that launches `AuthTabIntent` unchecked
@@ -42,11 +47,12 @@ action alone and **no category**:
 | `postMessage` | `RESULT_FAILURE_DISALLOWED` | no channel |
 | `prefetch`, engagement signals, `registerAuthTabSession` | androidx's defaults (no-op, `false`) | not overridden |
 
-androidx keeps one death recipient per session, dropped when the caller dies. The stub never binds Chrome's service,
-never starts anything, and holds no `Intent` or `PendingIntent`. Proxying to Chrome's provider is rejected: it would
-let any app drive Chrome's session (prefetch, postMessage) outside a window. The exported binder unparcels a caller's
-bundles in Vibb's main process. A bad parcel comes back to the caller as an exception, and the stub reads none of them,
-so this is no new risk next to the exported gate.
+androidx keeps one death recipient per session, dropped when the caller dies; an app opening sessions without end grows
+only the `:cts` process, never the device owner's (code QA L1). The stub never binds Chrome's service, never starts
+anything, and holds no `Intent` or `PendingIntent`. Proxying to Chrome's provider is rejected: it would let any app
+drive Chrome's session (prefetch, postMessage) outside a window. The exported binder unparcels a caller's bundles in
+`:cts`. A bad parcel comes back to the caller as an exception; the stub reads none of them (androidx reads the session
+id), so this is no new risk next to the exported gate.
 
 **D3 - on while the gate is on, the login role is on, and no pause or override.** The switch is
 `stubOn = gateLock && loginRoleOf(...) is LoginRole.On`:
@@ -75,7 +81,8 @@ resolves to `LinkGateActivity`: `VIEW`, `https` data, `DEFAULT` added by the sta
 Two other Vibb activities take some https links. `PlayLinkBlockedActivity` (always enabled) takes
 `play.google.com/store`, and `MapLinkActivity` takes the map hosts while map links are on. A package-set intent for
 such a link might show a chooser of two "Vibb One" rows, unless the persistent preferred activities pick one (E1).
-If E1 shows a chooser, the build drops the overlap from the gate's resolution.
+If E1 shows a chooser, the build drops the overlap from the gate's resolution. **E1 gates the release** (code QA L3):
+no launcher release carries the stub before E1 has shown no chooser, or the overlap is fixed.
 
 The gate runs §4.3 unchanged:
 - **A login site:** a window opens. Chrome is unhidden, Vibb binds its **own** session, and Chrome's **Custom Tab**
@@ -118,6 +125,12 @@ stub (design 119's window already has it). The stub only lets Vipps reach this p
 - **E0 measures it first**, before anything is built: a forced-verified App Link, reached with and without a gesture.
   A failing (b) with no prompt means no app that calls back by https App Link without a gesture can log in through a
   window. That lowers Q1's odds further, and the build waits for the owner.
+- **E0's result (2026-11-30, `docs/testing/emulator.md` §6ct; Chrome 133 on Android 16, Chrome 113 on 14):** with Vibb
+  as the tab's client, a tap on the App Link and a tap followed by a server 302 hand off; a `setTimeout` redirect
+  with no gesture stays in the tab, **with no prompt** (a no-gesture redirect hands off only within about 10 s of a
+  tap-started page). With the app as the client (the control) every case handed off on Chrome 133 - the bypass this
+  section assumed. So a login that ends with a script redirect long after the kid's last tap (BankID's poll) leaves
+  the callback in the tab, and the window ends `left` or `timeout`. The owner took this (§9, Q1).
 
 ## 4. Interplay
 
@@ -160,15 +173,19 @@ stub (design 119's window already has it). The stub only lets Vipps reach this p
 ## 6. Tests (lean, JVM)
 
 - **`LoginManifestTest` (new, `UpManifestTest`'s pattern):** the stub is disabled and exported, with no permission and
-  no process, and has one filter: the action, no category.
-- **A source scan of `CustomTabsStub.kt`** (code only): no `startActivity`, `bindService`, `Intent(`, `PendingIntent`,
-  `CHROME_PACKAGE` or network. It also joins `KidScreensEscapeTest`'s guarded list.
-- **A pure `customTabsStubOn(gateLock, role)`** with `order` rows:
+  (built after code QA L1) the process `:cts`, and has one filter: the action, no category; `Application.onCreate`
+  returns in that process before anything of Vibb's.
+- **A source scan of `CustomTabsStub.kt`** (code only; built after code QA L2 as an allow-list): the imports, the class
+  header and the nine abstract calls as one-line constant overrides, nothing else - no block body, `init`, property,
+  `onCreate` or `onBind`. It also joins `KidScreensEscapeTest`'s guarded list.
+- **A pure `customTabsStubOn(gateLock, role)`** with rows (built: `login_rules.json`'s `stub`, next to `order`,
+  whose rows are the role repair's):
   - on with `LoginRole.On`;
   - off with the role off, failed or another package;
   - off in a pause.
 
   Plus a source-order row: `afterLoop` sets the gate and the stub in one call.
+- **E0 (an emulator row, §7)** is no JVM test: its result is in §3.
 
 ## 7. Rows
 
@@ -177,8 +194,8 @@ Emulator (`compat34`, `jelly36`), role on, a site listed; a probe with `<queries
 
 | # | What | Expected |
 |---|---|---|
-| E0 | Probe app with an https App Link forced verified (`pm set-app-links --package <probe> 2 all`); a listed test page (a local server, listed as a site) redirecting to it (a) on a tap, (b) by `setTimeout` with no gesture; opened through a window by the probe's Custom Tab to Vibb. Control: the same with Chrome ticked and the probe as the client | (a) hands off to the probe, `done`/`left`; (b) **unknown**: a hand-off, a prompt, or the page in the tab (§3); the control hands off both |
-| E1 | probe: `getPackageName(ctx, null)`, the helper scan, bind, `newSession`, `warmup`, `mayLaunchUrl`; `launchUrl` to the listed host, `example.com`, `play.google.com/store/...` and a map link | Vibb, Vibb, bound, a session, `true`, `false`; a window (tab in the probe's task, ✕ ends `closed`); the note; the Play blocker and the map handler with no chooser |
+| E0 | Probe app with an https App Link forced verified (`pm set-app-links --package <probe> 2 all`); a listed test page (a local server, listed as a site) redirecting to it (a) on a tap, (b) by `setTimeout` with no gesture; opened through a window by the probe's Custom Tab to Vibb. Control: the same with Chrome ticked and the probe as the client | (a) hands off to the probe, `done`/`left`; (b) **unknown**: a hand-off, a prompt, or the page in the tab (§3); the control hands off both. **Run 2026-11-30 (§6ct, an approximation without Vibb):** (a) and a 302 hand off; (b) stays in the tab, no prompt; the control hands off both on Chrome 133 |
+| E1 (**release gate**, code QA L3) | probe: `getPackageName(ctx, null)`, the helper scan, bind, `newSession`, `warmup`, `mayLaunchUrl`; `launchUrl` to the listed host, `example.com`, `play.google.com/store/...` and a map link | Vibb, Vibb, bound, a session, `true`, `false`; a window (tab in the probe's task, ✕ ends `closed`); the note; the Play blocker and the map handler with no chooser |
 | E2 | AppAuth sample, the listed IdP | the stub bound, the tab through the gate, back in the app, `end: done` |
 | E3 | probe: `setPackage(chrome)`, `isAuthTabSupported(Vibb)`; Element X's MAS login | `ActivityNotFoundException`, Chrome hidden; `false`; the stub bound, a window as in design 119 M4 |
 | E4 | `cmd package query-services -a android.support.customtabs.action.CustomTabsService` before, in and after a pause; with the role off; `dumpsys role` | Vibb; Chrome; Vibb; none; the browser role Vibb's throughout |
@@ -211,3 +228,9 @@ holds. Either way the pause is the fallback (Q1).
   Examples [assumed]: Stripe's 3-D Secure fallback WebView, Spotify's login without the Spotify app, in-app help
   pages. Phones without the role see no change (D3). Recommendation: accept. It is design 119's rule, and "Stoppet
   nylig" shows what to add.
+
+**The owner's answers (2026-11-30):**
+- **Q1: yes, build the stub.** Vipps's one-time BankID registration is done in a pause if it fails through the window:
+  E0 (§3) showed that a script redirect without a recent gesture doesn't hand the App Link back when Vibb is the
+  tab's client.
+- **Q2: accepted.** On phones with the login role on, apps that fell back to their own WebView now meet the gate.

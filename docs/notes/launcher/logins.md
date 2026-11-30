@@ -178,7 +178,7 @@ Chrome never opens a link; it comes out only for a login an app opens on one of 
 when the login is done (the user, 2026-11-19).
 
 - **The gate** `logins/LinkGateActivity`: one filter (`VIEW`, `DEFAULT`, `BROWSABLE`, http and https, no host), so a
-  full browser to Android's role controller and to AppAuth; no `APP_BROWSER`, no `CustomTabsService`. Translucent,
+  full browser to Android's role controller and to AppAuth; no `APP_BROWSER` (Custom Tabs: the stub below). Translucent,
   `excludeFromRecents`, `taskAffinity=""`, standard launch mode: in the caller's task, and so is the tab; a `NEW_TASK`
   caller's gate is its task's root and finishes with `finishAndRemoveTask` (L3). Installed disabled; the apply enables it
   while managed and no free browser is allowed (an allowed app that answers a host no app declares, `LinkGateRuntime.
@@ -188,6 +188,17 @@ when the login is done (the user, 2026-11-19).
   the fallback), then the repair: when the gate was already on, Chrome hidden and `ROLE_BROWSER` not Vibb One's, one
   flip of the no-op alias `logins.RoleNudge` (kept, not undone: the hash is compared when the broadcast arrives) - at
   most once an hour, at once after a pause's end (`roleRepairDue`, the `order` rows).
+- **The Custom Tabs stub** (design 119b, `logins/CustomTabsStub`): androidx's `CustomTabsService` with constant answers
+  (`warmup`/`newSession` true, everything else false, null or `RESULT_FAILURE_DISALLOWED`), so an app that wants any
+  provider (Vipps's BankID) finds Vibb One while Chrome is hidden and its tab (`setPackage(Vibb One)`) meets the gate
+  as a plain link. It never binds Chrome, starts nothing, reads no caller bundle; each member is a one-line constant
+  override (`LoginManifestTest`'s allow-list). Manifest: disabled, exported, no permission, its own process `:cts`
+  (code QA L1: callers' sessions never live next to the device owner; `Application.onCreate` returns at once there),
+  the action alone (no TWA or Auth Tab category). On only with the gate, the login role on and no pause or
+  override (pure `customTabsStubOn(gateLock, role)`, the `stub` rows); `afterLoop` switches the gate and the stub in
+  one `setComponentEnabledSettings` call. In a pause Chrome's own provider serves. Residue: a callback by https App Link
+  after a script redirect with no recent tap stays in the tab (design 119b §3, E0) - such a login (Vipps's BankID
+  registration) is done in a pause.
 - **`DISALLOW_CONFIG_DEFAULT_APPS` (M5)**: `lockDefaultAppsFor` gains `gateLock` (the gate on and no pause or override -
   the pause lifts the gate's reason, D4; the call and SMS reasons stay). Lifted for design 98's pick window and for the
   setup step's dialog (`defaultAppsLockLifted`).
@@ -229,9 +240,11 @@ when the login is done (the user, 2026-11-19).
   accepts only Chrome by signature logs in during a pause (ASK 2), and so does one using Auth Tab with an https redirect
   (code QA L6: Chrome checks the redirect host's Digital Asset Links against the launching package, Vibb One). Chrome
   out in the nightly update window (M1) is reachable by no one: the screen is off and the gate holds the browser role.
-- **Tests**: `LoginBrowserTest` (`gate`, `link_match`, `target`, `window`, `window_open`, `plans`, `order`, the
-  hide-before-enable source order), `MessageLinksTest`, `LoginWindowsTest`, `SetupStepsTest`, `PlayInvariantsTest`,
+- **Tests**: `LoginBrowserTest` (`gate`, `link_match`, `target`, `window`, `window_open`, `plans`, `order`, `stub`, the
+  hide-before-enable source order, the gate and the stub in one call), `LoginManifestTest` (the stub's manifest entry
+  and its source scan), `MessageLinksTest`, `LoginWindowsTest`, `SetupStepsTest`, `PlayInvariantsTest`,
   `KidScreensEscapeTest` (guards the gate and its plan), `EnforcementPlanTest`.
 - **Checks owed**: design 119 §9's measurements M1-M7 and §11's emulator gate on 14 and 16 (the design note's status),
-  and code QA M1's: Chrome's `version_name` moves after a night with the role on.
+  and code QA M1's: Chrome's `version_name` moves after a night with the role on. Design 119b's E1-E5 and J1 - E1 (no chooser for a Play or map link sent to Vibb One by
+  package) before any release with the stub.
 

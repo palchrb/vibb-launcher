@@ -816,7 +816,7 @@
             </intent-filter>
         </activity>
         <!-- Design 119 §4.1: Vibb One as the phone's browser - the link gate. A full browser to Android (VIEW, BROWSABLE,
-             http and https, no host; no APP_BROWSER category, no CustomTabsService), installed disabled and enabled by
+             http and https, no host; no APP_BROWSER category; Custom Tabs: design 119b's stub below), installed disabled and enabled by
              the apply while managed and no free browser is allowed. Translucent, never in Recents, standard launch mode
              with no task affinity: started by an app's link it lands in that app's task, and so does a login's tab. -->
         <activity
@@ -843,6 +843,19 @@
             android:enabled="false"
             android:exported="false"
             android:targetActivity=".logins.LinkGateActivity" />
+        <!-- Design 119b D1: a Custom Tabs provider that serves nothing (constant answers), so an app looking for any
+             provider finds Vibb One and its tab meets the gate. Enabled with the gate, only while the login role is on
+             and no pause or override (D3). The action alone: no TWA, Auth Tab or feature category. Its own process
+             (code QA L1): callers' sessions never live next to the device owner; Application.onCreate returns there. -->
+        <service
+            android:name=".logins.CustomTabsStub"
+            android:enabled="false"
+            android:exported="true"
+            android:process=":cts">
+            <intent-filter>
+                <action android:name="android.support.customtabs.action.CustomTabsService" />
+            </intent-filter>
+        </service>
         <!-- Design 119 §4.4 (L5): the login window's backstop alarm (our own alarm only). -->
         <receiver
             android:name=".logins.LoginWindowReceiver"

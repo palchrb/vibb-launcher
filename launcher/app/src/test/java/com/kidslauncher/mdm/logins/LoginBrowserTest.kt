@@ -290,6 +290,34 @@ class LoginBrowserTest {
         assertTrue(apply.indexOf("LoginWindow.duringApply(") in 0 until apply.indexOf("loginWindowOpen = loginWindowOpen"))
     }
 
+    /** Design 119b D3: the Custom Tabs stub only while the gate holds and the login role is on. */
+    @Test
+    fun `the Custom Tabs stub is on with the gate's lock and the login role`() {
+        for (row in rows("stub")) {
+            val role = when (val r = row.getValue("role").jsonPrimitive.content) {
+                "on" -> LoginRole.On(listOf("vipps.no"))
+                "off" -> LoginRole.Off
+                "package" -> LoginRole.WrongPackage
+                else -> error(r)
+            }
+            assertEquals(row.name(), row.bool("stub"), customTabsStubOn(row.bool("gate_lock"), role))
+        }
+    }
+
+    /** D3: `afterLoop` switches the gate and the stub in one `setComponentEnabledSettings` call (one role hash change, the
+     * stub never on with the gate off), from the apply's gate lock and login role. */
+    @Test
+    fun `the gate and the stub are switched in one call`() {
+        val src = listOf("src/main/java", "app/src/main/java").map { java.io.File(it) }.first { it.isDirectory }
+        val runtime = java.io.File(src, "com/kidslauncher/mdm/logins/LinkGateRuntime.kt").readText()
+        val after = runtime.substringAfter("fun afterLoop(").substringBefore("\n    }\n")
+        assertEquals(1, Regex("setComponentEnabledSettings\\(").findAll(after).count())
+        assertFalse(after.contains("setComponentEnabledSetting(component(context)"))
+        assertTrue(after.contains("val stub = stubOn && gateOn"))
+        val enforcer = java.io.File(src, "com/kidslauncher/mdm/server/AppEnforcer.kt").readText()
+        assertTrue(enforcer.contains("stubOn = com.kidslauncher.mdm.logins.customTabsStubOn(gateLock, loginRole)"))
+    }
+
     /** Code QA M1 and M2: when the apply ends a window, and Play's update window - Chrome out for its update while the
      * gate keeps Android's browser role, so no link reaches Chrome. */
     @Test

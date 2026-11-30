@@ -185,6 +185,17 @@ fun linkGatePlan(i: GateInput): GateStep = when {
 /** §4.1 (D2): the gate is on while the phone is managed (an allowlist) and no free browser is allowed - role on or off. */
 fun linkGateOn(managed: Boolean, freeBrowsers: Collection<String>): Boolean = managed && freeBrowsers.isEmpty()
 
+/** Design 119b D3: the Custom Tabs stub ([CustomTabsStub]) is on while the gate holds ([gateLock]: the gate on, no pause
+ * or override - Chrome's own provider serves then) and the login role is on; a phone that never set up logins keeps no
+ * provider, as before. */
+fun customTabsStubOn(gateLock: Boolean, role: LoginRole): Boolean = gateLock && role is LoginRole.On
+
+/** Code QA L1: the stub's own process (`android:process=":cts"`) - any app's sessions live there, never in the main
+ * process; `Application.onCreate` returns at once in it. */
+const val CUSTOM_TABS_STUB_PROCESS_SUFFIX = ":cts"
+
+fun isCustomTabsStubProcess(processName: String?): Boolean = processName?.endsWith(CUSTOM_TABS_STUB_PROCESS_SUFFIX) == true
+
 /**
  * §4.1 (M1): the repair - flip the no-op `logins.RoleNudge` alias once, so the role's package hash changes and
  * Android's controller drops a hidden holder and grants the fallback, the gate. Due when the gate is on and was on

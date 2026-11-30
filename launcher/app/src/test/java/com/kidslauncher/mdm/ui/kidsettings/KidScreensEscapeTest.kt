@@ -73,6 +73,8 @@ class KidScreensEscapeTest {
         // Design 119 (L7): the link gate - a new way for Vibb One to start other apps (Chrome's tab, an allowed app by
         // package, the map handler, a browser in a pause) - and its plan.
         "logins/LinkGateActivity.kt", "logins/LinkGate.kt", "logins/LinkTargets.kt",
+        // Design 119b: the Custom Tabs stub, exported to every app.
+        "logins/CustomTabsStub.kt",
     )
 
     /** Design 77 §6.7: the one allowed way out - "Del" on a received picture opens the system's share sheet (a kiosk

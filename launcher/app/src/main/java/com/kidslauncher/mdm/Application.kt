@@ -196,6 +196,9 @@ class Application : android.app.Application() {
             com.kidslauncher.mdm.portal.preparePortalProcess()
             return
         }
+        // Design 119b (code QA L1): the Custom Tabs stub's own process (`:cts`) - any app may open sessions there, so
+        // nothing of ours runs next to them. The stub needs nothing; `instance` stays null.
+        if (com.kidslauncher.mdm.logins.isCustomTabsStubProcess(getProcessName())) return
         instance = this
         // First, and on its own: the call services (screening, redirection, in-call) run in this
         // process and read the rules from memory. If anything below throws, they must still have
