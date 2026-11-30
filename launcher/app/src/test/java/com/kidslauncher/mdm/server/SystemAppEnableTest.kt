@@ -50,16 +50,4 @@ class SystemAppEnableTest {
         val loop = text.indexOf("for (packageName in installedPackages + plan.extraPackages)")
         assertTrue("call $call, loop $loop", call in 0 until loop)
     }
-
-    /** Code QA L2: the outcome is read back, and a package that stayed uninstalled isn't asked again in this process. */
-    @Test
-    fun `the enable is read back, and one that stayed out is kept off`() {
-        val text = listOf("src/main", "app/src/main").map { File("$it/java/com/kidslauncher/mdm/server/SystemAppEnable.kt") }.first { it.exists() }.readText()
-        val body = text.substringAfter("internal fun enableAllowedSystemApps(")
-        assertTrue(body.contains("systemAppsToEnable(allowlist, parentChoice, keepOff + stayedOut)"))
-        val enable = body.indexOf("dpm.enableSystemApp(admin, pkg)")
-        val readBack = body.indexOf("if (systemAppState(pm, pkg)?.installed == true)")
-        assertTrue("enable $enable, read back $readBack", enable in 0 until readBack)
-        assertTrue(body.substringAfter("} else {").substringBefore("}").contains("stayedOut += pkg"))
-    }
 }

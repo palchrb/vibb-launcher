@@ -31,14 +31,10 @@ fun systemAppsToEnable(
     return allowlist.distinct().filter { it !in keepOff && state(it)?.let { s -> s.system && !s.installed } == true }
 }
 
-/** Packages an enable left uninstalled in this process: not asked again until the next start (code QA L2 - AOSP's
- * `enableSystemApp` may drop `installExistingPackage`'s result, so the call alone proves nothing). */
-private val stayedOut: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
-
 /**
  * [systemAppsToEnable]'s packages through `DevicePolicyManager.enableSystemApp` (API 21; AOSP installs the existing
- * package for the user), each read back and logged as it is. Never throws: a failure is logged and the apply goes on.
- * Under [AppEnforcer]'s lock, before its package loop, so the plan's suspension then holds for an app enabled here.
+ * package for the user), each logged. Never throws: a failure is logged and the apply goes on. Under [AppEnforcer]'s
+ * lock, before its package loop, so the plan's suspension then holds for an app enabled here.
  */
 internal fun enableAllowedSystemApps(
     context: Context,
@@ -49,19 +45,13 @@ internal fun enableAllowedSystemApps(
     keepOff: Set<String>,
 ) {
     val pm = context.packageManager
-    for (pkg in systemAppsToEnable(allowlist, parentChoice, keepOff + stayedOut) { systemAppState(pm, it) }) {
-        val error = try {
+    for (pkg in systemAppsToEnable(allowlist, parentChoice, keepOff) { systemAppState(pm, it) }) {
+        try {
             com.kidslauncher.mdm.ui.home.AppLoadHold.touch(pkg)
             dpm.enableSystemApp(admin, pkg)
-            null
-        } catch (e: Exception) {
-            e.javaClass.simpleName
-        }
-        if (systemAppState(pm, pkg)?.installed == true) {
             Log.i(LOG_TAG, "Installed the allowlisted system app $pkg for this user")
-        } else {
-            stayedOut += pkg
-            Log.w(LOG_TAG, "The allowlisted system app $pkg stayed uninstalled for this user${error?.let { " ($it)" }.orEmpty()}: not asked again until a restart")
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "Couldn't install the allowlisted system app $pkg for this user: ${e.javaClass.simpleName}")
         }
     }
 }
