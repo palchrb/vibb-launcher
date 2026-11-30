@@ -9,11 +9,15 @@ was one line with an ellipsis, so every row read "Kokosbananas ..." and the part
 header above the list already shows the series name.
 
 Rule (`logic/RowTitle.kt`, `rowTitle`; display only, in `ListRowView`):
-- Drop the leading text the title shares with the row's own entry name (case-insensitive, both trimmed) and the
-  separators after it (whitespace and `- – — : , . | · /`): "Kokosbananas - Tittel" -> "Tittel".
-- A number stays: "Kokosbananas 3: Tittel" -> "3: Tittel".
-- The full title stays when the name is blank, the title doesn't start with it, the name is not followed by whitespace or a
-  separator ("Kokos" vs "Kokosbananas 3", "Pippi" vs "Pippi's eventyr"), or nothing with a letter or digit would remain.
+- Drop only a REPEATED name: "<name> <separator> <own title>", the separator one of `- – — : | ·` with optional space
+  before it and space after it: "Serie - Tittel" -> "Tittel", "Serie - Serie og X" -> "Serie og X" (case-insensitive,
+  both trimmed).
+- A title that merely starts with the name is the episode's own title and stays whole (the owner, 2026-11-30, of the
+  Kokosbananas episodes, all "Kokosbananas og ..."): "Serie og hemmeligheten", "Serie 3: Tittel", "Serie, Tittel",
+  "Ole-Bole", "Pippi's eventyr". Rev 1 stripped after whitespace too and would have shown "og hemmeligheten"; fixed
+  before rc.6 was signed.
+- The full title also stays when the name is blank, the title doesn't start with it, or nothing with a letter or digit
+  would remain.
 - The row title takes up to 2 lines (ellipsis after); the row is `heightIn(min = 56.dp)` in a `LazyColumn`, so it grows;
   nothing assumes a fixed height (`rowBadge` is a string). The sub-line stays one line.
 - The favourites list (`named = true`) strips relative to each row's own entry.
