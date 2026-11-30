@@ -688,9 +688,6 @@ object AppEnforcer {
         // What the platform refused on this boot because the package is exempt (Android 17's Settings): not asked again
         // while it still is (QA L1).
         val refused = PlatformRefusals.stillExempt(context, PlatformRefusals.now(context))
-        // Design 148 (B): an allowlisted system app not installed for this user is installed first, so the loop below
-        // suspends it where the plan says (never one this pass hides or the server removes).
-        enableAllowedSystemApps(context, dpm, admin, allowlist, parentChoice, plan.hide + policy?.packagesToUninstall.orEmpty())
         // Every app's playing sessions, read at most once per pass and only once a package is about to be suspended
         // (2026-11-04: each is paused before its suspension; without listener access none).
         val playingSessions by lazy { com.kidslauncher.mdm.music.MusicSessions.playingSessions(context) }
