@@ -111,10 +111,14 @@ async fn the_intake_keeps_the_keys_only_as_true() {
     app.post_status(
         &token,
         json!({ "installed_apps": [
-            { "package_name": "org.example.a", "label": "A", "not_installed": true, "enable_failed": true },
+            { "package_name": "org.example.a", "label": "A", "preinstalled": true, "not_installed": true,
+              "enable_failed": true },
             { "package_name": "org.example.b", "label": "B", "not_installed": "yes", "enable_failed": 1 },
             { "package_name": "org.example.c", "label": "C", "enable_failed": true },
             { "package_name": "org.example.d", "label": "D", "not_installed": false, "enable_failed": null },
+            // Code QA L1: a third-party app missing for the user (archived) is never "not installed": the phone
+            // installs only system apps.
+            { "package_name": "org.example.e", "label": "E", "not_installed": true, "enable_failed": true },
         ] }),
     )
     .await;
@@ -216,6 +220,129 @@ async fn the_switch_writes_the_allowlist_and_the_tick() {
         ticks(&app, id).await.as_deref(),
         Some("[\"com.android.deskclock\"]")
     );
+
+    // Code QA L3: "on" for an app already allowed on the phone (a stale tab's second post after the upgrade) records
+    // the tick but tells no parent.
+    let told = app_added_events(&app).await;
+    toggle(&app, &cookie, id, GOOGLE_CLOCK, true).await;
+    assert_eq!(
+        ticks(&app, id).await.as_deref(),
+        Some(json!([CLOCK, GOOGLE_CLOCK]).to_string().as_str())
+    );
+    assert_eq!(app_added_events(&app).await, told);
+}
+
+/// §6, code QA nit 4: the Calls page's re-add of the dialer and the SMS apps never records a tick, and leaves out an
+/// SMS app the phone has but not for its user.
+#[tokio::test]
+async fn the_dialer_and_sms_re_add_never_tick() {
+    let app = TestApp::new().await;
+    let cookie = app.admin_cookie().await;
+    let (id, token) = app.enrolled_device("Telefon 1").await;
+    set_column(&app, id, "allowlist_json", Some(&json!([GAME]).to_string())).await;
+    sqlx::query(
+        "UPDATE device_policy SET calls_mode = 'managed', sms_mode = 'managed' WHERE device_id = ?",
+    )
+    .bind(id)
+    .execute(&app.db)
+    .await
+    .unwrap();
+    app.post_status(
+        &token,
+        json!({ "installed_apps": [
+            { "package_name": GAME, "label": "Game" },
+            { "package_name": "com.google.android.dialer", "label": "Phone", "preinstalled": true },
+            { "package_name": "com.google.android.apps.messaging", "label": "Messages", "preinstalled": true },
+            { "package_name": "com.android.messaging", "label": "AOSP Messages", "preinstalled": true,
+              "not_installed": true },
+        ], "call_state": { "system_dialer": "com.google.android.dialer" } }),
+    )
+    .await;
+    let res = app
+        .request_form(
+            Method::POST,
+            &format!("/devices/{id}/calls/settings"),
+            Some(&cookie),
+            &[
+                ("section", "channels"),
+                ("calls_mode", "unmanaged"),
+                ("sms_mode", "unmanaged"),
+            ],
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::SEE_OTHER, "{}", res.text());
+    assert_eq!(
+        allowlist(&app, id).await.as_deref(),
+        Some(
+            json!([
+                GAME,
+                "com.google.android.dialer",
+                "com.google.android.apps.messaging"
+            ])
+            .to_string()
+            .as_str()
+        )
+    );
+    assert_eq!(ticks(&app, id).await, None);
+}
+
+/// Code QA nit 1: a browser that gets around the filter is a line on the Web Filter page only while it is allowed on
+/// the phone - not while the phone has it but not for its user.
+#[tokio::test]
+async fn a_not_installed_browser_is_no_bypass_line() {
+    let app = TestApp::new().await;
+    let cookie = app.admin_cookie().await;
+    let (id, token) = app.enrolled_device("Telefon 1").await;
+    set_column(
+        &app,
+        id,
+        "allowlist_json",
+        Some("[\"org.mozilla.firefox\"]"),
+    )
+    .await;
+    app.post_status(
+        &token,
+        json!({ "installed_apps": [
+            { "package_name": "org.mozilla.firefox", "label": "Firefox", "preinstalled": true, "not_installed": true },
+        ] }),
+    )
+    .await;
+    let page = app.get_page("/dns", &cookie).await.text();
+    assert!(
+        !page.contains("Firefox can get around the filter"),
+        "{page}"
+    );
+    toggle(&app, &cookie, id, "org.mozilla.firefox", true).await;
+    let page = app.get_page("/dns", &cookie).await.text();
+    assert!(page.contains("Firefox can get around the filter"), "{page}");
+}
+
+/// Code QA nit 2: Chrome allowlisted before 149 but not installed for the user is not ticked, so Chrome only for logins
+/// can be on - and the Sign-in page says Chrome isn't on the phone, as for a Chrome it doesn't have.
+#[tokio::test]
+async fn a_not_installed_chrome_is_absent_on_the_sign_in_page() {
+    let app = TestApp::new().await;
+    let cookie = app.admin_cookie().await;
+    let (id, token) = app.enrolled_device("Telefon 1").await;
+    set_column(&app, id, "allowlist_json", Some("[\"com.android.chrome\"]")).await;
+    sqlx::query("UPDATE device_policy SET login_browser_enabled = 1 WHERE device_id = ?")
+        .bind(id)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    app.post_status(
+        &token,
+        json!({ "installed_apps": [
+            { "package_name": "com.android.chrome", "label": "Chrome", "preinstalled": true, "not_installed": true },
+        ] }),
+    )
+    .await;
+    let page = app
+        .get_page(&format!("/devices/{id}/logins"), &cookie)
+        .await
+        .text();
+    assert!(page.contains("data-row=\"no-chrome\""), "{page}");
+    assert!(!page.contains("data-row=\"chrome-ticked\""), "{page}");
 }
 
 /// §2: the policy's `install_system_apps` is the ticks on the allowlist only; `[]` for an unmanaged phone or a tick off

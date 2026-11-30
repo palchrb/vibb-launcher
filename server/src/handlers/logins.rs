@@ -373,7 +373,11 @@ pub async fn view(
     let chrome_present = latest
         .and_then(|s| s.installed_apps_json.as_deref())
         .and_then(|json| serde_json::from_str::<Vec<crate::models::InstalledApp>>(json).ok())
-        .map(|apps| apps.iter().any(|a| a.package_name == logins::CHROME));
+        // Design 149 §4: a Chrome the phone has but not for its user is as absent as one it doesn't have.
+        .map(|apps| {
+            apps.iter()
+                .any(|a| a.package_name == logins::CHROME && !a.not_installed)
+        });
     let chrome_ticked = logins::chrome_ticked(
         &policy,
         &latest

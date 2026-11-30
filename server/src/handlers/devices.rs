@@ -3262,7 +3262,15 @@ pub async fn toggle_app(
         }
         if !package_name.is_empty() {
             match parent_toggle(&state, id, &package_name, true).await {
-                Ok(allowed) => added |= allowed,
+                // Code QA L3: a tick recorded for a package already on the list is news only when the phone didn't
+                // have it (`not_installed`, so it wasn't allowed on the phone) - not a stale tab's second "on".
+                Ok((listed, ticked)) => {
+                    added |= listed
+                        || (ticked
+                            && installed
+                                .iter()
+                                .any(|a| a.package_name == package_name && a.not_installed))
+                }
                 Err(err) => return allowlist_error_response(lang, id, &package_name, err),
             }
         }
@@ -3547,14 +3555,14 @@ pub(crate) async fn add_to_allowlist(
 
 /// The parent's switch for one package ([toggle_app]): on adds it to the allowlist and records the parent's tick
 /// (design 149 §2: the phone installs a system app it has but not for its user only on this tick), off removes both -
-/// in one `BEGIN IMMEDIATE` transaction, so nothing is written unless both are. Returns whether either changed (a
-/// tick recorded for a package already allowlisted counts: the parent turned it on).
+/// in one `BEGIN IMMEDIATE` transaction, so nothing is written unless both are. Returns whether the allowlist and
+/// whether the ticks changed.
 pub(crate) async fn parent_toggle(
     state: &AppState,
     device_id: i64,
     package_name: &str,
     on: bool,
-) -> Result<bool, AllowlistError> {
+) -> Result<(bool, bool), AllowlistError> {
     let mut listed = false;
     let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
     let pruned = edit_allowlist_in(&mut tx, device_id, true, |packages| {
@@ -3573,7 +3581,7 @@ pub(crate) async fn parent_toggle(
     if pruned > 0 {
         let _ = state.command_notify.send(device_id);
     }
-    Ok(listed || ticked)
+    Ok((listed, ticked))
 }
 
 /// The quick controls (Home Screen) and the web filter switch (Web Filter). Since design 31 step 5

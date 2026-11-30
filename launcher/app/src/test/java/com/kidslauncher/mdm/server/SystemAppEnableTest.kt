@@ -77,7 +77,8 @@ class SystemAppEnableTest {
         val body = source("SystemAppEnable.kt").substringAfter("internal fun enableRequestedSystemApps(")
         val enable = body.indexOf("dpm.enableSystemApp(admin, pkg)")
         val readBack = body.indexOf("if (systemAppState(pm, pkg)?.installed == true)")
-        val replaced = body.indexOf("lastEnableFailed = failed")
+        // Code QA L2: only a try (the parent's choice) replaces it; a fallback sync keeps the last try's word.
+        val replaced = body.indexOf("if (parentChoice) lastEnableFailed = failed")
         assertTrue("enable $enable, read back $readBack, replaced $replaced", enable in 0 until readBack && readBack < replaced)
         assertTrue(body.substringAfter("} else {").substringBefore("}").contains("failed += pkg"))
         val worker = source("MdmSyncWorker.kt").substringAfter("private fun collectInstalledApps(").substringBefore("\n}\n")

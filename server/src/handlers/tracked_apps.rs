@@ -3662,7 +3662,8 @@ async fn allowed_count(state: &AppState, device_id: i64, catalog: &[TrackedApp])
             .ok()?
             .into_iter()
             .collect();
-    let installed: Vec<&crate::models::InstalledApp> = installed
+    let reported_apps = installed;
+    let installed: Vec<&crate::models::InstalledApp> = reported_apps
         .iter()
         .filter(|app| !crate::play::is_play_core(&app.package_name))
         .collect();
@@ -3676,7 +3677,7 @@ async fn allowed_count(state: &AppState, device_id: i64, catalog: &[TrackedApp])
         .iter()
         .filter(|app| {
             allowed.contains(&app.package_name)
-                && (!app.not_installed || ticks.contains(&app.package_name))
+                && crate::system_apps::on_phone(&app.package_name, &ticks, &reported_apps)
         })
         .count();
     let waiting = catalog

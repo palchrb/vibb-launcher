@@ -33,8 +33,9 @@ fun systemAppsToEnable(
 }
 
 /** The packages the latest sync's try left uninstalled for this user (design 149 §5): the status report's
- * `enable_failed`. Replaced by every sync's apply (empty when it tried nothing), never a skip set - every sync tries
- * each missing requested app again. */
+ * `enable_failed`. Replaced by every sync's apply that carries the parent's choice (code QA L2: a fallback, which
+ * tries nothing, keeps the last try's word), never a skip set - every such sync tries each missing requested app
+ * again. */
 @Volatile
 internal var lastEnableFailed: Set<String> = emptySet()
     private set
@@ -42,9 +43,9 @@ internal var lastEnableFailed: Set<String> = emptySet()
 /**
  * [systemAppsToEnable]'s packages through `DevicePolicyManager.enableSystemApp` (API 21; AOSP installs the existing
  * package for the user), each read back (AOSP may drop `installExistingPackage`'s result, so the call alone proves
- * nothing) and logged as it is; what stayed out replaces [lastEnableFailed]. Never throws: a failure is logged and the
- * apply goes on. Only a sync's apply calls it, under [AppEnforcer]'s lock and before the lock and the plan, so an app
- * installed here is planned like any other.
+ * nothing) and logged as it is; what stayed out replaces [lastEnableFailed] when this was a try ([parentChoice]).
+ * Never throws: a failure is logged and the apply goes on. Only a sync's apply calls it, under [AppEnforcer]'s lock
+ * and before the lock and the plan, so an app installed here is planned like any other.
  */
 internal fun enableRequestedSystemApps(
     context: Context,
@@ -71,7 +72,7 @@ internal fun enableRequestedSystemApps(
             Log.w(LOG_TAG, "The allowlisted system app $pkg stayed uninstalled for this user${error?.let { " ($it)" }.orEmpty()}")
         }
     }
-    lastEnableFailed = failed
+    if (parentChoice) lastEnableFailed = failed
 }
 
 private fun systemAppState(pm: PackageManager, pkg: String): SystemAppState? = try {

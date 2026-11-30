@@ -1365,8 +1365,11 @@ pub(crate) fn cap_installed_apps(apps: Vec<InstalledApp>) -> Vec<InstalledApp> {
                 // Only a music package can be the refused music app.
                 other_signer: app.other_signer
                     && crate::music::MUSIC_PACKAGES.contains(&app.package_name.as_str()),
-                // Design 149 §3: a failed install only of an app that isn't installed.
-                enable_failed: app.enable_failed && app.not_installed,
+                // Design 149 §3 (code QA L1): only a system app is installed on the parent's tick, so only a
+                // preinstalled one is "not installed" (a third-party app archived or kept for another user isn't);
+                // a failed install only beside it.
+                not_installed: app.not_installed && app.preinstalled,
+                enable_failed: app.enable_failed && app.not_installed && app.preinstalled,
                 ..app
             }
         })
@@ -1497,10 +1500,12 @@ pub(crate) fn sms_apps_to_restore(
     call_state: Option<&serde_json::Value>,
     installed: Option<&serde_json::Value>,
 ) -> Vec<String> {
+    // Design 149 §2: never a package the phone has but not installed for its user.
     let installed: Vec<&str> = installed
         .and_then(serde_json::Value::as_array)
         .map(|apps| {
             apps.iter()
+                .filter(|app| app.get("not_installed") != Some(&serde_json::Value::Bool(true)))
                 .filter_map(|app| app.get("package_name")?.as_str())
                 .collect()
         })

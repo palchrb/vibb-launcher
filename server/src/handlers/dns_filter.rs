@@ -509,17 +509,20 @@ fn phone_line(
 }
 
 /// A phone's lines under the Each Phone group (design 67 §2.4), only while its filter is on and
-/// only what is owed: a line for each allowed browser in [DOH_IGNORING_BROWSERS]; in `lang`.
-fn bypass_lines(lang: Lang, name: &str, filter_on: bool, allowlist: Option<&str>) -> Vec<String> {
+/// only what is owed: a line for each allowed browser in [DOH_IGNORING_BROWSERS] (`allowed`: the apps allowed on the
+/// phone, design 149's `system_apps::allowed_on_phone`); in `lang`.
+fn bypass_lines(
+    lang: Lang,
+    name: &str,
+    filter_on: bool,
+    allowed: &std::collections::HashSet<String>,
+) -> Vec<String> {
     if !filter_on {
         return Vec::new();
     }
     let mut lines = Vec::new();
-    let allowed: Vec<String> = allowlist
-        .and_then(|json| serde_json::from_str(json).ok())
-        .unwrap_or_default();
     for (package, browser, key) in DOH_IGNORING_BROWSERS {
-        if allowed.iter().any(|allowed| allowed == package) {
+        if allowed.contains(package) {
             let words = t_params(lang, key, &[("browser", browser)]);
             lines.push(format!("{name} · {words}"));
         }
@@ -542,10 +545,12 @@ async fn phone_lines(
         Option<String>,
         Option<String>,
         Option<String>,
+        Option<String>,
+        Option<String>,
     );
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT d.id, d.name, COALESCE(p.vpn_filter_enabled, 1), s.reported_at, \
-                s.dns_upstream_json, p.allowlist_json \
+                s.dns_upstream_json, p.allowlist_json, p.install_system_apps_json, s.installed_apps_json \
          FROM devices d \
          LEFT JOIN device_policy p ON p.device_id = d.id \
          LEFT JOIN device_status s ON s.id = (SELECT id FROM device_status \
@@ -558,7 +563,7 @@ async fn phone_lines(
     let zone = Zone::load(&state.db, lang).await;
     let now = chrono::Utc::now();
     let (mut server, mut bypass) = (Vec::new(), Vec::new());
-    for (id, name, filter_on, reported_at, upstream, allowlist) in &rows {
+    for (id, name, filter_on, reported_at, upstream, allowlist, ticks, installed) in &rows {
         let stale = devices.iter().find(|d| d.id == *id).is_some_and(|device| {
             matches!(
                 crate::handlers::devices::connection_of(state, device, now),
@@ -569,7 +574,22 @@ async fn phone_lines(
             dns_upstream: upstream.as_deref(),
             stale_since: crate::display_time::parse_db_utc(at).filter(|_| stale),
         });
-        let lines = bypass_lines(lang, name, *filter_on, allowlist.as_deref());
+        let installed: Vec<crate::models::InstalledApp> = installed
+            .as_deref()
+            .and_then(|json| serde_json::from_str(json).ok())
+            .unwrap_or_default();
+        let allowed = allowlist
+            .as_deref()
+            .and_then(|json| serde_json::from_str::<Vec<String>>(json).ok())
+            .map(|list| {
+                crate::system_apps::allowed_on_phone(
+                    &list,
+                    &crate::system_apps::ticks_of(*id, ticks.as_deref()),
+                    &installed,
+                )
+            })
+            .unwrap_or_default();
+        let lines = bypass_lines(lang, name, *filter_on, &allowed);
         bypass.extend(lines.into_iter().map(|line| (*id, line)));
         // Design 116 §3.4: a phone whose filter is down says so, as its Web Filter page and Attention row do.
         if *filter_on

@@ -2873,7 +2873,10 @@ async fn element_x_follows(
     .await?;
     Ok(report
         .and_then(|json| serde_json::from_str::<Vec<crate::models::InstalledApp>>(&json).ok())
-        .is_some_and(|apps| apps.iter().any(|app| app.package_name == ELEMENT_X)))
+        .is_some_and(|apps| {
+            apps.iter()
+                .any(|app| app.package_name == ELEMENT_X && !app.not_installed)
+        }))
 }
 
 /// Detaches a contact from this device, and deletes it from the address book once no device has
