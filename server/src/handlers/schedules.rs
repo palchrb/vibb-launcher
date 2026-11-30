@@ -690,8 +690,8 @@ impl ScopeApps {
     }
 }
 
-/// package -> label from one device's latest installed-apps report.
-async fn reported_by(state: &AppState, id: i64) -> Result<BTreeMap<String, String>, sqlx::Error> {
+/// One device's latest installed-apps report (none when there is none or it can't be read).
+async fn reported_by(state: &AppState, id: i64) -> Result<Vec<InstalledApp>, sqlx::Error> {
     let json: Option<String> = sqlx::query_scalar(
         "SELECT installed_apps_json FROM device_status WHERE device_id = ? \
          AND installed_apps_json IS NOT NULL ORDER BY reported_at DESC, id DESC LIMIT 1",
@@ -699,17 +699,10 @@ async fn reported_by(state: &AppState, id: i64) -> Result<BTreeMap<String, Strin
     .bind(id)
     .fetch_optional(&state.db)
     .await?;
-    let installed: Vec<InstalledApp> = json
+    Ok(json
         .as_deref()
         .and_then(|j| serde_json::from_str(j).ok())
-        .unwrap_or_default();
-    let mut apps = BTreeMap::new();
-    for app in installed {
-        if time_rules::valid_package_name(&app.package_name) {
-            apps.entry(app.package_name).or_insert(app.label);
-        }
-    }
-    Ok(apps)
+        .unwrap_or_default())
 }
 
 /// [ScopeApps] for the devices in `device_ids` (one phone when [one_phone]).
@@ -725,32 +718,48 @@ pub(crate) async fn scope_apps(
         one_phone,
     };
     for &id in device_ids {
-        let policy: Option<(Option<String>, bool)> = sqlx::query_as(
-            "SELECT allowlist_json, calendar_on_home FROM device_policy WHERE device_id = ?",
+        let policy: Option<(Option<String>, Option<String>, bool)> = sqlx::query_as(
+            "SELECT allowlist_json, install_system_apps_json, calendar_on_home \
+             FROM device_policy WHERE device_id = ?",
         )
         .bind(id)
         .fetch_optional(&state.db)
         .await?;
-        let Some((allowlist, calendar_on)) = policy else {
+        let Some((allowlist, ticks, calendar_on)) = policy else {
             continue;
         };
         scope.calendar_on |= calendar_on;
-        let allowed: Option<Vec<String>> = match allowlist.as_deref().map(serde_json::from_str) {
+        let installed = reported_by(state, id).await?;
+        // Design 149 §4: what the phone has but not for its user is offered only once the parent ticked it.
+        let allowed: Option<std::collections::HashSet<String>> = match allowlist
+            .as_deref()
+            .map(serde_json::from_str::<Vec<String>>)
+        {
             None => None,
-            Some(Ok(list)) => Some(list),
+            Some(Ok(list)) => Some(crate::system_apps::allowed_on_phone(
+                &list,
+                &crate::system_apps::ticks_of(id, ticks.as_deref()),
+                &installed,
+            )),
             Some(Err(err)) => {
                 tracing::warn!(device_id = id, %err, "an unreadable allowlist offers no exceptions");
-                Some(Vec::new())
+                Some(Default::default())
             }
         };
-        for (package, label) in reported_by(state, id).await? {
-            if allowed.as_ref().is_none_or(|list| list.contains(&package)) {
+        for app in installed {
+            if !time_rules::valid_package_name(&app.package_name) {
+                continue;
+            }
+            if allowed
+                .as_ref()
+                .is_none_or(|set| set.contains(&app.package_name))
+            {
                 scope
                     .offered
-                    .entry(package.clone())
-                    .or_insert_with(|| label.clone());
+                    .entry(app.package_name.clone())
+                    .or_insert_with(|| app.label.clone());
             }
-            scope.reported.entry(package).or_insert(label);
+            scope.reported.entry(app.package_name).or_insert(app.label);
         }
     }
     Ok(scope)

@@ -259,13 +259,15 @@ pub fn portal_policy(policy: &DevicePolicy) -> CaptivePortalPolicy {
     }
 }
 
-/// Chrome is ticked under Apps (the parent's allowlist names it).
-pub fn chrome_ticked(policy: &DevicePolicy) -> bool {
+/// Chrome is ticked under Apps: the parent's allowlist names it, and it is allowed on the phone (design 149 §4:
+/// not a copy the phone has but not for its user, unless the parent ticked it) - `installed` is the last report.
+pub fn chrome_ticked(policy: &DevicePolicy, installed: &[crate::models::InstalledApp]) -> bool {
     policy
         .allowlist_json
         .as_deref()
         .and_then(|json| serde_json::from_str::<Vec<String>>(json).ok())
         .is_some_and(|list| list.iter().any(|p| p == CHROME))
+        && crate::system_apps::on_phone(CHROME, &crate::system_apps::ticks(policy), installed)
 }
 
 /// The phone's own entries, oldest first: `(entry, note)`.
@@ -297,7 +299,12 @@ pub async fn browser_policy(
     db: &sqlx::SqlitePool,
     policy: &DevicePolicy,
 ) -> Result<Option<LoginBrowserPolicy>, sqlx::Error> {
-    if !policy.login_browser_enabled || chrome_ticked(policy) {
+    if !policy.login_browser_enabled
+        || chrome_ticked(
+            policy,
+            &crate::handlers::devices::latest_installed(db, policy.device_id).await?,
+        )
+    {
         return Ok(None);
     }
     let own: Vec<String> = own_sites(db, policy.device_id)

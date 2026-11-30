@@ -66,6 +66,9 @@ data class PolicyResponse(
      * Kept in the pref `dns_upstream_custom` with the policy (design 36 §5.1). */
     val dnsUpstream: kotlinx.serialization.json.JsonElement? = null,
     val packagesToUninstall: List<String> = emptyList(),
+    /** Design 149 §2: the packages the parent turned on, on the allowlist ([com.kidslauncher.mdm.server.systemAppsToEnable]
+     * installs those that are system apps not installed for this user). Missing (an older server) is none. */
+    val installSystemApps: List<String> = emptyList(),
     val callPolicy: CallPolicy? = null,
     val hardening: HardeningPolicy? = null,
     val launcherUi: LauncherUi? = null,

@@ -1747,7 +1747,7 @@ pub async fn save_app_permissions(
         Err(response) => return *response,
     };
     if deny {
-        let installed = match latest_installed(&state, id).await {
+        let installed = match latest_installed(&state.db, id).await {
             Ok(installed) => installed,
             Err(err) => return perms_save_failed(lang, id, err),
         };
@@ -1827,7 +1827,7 @@ async fn lock_media_offered_apps(state: &AppState, id: i64) -> Result<Vec<String
         .unwrap_or_default()
         .into_iter()
         .collect();
-    Ok(latest_installed(state, id)
+    Ok(latest_installed(&state.db, id)
         .await?
         .into_iter()
         .filter(|a| {
@@ -2110,17 +2110,14 @@ pub(crate) async fn app_rows(
         .map(serde_json::from_str::<Vec<String>>)
         .transpose();
     let allowlist_corrupt = parsed_allowlist.is_err();
-    let allowed: std::collections::HashSet<String> = parsed_allowlist
-        .ok()
-        .flatten()
-        .unwrap_or_default()
-        .into_iter()
-        .collect();
-
-    let installed: Vec<InstalledApp> = latest
-        .and_then(|s| s.installed_apps_json.as_deref())
-        .and_then(|j| serde_json::from_str(j).ok())
-        .unwrap_or_default();
+    let installed: Vec<InstalledApp> = latest.map(DeviceStatus::installed_apps).unwrap_or_default();
+    // Design 149 §4: a package the phone has but not installed for its user is allowed only on the parent's tick.
+    let ticks = crate::system_apps::ticks(policy);
+    let allowed = crate::system_apps::allowed_on_phone(
+        &parsed_allowlist.ok().flatten().unwrap_or_default(),
+        &ticks,
+        &installed,
+    );
 
     let all_tracked = sqlx::query_as::<_, TrackedApp>("SELECT * FROM tracked_apps ORDER BY name")
         .fetch_all(&state.db)
@@ -2240,21 +2237,33 @@ pub(crate) async fn app_rows(
             .and_then(|t| install_progress.get(&t.id))
             .filter(|row| row.failed);
         let (label, own_label) = shown(&app.package_name, None, &app.label);
+        let checked = allowed.contains(&app.package_name);
+        // Design 149 §4: a package the phone has but not installed for its user - off, on until the phone installs it,
+        // or its last sync's try failed (orange).
+        let missing = app
+            .not_installed
+            .then(|| match (checked, app.enable_failed) {
+                (false, _) => ("device.apps.not_installed", false),
+                (true, false) => ("device.apps.setting_up", false),
+                (true, true) => ("device.apps.install_failed", true),
+            });
         apps.push(UnifiedAppRow {
             // Design 113: an installed app says nothing (preinstalled, from Play or plain); an update that waits,
             // was refused or failed keeps its line.
-            status_label: match (failed_update, update) {
-                (Some(row), _) => failed_label(row),
-                (None, Some(update)) if ours => {
+            status_label: match (missing, failed_update, update) {
+                (Some((key, _)), _, _) => t(lang, key).to_string(),
+                (None, Some(row), _) => failed_label(row),
+                (None, None, Some(update)) if ours => {
                     crate::app_downloads::update_label(update, &zone, now)
                 }
                 _ => String::new(),
             },
             is_installing: false,
             // An update the phone refused (security review M10) shows like a failed install.
-            install_failed: failed_update.is_some()
+            install_failed: missing.is_some_and(|(_, failed)| failed)
+                || failed_update.is_some()
                 || update.is_some_and(crate::app_downloads::refused),
-            checked: allowed.contains(&app.package_name),
+            checked,
             tracked_app_id: tracked_match.map(|t| t.id),
             show_no_release_hint: false,
             package_name: app.package_name.clone(),
@@ -3201,7 +3210,7 @@ pub async fn toggle_app(
             Err(err) => return failed(err),
         }
     }
-    let installed = match latest_installed(&state, id).await {
+    let installed = match latest_installed(&state.db, id).await {
         Ok(installed) => installed,
         Err(err) => return failed(err),
     };
@@ -3252,7 +3261,7 @@ pub async fn toggle_app(
             }
         }
         if !package_name.is_empty() {
-            match add_to_allowlist(&state, id, &package_name).await {
+            match parent_toggle(&state, id, &package_name, true).await {
                 Ok(allowed) => added |= allowed,
                 Err(err) => return allowlist_error_response(lang, id, &package_name, err),
             }
@@ -3281,7 +3290,7 @@ pub async fn toggle_app(
             return failed(err);
         }
         if !package_name.is_empty() {
-            if let Err(err) = remove_from_allowlist(&state, id, &package_name).await {
+            if let Err(err) = parent_toggle(&state, id, &package_name, false).await {
                 return allowlist_error_response(lang, id, &package_name, err);
             }
             let removable = installed
@@ -3382,8 +3391,8 @@ fn allowlist_error_response(
 /// The apps the phone's last report lists installed (none before its first report): where each
 /// came from (a Play copy can't also come from the catalog) and whether it is preinstalled (it can
 /// only be hidden, never uninstalled).
-async fn latest_installed(
-    state: &AppState,
+pub(crate) async fn latest_installed(
+    db: &sqlx::SqlitePool,
     device_id: i64,
 ) -> Result<Vec<InstalledApp>, sqlx::Error> {
     let json: Option<Option<String>> = sqlx::query_scalar(
@@ -3391,7 +3400,7 @@ async fn latest_installed(
          ORDER BY reported_at DESC, id DESC LIMIT 1",
     )
     .bind(device_id)
-    .fetch_optional(&state.db)
+    .fetch_optional(db)
     .await?;
     Ok(json
         .flatten()
@@ -3400,7 +3409,7 @@ async fn latest_installed(
         .unwrap_or_default())
 }
 
-/// Why [add_to_allowlist]/[remove_from_allowlist] couldn't change the allowlist. Neither ever
+/// Why [add_to_allowlist]/[parent_toggle] couldn't change the allowlist. Neither ever
 /// guesses: a read error or a stored allowlist that isn't valid JSON leaves the row untouched and
 /// is reported, instead of being treated as an empty list (which used to silently overwrite a
 /// corrupt list on add, and silently keep an "unchecked" app allowed on remove).
@@ -3517,8 +3526,8 @@ pub(crate) async fn edit_allowlist_in(
     Ok(pruned)
 }
 
-/// Adds one package to a device's allowlist if it isn't already there (`true`: it wasn't). Used by
-/// [toggle_app] - see its own doc comment for why. `updated_at` is bumped like every other
+/// Adds one package to a device's allowlist if it isn't already there (`true`: it wasn't). Used by the catalog's
+/// auto-allow (`device_api::allow_installed_catalog_apps`), never as the parent's tick ([parent_toggle]). `updated_at` is bumped like every other
 /// `device_policy` write, so the "changed since last sync" nudge story stays consistent even though
 /// this isn't going through the normal `update_policy` form save.
 pub(crate) async fn add_to_allowlist(
@@ -3536,20 +3545,35 @@ pub(crate) async fn add_to_allowlist(
     .await
 }
 
-/// Removes one package from a device's allowlist if present - the uncheck-side counterpart to
-/// [add_to_allowlist], used by [toggle_app].
-pub(crate) async fn remove_from_allowlist(
+/// The parent's switch for one package ([toggle_app]): on adds it to the allowlist and records the parent's tick
+/// (design 149 §2: the phone installs a system app it has but not for its user only on this tick), off removes both -
+/// in one `BEGIN IMMEDIATE` transaction, so nothing is written unless both are. Returns whether either changed (a
+/// tick recorded for a package already allowlisted counts: the parent turned it on).
+pub(crate) async fn parent_toggle(
     state: &AppState,
     device_id: i64,
     package_name: &str,
-) -> Result<(), AllowlistError> {
-    edit_allowlist(state, device_id, |packages| {
-        let original_len = packages.len();
-        packages.retain(|p| p != package_name);
-        packages.len() != original_len
+    on: bool,
+) -> Result<bool, AllowlistError> {
+    let mut listed = false;
+    let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+    let pruned = edit_allowlist_in(&mut tx, device_id, true, |packages| {
+        let had = packages.iter().any(|p| p == package_name);
+        if on && !had {
+            packages.push(package_name.to_string());
+        } else if !on {
+            packages.retain(|p| p != package_name);
+        }
+        listed = had != on;
+        listed
     })
-    .await
-    .map(|_| ())
+    .await?;
+    let ticked = crate::system_apps::set_parent_tick(&mut tx, device_id, package_name, on).await?;
+    tx.commit().await?;
+    if pruned > 0 {
+        let _ = state.command_notify.send(device_id);
+    }
+    Ok(listed || ticked)
 }
 
 /// The quick controls (Home Screen) and the web filter switch (Web Filter). Since design 31 step 5

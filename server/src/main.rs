@@ -89,6 +89,7 @@ mod status_bar;
 mod status_heartbeat;
 mod storytel;
 mod streams;
+mod system_apps;
 #[cfg(test)]
 mod tests;
 mod time_answers;

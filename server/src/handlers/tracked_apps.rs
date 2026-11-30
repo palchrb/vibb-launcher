@@ -3624,13 +3624,14 @@ fn catalog_row(
 /// apps chosen for it that it hasn't reported installed; not the launcher. `None` when the stored
 /// allowlist can't be read.
 async fn allowed_count(state: &AppState, device_id: i64, catalog: &[TrackedApp]) -> Option<usize> {
-    let allowlist: Option<String> =
-        sqlx::query_scalar("SELECT allowlist_json FROM device_policy WHERE device_id = ?")
-            .bind(device_id)
-            .fetch_optional(&state.db)
-            .await
-            .ok()?
-            .flatten();
+    let (allowlist, ticks): (Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT allowlist_json, install_system_apps_json FROM device_policy WHERE device_id = ?",
+    )
+    .bind(device_id)
+    .fetch_optional(&state.db)
+    .await
+    .ok()?
+    .unwrap_or_default();
     let allowed: std::collections::HashSet<String> = allowlist
         .as_deref()
         .map(serde_json::from_str::<Vec<String>>)
@@ -3669,9 +3670,14 @@ async fn allowed_count(state: &AppState, device_id: i64, catalog: &[TrackedApp])
         .iter()
         .map(|app| app.package_name.as_str())
         .collect();
+    // Design 149 §4: as Device › Apps - a copy the phone has but not for its user counts only once ticked.
+    let ticks = crate::system_apps::ticks_of(device_id, ticks.as_deref());
     let reported = installed
         .iter()
-        .filter(|app| allowed.contains(&app.package_name))
+        .filter(|app| {
+            allowed.contains(&app.package_name)
+                && (!app.not_installed || ticks.contains(&app.package_name))
+        })
         .count();
     let waiting = catalog
         .iter()

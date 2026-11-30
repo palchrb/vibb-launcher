@@ -1693,6 +1693,7 @@
   "device.apps.install_failed_because": "Install failed · {reason}",
   "device.apps.installing": "Installing {percent}%",
   "device.apps.not_installed": "Not installed",
+  "device.apps.setting_up": "Installing…",
   "device.apps.refused_play": "Installed from the Play Store, so it can't also come from the catalog. Uninstall that copy first.",
   "device.apps.refused_changed": "This app changed in the catalog since the page loaded. Try again.",
   "error.device_not_found": "Device not found",

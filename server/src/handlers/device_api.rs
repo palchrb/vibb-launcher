@@ -795,6 +795,10 @@ pub(crate) async fn build_policy(
 
     let dns_filter_version = compute_dns_filter_version(state, device_id).await?;
 
+    // Design 149 §2: the parent's ticks on the allowlist (a corrupt set is none: nothing installed).
+    let install_system_apps =
+        crate::system_apps::served(allowlist.as_deref(), &crate::system_apps::ticks(&policy));
+
     let packages_to_uninstall: Vec<String> = sqlx::query_scalar(
         "SELECT package_name FROM device_pending_uninstalls WHERE device_id = ?",
     )
@@ -944,6 +948,7 @@ pub(crate) async fn build_policy(
         dns_upstream_provider,
         dns_upstream,
         packages_to_uninstall,
+        install_system_apps,
         call_policy,
         hardening: policy.hardening,
         launcher_ui: LauncherUi {
@@ -1360,6 +1365,8 @@ pub(crate) fn cap_installed_apps(apps: Vec<InstalledApp>) -> Vec<InstalledApp> {
                 // Only a music package can be the refused music app.
                 other_signer: app.other_signer
                     && crate::music::MUSIC_PACKAGES.contains(&app.package_name.as_str()),
+                // Design 149 §3: a failed install only of an app that isn't installed.
+                enable_failed: app.enable_failed && app.not_installed,
                 ..app
             }
         })
@@ -2539,8 +2546,10 @@ async fn status_intake(
             .call_state
             .as_ref()
             .and_then(|call_state| role_package(call_state, "default_sms_package"));
+        // Design 149 §2: never a package the phone has but not installed for its user.
         let package_names: Vec<&str> = installed
             .iter()
+            .filter(|a| !a.not_installed)
             .map(|a| a.package_name.as_str())
             .filter(|p| {
                 let text_app = TEXT_APPS.contains(p) || sms_role.as_deref() == Some(*p);

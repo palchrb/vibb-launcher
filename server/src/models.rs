@@ -114,6 +114,10 @@ pub struct DevicePolicy {
     /// and speakers. Off by default.
     #[sqlx(default)]
     pub bluetooth_any_device: bool,
+    /// Design 149 (migration 0190): the parent's ticks, a JSON array of packages written only by Device › Apps' switch
+    /// (`system_apps::set_parent_tick`); NULL is none. Read through `system_apps::ticks`.
+    #[sqlx(default)]
+    pub install_system_apps_json: Option<String>,
     pub vpn_filter_enabled: bool,
     /// Design 95 rev. 3 (migration 0143): "Mobildata for apper", "on" or "vibb" (Bare Vibb).
     #[sqlx(default)]
@@ -626,6 +630,14 @@ pub const RESTRICTIONS_PAUSE_MAX_MS: i64 = 2 * 60 * 60 * 1000;
 pub const SETUP_HOLD_MAX_MS: i64 = 4 * 60 * 60 * 1000;
 
 impl DeviceStatus {
+    /// The report's installed apps; none when it has no list or an unreadable one.
+    pub fn installed_apps(&self) -> Vec<InstalledApp> {
+        self.installed_apps_json
+            .as_deref()
+            .and_then(|json| serde_json::from_str(json).ok())
+            .unwrap_or_default()
+    }
+
     /// Whether this report's pause can still be on at `now_ms` - what every page shows (2026-11-04). The phone reports
     /// a pause's end at once; one that ended while the phone sent nothing (no network) is over by the clock: a report
     /// older than the longest pause isn't paused any more. An unreadable `reported_at` keeps the report's word.
@@ -1310,6 +1322,22 @@ pub struct InstalledApp {
         deserialize_with = "lenient_true"
     )]
     pub other_signer: bool,
+    /// Design 149 §3: the package lacks `FLAG_INSTALLED` for the phone's user (a system app an OEM's setup or a
+    /// `pm uninstall --user 0` left out). Only `true` counts; left out when `false`.
+    #[serde(
+        default,
+        skip_serializing_if = "std::ops::Not::not",
+        deserialize_with = "lenient_true"
+    )]
+    pub not_installed: bool,
+    /// Design 149 §3: the phone's latest sync asked Android to install it for the user, and it stayed out. Only `true`
+    /// counts, and only beside `not_installed` (`device_api::cap_installed_apps`); left out when `false`.
+    #[serde(
+        default,
+        skip_serializing_if = "std::ops::Not::not",
+        deserialize_with = "lenient_true"
+    )]
+    pub enable_failed: bool,
 }
 
 // ---------------------------------------------------------------------
@@ -1381,6 +1409,9 @@ pub struct PolicyResponse {
     /// report confirms the package is actually gone, so the instruction survives being missed by
     /// any single sync cycle.
     pub packages_to_uninstall: Vec<String>,
+    /// Design 149 §2: the parent's ticks on the allowlist, in its order (`system_apps::served`): the phone installs
+    /// those that are system apps not installed for its user. Always sent; `[]` for none or an unmanaged phone.
+    pub install_system_apps: Vec<String>,
     /// Calls & SMS rules - always present, with an explicit `managed` (QA blocker 3): once a
     /// launcher has had managed calls, it rejects a response without this key, so a rolled-back
     /// or buggy server can't silently unmanage calls. See `handlers::device_api::build_policy`.

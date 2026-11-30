@@ -1552,16 +1552,16 @@ pub(crate) async fn call_report(
             report.findings.push(Finding::NoTexters);
         }
     }
-    // `call_state`, the report's time and `sms_state` (design 77).
-    type Latest = (Option<String>, String, Option<String>);
+    // `call_state`, the report's time, `sms_state` (design 77) and its apps (design 149).
+    type Latest = (Option<String>, String, Option<String>, Option<String>);
     let latest: Option<Latest> = sqlx::query_as(
-        "SELECT call_state_json, reported_at, sms_state_json FROM device_status \
+        "SELECT call_state_json, reported_at, sms_state_json, installed_apps_json FROM device_status \
          WHERE device_id = ? ORDER BY reported_at DESC, id DESC LIMIT 1",
     )
     .bind(policy.device_id)
     .fetch_optional(&state.db)
     .await?;
-    let Some((call_state_json, reported_at, sms_state_json)) = latest else {
+    let Some((call_state_json, reported_at, sms_state_json, installed_json)) = latest else {
         return Ok(report);
     };
     let call_state: serde_json::Value = call_state_json
@@ -1631,10 +1631,22 @@ pub(crate) async fn call_report(
     // also have unchecked the phone or SMS app. Say what that costs (QA of the security wave,
     // Medium 3): while calls aren't managed the launcher restricts outgoing calls unless the
     // system dialer is allowed, and it hides an SMS app that isn't.
-    let allowlist: Option<Vec<String>> = policy
+    // Design 149 §4: allowed as the phone has it - not a copy it has but not for its user, unless ticked.
+    let allowlist = policy
         .allowlist_json
         .as_deref()
-        .and_then(|json| serde_json::from_str(json).ok());
+        .and_then(|json| serde_json::from_str::<Vec<String>>(json).ok())
+        .map(|list| {
+            let installed: Vec<crate::models::InstalledApp> = installed_json
+                .as_deref()
+                .and_then(|json| serde_json::from_str(json).ok())
+                .unwrap_or_default();
+            crate::system_apps::allowed_on_phone(
+                &list,
+                &crate::system_apps::ticks(policy),
+                &installed,
+            )
+        });
     if let Some(allowed) = &allowlist {
         if !policy.calls_managed()
             && let Some(dialer) = text("system_dialer")

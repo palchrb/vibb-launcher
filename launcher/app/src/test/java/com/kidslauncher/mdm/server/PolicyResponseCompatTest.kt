@@ -41,7 +41,8 @@ class PolicyResponseCompatTest {
           "vpn_filter_enabled": true,
           "dns_filter_version": "5d41402abc4b2a76b9719d911017c592",
           "dns_upstream_provider": "quad9",
-          "packages_to_uninstall": ["org.example.old"]
+          "packages_to_uninstall": ["org.example.old"],
+          "install_system_apps": ["org.example.music"]
         }
     """.trimIndent()
 
@@ -58,7 +59,17 @@ class PolicyResponseCompatTest {
         assertEquals("2026-10-11 18:00:00", policy.pendingCommand?.requestedAt)
         assertEquals("quad9", policy.dnsUpstreamProvider)
         assertEquals(listOf("org.example.old"), policy.packagesToUninstall)
+        assertEquals(listOf("org.example.music"), policy.installSystemApps)
         assertEquals(FreshDecode.Ok(policy), decodeFresh(serverResponse))
+    }
+
+    /** Design 149 §2: an older server's policy has no `install_system_apps` - nothing is installed. */
+    @Test
+    fun `install_system_apps missing is none`() {
+        val json = serverResponse.replace(",\n  \"install_system_apps\": [\"org.example.music\"]", "")
+        assertFalse(json, "install_system_apps" in json)
+        val older = decodeFresh(json)
+        assertEquals(emptyList<String>(), (older as FreshDecode.Ok).policy.installSystemApps)
     }
 
     /** Design 110 §7.5: `map_links` (the server's `policy_json_keys_snapshot` literal, `{"on": false}` for a new phone)

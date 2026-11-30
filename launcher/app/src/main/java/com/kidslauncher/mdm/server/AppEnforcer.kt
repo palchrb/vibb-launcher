@@ -453,6 +453,14 @@ object AppEnforcer {
             return
         }
         val admin = ComponentName(context, MdmDeviceAdminReceiver::class.java)
+        // Design 149 §5: a system app the parent turned on that isn't installed for this user is installed first - only
+        // in a sync's apply, before the lock, controllablePackages and the plan, so it is planned like any other app.
+        if (fromSync) {
+            enableRequestedSystemApps(
+                context, dpm, admin, policy?.installSystemApps.orEmpty(),
+                effectiveAllowlist(policy?.allowlist, WindowRelock.blockedPackages(context)), parentChoice,
+            )
+        }
 
         // While a locally-entered offline override is active, or a parent has turned on the
         // PIN-gated "pause all restrictions" switch in Settings, everything is released - the

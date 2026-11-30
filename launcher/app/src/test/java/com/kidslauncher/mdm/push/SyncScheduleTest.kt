@@ -3,6 +3,7 @@ package com.kidslauncher.mdm.push
 import com.kidslauncher.mdm.server.ServerJson
 import com.kidslauncher.mdm.server.dto.InstallModeReport
 import com.kidslauncher.mdm.server.dto.InstalledApp
+import com.kidslauncher.mdm.server.dto.withInstallState
 import com.kidslauncher.mdm.server.dto.LocationPolicy
 import com.kidslauncher.mdm.server.dto.StatusReportRequest
 import kotlinx.serialization.json.jsonObject
@@ -169,9 +170,16 @@ class SyncScheduleTest {
                     "me.vibb.music", "Vibb music", false,
                     otherSigner = otherSigner("me.vibb.music") { false },
                 ),
+                // Design 149: a system app not installed for the user, whose install the latest sync's try left out.
+                InstalledApp("com.android.deskclock", "Clock", true).withInstallState(installed = false, failed = true),
             ),
         )
         assertEquals(contract.trimEnd(), ServerJson.encodeToString(StatusReportRequest.serializer(), report))
+        // Design 149 §3: both keys left out when false, and a failure only beside `not_installed`.
+        val plain = InstalledApp("org.example", "Example", true)
+        assertEquals(plain, plain.withInstallState(installed = true, failed = true))
+        assertEquals(plain, plain.withInstallState(installed = true, failed = false))
+        assertEquals(plain.copy(notInstalled = true), plain.withInstallState(installed = false, failed = false))
         // Only this build's music names, installed, with another key, are flagged.
         assertEquals(null, otherSigner("me.vibb.music") { true })
         assertEquals(null, otherSigner("me.vibb.music") { null })

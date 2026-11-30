@@ -2125,7 +2125,14 @@ pub async fn view_filter(
             log_on: policy.dns_log_enabled,
             retention_days: crate::retention::DNS_LOG_RETENTION_DAYS,
             events,
-            logins_sub: crate::handlers::logins::row_sub(lang, &policy),
+            logins_sub: crate::handlers::logins::row_sub(
+                lang,
+                &policy,
+                &latest
+                    .as_ref()
+                    .map(DeviceStatus::installed_apps)
+                    .unwrap_or_default(),
+            ),
             filter_down,
             paused_value,
             device,
@@ -2853,7 +2860,8 @@ pub(crate) async fn render_apps(
             allowed,
             not_allowed,
             reported: latest.is_some(),
-            login_role: policy.login_browser_enabled && !crate::logins::chrome_ticked(&policy),
+            login_role: policy.login_browser_enabled
+                && !crate::logins::chrome_ticked(&policy, &rows.installed),
             installing,
             wifi_only: policy.app_updates_wifi_only,
             network,
