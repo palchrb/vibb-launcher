@@ -775,9 +775,12 @@ object AppEnforcer {
         // Android's blocked-numbers list cleared while managed (the roles are settled now), and watched from here on.
         com.kidslauncher.mdm.calls.BlockedNumbersRuntime.afterApply(context)
         // Design 119 §4.1 (M1): Chrome hidden by the loop first, then the gate switched - enabling it changes the role
-        // service's package hash, so the controller drops a hidden holder and grants the gate -, then the repair.
+        // service's package hash, so the controller drops a hidden holder and grants the gate -, then the repair. Design
+        // 119b D3: the Custom Tabs stub with it, while the gate holds and the login role is on.
         com.kidslauncher.mdm.logins.LinkGateRuntime.afterLoop(
-            context, dpm, admin, gateOn, pauseEnded = lastEnforcedOverride == true && !overrideActive,
+            context, dpm, admin, gateOn,
+            stubOn = com.kidslauncher.mdm.logins.customTabsStubOn(gateLock, loginRole),
+            pauseEnded = lastEnforcedOverride == true && !overrideActive,
         )
         lastEnforcedLockKey = lock.key()
         // Design 139 D7: a group that just closed over the app in front brings Home.

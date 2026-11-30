@@ -84,18 +84,30 @@ object LinkGateRuntime {
     }
 
     /**
-     * After the apply's package loop (M1: Chrome hidden first, then the gate enabled, in the same apply): the gate
-     * switched, then the repair - a no-op component flipped once when the gate is on, Chrome hidden and the role not
-     * Vibb One's, at most once an hour, at once when a pause just ended ([roleRepairDue]). Never throws.
+     * After the apply's package loop (M1: Chrome hidden first, then the gate enabled, in the same apply): the gate and
+     * design 119b's Custom Tabs stub ([stubOn], [customTabsStubOn]) switched, then the repair - a no-op component flipped
+     * once when the gate is on, Chrome hidden and the role not Vibb One's, at most once an hour, at once when a pause just
+     * ended ([roleRepairDue]). Never throws.
      */
-    fun afterLoop(context: Context, dpm: DevicePolicyManager, admin: ComponentName, gateOn: Boolean, pauseEnded: Boolean) {
+    fun afterLoop(context: Context, dpm: DevicePolicyManager, admin: ComponentName, gateOn: Boolean, stubOn: Boolean, pauseEnded: Boolean) {
         val pm = context.packageManager
         val wasOn = enabled(context)
         try {
-            val state = if (gateOn) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-            if (pm.getComponentEnabledSetting(component(context)) != state) {
-                pm.setComponentEnabledSetting(component(context), state, PackageManager.DONT_KILL_APP)
-                Log.i(LOG_TAG, "The link gate ${if (gateOn) "enabled" else "disabled"}")
+            // 119b D3: both in one call - the role service sees one hash change, and the stub is never on with the gate
+            // off (a caller's tab would find no activity in Vibb One).
+            val stub = stubOn && gateOn
+            val changes = listOf(component(context) to gateOn, ComponentName(context, CustomTabsStub::class.java) to stub)
+                .mapNotNull { (component, on) ->
+                    val state = if (on) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                    if (pm.getComponentEnabledSetting(component) == state) {
+                        null
+                    } else {
+                        PackageManager.ComponentEnabledSetting(component, state, PackageManager.DONT_KILL_APP)
+                    }
+                }
+            if (changes.isNotEmpty()) {
+                pm.setComponentEnabledSettings(changes)
+                Log.i(LOG_TAG, "The link gate ${if (gateOn) "on" else "off"}, the Custom Tabs stub ${if (stub) "on" else "off"}")
             }
         } catch (e: Exception) {
             Log.w(LOG_TAG, "Couldn't switch the link gate: ${e.javaClass.simpleName}")

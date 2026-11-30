@@ -268,6 +268,12 @@
     {"name": "the gate just enabled (its own hash change)", "gate_on": true, "just_enabled": true, "chrome_visible": false, "role_held": false, "last_nudge_ago_ms": null, "pause_ended": false, "due": false},
     {"name": "Chrome visible (a pause, or ticked)", "gate_on": true, "just_enabled": false, "chrome_visible": true, "role_held": false, "last_nudge_ago_ms": null, "pause_ended": true, "due": false},
     {"name": "the gate off", "gate_on": false, "just_enabled": false, "chrome_visible": false, "role_held": false, "last_nudge_ago_ms": null, "pause_ended": false, "due": false}],
+  "stub": [
+    {"name": "the gate holds, the login role on", "gate_lock": true, "role": "on", "stub": true},
+    {"name": "the login role off: no provider, as before", "gate_lock": true, "role": "off", "stub": false},
+    {"name": "the role failed for another package", "gate_lock": true, "role": "package", "stub": false},
+    {"name": "a pause or the override: Chrome's own provider serves", "gate_lock": false, "role": "on", "stub": false},
+    {"name": "the gate off (a free browser, unmanaged)", "gate_lock": false, "role": "off", "stub": false}],
   "captcha": {
       "paths": [
           "www.google.com/recaptcha",
