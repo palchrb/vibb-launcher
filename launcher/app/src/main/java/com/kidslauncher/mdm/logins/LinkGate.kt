@@ -187,8 +187,10 @@ fun linkGateOn(managed: Boolean, freeBrowsers: Collection<String>): Boolean = ma
 
 /** Design 119b D3: the Custom Tabs stub ([CustomTabsStub]) is on while the gate holds ([gateLock]: the gate on, no pause
  * or override - Chrome's own provider serves then) and the login role is on; a phone that never set up logins keeps no
- * provider, as before. */
-fun customTabsStubOn(gateLock: Boolean, role: LoginRole): Boolean = gateLock && role is LoginRole.On
+ * provider, as before. Revision 3 (§10): off while a login window is open ([windowOpen]) - Chrome is out then, the only
+ * provider, so an app's own next tab has the app as its client. */
+fun customTabsStubOn(gateLock: Boolean, role: LoginRole, windowOpen: Boolean): Boolean =
+    gateLock && role is LoginRole.On && !windowOpen
 
 /** Code QA L1: the stub's own process (`android:process=":cts"`) - any app's sessions live there, never in the main
  * process; `Application.onCreate` returns at once in it. */
@@ -230,6 +232,42 @@ data class WindowRecord(
 
 /** What happened to a window (§4.4's table). */
 enum class WindowEvent { CHECK, TAB_HIDDEN, TAB_SHOWN, ANCHOR_DESTROYED, ANCHOR_RESUMED, RESULT, SCREEN_LOCKED, RULE, TIGHTENED }
+
+/** Design 119b rev 3 (code QA M): the front when a window's grace runs out - Chrome (an app's own tab over Vibb's),
+ * someone else, not settled yet, or no usage access. */
+enum class GraceFront { CHROME, OTHER, UNSURE, NO_ACCESS }
+
+/** Rev 3 (code QA M): an unsettled front is read again this soon (the window's 5 minutes still bound it). */
+const val LOGIN_GRACE_REREAD_MS = 5_000L
+
+/** Rev 3 (code QA M): design 144's front read ([com.kidslauncher.mdm.lock.FrontReads]) as the grace needs it - Chrome
+ * resumed and not stopped is [GraceFront.CHROME]; pending screen events [GraceFront.UNSURE]; any other front, or none
+ * known, [GraceFront.OTHER]; without usage access [GraceFront.NO_ACCESS]. */
+fun graceFrontOf(state: com.kidslauncher.mdm.lock.FrontReadState): GraceFront {
+    if (!state.access) return GraceFront.NO_ACCESS
+    val fold = state.fold
+    if (fold.pending.isNotEmpty()) return GraceFront.UNSURE
+    val n = fold.n ?: return GraceFront.OTHER
+    return if (n.pkg == CHROME_PACKAGE && !fold.ended) GraceFront.CHROME else GraceFront.OTHER
+}
+
+/** Rev 3 (code QA M): a `left` that [loginWindowStep] found waits for the front read first - only on a check or the tab's
+ * own hidden/shown; any other event (✕, the result, the lock, the apply's rule) ends the window at once, as before. */
+fun leftAsksFront(end: String?, event: WindowEvent): Boolean =
+    end == "left" && (event == WindowEvent.CHECK || event == WindowEvent.TAB_HIDDEN || event == WindowEvent.TAB_SHOWN)
+
+/**
+ * Rev 3 (code QA M): a grace that ran out - Vibb's tab hidden for [LOGIN_TAB_GRACE_MS] - after the front read [front]
+ * at [nowElapsed], for the [event] that found it. Chrome in front (an app's own tab, the retry revision 3 is for,
+ * covers Vibb's) keeps the window: a new grace from now (none for Vibb's tab shown again); an unsettled front is read
+ * again after [LOGIN_GRACE_REREAD_MS]; anything else - another app, Home, no usage access - ends it `left`, the 60 s
+ * rule as before. [LOGIN_WINDOW_MAX_MS] and every other end still hold.
+ */
+fun loginGraceAfterFront(front: GraceFront, event: WindowEvent, nowElapsed: Long): WindowStep = when (front) {
+    GraceFront.CHROME -> WindowStep(null, if (event == WindowEvent.TAB_SHOWN) null else nowElapsed)
+    GraceFront.UNSURE -> WindowStep(null, nowElapsed - LOGIN_TAB_GRACE_MS + LOGIN_GRACE_REREAD_MS)
+    GraceFront.OTHER, GraceFront.NO_ACCESS -> WindowStep("left", null)
+}
 
 /** A window after an event: [end] its `end` when it ends now, else the grace's start (`null`: none running). */
 data class WindowStep(val end: String?, val graceSince: Long?)

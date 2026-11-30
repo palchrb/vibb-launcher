@@ -194,11 +194,18 @@ when the login is done (the user, 2026-11-19).
   as a plain link. It never binds Chrome, starts nothing, reads no caller bundle; each member is a one-line constant
   override (`LoginManifestTest`'s allow-list). Manifest: disabled, exported, no permission, its own process `:cts`
   (code QA L1: callers' sessions never live next to the device owner; `Application.onCreate` returns at once there),
-  the action alone (no TWA or Auth Tab category). On only with the gate, the login role on and no pause or
-  override (pure `customTabsStubOn(gateLock, role)`, the `stub` rows); `afterLoop` switches the gate and the stub in
-  one `setComponentEnabledSettings` call. In a pause Chrome's own provider serves. Residue: a callback by https App Link
-  after a script redirect with no recent tap stays in the tab (design 119b §3, E0) - such a login (Vipps's BankID
-  registration) is done in a pause.
+  the action alone (no TWA or Auth Tab category). On only with the gate, the login role on, no pause or override and
+  no login window open (pure `customTabsStubOn(gateLock, role, windowOpen)`, the `stub` rows). `afterLoop` switches
+  the gate and the stub in one `setComponentEnabledSettings` call, with the window read under its lock
+  (`LoginWindow.underLock`). In a pause Chrome's own provider serves.
+  - **During a window** (revision 3, §10): `LoginWindow.open` turns the stub off under the lock, after Chrome is out
+    and before the gate starts the tab. An end outside the apply turns it back at once (`stubAfterWindow`); the
+    apply's own ends leave it to `afterLoop`. Chrome is then the only provider, so an app's own next tab in the window
+    has the app as its client, and Chrome's hand-off of an https App Link after a script redirect works.
+  - **What that doesn't reach:** androidx's `getPackageName(ctx, null)` finds no provider during a window (it tries
+    only the default handler, Vibb One), and the tab's ✕ ends the window at once. Residue: a callback by https App
+    Link after a script redirect with no recent tap stays in a tab Vibb One opened (design 119b §3, E0). Such a login
+    (Vipps's BankID registration) is done in a pause unless E6/J1 show a retry within the window.
 - **`DISALLOW_CONFIG_DEFAULT_APPS` (M5)**: `lockDefaultAppsFor` gains `gateLock` (the gate on and no pause or override -
   the pause lifts the gate's reason, D4; the call and SMS reasons stay). Lifted for design 98's pick window and for the
   setup step's dialog (`defaultAppsLockLifted`).
@@ -224,7 +231,7 @@ when the login is done (the user, 2026-11-19).
   session (androidx.browser 1.9.0, bound within 2 s, else none and `session: false`, H2); the gate stays under the tab
   as its invisible anchor. Ends: the anchor destroyed by the system (`done`), resumed after the tab (`closed`), the
   relayed result (`result`, Activity Result API), `TAB_HIDDEN`/`onMinimized` past a minute's grace that
-  `TAB_SHOWN`/`onUnminimized` cancels (`left`, M4), 5 minutes (`timeout`; a handler timer and an inexact elapsed alarm,
+  `TAB_SHOWN`/`onUnminimized` cancels (`left`, M4; design 119b rev 3's code QA M: a grace that runs out with Chrome in front - an app's own tab over Vibb One's - is kept, by design 144's front read, `graceFrontOf`/`loginGraceAfterFront`; without usage access `left` as before), 5 minutes (`timeout`; a handler timer and an inexact elapsed alarm,
   `LoginWindowReceiver`), the screen off with a secure lock (`locked`), the apply (`rule`, `loginWindowRuleEnds`: a time rule, the
   role off or not ready, the gate off, Play's update window, a pause's or the override's start (code QA M2) or end; `tightened`: `BrowserConfig`'s tightening, which ends the window before it
   hides Chrome), a record of another boot or main process (`stale`, at the process start and every apply). A second
@@ -240,11 +247,11 @@ when the login is done (the user, 2026-11-19).
   accepts only Chrome by signature logs in during a pause (ASK 2), and so does one using Auth Tab with an https redirect
   (code QA L6: Chrome checks the redirect host's Digital Asset Links against the launching package, Vibb One). Chrome
   out in the nightly update window (M1) is reachable by no one: the screen is off and the gate holds the browser role.
-- **Tests**: `LoginBrowserTest` (`gate`, `link_match`, `target`, `window`, `window_open`, `plans`, `order`, `stub`, the
+- **Tests**: `LoginBrowserTest` (`gate`, `link_match`, `target`, `window`, `window_open`, `plans`, `order`, `stub` with `window`, the
   hide-before-enable source order, the gate and the stub in one call), `LoginManifestTest` (the stub's manifest entry
   and its source scan), `MessageLinksTest`, `LoginWindowsTest`, `SetupStepsTest`, `PlayInvariantsTest`,
   `KidScreensEscapeTest` (guards the gate and its plan), `EnforcementPlanTest`.
 - **Checks owed**: design 119 §9's measurements M1-M7 and §11's emulator gate on 14 and 16 (the design note's status),
-  and code QA M1's: Chrome's `version_name` moves after a night with the role on. Design 119b's E1-E5 and J1 - E1 (no chooser for a Play or map link sent to Vibb One by
+  and code QA M1's: Chrome's `version_name` moves after a night with the role on. Design 119b's E1-E6 and J1 (E6: the stub off in a window, §10) - E1 (no chooser for a Play or map link sent to Vibb One by
   package) before any release with the stub.
 

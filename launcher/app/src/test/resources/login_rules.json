@@ -269,12 +269,15 @@
     {"name": "Chrome visible (a pause, or ticked)", "gate_on": true, "just_enabled": false, "chrome_visible": true, "role_held": false, "last_nudge_ago_ms": null, "pause_ended": true, "due": false},
     {"name": "the gate off", "gate_on": false, "just_enabled": false, "chrome_visible": false, "role_held": false, "last_nudge_ago_ms": null, "pause_ended": false, "due": false}],
   "stub": [
-    {"name": "the gate holds, the login role on", "gate_lock": true, "role": "on", "stub": true},
-    {"name": "the login role off: no provider, as before", "gate_lock": true, "role": "off", "stub": false},
-    {"name": "the role failed for another package", "gate_lock": true, "role": "package", "stub": false},
-    {"name": "a pause or the override: Chrome's own provider serves", "gate_lock": false, "role": "on", "stub": false},
-    {"name": "a pause with the role failed for another package", "gate_lock": false, "role": "package", "stub": false},
-    {"name": "the gate off (a free browser, unmanaged)", "gate_lock": false, "role": "off", "stub": false}],
+    {"name": "the gate holds, the login role on", "gate_lock": true, "role": "on", "window": false, "stub": true},
+    {"name": "the login role off: no provider, as before", "gate_lock": true, "role": "off", "window": false, "stub": false},
+    {"name": "the role failed for another package", "gate_lock": true, "role": "package", "window": false, "stub": false},
+    {"name": "a pause or the override: Chrome's own provider serves", "gate_lock": false, "role": "on", "window": false, "stub": false},
+    {"name": "a pause with the role failed for another package", "gate_lock": false, "role": "package", "window": false, "stub": false},
+    {"name": "the gate off (a free browser, unmanaged)", "gate_lock": false, "role": "off", "window": false, "stub": false},
+    {"name": "rev 3: a login window open - Chrome out, the only provider", "gate_lock": true, "role": "on", "window": true, "stub": false},
+    {"name": "rev 3: a window open as a pause starts", "gate_lock": false, "role": "on", "window": true, "stub": false},
+    {"name": "rev 3: a window open while the role turns off", "gate_lock": true, "role": "off", "window": true, "stub": false}],
   "captcha": {
       "paths": [
           "www.google.com/recaptcha",

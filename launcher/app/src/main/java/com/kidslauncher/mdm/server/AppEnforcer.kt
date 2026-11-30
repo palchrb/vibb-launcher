@@ -784,10 +784,11 @@ object AppEnforcer {
         com.kidslauncher.mdm.calls.BlockedNumbersRuntime.afterApply(context)
         // Design 119 §4.1 (M1): Chrome hidden by the loop first, then the gate switched - enabling it changes the role
         // service's package hash, so the controller drops a hidden holder and grants the gate -, then the repair. Design
-        // 119b D3: the Custom Tabs stub with it, while the gate holds and the login role is on.
+        // 119b D3: the Custom Tabs stub with it, while the gate holds, the login role is on and (rev 3) no window is open -
+        // the window read under its lock at the switch.
         com.kidslauncher.mdm.logins.LinkGateRuntime.afterLoop(
             context, dpm, admin, gateOn,
-            stubOn = com.kidslauncher.mdm.logins.customTabsStubOn(gateLock, loginRole),
+            gateLock = gateLock, role = loginRole,
             pauseEnded = lastEnforcedOverride == true && !overrideActive,
         )
         lastEnforcedLockKey = lock.key()

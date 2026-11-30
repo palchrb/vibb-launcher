@@ -8,8 +8,8 @@ import androidx.browser.customtabs.CustomTabsSessionToken
 /**
  * Design 119b D1-D2: a Custom Tabs provider that serves nothing, so an app that looks for any provider (Vipps's BankID)
  * finds Vibb One while Chrome is hidden, and its tab - `setPackage(Vibb One)` - meets the link gate. Enabled by the apply
- * with the gate, only while the login role is on and no pause or override ([customTabsStubOn], `LinkGateRuntime.
- * afterLoop`). Every answer is a constant: it never binds Chrome's service, starts nothing and keeps no `Intent`
+ * with the gate, only while the login role is on, no pause or override and no login window open ([customTabsStubOn],
+ * `LinkGateRuntime.afterLoop`; the window's opening and end switch it too, revision 3). Every answer is a constant: it never binds Chrome's service, starts nothing and keeps no `Intent`
  * (proxying to Chrome would let any app drive Chrome's session outside a window); the stub reads none of the caller's
  * bundles (androidx reads the session id). androidx keeps one death recipient per session, so the stub runs in its own
  * process `:cts` (code QA L1: never next to the device owner; `Application.onCreate` returns at once there). Prefetch,

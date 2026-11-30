@@ -66,6 +66,11 @@ object LoginWindow {
     /** A window is open in this process now (the plan's input, §4.2). */
     fun isOpen(context: Context): Boolean = synchronized(lock) { openLocked(context) }
 
+    /** Design 119b rev 3 (§10): [block] with [isOpen] read under the window's lock - the apply's gate and stub switch
+     * (`LinkGateRuntime.afterLoop`), so a window's opening or end, which switch the stub under the same lock, can't fall
+     * between the read and the switch. */
+    fun <T> underLock(context: Context, block: (open: Boolean) -> T): T = synchronized(lock) { block(openLocked(context)) }
+
     private fun openLocked(context: Context): Boolean {
         val record = readRecord(context) ?: return false
         return loginWindowStep(record, graceSince, WindowEvent.CHECK, SystemClock.elapsedRealtime(), BootClock.bootCount(), processToken()).end == null
@@ -100,6 +105,9 @@ object LoginWindow {
                 false
             }
             if (!ok) prefs(context).edit().remove(KEY_RECORD).commit()
+            // Design 119b rev 3 (§10): the stub off while the window is open, before the gate starts the tab - Chrome is
+            // the only provider then, so an app's own next tab has the app as its client.
+            if (ok) LinkGateRuntime.switchStub(context, on = false)
             ok
         }
         if (opened) {
@@ -125,14 +133,29 @@ object LoginWindow {
     }
 
     /** [event] now, on the caller's thread (the apply's `rule`/`tightened`, before it hides Chrome itself). */
-    fun eventNow(context: Context, event: WindowEvent) = step(context.applicationContext, event)
+    fun eventNow(context: Context, event: WindowEvent) = step(context.applicationContext, event, fromApply = true)
 
     private fun check(context: Context) = step(context, WindowEvent.CHECK)
 
-    private fun step(context: Context, event: WindowEvent) {
+    /**
+     * [fromApply]: the apply's own end (`duringApply`, [eventNow]) - its `afterLoop` switches the stub later in the same
+     * pass, so the end leaves it (one hash change, not two). [front]: design 119b rev 3's front read (code QA M) for a
+     * `left` that waited for it ([leftAsksFront], [loginGraceAfterFront]); `null` asks for one first.
+     */
+    private fun step(context: Context, event: WindowEvent, fromApply: Boolean = false, front: GraceFront? = null) {
+        var ask = false
         val ended: Pair<WindowRecord, String>? = synchronized(lock) {
             val record = readRecord(context) ?: return@synchronized null
-            val result = loginWindowStep(record, graceSince, event, SystemClock.elapsedRealtime(), BootClock.bootCount(), processToken())
+            val now = SystemClock.elapsedRealtime()
+            var result = loginWindowStep(record, graceSince, event, now, BootClock.bootCount(), processToken())
+            if (leftAsksFront(result.end, event)) {
+                if (front == null) {
+                    ask = true
+                    return@synchronized null
+                }
+                result = loginGraceAfterFront(front, event, now)
+                if (result.end == null) Log.i(LOG_TAG, "The tab's grace ran out with ${front.name.lowercase()} in front: the window kept")
+            }
             val end = result.end
             if (end == null) {
                 graceSince = result.graceSince
@@ -152,6 +175,11 @@ object LoginWindow {
                 record to end
             }
         }
+        if (ask) {
+            // No timer meanwhile: the answer steps the window again (the 5 minutes' alarm stays the backstop).
+            askFront(context, event)
+            return
+        }
         if (ended == null) {
             schedule(context)
             return
@@ -164,6 +192,44 @@ object LoginWindow {
         cancelAlarm(context)
         main.post { finishAnchors() }
         com.kidslauncher.mdm.push.SyncRunner.request(context, "login_window")
+        if (!fromApply) stubAfterWindow(context)
+    }
+
+    /**
+     * Rev 3 (code QA M): design 144's front read ([com.kidslauncher.mdm.lock.FrontReads], usage events, held for the fold
+     * only) for a grace that ran out; the answer steps the window on its worker. A read that can't start counts as no
+     * usage access: the window ends `left`, as before.
+     */
+    private fun askFront(context: Context, event: WindowEvent) {
+        try {
+            com.kidslauncher.mdm.lock.FrontReads.read(context) { state ->
+                val front = graceFrontOf(state)
+                worker.execute { step(context, event, front = front) }
+            }
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "Couldn't read the front: ${e.javaClass.simpleName}")
+            worker.execute { step(context, event, front = GraceFront.NO_ACCESS) }
+        }
+    }
+
+    /**
+     * Design 119b rev 3 (§10): after a window's end (not the apply's), the stub back to [customTabsStubOn] at once, not
+     * at the next apply - read and set under the window's lock (code QA L1: a pause starting between a read outside it
+     * and the switch would leave the stub on in the pause), unless a new window opened meanwhile (that one keeps it off).
+     * Cheap reads: the gate's component, the pause, the cached policy. Last in [step], and never throws (code QA nit:
+     * the alarm's receiver runs it on a bare thread).
+     */
+    private fun stubAfterWindow(context: Context) {
+        try {
+            synchronized(lock) {
+                if (!openLocked(context)) {
+                    val on = customTabsStubOn(LinkGateRuntime.enabled(context) && !liftedNow(), LinkGateRuntime.loginRole(), windowOpen = false)
+                    LinkGateRuntime.switchStub(context, on)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "Couldn't switch the stub after the window: ${e.javaClass.simpleName}")
+        }
     }
 
     /** A pause or the parent code's override is on: every restriction lifted, Chrome unhidden with every app. */
@@ -180,7 +246,7 @@ object LoginWindow {
      */
     fun duringApply(context: Context, ruleEnds: Boolean) {
         appContext = context.applicationContext
-        step(context.applicationContext, if (ruleEnds) WindowEvent.RULE else WindowEvent.CHECK)
+        step(context.applicationContext, if (ruleEnds) WindowEvent.RULE else WindowEvent.CHECK, fromApply = true)
     }
 
     /**
