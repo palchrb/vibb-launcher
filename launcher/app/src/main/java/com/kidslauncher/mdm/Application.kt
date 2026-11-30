@@ -325,6 +325,10 @@ class Application : android.app.Application() {
         } catch (e: Exception) {
             android.util.Log.e("Application", "PIN lock state unreadable - Home stays dark while a PIN may be set", e)
         }
+        // Design 150 §2.4 (code QA M1): a reboot inside Aurora's by-hand window left the install restrictions lifted,
+        // Aurora unsuspended and pinned with the package installer - closed here, at CE storage's first read (the
+        // stored window reads closed by the boot count), not at the first apply. Off the main thread; never throws.
+        Thread({ com.kidslauncher.mdm.play.AuroraStore.closeNow(this, ceReadable = true) }, "aurora-close").start()
         // Design 59 §3.9: the boot's first CE start (decide's boot-count test) stamps this boot's start with the
         // unlock, before the anchor's first sync can send it. Never throws.
         com.kidslauncher.mdm.server.PowerEvents.recordUnlock(this, com.kidslauncher.mdm.lock.AndroidLock.firstCeStartOfBoot)

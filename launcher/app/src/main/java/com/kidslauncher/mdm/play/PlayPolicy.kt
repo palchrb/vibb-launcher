@@ -1,6 +1,8 @@
 package com.kidslauncher.mdm.play
 
 import com.kidslauncher.mdm.server.WindowStart
+import com.kidslauncher.mdm.server.effectiveAllowlist
+import com.kidslauncher.mdm.server.sameSigner
 import com.kidslauncher.mdm.server.timedWindowActive
 
 /*
@@ -25,6 +27,32 @@ import com.kidslauncher.mdm.server.timedWindowActive
 const val PLAY_STORE = "com.android.vending"
 const val PLAY_SERVICES = "com.google.android.gms"
 const val GOOGLE_SERVICES_FRAMEWORK = "com.google.android.gsf"
+
+/**
+ * Design 150 rev 3: Aurora Store (F-Droid), the update store - by name, whatever its key: never on Home or in the
+ * drawer (a pause too), suspended whenever the phone has an allowlist except in its by-hand window (a pause and the
+ * setup hold too: the owner's exception to the standing rule), never pinned outside that window, never in a group.
+ */
+const val AURORA_STORE = "com.aurora.store"
+
+/** Design 150 §2.1: Aurora is the update store - installed ([signers] read; `null` when not installed or unreadable),
+ * signed with the catalog's pin for it ([pin]), and in the allowlist less the relock's blocks (so not hidden). Anything
+ * unreadable reads false. */
+fun updateStoreVerified(signers: Set<String>?, pin: String?, allowlist: List<String>?, relockBlocked: Set<String>): Boolean =
+    signers != null && pin != null && AURORA_STORE in effectiveAllowlist(allowlist, relockBlocked).orEmpty() &&
+        sameSigner(setOf(pin), signers)
+
+/** The store a parent's install window opens (design 150 §2.3: install mode's mechanism, one store at a time). */
+enum class InstallStore(val packageName: String, val wire: String, val label: String) {
+    PLAY(PLAY_STORE, "play", "Play"),
+    AURORA(AURORA_STORE, "aurora", "Aurora"),
+    ;
+
+    companion object {
+        /** A stored window's store; a missing or unknown one is none (no window). */
+        fun of(wire: String?): InstallStore? = entries.firstOrNull { it.wire == wire }
+    }
+}
 
 /** Never shown (except the store: install mode, and a window in the drawer), never pinned (outside
  * install mode), never hidden. */
@@ -69,9 +97,11 @@ data class PlayState(
     val installMode: Boolean = false,
     /** The nightly update window is in force. */
     val updateWindow: Boolean = false,
+    /** Design 150 §2.3: Aurora's by-hand window is open (not cut short by a lock, a pause or Aurora unverified). */
+    val auroraMode: Boolean = false,
 ) {
     /** Changes of this key make a re-check re-apply the plan (like the time-rule lock key). */
-    fun key(): String = "install=$installMode;window=$updateWindow"
+    fun key(): String = "install=$installMode;window=$updateWindow;aurora=$auroraMode"
 }
 
 /**
@@ -93,9 +123,10 @@ fun playStoreListable(installMode: Boolean, windowOpen: Boolean): Boolean = inst
 
 /** Whether [packageName] may be shown on Home and in the drawer: never for [PLAY_CORE], except
  * the Play Store while it may be listed ([installModeActive] now means [playStoreListable]:
- * install mode or a window - the name is kept for the pinned tests, design 28 QA L6). */
+ * install mode or a window - the name is kept for the pinned tests, design 28 QA L6). Never Aurora (design 150 §2.2):
+ * its by-hand window opens it itself. */
 fun playPackageLaunchable(packageName: String, installModeActive: Boolean): Boolean =
-    packageName !in PLAY_CORE || (packageName == PLAY_STORE && installModeActive)
+    packageName != AURORA_STORE && (packageName !in PLAY_CORE || (packageName == PLAY_STORE && installModeActive))
 
 /** Whether [packageName] may be on Home's grid on top of the drawer's filter: the Play Store only
  * in install mode, so in a window it is in the drawer only (design 28 QA L8). */
@@ -130,8 +161,11 @@ enum class InstallModeStart {
     /** A time rule or the used-up budget locks the phone (QA #3: refused). */
     TIME_LOCKED,
 
-    /** The Play Store isn't installed (or is disabled). */
-    NO_PLAY_STORE,
+    /** The store isn't there: the Play Store not installed (or disabled), Aurora not verified (design 150 §2.1). */
+    NO_STORE,
+
+    /** The other store's window is open (design 150 §2.3: one at a time). */
+    OTHER_OPEN,
 }
 
 fun canStartInstallMode(
@@ -139,9 +173,11 @@ fun canStartInstallMode(
     pinConfigured: Boolean,
     pinLockedOut: Boolean,
     timeLocked: Boolean,
-    playStoreInstalled: Boolean,
+    storeReady: Boolean,
+    otherOpen: Boolean = false,
 ): InstallModeStart = when {
-    !playStoreInstalled -> InstallModeStart.NO_PLAY_STORE
+    !storeReady -> InstallModeStart.NO_STORE
+    otherOpen -> InstallModeStart.OTHER_OPEN
     !appsManaged -> InstallModeStart.NOT_NEEDED
     !pinConfigured -> InstallModeStart.NO_PIN
     pinLockedOut -> InstallModeStart.LOCKED_OUT

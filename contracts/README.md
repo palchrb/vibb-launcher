@@ -63,7 +63,7 @@ Prose written before 2026-11-25 names `server/testdata/<file>` (and the apps' co
 | `core/rule_pause.json` | 98 §4.4 | by hand | server `tests::rule_pause`; launcher `RulePauseTest` |
 | `core/server_tls_report.json` | 76 | by hand | server `tests::server_tls`; launcher `ServerPinsTest` |
 | `core/server_url_vectors.json` | security review S-M1 | by hand | server `config::tests`; launcher `ServerTransportTest` |
-| `core/setup_steps.json` | 114, 144 | by hand | server `setup_status::tests`, `tests::setup_status`, `integrations::map_links::tests`; launcher `SetupStepsTest` |
+| `core/setup_steps.json` | 114, 144, 150 | by hand | server `setup_status::tests`, `tests::setup_status`, `integrations::map_links::tests`; launcher `SetupStepsTest` |
 | `core/shortcuts.json` | 99 | by hand | server `tests::shortcuts`; launcher `ShortcutsTest` |
 | `core/sms_contract.json` | 77 §7, 80, 82, 83 | by hand | server `sms::tests`, `tests::sms`; launcher `SmsContractTest` |
 | `core/status_heartbeat.json` | 95 §3.5 | by hand | server `tests::status_heartbeat`; launcher `StatusReportsTest` |

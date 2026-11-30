@@ -35,7 +35,10 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 
 /** The report's readings, in the contract's key order. */
-private val REPORT_KEYS = listOf("device_owner", "child_pin", "mobile_data", "location", "data_saver", "full_screen_intent", "fingerprint", "location_private", "usage_access")
+private val REPORT_KEYS = listOf(
+    "device_owner", "child_pin", "mobile_data", "location", "data_saver", "full_screen_intent", "fingerprint", "location_private",
+    "usage_access", "aurora",
+)
 
 /**
  * Design 114 §4.1: the status report's `setup` - only the readings no other field carries ([readings], each `true`,
@@ -124,6 +127,10 @@ object SetupReadings {
         put("location_private", read { locationPrivate(context) })
         // Design 144 §7.10: read on every phone (the lock screen's reads need it), not only with app groups.
         put("usage_access", com.kidslauncher.mdm.timerules.UsageAccess.granted(context))
+        // Design 150 §2.6: Aurora's "Install unknown apps" switch, while Aurora is installed (absent otherwise).
+        if (com.kidslauncher.mdm.play.AuroraStore.installed(context)) {
+            put("aurora", com.kidslauncher.mdm.play.AuroraStore.installOpAllowed(context))
+        }
     }
 
     /** The report's `setup` (§4.1). */
@@ -164,6 +171,7 @@ object SetupReadings {
     fun inputs(context: Context, policy: PolicyResponse? = policy()): SetupInputs {
         policy ?: return SetupInputs.NONE
         val clock = clockFormatChoiceOf(policy.launcherUi).takeIf { it == "24" || it == "12" } ?: "system"
+        val packages = reportedPackages(context)
         return SetupInputs(
             mask = policy.quickControlsMask,
             clockFormat = clock,
@@ -171,11 +179,12 @@ object SetupReadings {
             // Design 132: `android_lock` means a Child PIN is stored (Android's lock is the only lock).
             androidLock = policy.kidLock != null,
             mapLinksOn = mapLinksOn(policy),
-            mapAppInstalled = mapAppInstalled(reportedPackages(context)),
+            mapAppInstalled = mapAppInstalled(packages),
             linkGate = com.kidslauncher.mdm.logins.LinkGateRuntime.enabled(context),
             locationInterval = policy.locationPolicy?.mode == "interval",
             appGroups = com.kidslauncher.mdm.timerules.groupsLimit(policy.timePolicy),
             frontReads = policy.launcherUi?.lockFrontReads == true,
+            updateStore = updateStoreInput(packages, policy.allowlist),
         )
     }
 

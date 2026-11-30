@@ -959,6 +959,9 @@ object PinLockRuntime {
                     // Design 75: the lock's weather pulled now when its answer is stale (in the background).
                     com.kidslauncher.mdm.weather.WeatherPull.atScreenOn(app)
                     PlayRuntime.suspendStoreAtScreenOn(app)
+                    // Design 150 §2.4: outside Aurora's window, what is open (the install restrictions, Aurora) closes
+                    // here - read first, so nothing is written in the usual case.
+                    com.kidslauncher.mdm.play.AuroraStore.closeNow(app)
                     // No self-update commit while someone uses the phone (step 11).
                     com.kidslauncher.mdm.server.SelfUpdate.onScreenOn(app)
                 }

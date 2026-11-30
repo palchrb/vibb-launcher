@@ -53,6 +53,7 @@
   Accuracy), so the how-text (2026-11-22, the PWA's `setup.how.location_private` and the launcher's string alike) says:
   "Hold posisjon på" off in the PWA first, the switch off, Wi-Fi scanning left on (Bluetooth scanning may go off),
   "Hold posisjon på" on again. Why it is offered: `docs/setup/google-account.md` §2.
+- `aurora` (design 150 §2.6): required, `when` `update_store` (`updateStoreInput`: Aurora among the reported packages and in the allowlist). Done when Aurora's "Install unknown apps" op is `MODE_ALLOWED` (`AuroraStore.installOpAllowed`, `unsafeCheckOpRawNoThrow`); in the report's `setup` only while Aurora is installed. "Åpne" opens Aurora's App info (`package:com.aurora.store`), in a window.
 
 ## The setup hold
 

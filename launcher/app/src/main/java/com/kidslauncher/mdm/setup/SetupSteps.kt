@@ -15,7 +15,10 @@ enum class StepNeed { REQUIRED, OPTIONAL }
 enum class StepReadBy { PHONE, SERVER, PARENT }
 
 /** §2.3: when a step applies. */
-enum class StepWhen { ALWAYS, CALLS_MANAGED, CALLS_UNMANAGED, WRITE_SETTINGS_USED, AIRPLANE, AIRPLANE_ROLE, ANDROID_LOCK, MAP_LINKS, LINK_GATE, LOCATION_INTERVAL, GROUPS_OR_FRONT_READS }
+enum class StepWhen {
+    ALWAYS, CALLS_MANAGED, CALLS_UNMANAGED, WRITE_SETTINGS_USED, AIRPLANE, AIRPLANE_ROLE, ANDROID_LOCK, MAP_LINKS, LINK_GATE,
+    LOCATION_INTERVAL, GROUPS_OR_FRONT_READS, UPDATE_STORE,
+}
 
 enum class StepSummary { COUNT, OWN_ROW }
 
@@ -146,6 +149,13 @@ enum class SetupStep(
         listOf("map_links"), listOf("android.settings.APP_OPEN_BY_DEFAULT_SETTINGS"),
         R.string.setup_step_map_vibb_links, R.string.setup_how_map_vibb_links,
     ),
+    // Design 150 §2.6: Aurora's "Install unknown apps" switch - its by-hand window installs nothing without it. Aurora's
+    // own App info page (`package:com.aurora.store`), set in a pause (the switch is "Disabled by admin" outside one).
+    AURORA(
+        "aurora", StepNeed.REQUIRED, StepReadBy.PHONE, StepWhen.UPDATE_STORE, StepSummary.COUNT, StepLevel.ACTION,
+        listOf("update_store"), listOf("android.settings.APPLICATION_DETAILS_SETTINGS"),
+        R.string.setup_step_aurora, R.string.setup_how_aurora,
+    ),
     FINGERPRINT(
         "fingerprint", StepNeed.OPTIONAL, StepReadBy.PHONE, StepWhen.ANDROID_LOCK, StepSummary.COUNT, StepLevel.ACTION,
         emptyList(), listOf("android.settings.BIOMETRIC_ENROLL", "android.settings.FINGERPRINT_ENROLL"),
@@ -248,6 +258,8 @@ data class SetupInputs(
     val appGroups: Boolean = false,
     /** Design 144 §7.14: the policy's `launcher_ui.lock_front_reads` - the lock screen reads what is in front. */
     val frontReads: Boolean = false,
+    /** Design 150 §2.6: Aurora is among the reported installed packages and in the allowlist ([updateStoreInput]). */
+    val updateStore: Boolean = false,
 ) {
     companion object {
         val NONE = SetupInputs(0, "system", callsManaged = false, androidLock = false, mapLinksOn = false, mapAppInstalled = false)
@@ -286,7 +298,13 @@ fun setupApplies(step: SetupStep, inputs: SetupInputs, readings: Map<String, Boo
     // Design 144 §7.10: the app groups, or the lock screen's reads while Android's lock is in use (no Child PIN, no
     // glance: no line for it; the reads off are the parent's choice: no line either).
     StepWhen.GROUPS_OR_FRONT_READS -> inputs.appGroups || (inputs.frontReads && inputs.androidLock)
+    StepWhen.UPDATE_STORE -> inputs.updateStore
 }
+
+/** Design 150 §2.6: `update_store` - Aurora among [packages] (the report's installed packages, a hidden app counts) and
+ * in [allowlist], as the server reads the latest report and the policy. */
+fun updateStoreInput(packages: Collection<String>, allowlist: List<String>?): Boolean =
+    com.kidslauncher.mdm.play.AURORA_STORE in packages && allowlist?.contains(com.kidslauncher.mdm.play.AURORA_STORE) == true
 
 /**
  * §2.3: the missing steps, in table order. A step is missing when it applies and its reading is present and `false`

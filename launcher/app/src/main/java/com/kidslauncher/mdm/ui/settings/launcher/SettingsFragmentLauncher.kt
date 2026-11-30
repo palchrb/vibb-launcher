@@ -32,7 +32,9 @@ import com.kidslauncher.mdm.server.RelockTrigger
 import com.kidslauncher.mdm.server.RestrictionsPause
 import com.kidslauncher.mdm.server.WindowRelock
 import com.kidslauncher.mdm.server.AppEnforcer
+import com.kidslauncher.mdm.play.AuroraStore
 import com.kidslauncher.mdm.play.InstallModeStart
+import com.kidslauncher.mdm.play.InstallStore
 import com.kidslauncher.mdm.play.PlayRuntime
 import com.kidslauncher.mdm.server.dto.ProvisioningExtras
 import com.kidslauncher.mdm.server.performMdmSync
@@ -235,36 +237,63 @@ class SettingsFragmentLauncher : PreferenceFragmentCompat() {
             }
         }
 
-        // Play install mode (handy step 7): the parent opens the Play Store for 15 minutes with
-        // the PIN (again, on top of the Settings gate). New apps stay hidden until allowlisted.
-        val installMode = findPreference<Preference>("settings_play_install_mode")
-        updateInstallModeSummary(installMode)
-        installMode?.setOnPreferenceClickListener {
+        bindInstallRow(InstallStore.PLAY)
+        bindInstallRow(InstallStore.AURORA)
+    }
+
+    private fun installRow(store: InstallStore): Preference? = findPreference(
+        when (store) {
+            InstallStore.PLAY -> "settings_play_install_mode"
+            InstallStore.AURORA -> "settings_aurora_install_mode"
+        },
+    )
+
+    /**
+     * Play install mode (handy step 7) and Aurora's by-hand window (design 150 §2.3): the parent opens the store for 15
+     * minutes with the PIN (again, on top of the Settings gate), one store at a time. New apps stay hidden until
+     * allowlisted. Aurora's row is there only while Aurora is the verified update store.
+     */
+    private fun bindInstallRow(store: InstallStore) {
+        val row = installRow(store) ?: return
+        val aurora = store == InstallStore.AURORA
+        if (aurora) {
+            // A package read and two prefs files: off the main thread (code QA nit); hidden until it says.
+            val app = requireContext().applicationContext
+            lifecycleScope.launch {
+                row.isVisible = withContext(Dispatchers.IO) { AuroraStore.verified(app) }
+            }
+        }
+        updateInstallModeSummary(row, store)
+        row.setOnPreferenceClickListener {
             val context = requireContext()
-            if (PlayRuntime.installModeActive(context)) {
+            if (PlayRuntime.installStore(context) == store) {
                 PlayRuntime.endInstallMode(context)
-                installMode.summary = getString(R.string.settings_play_install_mode_summary)
+                updateInstallModeSummary(row, store)
                 return@setOnPreferenceClickListener true
             }
             // The PIN refusals (no PIN, a lockout) show in the PIN dialog; the others keep their
             // toasts (design 24 §2.4).
-            val refusal = when (PlayRuntime.canStart(context)) {
+            val refusal = when (PlayRuntime.canStart(context, store)) {
                 InstallModeStart.OK, InstallModeStart.NO_PIN, InstallModeStart.LOCKED_OUT -> null
-                InstallModeStart.NOT_NEEDED -> R.string.toast_play_install_mode_not_needed
-                InstallModeStart.TIME_LOCKED -> R.string.toast_play_install_mode_time_locked
-                InstallModeStart.NO_PLAY_STORE -> R.string.toast_play_install_mode_no_store
+                InstallModeStart.NOT_NEEDED ->
+                    getString(if (aurora) R.string.toast_aurora_mode_not_needed else R.string.toast_play_install_mode_not_needed)
+                InstallModeStart.TIME_LOCKED -> getString(R.string.toast_play_install_mode_time_locked)
+                InstallModeStart.NO_STORE ->
+                    getString(if (aurora) R.string.toast_aurora_mode_no_store else R.string.toast_play_install_mode_no_store)
+                InstallModeStart.OTHER_OPEN ->
+                    getString(R.string.toast_install_mode_other_open, InstallStore.entries.first { it != store }.label)
             }
             if (refusal != null) {
                 Toast.makeText(context, refusal, Toast.LENGTH_LONG).show()
             } else {
-                // The gate starts install mode on a correct PIN.
+                // The gate starts the window on a correct PIN.
                 ParentPinDialog.show(
                     context,
                     lifecycleScope,
-                    ParentPinEntry.INSTALL_MODE,
-                    title = R.string.settings_play_install_mode_pin_title,
-                    notConfigured = R.string.toast_play_install_mode_needs_pin,
-                ) { updateInstallModeSummary(installMode) }
+                    if (aurora) ParentPinEntry.AURORA_MODE else ParentPinEntry.INSTALL_MODE,
+                    title = if (aurora) R.string.settings_aurora_install_mode_pin_title else R.string.settings_play_install_mode_pin_title,
+                    notConfigured = if (aurora) R.string.toast_aurora_mode_needs_pin else R.string.toast_play_install_mode_needs_pin,
+                ) { updateInstallModeSummary(row, store) }
             }
             true
         }
@@ -525,16 +554,20 @@ class SettingsFragmentLauncher : PreferenceFragmentCompat() {
         }
     }
 
-    private fun updateInstallModeSummary(preference: Preference?) {
-        preference ?: return
-        val until = PlayRuntime.installModeUntil(requireContext())
+    private fun updateInstallModeSummary(preference: Preference, store: InstallStore) {
+        val until = PlayRuntime.windowUntil(requireContext(), store)
         preference.summary = if (until != null) {
             getString(
                 R.string.settings_play_install_mode_active,
                 com.kidslauncher.mdm.ui.ClockFormat.formatUntil(requireContext(), until),
             )
         } else {
-            getString(R.string.settings_play_install_mode_summary)
+            getString(
+                when (store) {
+                    InstallStore.PLAY -> R.string.settings_play_install_mode_summary
+                    InstallStore.AURORA -> R.string.settings_aurora_install_mode_summary
+                },
+            )
         }
     }
 

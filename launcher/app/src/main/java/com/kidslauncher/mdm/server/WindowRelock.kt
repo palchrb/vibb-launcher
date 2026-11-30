@@ -28,7 +28,7 @@ import com.kidslauncher.mdm.calls.OngoingCalls
 import com.kidslauncher.mdm.createWindowChannel
 import com.kidslauncher.mdm.lock.PinLockRuntime
 import com.kidslauncher.mdm.lock.VoipCalls
-import com.kidslauncher.mdm.play.PLAY_STORE
+import com.kidslauncher.mdm.play.AuroraStore
 import com.kidslauncher.mdm.preferences.LauncherPreferences
 import com.kidslauncher.mdm.server.dto.RelockReport
 import com.kidslauncher.mdm.timerules.TimeRuleAlarm
@@ -429,11 +429,13 @@ object WindowRelock {
             if (openWindows().isNotEmpty() || store(app).marker().pending) return false
             val pkg = installedPackages(app, withInstaller = true, only = packageName).firstOrNull() ?: return false
             val store = store(app)
+            // Design 150 §2.6: Aurora among them while it is the verified update store.
+            val trusted = AuroraStore.trustedInstallers(app)
             synchronized(WindowRelockStore.LOCK) {
                 val before = store.blocked()
                 val pins = lockedSigners(store)
                 val now = System.currentTimeMillis()
-                val after = blockAfterInstall(pkg, before, pins, setOf(PLAY_STORE, app.packageName), now, store.allowed()) ?: return false
+                val after = blockAfterInstall(pkg, before, pins, trusted, now, store.allowed()) ?: return false
                 val note = if (packageName in after && packageName !in before) {
                     mapOf(packageName to BlockNote(blockReason(pkg, pins[packageName], null), BlockFound.INSTALL, now))
                 } else {
@@ -608,7 +610,7 @@ object WindowRelock {
 
         override fun lockedSigners() = lockedSigners(store(app))
 
-        override fun trustedInstallers() = setOf(PLAY_STORE, app.packageName)
+        override fun trustedInstallers() = AuroraStore.trustedInstallers(app)
 
         override fun apply() = AppEnforcer.applyCurrent(app)
 

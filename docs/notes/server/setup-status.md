@@ -35,6 +35,7 @@
   reads. Quiet rows under Valgfritt with a switch that ticks them, `setup.why.<key>` then `setup.how.<key>` behind the
   ⓘ; never counted, never orange, nothing on any other page. They ride in the existing `setup.ticked` and the tick
   routes; the contract's `needed` rows list them as missing unless ticked, and one row ticks all four.
+- **`aurora`** (design 150 §2.6): required, `When::UpdateStore` (`update_store_input`: the latest report's `installed_apps` list `com.aurora.store` and the allowlist has it), read from the report's `setup.aurora`. Feature `update_store`: its line at Device › Apps' `#allowed`.
 - **Storage** (migration 0157): `device_status.setup_json`, `setup_hold_until_ms` (`min(hold_until_ms, arrival +
   hold_left_ms)`), `device_setup_ticks` (the parent steps ticked, `by_phone`).
 - **The hold** (`models::DeviceStatus::paused_at`): a report with `setup_hold_until_ms` stays paused until it, never past

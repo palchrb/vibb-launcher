@@ -45,6 +45,10 @@ enum class ParentPinEntry(val wire: String) {
     /** Design 102 §3.2: the Wi-Fi sign-in's keypad - one-shot: a match approves exactly this opening, on this network,
      * and nothing after (no window). */
     WIFI_SIGNIN("wifi_signin"),
+
+    /** Design 150 §2.3: Settings' "Install from Aurora" - install mode's window for Aurora (the server's
+     * `Entry::AuroraMode`). */
+    AURORA_MODE("aurora_mode"),
 }
 
 sealed interface ParentPinResult {
