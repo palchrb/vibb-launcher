@@ -4492,3 +4492,46 @@ Not settled: a real night (Doze maintenance windows, the natural hourly job, the
 
 Each emulator was shut down (`adb shell sync`, `emu kill`) right after its last row (Android 16 at 13:12:18, Android 14
 at 13:26:29 UTC), the lock released, the AVD copies deleted and the page server stopped.
+
+## 6cu. Design 150 G4: a stuck Aurora session in a living process when the window opens - run 2026-11-30
+
+With the owner's OK (2026-11-30, daytime), one emulator at a time on port 5556 under `/home/palchrb/heavy.lock`: a
+wiped copy of `jelly36` (Android 16, Play image, 13:51-14:24 UTC) and a wiped copy of `compat34` (Android 14,
+google_apis, 14:25-14:35 UTC), both deleted afterwards. §6ct's setup, not Vibb: `probe.fakevibb` as Device Owner (its
+`Cmd` receiver suspends Aurora and sets/clears `DISALLOW_INSTALL_UNKNOWN_SOURCES` + `_GLOBALLY`), Aurora 4.8.4 (F-Droid,
+`adb install`, install op and battery exemption set, anonymous login), Fossify Calculator v9 by Aurora's Manual
+download (owner Aurora), v10 on Play. The window here is the two DPM calls by hand; device times run ahead of UTC (the
+clock was moved past Aurora's 3 h period). Probe apps and scripts stayed in the session's scratch dir.
+
+Each row: **closed** (suspended + both restrictions) -> Aurora's `UpdateWorker` runs -> v10 downloaded and committed,
+`status=-1` (the `CONFIRM_INSTALL` start blocked as a background launch) -> **open** (unsuspend + lift both) with
+Aurora's pid unchanged -> 120-155 s of nothing done -> Aurora's in-process work -> by hand: Aurora › Fossify ›
+Update, same pid (only to see what Android does with the second commit).
+
+| Row | The closed run | Open, process alive | Second commit of the same session |
+|---|---|---|---|
+| 1 (16) | forced (`cmd jobscheduler run -f`, process alive), session 603661378 `status=-1`, pid 9312 | nothing in 155 s; v9; the session stays `Active`; no `UpdateWorker` job left to run; a forced in-process `CacheWorker` ran but didn't bring it back; then the low memory killer killed the cached process (`oom_score_adj 905`) | not reached: the next start (a forced job) abandoned it (`status=3, INSTALL_FAILED_ABORTED: Session was abandoned`) |
+| 2 (16) | natural (`idle-maintenance`, not forced), session 1040360517, pid 12224 | nothing in 120 s; `run -f ... 8` (its job id): "Could not find job 8"; `idle-maintenance`: nothing | `already queued` -> `Continuing with installation of file:///data/app/vmdl1040360517.tmp` -> `installation completed` -> `status=0, INSTALL_SUCCEEDED` - **no prompt**, v10 |
+| 3 (16) | natural, session 922175018, pid 15015 | nothing in 120 s; forced in-process `CacheWorker` and `idle-maintenance`: nothing | the same, `status=0`, v10, no prompt (Aurora's v10 files had been purged by installd meanwhile; it re-downloaded, then committed the old session) |
+| 4 (14) | natural, session 1529451449, pid 8004 | nothing in 120 s; "Could not find job 2"; forced `CacheWorker`, `idle-maintenance`: nothing | the same, `status=0`, v10, no prompt |
+
+**Why no run comes (WorkManager, seen on 14 and 16, 4/4):** after each `UpdateWorker` run - forced or natural - WorkManager
+logs `Scheduling work ID <UpdateWorker> Job ID n` a few ms before `jobFinished`, yet `dumpsys jobscheduler` shows no such
+job afterwards (only the hourly `CacheWorker`); WorkManager still counts it as scheduled, so an in-process `CacheWorker`
+run (`GreedyScheduler: Ignoring ... Requires device idle`) doesn't put it back. It came back only at a process start
+WorkManager reads as a force stop (`WM-ForceStopRunnable: Application was force-stopped, rescheduling`): after
+`am force-stop` (16) and after `am kill` (14) - which is how §6ct's in-window runs happened. A start after the low
+memory killer's kill (row 1) only logged `Performing cleanup operations`: no `UpdateWorker` job (one observation).
+
+**Read for design 150:**
+- **G4 fails as asked**: with Aurora's process alive when the window opens, the update does not go in with no user
+  action - Android doesn't retry the pending session (3/3 rows), and Aurora's own next run doesn't come in that process.
+- What does work: a second commit of the same pending session (Aurora's `already queued` path) once both restrictions
+  are lifted installs silently on 14 and 16 (3/3, `status=0`, no `CONFIRM_INSTALL`). Something only has to make Aurora
+  call `install()` again inside the window, or restart its process so the session is abandoned and the run rescheduled.
+- Not tested: how Vibb could do that without showing Aurora (no DPM call restarts another app's process; hiding it is
+  what design 150 §2.2 rules out). For G5: if a low-memory kill really leaves `UpdateWorker` unscheduled, Aurora may check only after a force
+  stop or a reboot - a real night on the Jelly is the test.
+
+Each emulator was shut down (`adb shell sync`, `emu kill`) right after its last row (Android 16 at 14:24:44, Android 14
+at 14:35:31 UTC), the lock released and the AVD copies deleted.
