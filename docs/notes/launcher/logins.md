@@ -205,8 +205,9 @@ when the login is done (the user, 2026-11-19).
   - **After ✕ or Back** (revision 4, §11, the owner's yes to Q3): the window stays open 2 minutes
     (`LOGIN_CLOSE_GRACE_MS`, `closedSince`), so the app's retry goes straight to Chrome with the app as the client. At
     its end the front read as for the tab grace: Chrome in front keeps the window under the tab grace's rule, else
-    `closed`. The cap, the lock, the apply's `rule`/`tightened` and `stale` still end it first; Home isn't watched in
-    those 2 minutes. The screen watch is the window's (`syncScreenWatch`), not the anchor's; a run-out grace waiting for
+    `closed`. The cap, the lock, the apply's `rule`/`tightened` and `stale` still end it first (an ending event names
+    the end even with a grace run out); Home isn't watched in those 2 minutes. A caller that asked for a result (an
+    Auth Tab, `startActivityForResult`) gets ✕'s `RESULT_CANCELED`, so its window ends `result` at once, no grace. The screen watch is the window's (`syncScreenWatch`), not the anchor's; a run-out grace waiting for
     its read still counts as open (`loginWindowCountsOpen`).
   - **What that doesn't reach:** androidx's `getPackageName(ctx, null)` finds no provider during a window (it tries
     only the default handler, Vibb One). Residue: a callback by https App

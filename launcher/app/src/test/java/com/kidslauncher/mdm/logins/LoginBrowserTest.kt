@@ -419,6 +419,8 @@ class LoginBrowserTest {
     fun `the close grace after the tab's close`() {
         val now = 1_000_000L
         assertEquals(WindowStep(null, now), loginGraceAfterFront(GraceFront.CHROME, WindowEvent.CHECK, now, "closed"))
+        // Code QA nit: a late shown after ✕ is no tab of Vibb's coming back: Chrome in front still gets a tab grace.
+        assertEquals(WindowStep(null, now), loginGraceAfterFront(GraceFront.CHROME, WindowEvent.TAB_SHOWN, now, "closed"))
         assertEquals(WindowStep(null, null, now - LOGIN_CLOSE_GRACE_MS + LOGIN_GRACE_REREAD_MS), loginGraceAfterFront(GraceFront.UNSURE, WindowEvent.CHECK, now, "closed"))
         assertEquals(WindowStep("closed", null), loginGraceAfterFront(GraceFront.OTHER, WindowEvent.CHECK, now, "closed"))
         assertEquals(WindowStep("closed", null), loginGraceAfterFront(GraceFront.NO_ACCESS, WindowEvent.CHECK, now, "closed"))
@@ -444,6 +446,9 @@ class LoginBrowserTest {
         val open = window.substringAfter("fun open(").substringBefore("\n    }\n")
         val underLock = open.substringAfter("synchronized(lock) {").substringBefore("\n        }\n")
         assertTrue(underLock.contains("closedSince = null"))
+        // Code QA nit: a refused unhide under an open window ends it through the end path.
+        assertTrue(underLock.contains("endOpen = true"))
+        assertTrue(open.contains("if (endOpen) step(context.applicationContext, WindowEvent.RULE)"))
         assertTrue(window.contains("return loginWindowCountsOpen(step.end)"))
         assertTrue(window.substringAfter("private fun schedule(").contains("windowDeadline(record, graceSince, closedSince)"))
         // The screen lock ends the close grace too: the watch is the window's, the anchor has none.

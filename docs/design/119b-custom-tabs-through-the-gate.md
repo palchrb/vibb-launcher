@@ -13,7 +13,7 @@ Revision 3 (2026-11-30, approved by the owner, built on branch `stub-off-in-wind
 window is open (§10). Code QA 0H 1M 2L 3 nits, all taken (§10's last part). E6 owed.
 
 Revision 4 (2026-11-30, the owner's yes to Q3, built on branch `close-grace`): the window stays open for 2 minutes after
-✕ or Back on Vibb One's tab (§11). Code QA and E6 h owed.
+✕ or Back on Vibb One's tab (§11). Code QA 0H 0M 3L 5 nits, all taken (§11's last part). E6 h owed.
 
 ## 1. The finding (the owner's Jelly Star, Android 16, 2026-11-30)
 
@@ -386,15 +386,19 @@ tabs in those 2 minutes go to Chrome directly (no gate note, no "Stoppet nylig":
 
 **The rule** (pure, in `loginWindowStep`; the close grace's start `closedSince` in memory next to the tab grace's):
 - ✕ or Back (the anchor resumed, `ANCHOR_RESUMED`, also an anchor recreated after its tab closed, code QA L7) starts the
-  close grace; the anchor finishes as before. A running tab grace gives way to it. Vibb One's tab is gone, so its late
-  `TAB_HIDDEN`/`TAB_SHOWN` change nothing.
+  close grace; the anchor finishes as before. A running tab grace gives way to it, also one that has just run out and
+  waits for its check or read (code QA L1). Vibb One's tab is gone, so its late `TAB_HIDDEN`/`TAB_SHOWN` change nothing.
+- **Not for a caller that asked for a result** (`startActivityForResult`, an Auth Tab): ✕ hands Chrome's
+  `RESULT_CANCELED` to the gate before it resumes, so the window ends `result` at once, as before - the login's flow
+  is back with the app. Such an app's retry meets the stub and a new window.
 - **2 minutes later** the window ends `closed` - after the front read (design 144's, as the tab grace's: rev 3's code
   QA M, `graceAsksFront`): Chrome in front (the app's own retry tab) keeps the window under the tab grace's rule, a new
   60 s grace from now, read again at its end; unsettled reads again in 5 s; anything else or no usage access ends it
   `closed`. Without this read the grace's end would hide Chrome under a BankID login the retry started.
 - **Earlier ends, as before:** the 5 minutes from the first opening (`timeout`, checked first), the screen locked
   (`locked`), the apply's `rule` (a time rule, a pause or the override, the role off) and `tightened`, a record of
-  another boot or process (`stale`), and a later window's `done` or `result`.
+  another boot or process (`stale`), and a later window's `done` or `result`. Such an event names the end even when a
+  grace has run out unread (code QA L2: `locked`, not `closed` or `left`).
 - **Home or another app in front:** not watched during the close grace - the app the kid returns to is in front then
   by design, and the 2 minutes bound it (Home costs at most those 2 minutes, not 60 s). The tab grace (60 s) still
   runs before ✕.
@@ -402,14 +406,17 @@ tabs in those 2 minutes go to Chrome directly (no gate note, no "Stoppet nylig":
   the point. A new tab through the gate (an app with androidx's plain lookup, a plain `VIEW`) opens as a second link:
   the first opening's 5 minutes, both graces reset under the window's lock, a new anchor.
 - **The screen watch** moved from the anchor to the window (`LoginWindow.syncScreenWatch`, on its worker): on while a
-  window is open, the close grace included, off at its end.
+  window is open, the close grace included, off at its end. Synced at every step that keeps the window, so a failed
+  registration is tried again at the next one (code QA nit).
 - **Open while a run-out grace waits for its read** (`loginWindowCountsOpen`): the plan's Chrome, `chromeStep` and the
   stub's switch read the window as open until the read answers, so an apply in between doesn't hide Chrome under a tab
   the read keeps. The read is bounded by the 5 minutes. This also closes the same gap for rev 3's tab grace.
 
 **Fail closed across process death.** `closedSince` is in memory like the tab grace: a dead main process's record is
 `stale` at the next process start and at every apply, and the 5 minutes' inexact alarm (`LoginWindowReceiver`) wakes a
-process that stays dead. The live process's handler timer runs to the nearest end (`windowDeadline`: the cap, the tab
+process that stays dead. So a main process that dies in the close grace leaves Chrome out (with only the listed sites)
+until Vibb One starts again - at once as Home in practice - or at worst until that alarm, which Android may delay as an
+inexact one (code QA L3: left as it is; the same bound as rev 3's tab grace). The live process's handler timer runs to the nearest end (`windowDeadline`: the cap, the tab
 grace or the close grace). The stub and Chrome follow the window as in §10: an end outside the apply switches the stub
 back at once.
 
@@ -429,3 +436,17 @@ window's, none in the anchor).
 |---|---|---|
 | h | A window from the probe's first try (stub -> gate); ✕ on Vibb One's tab; within 2 minutes the probe looks up a provider again (its helper scan) and opens a tab to the listed page, which `setTimeout`-redirects to the App Link with no gesture; then the same with no retry, and with Home pressed after ✕ | the window kept after ✕ (no `closed` in logcat); the scan finds Chrome; Chrome's tab in the probe's task with the probe as its client; the redirect hands off to the probe; at 2 minutes with the probe's tab in front "the closed grace ran out with chrome in front: the window kept". No retry, or Home: `closed` 2 minutes after ✕, Chrome hidden, `query-services` Vibb One again |
 | J1 addition (rev 4) | Vipps's BankID registration: ✕ on the first tab if Vipps doesn't hand off, then retry in Vipps within 2 minutes | the retry's `START` with `pkg=com.android.chrome` from Vipps (not Vibb One), BankID back in Vipps |
+
+**Code QA (2026-11-30, on 337ab1d70: 0H 0M 3L 5 nits, all taken).**
+- **L1:** ✕ just after the tab grace ran out (its read out, or before the tick) ended `left` at once. Now ✕ wins over a
+  run-out tab grace and starts the close grace (a `window` row).
+- **L2:** a run-out grace caught `SCREEN_LOCKED`, `RULE` and `TIGHTENED` and reported `closed`/`left`. Now an ending
+  event names the end (`done`, `result`, `locked`, `rule`, `tightened`), checked before the graces (rows).
+- **L3:** a process death in the close grace is bounded by `stale` at the restart and the inexact 5 minutes' alarm;
+  left as it is, said above.
+- **Nits:** `loginGraceAfterFront`'s "no new grace for Vibb's tab shown again" only for `left` (a test for `closed`);
+  the stale comments (the anchor's restore, `loginGraceAfterFront`, `duringApply`); the screen watch synced at every
+  step, so a failed registration is retried; a refused unhide under an already open window (a second link) ends that
+  window through the end path (`rule`: its `last_window`, Chrome hidden, the anchors, the stub) instead of a bare
+  removal of its record - a first window's refused unhide still just removes its record; the for-result caller's
+  `result` at once (above).

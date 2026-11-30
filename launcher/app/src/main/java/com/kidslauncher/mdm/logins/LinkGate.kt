@@ -268,14 +268,15 @@ fun graceAsksFront(end: String?, event: WindowEvent): Boolean =
 fun loginWindowCountsOpen(end: String?): Boolean = end == null || graceAsksFront(end, WindowEvent.CHECK)
 
 /**
- * Rev 3 (code QA M): a grace that ran out - Vibb's tab hidden for [LOGIN_TAB_GRACE_MS] - after the front read [front]
- * at [nowElapsed], for the [event] that found it. Chrome in front (an app's own tab, the retry revision 3 is for,
- * covers Vibb's) keeps the window: a new grace from now (none for Vibb's tab shown again); an unsettled front is read
- * again after [LOGIN_GRACE_REREAD_MS]; anything else - another app, Home, no usage access - ends it `left`, the 60 s
- * rule as before. [LOGIN_WINDOW_MAX_MS] and every other end still hold.
+ * Rev 3 (code QA M): a grace that ran out - [end] `left` (Vibb's tab hidden for [LOGIN_TAB_GRACE_MS]) or, rev 4,
+ * `closed` ([LOGIN_CLOSE_GRACE_MS] after ✕) - after the front read [front] at [nowElapsed], for the [event] that found
+ * it. Chrome in front (an app's own tab, the retry revisions 3 and 4 are for) keeps the window under the tab grace's
+ * rule: a new tab grace from now (none when Vibb's own tab was shown again, `left` only); an unsettled front is read
+ * again after [LOGIN_GRACE_REREAD_MS], in the same grace; anything else - another app, Home, no usage access - ends it
+ * [end]. [LOGIN_WINDOW_MAX_MS] and every other end still hold.
  */
 fun loginGraceAfterFront(front: GraceFront, event: WindowEvent, nowElapsed: Long, end: String = "left"): WindowStep = when (front) {
-    GraceFront.CHROME -> WindowStep(null, if (event == WindowEvent.TAB_SHOWN) null else nowElapsed)
+    GraceFront.CHROME -> WindowStep(null, if (event == WindowEvent.TAB_SHOWN && end == "left") null else nowElapsed)
     GraceFront.UNSURE -> if (end == "closed") {
         WindowStep(null, null, nowElapsed - LOGIN_CLOSE_GRACE_MS + LOGIN_GRACE_REREAD_MS)
     } else {
@@ -290,11 +291,13 @@ data class WindowStep(val end: String?, val graceSince: Long?, val closedSince: 
 
 /**
  * §4.4: one event on an open window at [nowElapsed]. A record of another boot or main process is `stale`; past
- * [LOGIN_WINDOW_MAX_MS] from the opening `timeout`; past [LOGIN_CLOSE_GRACE_MS] after ✕ `closed` (rev 4); a grace past
- * [LOGIN_TAB_GRACE_MS] `left`. Then the event: the tab hidden starts the grace (a running one keeps its start), shown
- * cancels it; the anchor destroyed by the system is `done`; resumed after the tab (✕ or Back) starts the close grace
- * ([closedSince], rev 4: the tab grace gives way, and Vibb's tab is gone, so its late hidden/shown change nothing); the
- * result `result`; the keyguard `locked`; the apply's `rule`/`tightened`.
+ * [LOGIN_WINDOW_MAX_MS] from the opening `timeout`. Then an event that ends the window names the end, even with a grace
+ * run out (rev 4 code QA L2): the anchor destroyed by the system `done`, the result `result`, the keyguard `locked`, the
+ * apply's `rule`/`tightened`. Past [LOGIN_CLOSE_GRACE_MS] after ✕ `closed` (rev 4). Resumed after the tab (✕ or Back)
+ * starts the close grace ([closedSince], rev 4) - also over a tab grace that ran out (code QA L1: the kid came back
+ * and closed the tab); the tab grace gives way, and Vibb's tab is gone, so its late hidden/shown change nothing. A tab
+ * grace past [LOGIN_TAB_GRACE_MS] `left`. Else the tab hidden starts the grace (a running one keeps its start), shown
+ * cancels it.
  */
 fun loginWindowStep(
     record: WindowRecord?,
@@ -308,18 +311,21 @@ fun loginWindowStep(
     record ?: return WindowStep(null, null)
     if (record.boot != boot || record.process != process) return WindowStep("stale", null)
     if (nowElapsed - record.openedElapsed !in 0 until LOGIN_WINDOW_MAX_MS) return WindowStep("timeout", null)
+    when (event) {
+        WindowEvent.ANCHOR_DESTROYED -> return WindowStep("done", null)
+        WindowEvent.RESULT -> return WindowStep("result", null)
+        WindowEvent.SCREEN_LOCKED -> return WindowStep("locked", null)
+        WindowEvent.RULE -> return WindowStep("rule", null)
+        WindowEvent.TIGHTENED -> return WindowStep("tightened", null)
+        else -> Unit
+    }
     if (closedSince != null && nowElapsed - closedSince >= LOGIN_CLOSE_GRACE_MS) return WindowStep("closed", null)
+    if (event == WindowEvent.ANCHOR_RESUMED) return WindowStep(null, null, closedSince ?: nowElapsed)
     if (graceSince != null && nowElapsed - graceSince >= LOGIN_TAB_GRACE_MS) return WindowStep("left", null)
     return when (event) {
-        WindowEvent.CHECK -> WindowStep(null, graceSince, closedSince)
         WindowEvent.TAB_HIDDEN -> if (closedSince != null) WindowStep(null, null, closedSince) else WindowStep(null, graceSince ?: nowElapsed)
         WindowEvent.TAB_SHOWN -> WindowStep(null, null, closedSince)
-        WindowEvent.ANCHOR_DESTROYED -> WindowStep("done", null)
-        WindowEvent.ANCHOR_RESUMED -> WindowStep(null, null, closedSince ?: nowElapsed)
-        WindowEvent.RESULT -> WindowStep("result", null)
-        WindowEvent.SCREEN_LOCKED -> WindowStep("locked", null)
-        WindowEvent.RULE -> WindowStep("rule", null)
-        WindowEvent.TIGHTENED -> WindowStep("tightened", null)
+        else -> WindowStep(null, graceSince, closedSince)
     }
 }
 

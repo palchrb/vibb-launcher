@@ -102,13 +102,17 @@ object LoginWindow {
      */
     fun open(context: Context, session: Boolean, stillAllowed: () -> Boolean): Boolean {
         appContext = context.applicationContext
+        // Rev 4 code QA nit: a refused unhide under a window that was already open ends that window through the end
+        // path (its `last_window`, Chrome hidden, the anchors, the stub), not by a bare removal of its record.
+        var endOpen = false
         val opened = synchronized(lock) {
             if (!stillAllowed()) {
                 Log.i(LOG_TAG, "No login window: its conditions changed before it opened")
                 return@synchronized false
             }
             val now = SystemClock.elapsedRealtime()
-            val record = windowOpenRecord(readRecord(context), now, System.currentTimeMillis(), BootClock.bootCount(), processToken(), session)
+            val existing = readRecord(context)
+            val record = windowOpenRecord(existing, now, System.currentTimeMillis(), BootClock.bootCount(), processToken(), session)
             prefs(context).edit().putString(KEY_RECORD, ServerJson.encodeToString(WindowRecord.serializer(), record)).commit()
             val ok = try {
                 dpm(context).setApplicationHidden(admin(context), CHROME_PACKAGE, false) ||
@@ -117,7 +121,10 @@ object LoginWindow {
                 Log.w(LOG_TAG, "Couldn't unhide Chrome: ${e.javaClass.simpleName}")
                 false
             }
-            if (!ok) prefs(context).edit().remove(KEY_RECORD).commit()
+            if (!ok) {
+                if (existing != null && record.openedElapsed == existing.openedElapsed) endOpen = true
+                else prefs(context).edit().remove(KEY_RECORD).commit()
+            }
             // Rev 4: a new tab through the gate during the close grace keeps the window - under the lock, so a step
             // can't end the window on the old close grace between the record and here.
             if (ok) {
@@ -131,10 +138,9 @@ object LoginWindow {
         }
         if (opened) {
             schedule(context)
-            val app = context.applicationContext
-            worker.execute { syncScreenWatch(app) }
             Log.i(LOG_TAG, "A login window is open")
         }
+        if (endOpen) step(context.applicationContext, WindowEvent.RULE)
         return opened
     }
 
@@ -260,7 +266,9 @@ object LoginWindow {
     /**
      * Rev 4 (worker only): the screen-off watch follows [isOpen] - on while a window is open, the close grace included
      * (no anchor then), off once it ended. Reads the state, so the order of the posts doesn't matter. The screen off
-     * with a secure lock ends the window `locked`.
+     * with a secure lock ends the window `locked`. Synced at each [schedule] (the opening, every step that keeps the
+     * window) and at the end, so a registration that failed is tried again at the window's next step; the grace and the
+     * 5 minutes bound a window without the watch.
      */
     private fun syncScreenWatch(context: Context) {
         val open = try {
@@ -302,8 +310,9 @@ object LoginWindow {
 
     /**
      * From `AppEnforcer.applyHeld`, on its thread: a window that is over (`stale` after a restart or a reboot,
-     * `timeout`, `left`) ends - with Chrome hidden - and one whose rule no longer holds ends `rule` ([ruleEnds]: a time
-     * rule, the role off or not ready, the gate off, Play's update window, a pause's start or end).
+     * `timeout`; a run-out grace, `left` or rev 4's `closed`, after its front read) ends - with Chrome hidden - and one
+     * whose rule no longer holds ends `rule` ([ruleEnds]: a time rule, the role off or not ready, the gate off, Play's
+     * update window, a pause's start or end).
      */
     fun duringApply(context: Context, ruleEnds: Boolean) {
         appContext = context.applicationContext
@@ -370,6 +379,8 @@ object LoginWindow {
     // --- the timer and its backstop ---
 
     private fun schedule(context: Context) {
+        val app = context.applicationContext
+        worker.execute { syncScreenWatch(app) }
         val record = synchronized(lock) { readRecord(context) } ?: return
         val at = windowDeadline(record, graceSince, closedSince)
         main.removeCallbacks(tick)

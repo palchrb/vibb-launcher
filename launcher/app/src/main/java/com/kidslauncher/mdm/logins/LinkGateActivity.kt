@@ -74,7 +74,7 @@ class LinkGateActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         // A restore: after a process death that window ended with the process (L5, `stale`); an anchor recreated by a
         // configuration change it doesn't handle (a SIM swap, say) comes back only once its tab is gone - the tab
-        // closed (code QA L7), so the window ends now, not by the grace or the ceiling.
+        // closed (code QA L7), so the window's close grace starts now (design 119b rev 4), as after ✕.
         if (savedInstanceState != null) {
             if (savedInstanceState.getBoolean(STATE_ANCHOR)) LoginWindow.event(applicationContext, WindowEvent.ANCHOR_RESUMED)
             return finishGate()
