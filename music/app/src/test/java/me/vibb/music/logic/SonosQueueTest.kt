@@ -226,4 +226,35 @@ class SonosQueueTest {
         assertNull(didlTitle("NOT_IMPLEMENTED"))
         assertNull(didlTitle(null))
     }
+
+    @Test
+    fun `d151 after and before a row - gaps, duplicates, before the first slot, past the last, the wrap`() {
+        // our listing A, C, D, A; the queue: ep9 A ep9 C D ep9 A ep9
+        val m = QueueMap(listOf(a, c, d, a), read(ep9, a, ep9, c, d, ep9, a, ep9))
+        assertEquals("from the unlisted row 3: C (slot 4)", 1, m.after(3))
+        assertEquals("before it: the first A (slot 2)", 0, m.before(3))
+        assertEquals("before the first slot: nothing", null, m.before(2))
+        assertEquals("from row 1: the first A", 0, m.after(1))
+        assertEquals("past the last slot: nothing", null, m.after(7))
+        assertEquals("the second A by its own slot", 3, m.before(8))
+        assertEquals("an item our queue lacks is passed over", 2, m.after(3) { it != 1 })
+        assertEquals("next past the last wraps to the first slot", 0, m.stepListed(8, forward = true))
+        assertEquals("previous before the first wraps to the last", 3, m.stepListed(1, forward = false))
+        assertEquals(2, m.stepListed(4, forward = true))
+        assertEquals(1, m.stepListed(5, forward = false))
+        assertNull("nothing slotted", QueueMap(listOf(e), read(a, c)).stepListed(1, forward = true))
+    }
+
+    @Test
+    fun `d151 qa M2 retarget - never a song twice, never a song skipped unheard`() {
+        // our listing C D E; the queue C X(dead) D E; the kid saw X (row 2) and pressed next: D (row 3) asked
+        val m = QueueMap(listOf(c, d, e), read(c, ep9, d, e))
+        assertNull("still on X: as asked", m.retarget(3, 2, live = 2, liveRelS = 9.0, forward = true))
+        assertNull("nothing read: as asked", m.retarget(3, 2, live = null, liveRelS = null, forward = true))
+        assertEquals("Sonos just started D itself: nothing sent", Retarget(3, jump = false), m.retarget(3, 2, live = 3, liveRelS = 0.4, forward = true))
+        assertEquals("no RelTime: never skipped unheard", Retarget(3, jump = false), m.retarget(3, 2, live = 3, liveRelS = null, forward = true))
+        assertEquals("on D a while: from there", Retarget(4), m.retarget(3, 2, live = 3, liveRelS = 20.0, forward = true))
+        assertNull("just onto another row: as asked", m.retarget(3, 2, live = 4, liveRelS = 1.0, forward = true))
+        assertEquals("previous from where it is", Retarget(1), m.retarget(1, 2, live = 3, liveRelS = 20.0, forward = false))
+    }
 }

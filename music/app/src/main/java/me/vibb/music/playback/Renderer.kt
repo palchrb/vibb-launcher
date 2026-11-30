@@ -77,6 +77,19 @@ interface Renderer {
 
     /** A seek within the current item. */
     fun seekTo(ms: Long)
+
+    /**
+     * Next ([forward]) or previous from where the renderer really is, when that isn't [currentIndex] (design 151 §3 B: a
+     * room playing a row of a share link's queue our list doesn't name): the item to go to, or null - the service's own
+     * `nextAction`/`previousAction`. Null for every other case and renderer.
+     */
+    fun stepFrom(forward: Boolean): Int? = null
+
+    /**
+     * The renderer plays something our queue doesn't name (design 151 §3 B: a room's unmapped look): [currentIndex] only
+     * marks a place near it, so nothing counts as started there (no news cleared, no played mark).
+     */
+    val offQueue: Boolean get() = false
     fun clear()
 
     /**

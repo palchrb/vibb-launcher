@@ -7,6 +7,7 @@ import me.vibb.music.logic.QUEUE_MAX_PAGES
 import me.vibb.music.logic.QUEUE_PAGE
 import me.vibb.music.logic.QueueMap
 import me.vibb.music.logic.QueueRead
+import me.vibb.music.logic.Retarget
 import me.vibb.music.logic.positionNearest
 import me.vibb.music.logic.queuePagesAround
 import me.vibb.music.logic.redactUri
@@ -148,10 +149,12 @@ data class PlayResult(
     val restored: Boolean = false,
     /** A share link's start (design 54 §2.2): where it plays and what of the queue was read; null for every other play. */
     val share: ShareStart? = null,
+    /** Design 151 qa M2: false when the speaker already played the step's row by itself - nothing was sent (no event owed). */
+    val sent: Boolean = true,
 ) {
     /** A Storytel play's uri (and the DIDL's `res`) is a signed URL: neither is printed (design 26b §0). */
     override fun toString(): String =
-        "PlayResult(uid=$uid, uri=${redactUri(uri)}, sought=$sought, didl=${didl.length} chars, volume=$volume, restored=$restored, share=$share)"
+        "PlayResult(uid=$uid, uri=${redactUri(uri)}, sought=$sought, didl=${didl.length} chars, volume=$volume, restored=$restored, share=$share, sent=$sent)"
 }
 
 class SonosTransport(
@@ -475,6 +478,7 @@ class SonosTransport(
         listed: List<String>? = null,
         index: Int? = null,
         gate: () -> Boolean = { true },
+        retarget: ((live: Int?, liveRelS: Double?) -> Retarget?)? = null,
     ): PlayResult? = mutex.withLock {
         val uid = session.uid
         if (uid == null || uid != ifUid || session.kind != Kind.SPOTIFY_SHARELINK) return@withLock null
@@ -485,15 +489,34 @@ class SonosTransport(
             if (read == null || listed == null || i == null) null else QueueMap(listed, read).slotOf(i)
         } ?: throw NotInQueue("no queue position for that item")
         val spk = speakers.speaker(uid, verify = true, budgetMs = null)
+        // design 151 §3 B (qa M2): a step from a row our list doesn't name reads `Track` and `RelTime` once more, before
+        // the hush - the speaker may have moved on since the poll; [retarget] says where the step goes from there (null:
+        // as asked), or that the speaker already started the asked row by itself (nothing sent)
+        val re = retarget?.let { f ->
+            val live = try {
+                spk.positionInfo()
+            } catch (e: SonosException) {
+                log("share: the step's Track read failed (${failureReason(e)}) - the step as asked")
+                null
+            }
+            live?.let { f(it.track?.toIntOrNull(), hmsToS(it.relTime)) }
+        }
+        val to = re?.position ?: target
+        if (re != null && !re.jump && startS < 5) {
+            if (!gate()) return@withLock null
+            log("share: the speaker already started the step's row - nothing sent")
+            val read = session.shareRead ?: QueueRead(to, emptyMap(), null)
+            return@withLock PlayResult(uid, queueUri(uid), true, "", null, share = ShareStart(to, read.length, to, true, 0, read), sent = false)
+        }
         val unhush = hush(spk, startS)
         val result = try {
             val capped = capRow(spk, uid, cap, members)
             if (!gate()) return@withLock null
-            playFromQueue(spk, uid, target)
+            playFromQueue(spk, uid, to)
             session.jumped(hintS)
             if (capped != null) session.ownVolume(capped)
             val sought = if (startS >= 5) seekSettled(spk, startS) else true
-            PlayResult(uid, queueUri(uid), sought, "", capped, share = ShareStart(target, session.shareRead?.length ?: target, target, true, 0, session.shareRead ?: QueueRead(target, emptyMap(), null)))
+            PlayResult(uid, queueUri(uid), sought, "", capped, share = ShareStart(to, session.shareRead?.length ?: to, to, true, 0, session.shareRead ?: QueueRead(to, emptyMap(), null)))
         } finally {
             unhush()
         }

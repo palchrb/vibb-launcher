@@ -105,6 +105,37 @@ class QueueMap(private val listed: List<String>, val read: QueueRead) {
     /** The confirm (§2.5): the polled [position] holds our item whose uri is [uri]. */
     fun verifies(position: Int, uri: String?): Boolean = itemAt(position)?.let { listed[it] == uri } == true
 
+    /**
+     * Design 151 §3 B: from queue [position] (a row our listing may not name) the listed item whose slot comes first after
+     * it, among those [accept]ed (our queue holds them); null past the last.
+     */
+    fun after(position: Int, accept: (Int) -> Boolean = { true }): Int? =
+        items.keys.filter { it > position && accept(items.getValue(it)) }.minOrNull()?.let { items[it] }
+
+    /** Design 151 §3 B: the listed item whose slot comes last before queue [position], among those [accept]ed; null before the first. */
+    fun before(position: Int, accept: (Int) -> Boolean = { true }): Int? =
+        items.keys.filter { it < position && accept(items.getValue(it)) }.maxOrNull()?.let { items[it] }
+
+    /**
+     * Design 151 §3 B: next ([forward]) or previous from queue [position] - [after] or [before] it, past the ends the
+     * usual wrap (the first slot, the last); null when no [accept]ed item has a slot.
+     */
+    fun stepListed(position: Int, forward: Boolean, accept: (Int) -> Boolean = { true }): Int? =
+        if (forward) after(position, accept) ?: after(0, accept) else before(position, accept) ?: before(Int.MAX_VALUE, accept)
+
+    /**
+     * Design 151 §3 B (qa M2): where a step asked from the polled row [polled] to queue position [asked] goes once its
+     * job read the speaker's [live] row, [liveRelS] into it. Null: as asked - the speaker is still on the polled row, or
+     * nothing was read, or it moved onto another row less than [PREV_RESTART_AFTER_MS] ago (the kid hasn't heard it: a
+     * song is never skipped unheard). [Retarget.jump] false: the speaker just started the asked row by itself - nothing
+     * is sent (never a song twice). On the new row a while: from there, as next or previous from it would.
+     */
+    fun retarget(asked: Int, polled: Int, live: Int?, liveRelS: Double?, forward: Boolean, accept: (Int) -> Boolean = { true }): Retarget? {
+        if (live == null || live == polled) return null
+        if (liveRelS == null || liveRelS * 1000 < PREV_RESTART_AFTER_MS) return if (live == asked) Retarget(asked, jump = false) else null
+        return stepListed(live, forward, accept)?.let(::slotOf)?.let { Retarget(it) }
+    }
+
     /** Untrusted (§2.3): our item with [uri], the occurrence nearest the [expected] index; null when we don't list it. */
     fun nearest(uri: String, expected: Int): Int? =
         listed.indices.filter { listed[it] == uri }.minByOrNull { abs(it - expected) }
@@ -120,6 +151,9 @@ class QueueMap(private val listed: List<String>, val read: QueueRead) {
 
     override fun toString(): String = "QueueMap(listed=${listed.size}, slotted=${items.size}, read=$read)"
 }
+
+/** [QueueMap.retarget]'s answer: the queue [position] the step ends on, and whether a jump goes there ([jump]). */
+data class Retarget(val position: Int, val jump: Boolean = true)
 
 /** Browse pages of this many items (SoCo's `get_queue` default, design 54 §2.3). */
 const val QUEUE_PAGE = 100

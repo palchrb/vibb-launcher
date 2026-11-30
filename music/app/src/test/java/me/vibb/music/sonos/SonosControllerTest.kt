@@ -508,6 +508,7 @@ class SonosControllerTest {
         r.work.drain()
         assertEquals("ep2 went out, superseded: only what landed last is ours", listOf(r.url(0), r.url(2)), r.host.played.map { it.second })
         assertEquals(3, r.spk.commands.count { it == "seturi" })
+        r.advance(me.vibb.music.logic.MASH_QUIET_MS) // design 151 §4: a new burst's first press leads again
         r.c.stepTo(0, 0)
         r.c.stepTo(1, 0)
         r.c.stepTo(2, 0)
@@ -516,6 +517,146 @@ class SonosControllerTest {
         assertEquals(listOf(r.url(2)), r.host.played.drop(2).map { it.second })
         assertEquals(2, r.c.index)
         assertFalse("never a seek: steps start at 0", r.spk.commands.any { it.startsWith("seek") })
+    }
+
+    // -- design 151 §4: a mash plays twice - the leading press and the final want --
+
+    /** The delayed blocks by when they are due (FakeWork only lists them): the clock decides. */
+    private val timers = mutableListOf<Pair<Long, () -> Unit>>()
+
+    /** The actor's jobs, then every timer due by now - again until nothing is left to run. */
+    private fun settle() {
+        while (true) {
+            r.work.drain(afters = false)
+            r.work.afters.forEach { (d, b) -> timers += (r.now + d) to b }
+            r.work.afters.clear()
+            val ready = timers.filter { it.first <= r.now }
+            if (ready.isEmpty()) return
+            timers.removeAll(ready)
+            ready.forEach { it.second() }
+        }
+    }
+
+    /** [ms] pass in 10 ms ticks; each tick that sent a play notes its time since [t0] in [sentAt]. */
+    private fun pass(ms: Long, t0: Long, sentAt: MutableList<Long>) {
+        repeat((ms / 10).toInt()) {
+            val before = sends()
+            r.advance(10)
+            settle()
+            if (sends() > before) sentAt += r.now - t0
+        }
+    }
+
+    private fun sends() = r.spk.commands.count { it == "seturi" }
+
+    /** A press at the clock's now; its time since [t0] in [sentAt] when it sent a play at once. */
+    private fun press(idx: Int, t0: Long, sentAt: MutableList<Long>) {
+        val before = sends()
+        r.c.stepTo(idx, 0)
+        settle()
+        if (sends() > before) sentAt += r.now - t0
+    }
+
+    @Test
+    fun `d151 presses 100 ms apart - the leading play at once, then one of the last want 400 ms after the last press`() {
+        playing()
+        val t0 = r.now
+        val sentAt = mutableListOf<Long>()
+        press(1, t0, sentAt)
+        for (i in listOf(2, 0, 1)) {
+            pass(100, t0, sentAt)
+            press(i, t0, sentAt)
+            assertEquals("the index follows every press", i, r.c.index)
+        }
+        pass(1_000, t0, sentAt)
+        assertEquals(listOf(0L, 700L), sentAt)
+        assertEquals(r.url(1), r.spk.lastUri)
+    }
+
+    @Test
+    fun `d151 three seconds of presses - a play 1,5 s after the first held one, then the last want`() {
+        playing()
+        val t0 = r.now
+        val sentAt = mutableListOf<Long>()
+        press(1, t0, sentAt)
+        for (i in 1..30) {
+            pass(100, t0, sentAt)
+            press(i % 3, t0, sentAt)
+        }
+        pass(1_000, t0, sentAt)
+        assertEquals(listOf(0L, 1_600L, 3_100L), sentAt)
+        assertEquals("the last press's want", r.url(0), r.spk.lastUri)
+        assertEquals(0, r.c.index)
+    }
+
+    @Test
+    fun `d151 a held want - a pause keeps it for the next play, play sends it at once, a play not allowed sends nothing`() {
+        playing()
+        val t0 = r.now
+        val sentAt = mutableListOf<Long>()
+        press(1, t0, sentAt)
+        pass(100, t0, sentAt)
+        press(2, t0, sentAt)
+        r.c.pause()
+        settle()
+        pass(2_000, t0, sentAt)
+        assertEquals("the want never went", listOf(0L), sentAt)
+        assertEquals("the pause went to what plays", "pause", r.spk.commands.last())
+        assertEquals("the index on the want", 2, r.c.index)
+        r.c.playPause()
+        settle()
+        assertEquals("play starts the want", r.url(2), r.spk.lastUri)
+
+        val q = ControllerRig()
+        q.start()
+        q.speaker("0:07:11")
+        q.poll()
+        q.c.stepTo(1, 0)
+        q.work.drain(afters = false)
+        q.c.stepTo(2, 0)
+        q.work.drain(afters = false)
+        q.c.playPause()
+        q.work.drain(afters = false)
+        assertEquals("play sends the held want at once", q.url(2), q.spk.lastUri)
+
+        val s = ControllerRig()
+        s.start()
+        s.speaker("0:07:11")
+        s.poll()
+        s.c.stepTo(1, 0)
+        s.work.drain(afters = false)
+        s.c.stepTo(2, 0)
+        s.allowed = false // the time rule came on while the want was held
+        val n = s.spk.commands.count { it == "seturi" }
+        s.work.drain()
+        assertEquals("nothing sent", n, s.spk.commands.count { it == "seturi" })
+    }
+
+    @Test
+    fun `d151 qa L1 a reorder while a want is held - the kept want plays as the new first item`() {
+        playing()
+        r.c.stepTo(1, 0)
+        r.work.drain(afters = false)
+        r.c.stepTo(2, 0) // held: ep3
+        r.c.reorder(2, listOf(r.items[0], r.items[1])) // shuffle on: ep3 first, as the service keeps the shown item
+        r.work.drain()
+        assertEquals("ep3 plays, never the old index's item of the new order", r.url(2), r.spk.lastUri)
+        assertEquals(0, r.c.index)
+    }
+
+    @Test
+    fun `d151 a follow while a want is held - the want goes to the room the stream moved to`() {
+        playing()
+        // the stream moved while it plays on: the adopt waits in the actor
+        r.c.onPoll(Tick.Next(5_000), hinted().copy(transport = TransportState.PLAYING))
+        r.c.stepTo(1, 0) // leading: queued behind the adopt
+        r.c.stepTo(2, 0) // held
+        r.work.drain(afters = false)
+        assertEquals("RINCON_KITCHEN01400", r.c.uid)
+        r.resolvedUids.clear()
+        r.work.drain()
+        assertEquals("the held want went", r.url(2), r.spk.lastUri)
+        assertEquals("to the new room", "RINCON_KITCHEN01400", r.resolvedUids.last())
     }
 
     @Test

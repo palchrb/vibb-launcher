@@ -1874,6 +1874,8 @@ class PlaybackService : MediaSessionService() {
         if (mixOf(a) != null) return mixLater(moves = true) { mixStep(forward = true) }
         // a Spotify context (design 26c §5.9): the web player's next - Spotify's order - never the one item's rules
         if (stepsOnWebPlayer(a.entry)) return stepOnWebPlayer(forward = true)
+        // design 151 §3 B: a room on a row our list doesn't name steps from that row, never index + 1
+        renderer.stepFrom(forward = true)?.let { return goTo(a, it, forward = true) }
         when (val action = nextAction(renderer.currentIndex(), renderer.itemCount())) {
             is TransportAction.GoTo -> goTo(a, action.index, forward = true)
             else -> Unit
@@ -1887,7 +1889,8 @@ class PlaybackService : MediaSessionService() {
         val duration = renderer.durationMs() ?: a.items.getOrNull(renderer.currentIndex())?.durationMs
         when (val action = previousAction(renderer.currentIndex(), renderer.itemCount(), renderer.positionMs(), duration)) {
             TransportAction.Restart -> renderer.seekTo(0L)
-            is TransportAction.GoTo -> goTo(a, action.index, forward = false)
+            // design 151 §3 B: from a row our list doesn't name, the item before that row
+            is TransportAction.GoTo -> goTo(a, renderer.stepFrom(forward = false) ?: action.index, forward = false)
             TransportAction.Stay -> Unit
         }
     }
@@ -2430,6 +2433,8 @@ class PlaybackService : MediaSessionService() {
 
     /** An item started: it leaves Nytt (21 §4.5), and on the phone it is played (design 30 §1.5). */
     private fun startedPlaying(a: Active, index: Int) {
+        // design 151 (qa L4): a room on a row our list doesn't name - the index is only a place, that item wasn't heard
+        if (renderer.offQueue) return
         val entryId = a.entry.id
         val key = a.items[index].key
         // `playedFromTray` as one statement: a read and a replace here would race the sync's tray

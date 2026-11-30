@@ -130,9 +130,23 @@ data class RoomsView(
     fun forSheet(): RoomsView = copy(rooms = sheet)
 }
 
+/**
+ * Where the cache last saw a player (design 151 §2.1, AM-115): its ip and the topology's stamp ([CachedPlayer.seenAt]).
+ * A newer [seenAt] at the same ip is a fresh topology answer - a speaker back after a reboot at its address.
+ */
+data class Seen(val ip: String, val seenAt: Double?)
+
 /** The file (`noBackupFilesDir/sonos.json`, SonosFiles.kt), read and written whole, tmp + rename. */
 class SpeakerCache(private val file: File, private val wallS: () -> Double = { System.currentTimeMillis() / 1000.0 }) {
     private val lock = Any()
+
+    private val seen = MutableStateFlow(seenOf(read()))
+
+    /**
+     * Every player's ip and stamp, uid -> [Seen], as the file now holds them: set by every write (design 151 §2.1), so
+     * the socket of a room whose speaker moved (a DHCP shuffle) or came back redials at once. Never a network call.
+     */
+    val players: StateFlow<Map<String, Seen>> = seen.asStateFlow()
 
     /** The cache; a missing or garbage file is empty, a bad row is dropped (`_load_cache`). */
     fun load(): SpeakerDoc = synchronized(lock) { read() }
@@ -181,8 +195,13 @@ class SpeakerCache(private val file: File, private val wallS: () -> Double = { S
     }
 
     private fun update(change: (SpeakerDoc) -> SpeakerDoc): SpeakerDoc = synchronized(lock) {
-        change(read()).also { writeAtomic(file, CACHE_JSON.encodeToString(SpeakerDoc.serializer(), it).toByteArray()) }
+        change(read()).also {
+            writeAtomic(file, CACHE_JSON.encodeToString(SpeakerDoc.serializer(), it).toByteArray())
+            seen.value = seenOf(it)
+        }
     }
+
+    private fun seenOf(doc: SpeakerDoc): Map<String, Seen> = doc.players.mapValues { (_, p) -> Seen(p.ip, p.seenAt) }
 
     private fun read(): SpeakerDoc {
         val root = runCatching { CACHE_JSON.parseToJsonElement(file.readText()) }.getOrNull() as? JsonObject ?: return SpeakerDoc()

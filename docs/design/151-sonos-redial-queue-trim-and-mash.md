@@ -1,6 +1,7 @@
 # 151 - Sonos: a moved speaker redials, steps past an unlisted row, a mash plays twice
 
-Status: design rev 2, 2026-11-30 (no code; rev 1 8f2a0bdd2, its design QA in §8). Music app only, `sonos/`,
+Status: rev 2 BUILT 2026-11-30 on `music-151` with variant B (§9 Build notes; A not built), awaiting code QA (rev 1
+8f2a0bdd2, its design QA in §8). Music app only, `sonos/`,
 `playback/` + `logic/`; no server, contract or DIDL change - the DIDL, `ShareLink`'s metadata and `PlayBodies` are
 untouched (the owner's "Ikke endre noe i didl!!"). Prior art: vibb main 102b2ae (AM-115), df5e050 + 36bb199 (AM-119) -
 a reference, not a constraint (the owner, 2026-11-30: "jeg ønsker best funksjon"); §6 says where we differ. Paths are
@@ -41,16 +42,18 @@ under `music/app/src/main/java/me/vibb/music/`.
    socket stays main-confined. No new traffic: the socket never triggers discovery.
 2. `cacheChanged`: nothing without a target or while a connection is **open** (it answered; if it ends, the retry
    reads the cache), and nothing for an ip the gate refused (`refusedIp`, kept with `gateRefused`). Otherwise:
-   - **another ip** than `lastIp`: a connect still opening at the old ip is cancelled (not counted; its late callbacks
+   - **another ip** than `lastIp`, or any ip but the refused one after a gate refusal (code QA L3): a connect still opening at the old ip is cancelled (not counted; its late callbacks
      carry an old id and are dropped - harmless), `gateRefused` cleared, `backoff.moved()` (step and refused streak to
      0), `retryToken++` (the wait or park re-check dropped), and a dial;
-   - **the same ip, a newer `seenAt`** while we wait to retry (the speaker is in a fresh topology again: a reboot at the
-     same address): `retryToken++` and a dial, the step and the refused streak kept - five refusals still park it.
+   - **the same ip, a `seenAt` more than `REBOOT_GAP_S` (90 s) newer** while we wait to retry (code QA L2: the 60 s
+     group watch stamps it every answer, so only answers missed and then one again - a reboot at the same address):
+     `retryToken++` and a dial, the step and the refused streak kept - five refusals still park it.
    - Either dial goes at once, or at the last dial + `REDIAL_FLOOR_MS` (1 s) if that is later, as one scheduled dial.
      `connect` reads the cache as today; a park at the old ip is void (`parkedUntil`), one earned at this ip holds.
 3. Bounds: every redial needs a topology answer (groups events debounced 300 ms, the 60 s group watch, the sheet, the
    follow probe) and is 1 s after the last at the soonest. `moved()` resets the step only for an ip not dialled in the
-   last 5 minutes, so an ip that flaps A/B/A keeps its backoff and its dials stay at the backoff's pace.
+   last 5 minutes, so an ip that flaps A/B/A keeps its step: each flap still dials once (>= 1 s apart), and a failure
+   there waits the step it had reached, never 1 s again (code QA nit b).
 
 ## 3. AM-119: steps past an unlisted row - two variants, B the default
 
@@ -143,3 +146,44 @@ race rule -> §3 is two variants, B (no edits) the default, A cut to one job wit
 1.5 s (§4.2). L1: the collector is per uid and distinct, a refused ip is remembered. L2: a same-ip topology answer
 redials. L5: a pick is a press, the not-playing branch drops the token. L6: the flap rule (§2.3). Nits: StartingIndex
 1-based and the 1000 cut in A only; the cancelled dial's race (§2.2); the title.
+
+## 9. Build notes (2026-11-30, `music-151`, variant B; A not built, no `RemoveTrack*` anywhere)
+
+Built as §2, §3 B and §4, with these choices where the code asked for one (the owner's "best funksjon"):
+- §2: `SpeakerCache.players` holds `Seen(ip, seenAt)` per uid and starts from the file, so the collector's first value
+  equals what the socket dialled (no redial). The collector hands `(uid, seen)`; the socket checks the uid against its
+  target. The flap rule keeps the step only; the refused streak starts over on any move, as qa-53c-code 1 already did.
+- §3 B: `SonosController.stepFrom` (the renderer's `stepFrom`) needs a trusted map read whole; else the service's own
+  rule. The re-read is a `retarget` lambda handed to `queuePlay`: one `GetPositionInfo` in the same actor job, after
+  the hush and the cap, right before `Seek TRACK_NR`; a failed read keeps the asked target. Only next and previous
+  from the look re-read - a pick is the kid's own choice. Under the look a pick (or a previous) to the place-holding
+  `index` is a step, not a seek (`SonosRenderer.seekTo`, `unmappedNow`). The landing's position corrects `index`; the
+  tail cadence's hint stays the asked item's until the next confirmed change. A natural advance from our item onto an
+  unlisted row was already corrected toward our next (§2.6 of design 54), so the look comes from a pressed move, a mode
+  we didn't set or a guessed boundary - the tests use a pressed move.
+- §4: one timer and token for the list and the context; a timer that fires sends (a newer press re-arms with a new
+  token). A follow keeps a held want: it goes to the room the stream moved to, as a want in flight always has (dropping
+  it would leave the screen on a want nobody sends). A context's held want is dropped at a pause (a context has no
+  index of ours to start it from later: play resumes what plays); at a seek it goes at once, the seek after it.
+- Tests: `SonosSocketTest` (4), `SpeakerCacheTest` (1), `SonosQueueTest` (1), `TransportTest` (1), `SonosShareTest`
+  (3, one updated: the look's index), `SonosControllerTest` (3, one updated: a new burst waits out the quiet),
+  `GuardsTest` (the renderer's `seekTo` line).
+
+Code QA (2M 5L 3 nits), all fixed on `music-151`:
+- M2 - **§3 B.2 changed** (best behaviour over the note): the re-read takes `RelTime` too (`QueueMap.retarget`, before
+  the hush). The speaker still on the polled row, or nothing read: as asked. Moved onto another row less than
+  `PREV_RESTART_AFTER_MS` (5 s) ago: as asked - and when that row is the asked one, nothing is sent (`PlayResult.sent`
+  false, no event owed): Sonos skipped the dead row and just started D, D plays on. On the new row 5 s or more: from
+  there (next after it, previous before it). Never a song twice, never a song skipped unheard.
+- M1: a held step refused at its send (`mayPlay()` false) is `dropped` - no pending left to hold the poll at the settle.
+- L1: a reorder with a held want keeps it when it is the kept item (now 0), else drops it.
+- L2, L3, nit b: §2.2 and §2.3 above.
+- L4: `Renderer.offQueue` (a room's unmapped look): `startedPlaying` clears no news and marks nothing for the
+  place-holding index.
+- L5: a seek while a context's want is held starts the held jump there (`queuePlay`'s start), never a seek of the
+  track in flight.
+- Nit a: `stepFrom`'s answer counts only while the speaker's row is the one it was asked from. Nit c: play/tile/seek
+  send the held want without the quiet once (`flushNow`); a press after it keeps the quiet rule.
+- Tests added: the refused send and the belt, the retarget rule (pure) and the three re-read outcomes (no jump, from
+  live, a failed read keeps the target), a reorder and a follow with a held want, the 60 s watch never redials, the old
+  ip back after a gate refusal, the context's held seek, `startedPlaying`'s guard.

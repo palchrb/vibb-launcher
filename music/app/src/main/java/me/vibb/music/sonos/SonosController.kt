@@ -12,12 +12,17 @@ import me.vibb.music.logic.groupMove
 import me.vibb.music.logic.groupStep
 import me.vibb.music.logic.logFailure
 import me.vibb.music.logic.logName
+import me.vibb.music.logic.MASH_HOLD_MAX_MS
+import me.vibb.music.logic.MASH_QUIET_MS
+import me.vibb.music.logic.mashDelay
+import me.vibb.music.logic.mashLeading
 import me.vibb.music.logic.sonosAnchor
 import me.vibb.music.logic.sonosMintCode
 import me.vibb.music.logic.AtEnd
 import me.vibb.music.logic.Boundary
 import me.vibb.music.logic.QueueMap
 import me.vibb.music.logic.QueueRead
+import me.vibb.music.logic.Retarget
 import me.vibb.music.logic.VersionCheck
 import me.vibb.music.logic.VersionSource
 import me.vibb.music.logic.anchorNearEnd
@@ -355,6 +360,24 @@ class SonosController(
 
     private var stepWant: Int? = null
     private var stepping = false
+
+    /** The held want's start (a seek while it is held, design 151 §4.3), and where it came from (§3 B). */
+    private var stepStartS = 0.0
+    private var stepFrom: StepFrom? = null
+
+    /** [stepFrom]'s answer, until the [stepTo] it was asked for (the service's next or previous). */
+    private var stepAsked: StepFrom? = null
+
+    /** Design 151 §4: the mash - the last press, the first press held since the last send, the hold timer's token. */
+    private var pressAt = FAR_PAST
+    private var heldSince: Long? = null
+    private var mashToken = 0
+
+    /**
+     * Design 151 §3 B: a step from the unmapped look - [forward] from queue [position] (the speaker's polled row) to our
+     * item [target]; the step's actor job reads `Track` once more and goes from where the speaker is then.
+     */
+    private class StepFrom(val forward: Boolean, val position: Int, val target: Int)
     private var seekWant: Double? = null
     private var seeking = false
     private var endsNear = 0
@@ -549,6 +572,9 @@ class SonosController(
     /** A context's step (§2.12): the queue position a press went to, the next press counts from it until it lands. */
     private var ctxBase: Int? = null
     private var ctxWant: Int? = null
+
+    /** A seek while a context's want is held (design 151 §4.3, qa L5): the held jump starts there. */
+    private var ctxStartS = 0.0
     private var ctxStepping = false
 
     /**
@@ -861,7 +887,7 @@ class SonosController(
         optPos = null
         frozen = null
         bmHold = null
-        stepWant = null
+        dropHeld()
         seekWant = null
         endsNear = 0
         ended = false
@@ -877,6 +903,17 @@ class SonosController(
         items = listOf(current) + after
         index = 0
         playing = playing?.let { Playing(it.entryId, if (it.index >= 0) 0 else -1, it.itemKey, it.uri, it.track, it.position) }
+        // design 151 §4 (qa L1): a held want is an index of the old order - the kept item is now 0, any other want goes
+        stepAsked = null
+        stepFrom = null
+        stepWant?.let { w ->
+            if (w == keep) {
+                stepWant = 0
+            } else {
+                dropHeld()
+                if (!stepping) pending = null
+            }
+        }
         host.changed()
     }
 
@@ -893,7 +930,7 @@ class SonosController(
         playing = null
         pending = null
         optTr = null
-        stepWant = null
+        dropHeld()
         anchor = null
         forgetEvents()
         host.changed()
@@ -950,7 +987,7 @@ class SonosController(
         optPos = null
         frozen = null
         bmHold = null
-        stepWant = null
+        dropHeld()
         seekWant = null
         endsNear = 0
         anchor = null
@@ -978,6 +1015,12 @@ class SonosController(
         if (closed || items.isEmpty()) return
         if (!session || startPending) return start()
         val now = elapsedMs()
+        // design 151 §4.3: a want the mash holds goes now (the last intent wins)
+        if (wantHeld) {
+            flushHeld()
+            host.changed()
+            return
+        }
         if (pending != null) {
             // a play in flight is the answer - unless a pause went after it: the last intent wins (L3)
             if (opt(now)?.state == TransportState.PAUSED_PLAYBACK) resume(fallback = false)
@@ -1003,6 +1046,12 @@ class SonosController(
     fun playTile() {
         if (closed || items.isEmpty()) return
         if (!session || startPending) return start()
+        // design 151 §4.3: a want the mash holds goes now - the tile never transfers over it
+        if (wantHeld) {
+            flushHeld()
+            host.changed()
+            return
+        }
         val now = elapsedMs()
         val s = snap
         val settling = pending != null || opt(now) != null
@@ -1061,8 +1110,11 @@ class SonosController(
      */
     fun pause() {
         if (closed || !session) return
+        // design 151 §4.3: a want the mash holds isn't sent - it waits for the next play; the pause goes to what plays
+        val inFlight = stepBusy
+        if (wantHeld) holdForPlay()
         // a play in flight is ours: its pause follows it through the actor
-        if (pending == null && snap?.ours != true) return
+        if (pending == null && !inFlight && snap?.ours != true) return
         val now = elapsedMs()
         bookmarkNow(force = false)
         // the liveness rule (design 53 §2.2, N3): a pause on a confirmed PLAYING owes an event; one while paused doesn't
@@ -1120,7 +1172,7 @@ class SonosController(
         optTr = null
         optPos = null
         frozen = null
-        stepWant = null
+        dropHeld()
         seekWant = null
         forgetEvents()
     }
@@ -1149,6 +1201,21 @@ class SonosController(
             startPosMs = ms.coerceAtLeast(0)
             deliberateStart = items.getOrNull(index)?.let { startPosMs < store.savedPosMs(it.key) } ?: false
             startPending = true
+            host.changed()
+            return
+        }
+        // design 151 §4.3: a want the mash holds goes now, from that start (clamped by its listed duration)
+        stepWant?.let { want ->
+            val durS = items.getOrNull(want)?.durationMs?.let { it / 1000.0 }
+            stepStartS = if (durS == null) 0.0 else (ms / 1000.0).coerceAtMost(durS - SEEK_TAIL_S).coerceAtLeast(0.0)
+            flushHeld()
+            host.changed()
+            return
+        }
+        if (ctxWant != null) {
+            // qa L5: never a seek of the track in flight - the held jump goes now and starts there
+            ctxStartS = (ms / 1000.0).coerceAtLeast(0.0)
+            flushHeld()
             host.changed()
             return
         }
@@ -1193,6 +1260,7 @@ class SonosController(
      * rule must not start the speaker (qa-26a-step3a-code H1).
      */
     fun stepTo(idx: Int, ms: Long) {
+        val asked = stepAsked.also { stepAsked = null }
         if (closed || idx !in items.indices) return
         val now = elapsedMs()
         if (!session || effectiveTransport(now) != TransportState.PLAYING || !mayPlay()) {
@@ -1201,7 +1269,7 @@ class SonosController(
             startPosMs = ms.coerceAtLeast(0)
             deliberateStart = startPosMs < store.savedPosMs(items[idx].key)
             startPending = true
-            stepWant = null
+            dropHeld()
             pending = null
             optPos = null
             frozen = null
@@ -1212,29 +1280,132 @@ class SonosController(
         bookmarkLiveFirst(store)
         gen++
         pending = Pending(items[idx].key, now, null)
+        // design 151 §4.2: the leading press plays at once; later ones are held and coalesce (latest wins)
+        val leading = mashLeading(now, pressAt, busy = stepBusy || wantHeld)
+        pressAt = now
         stepWant = idx
+        stepStartS = 0.0
+        // qa nit a: an answer whose step never came (the service's goTo returned early) is stale once the row moved
+        stepFrom = asked?.takeIf { it.target == idx && it.position == playing?.position }
         index = idx
         endsNear = 0
         optPos = null
         frozen = null
-        if (!stepping) {
-            stepping = true
-            stepNext()
-        }
+        pressed(leading, now)
         host.changed()
+    }
+
+    /** A step's or a context step's press (design 151 §4.2): [leading] sends now, else the want is held. */
+    private fun pressed(leading: Boolean, now: Long) {
+        flushNow = false
+        if (leading) return sendHeld()
+        if (heldSince == null) heldSince = now
+        stepSoon()
+    }
+
+    private val stepBusy: Boolean get() = stepping || ctxStepping
+    private val wantHeld: Boolean get() = stepWant != null || ctxWant != null
+
+    /**
+     * Design 151 §4.2: the held want goes once nothing is in flight and [MASH_QUIET_MS] passed since the latest press, or
+     * [MASH_HOLD_MAX_MS] since the first held one - one timer ([mashToken]); a press in flight waits for its landing,
+     * which looks again.
+     */
+    private fun stepSoon() {
+        if (stepBusy || !wantHeld) return
+        val wait = if (flushNow) 0L else mashDelay(elapsedMs(), pressAt, heldSince, leading = false)
+        if (wait <= 0) return sendHeld()
+        val token = ++mashToken
+        work.after(wait) { if (token == mashToken) sendHeld() }
+    }
+
+    private fun sendHeld() {
+        if (stepBusy) return
+        heldSince = null
+        flushNow = false
+        mashToken++
+        if (ctxWant != null) ctxNext() else stepNext()
+    }
+
+    /** Play, the tile or a seek while a want is held (§4.3): it goes now, or at the landing of the play in flight. */
+    private fun flushHeld() {
+        flushNow = true
+        stepSoon()
+    }
+
+    /** [flushHeld]'s want goes without the quiet - that want only: a press after it keeps the quiet rule (qa nit c). */
+    private var flushNow = false
+
+    /** No want any more (§4.3: a load, a stop, a step while not playing, the session's end): the timer dropped. */
+    private fun dropHeld() {
+        stepWant = null
+        stepStartS = 0.0
+        stepFrom = null
+        ctxWant = null
+        ctxStartS = 0.0
+        heldSince = null
+        flushNow = false
+        mashToken++
+    }
+
+    /**
+     * A pause while a want is held (§4.3): not sent - its pending dropped, the index on it at 0 for the next play (a
+     * context's want just goes); the pause goes to what plays.
+     */
+    private fun holdForPlay() {
+        val want = stepWant
+        if (want != null && want in items.indices) {
+            index = want
+            startPosMs = 0
+            deliberateStart = 0 < store.savedPosMs(items[want].key)
+            startPending = true
+        }
+        if (ctxWant != null) ctxBase = null
+        pending = null
+        dropHeld()
     }
 
     private fun stepNext() {
         val want = stepWant
         if (want == null || closed || !session) {
             stepping = false
-            stepWant = null
+            dropHeld()
             return
         }
+        val start = stepStartS
+        val from = stepFrom
         stepWant = null
-        // MUST NOT wedge: whatever happens, the next want is taken (vibb field 2026-09-01)
-        playIndex(want, 0.0, deliberate = true, PlayWhy.STEP) { stepNext() }
+        stepStartS = 0.0
+        stepFrom = null
+        stepping = true
+        // MUST NOT wedge: whatever happens, the play's done looks at the next want (vibb field 2026-09-01)
+        playIndex(want, start, deliberate = true, PlayWhy.STEP, from = from) {
+            stepping = false
+            stepSoon()
+        }
     }
+
+    /**
+     * Design 151 §3 B: next or previous while the speaker plays a row of our share link's queue our list doesn't name
+     * (the unmapped look): our item whose slot comes first after the row, or last before it (past the ends, the usual
+     * wrap) - the step then goes from where the speaker really is, never `index` ± 1. Null for every other case (a press
+     * in flight, a context, a heart's one track, no trusted map read whole): the service's own rule.
+     */
+    fun stepFrom(forward: Boolean): Int? {
+        stepAsked = null
+        if (closed || !share || shareContext || shareOne || pending != null || unmappedShown == null) return null
+        val p = playing?.takeIf { it.index < 0 }?.position ?: return null
+        val m = qmap?.takeIf { it.entryId == entry?.id && it.uid == uid && it.trusted && !it.reading } ?: return null
+        val itemKeys = items.map { it.key }
+        val keys = shareKeys.orEmpty()
+        val li = m.map.stepListed(p, forward) { itemIndexOf(itemKeys, keys, it) != null } ?: return null
+        val idx = itemIndexOf(itemKeys, keys, li) ?: return null
+        stepAsked = StepFrom(forward, p, idx)
+        return idx
+    }
+
+    /** The unmapped look holds and no press is in flight: our [index] is a place near the speaker's row, not what plays. */
+    val unmappedNow: Boolean get() = unmappedShown != null && playing?.index == -1 && pending == null
 
     /**
      * `_sonos_play_entry` (§4.2): the body built ONCE, the play in the actor; on success the index is
@@ -1242,14 +1413,17 @@ class SonosController(
      * polls, the snapshot is seeded at the start position (shown, never bookmarked), and a refused
      * start-seek arms the bounded hold. A deliberate restart stamps [seekAt].
      */
-    private fun playIndex(idx: Int, startS: Double, deliberate: Boolean, why: PlayWhy, transfer: Boolean = false, done: () -> Unit = {}) {
+    private fun playIndex(idx: Int, startS: Double, deliberate: Boolean, why: PlayWhy, transfer: Boolean = false, from: StepFrom? = null, done: () -> Unit = {}) {
         if (!mayPlay()) {
             host.log("sonos: a play refused - playing isn't allowed now")
+            // design 151 §4.2 (qa M1): a held step refused at its send - its pending (never answered) would hold the
+            // poll at the settle; the want waits for the next play at its place, as a dropped play does
+            if (why == PlayWhy.STEP && pending?.let { it.uri == null } == true) dropped(idx, startS, deliberate)
             done()
             return
         }
         // design 54 R2 (QA-3): a share link branches before PlayBodies.build, which refuses Spotify
-        if (share) return playShareIndex(idx, startS, deliberate, why, done, transfer)
+        if (share) return playShareIndex(idx, startS, deliberate, why, done, transfer, from)
         val e = entry
         val item = items.getOrNull(idx)
         // art = null: the phone holds only hashes (a listing's `art`, the library's `cover`) the server serves
@@ -2074,7 +2248,7 @@ class SonosController(
      * a pick of an item added since the read is one transfer, any other pick is refused ("Kan ikke spilles på Sonos").
      * The map of every transfer that landed is taken, generation or not (§2.3).
      */
-    private fun playShareIndex(idx: Int, startS: Double, deliberate: Boolean, why: PlayWhy, done: () -> Unit, transfer: Boolean) {
+    private fun playShareIndex(idx: Int, startS: Double, deliberate: Boolean, why: PlayWhy, done: () -> Unit, transfer: Boolean, from: StepFrom? = null) {
         val e = entry
         val item = items.getOrNull(idx)
         val keys = shareKeys
@@ -2125,6 +2299,18 @@ class SonosController(
         }
         // qa-54a2-code L4: a context's jump (repeat all to position 1) lands on the position alone
         val track = if (shareContext && jump) null else li?.let { uris.getOrNull(it) }
+        // design 151 §3 B: a step from the unmapped look reads `Track` once more in its job - when the speaker moved on
+        // since the poll (a dead row it skipped), the step goes from there: a next never replays the song it moved to
+        val queue = items
+        val map = m?.map
+        val queueKeys = queue.map { it.key }
+        val retarget: ((Int?, Double?) -> Retarget?)? = if (map == null || from == null || position == null || shareContext) {
+            null
+        } else {
+            val accept = { j: Int -> itemIndexOf(queueKeys, keys, j) != null }
+            val re = { live: Int?, liveRelS: Double? -> map.retarget(position, from.position, live, liveRelS, from.forward, accept) }
+            re
+        }
         val now = elapsedMs()
         val g = ++gen
         startPending = false
@@ -2158,7 +2344,7 @@ class SonosController(
             HandOverTiming.step("the actor runs the play", timeline)
             var result = (
                 if (jump) {
-                    transport.queuePlay(position, startS, target, startCap, room, hintS, uris, li, gate)
+                    transport.queuePlay(position, startS, target, startCap, room, hintS, uris, li, gate, retarget)
                 } else {
                     // §2.9 item 4: the speaker's own sleep timer to the edge, read now
                     transport.playShare(body!!, startCap, room, sleepTimerFor(suspendAt(), wallMs()), gate)
@@ -2179,13 +2365,18 @@ class SonosController(
                 val start = res?.share
                 // §2.3: a transfer that landed replaced the speaker's queue - its map is taken, generation or not
                 if (!jump && start != null && body != null && !closed) takeMap(e.id, res.uid, body.uri, uris, start.read)
-                val landedTrack = if (start?.found == false) null else track
+                // §3 B: the actor's read moved the step - it landed on the item at that position, as a landing corrects
+                val movedLi = start?.position?.takeIf { retarget != null && it != position }?.let { map?.itemAt(it) }
+                val landedIdx = movedLi?.let { itemIndexOf(queueKeys, keys, it) } ?: idx
+                val landedItem = queue.getOrNull(landedIdx) ?: item
+                val landedTrack = if (start?.found == false) null else movedLi?.let { uris.getOrNull(it) } ?: track
+                if (movedLi != null) host.log("sonos: share - the speaker had moved on: the step went from there [${landedIdx + 1}/${queue.size}]")
                 if (closed) {
                     Unit
                 } else if (g != gen) {
                     HandOverTiming.step("a superseded play's answer on main", timeline)
                     if (res != null && start?.played != false) {
-                        playing = Playing(e.id, if (entry?.id == e.id) items.indexOfFirst { it.key == item.key } else -1, item.key, res.uri, landedTrack, start?.position)
+                        playing = Playing(e.id, if (entry?.id == e.id) items.indexOfFirst { it.key == landedItem.key } else -1, landedItem.key, res.uri, landedTrack, start?.position)
                         ownsSpeaker = true
                         tookVolume(res, volSet)
                         if (res.restored) restoredBy(volume)
@@ -2197,9 +2388,9 @@ class SonosController(
                             HandOverTiming.step("the play dropped by its token", timeline)
                             dropped(idx, startS, deliberate)
                         } else {
-                            played(idx, item, res, startS, volume, volSet, share = true, track = landedTrack, position = start?.position)
+                            played(landedIdx, landedItem, res, startS, volume, volSet, share = true, track = landedTrack, position = start?.position)
                             HandOverTiming.step("the play's answer on main - it settles until a poll sees our stream (the seed shows)", timeline)
-                            if (owes) events.owed(now, elapsedMs())
+                            if (owes && res.sent) events.owed(now, elapsedMs())
                         }
                     }, { x ->
                         HandOverTiming.step("the play failed (${failureReason(x)})", timeline)
@@ -2391,6 +2582,13 @@ class SonosController(
         } else {
             playing = Playing(entry?.id, -1, "", s.uri.orEmpty(), track, no)
             unmappedShown = shownTitle(track, s)
+            // design 151 §3 B: the index (where the speaker's title shows) on our item whose slot comes last before the
+            // row - the first one when none; next and previous then go from the row itself ([stepFrom])
+            m?.map?.let { map ->
+                val accept = { j: Int -> itemIndexOf(itemKeys, keys, j) != null }
+                val before = map.before(no, accept) ?: map.after(0, accept)
+                before?.let { itemIndexOf(itemKeys, keys, it) }?.let { index = it }
+            }
         }
         pairedItem = wsItem
         // the bar is the new track's from this poll on (a new item jumps, design 53 §2.4)
@@ -2482,8 +2680,12 @@ class SonosController(
         val to = if (forward) from + 1 else from - 1
         val length = qmap?.takeIf { it.uid == uid }?.read?.length
         if (to < 1 || (length != null && to > length)) return host.log("sonos: share - a context step past the queue's end: nothing")
+        // design 151 §4.2: the leading press jumps at once; later ones are held and coalesce, as the list's steps
+        val leading = mashLeading(now, pressAt, busy = stepBusy || wantHeld)
+        pressAt = now
         ctxBase = to
         ctxWant = to
+        ctxStartS = 0.0
         gen++
         pending = Pending(items.firstOrNull()?.key.orEmpty(), now, null, share = true, track = null, position = to)
         optTr = Opt(TransportState.PLAYING, now)
@@ -2494,10 +2696,7 @@ class SonosController(
         seekAt = now
         endsNear = 0
         atEndToken++
-        if (!ctxStepping) {
-            ctxStepping = true
-            ctxNext()
-        }
+        pressed(leading, now)
         host.changed()
     }
 
@@ -2508,10 +2707,13 @@ class SonosController(
             ctxWant = null
             return
         }
+        val startS = ctxStartS
         ctxWant = null
+        ctxStartS = 0.0
+        ctxStepping = true
         val g = gen
         val target = uid
-        work.submit({ transport.queuePlay(want, 0.0, target, gate = { !closed && mayPlay() }) }) { r ->
+        work.submit({ transport.queuePlay(want, startS, target, gate = { !closed && mayPlay() }) }) { r ->
             try {
                 val res = r.getOrNull()
                 if (!closed && g == gen) {
@@ -2526,8 +2728,9 @@ class SonosController(
                     }
                 }
             } finally {
-                // MUST NOT wedge: the next want is taken whatever happened (vibb field 2026-09-01)
-                ctxNext()
+                // MUST NOT wedge: the next want is looked at whatever happened (vibb field 2026-09-01)
+                ctxStepping = false
+                stepSoon()
                 host.changed()
             }
         }

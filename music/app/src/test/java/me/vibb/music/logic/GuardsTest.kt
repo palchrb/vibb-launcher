@@ -226,7 +226,12 @@ class GuardsTest {
         val goTo = service.substringAfter("private fun goTo(a: Active, index: Int, forward: Boolean) {").substringBefore("\n    }\n")
         assertTrue(goTo.contains("renderer.seekTo(target, startPos(a, target))"))
         val sonos = code("src/main/java/me/vibb/music/sonos/SonosRenderer.kt")
-        assertTrue("another index is a step", sonos.contains("override fun seekTo(index: Int, ms: Long) = if (index == controller.index) controller.seek(ms) else controller.stepTo(index, ms)"))
+        // design 151 §3 B: under the unmapped look the index is a place near the speaker's row - going to it is a step
+        assertTrue("another index is a step", sonos.contains("override fun seekTo(index: Int, ms: Long) = if (index == controller.index && !controller.unmappedNow) controller.seek(ms) else controller.stepTo(index, ms)"))
+        // design 151 qa L4: that place-holding index was never heard - no news cleared, no played mark
+        assertTrue(sonos.contains("override val offQueue: Boolean get() = controller.unmappedNow"))
+        val started = service.substringAfter("private fun startedPlaying(a: Active, index: Int) {").substringBefore("\n    }\n")
+        assertTrue(started.indexOf("if (renderer.offQueue) return") in 0 until started.indexOf("deleteNews("))
         // THEN_SKIP_TO after a restore, like THEN_NEXT
         assertTrue(service.substringAfter("private suspend fun restoreThen(").substringBefore("\n    }\n").contains("Commands.THEN_SKIP_TO -> skipTo(args)"))
         // A late picture swaps the session player's item in place, on either renderer; the speaker gets nothing.
