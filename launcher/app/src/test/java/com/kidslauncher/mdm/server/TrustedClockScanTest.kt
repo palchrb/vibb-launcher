@@ -167,6 +167,11 @@ class TrustedClockScanTest {
             "val now = System.currentTimeMillis()",
             "val next = frontAfterRead(state, events, snapshot, castsSince, System.currentTimeMillis(), deep)",
         ),
+        // Design 148 (code QA L1): the trigger's stamp, compared only with the read's own wall stamp (`lastReadAt`) - a
+        // freshness fence; a clock set back makes the read stale, which never starts Home
+        "lock/UsbHome.kt" to listOf(
+            "chainSince = System.currentTimeMillis()",
+        ),
         // display, the glance's calendar and alarm, the boot cover's and the legacy lock's guards and the VoIP cap window (started and checked on the wall clock, bounded by elapsed realtime)
         "lock/PinLockStore.kt" to listOf(
             "saveGuard(context, guardOnCrash(guard(context), System.currentTimeMillis()))",

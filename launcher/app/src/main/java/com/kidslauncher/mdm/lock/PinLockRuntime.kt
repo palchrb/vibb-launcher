@@ -2022,6 +2022,8 @@ object PinLockRuntime {
             // one screen-on met the cap of the two before it).
             faceRefronts = faceRefronts.powerChanged(now)
             handler.postDelayed({ powerLook(now) }, POWER_RECHECK_MS)
+            // Design 148 (A): unlocked, a blocked start over Home after this change brings Home back.
+            UsbHome.powerChanged(context, now)
         }
     }
 

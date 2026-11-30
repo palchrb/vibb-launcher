@@ -125,11 +125,13 @@ class HomeFrontTest {
         val hop = bring.indexOf("if (Looper.myLooper() != Looper.getMainLooper()) {")
         assertTrue(bring, hop in 0 until bring.indexOf("context.startActivity(intent(context, noAnimation, arrival))"))
         assertTrue(bring.substring(hop).substringBefore("return true").contains("main.post { bring(app, why, noAnimation = noAnimation, arrival = arrival) }"))
-        // The callers: the leave's `noAnimation`, and Home after an unlock.
+        // The callers: the leave's `noAnimation`, Home after an unlock, and Home over a blocked start (design 148: only the
+        // dialog goes, Home is already behind it).
         val noAnim = file("java/com/kidslauncher/mdm").walk().filter { it.isFile && it.name.endsWith(".kt") }
             .filter { code(it).contains("noAnimation = ") && it.name != "HomeFront.kt" }.map { it.name }.toList()
-        assertEquals(setOf("PinLockActivity.kt"), noAnim.toSet())
+        assertEquals(setOf("PinLockActivity.kt", "UsbHome.kt"), noAnim.toSet())
         assertTrue(code(file("java/com/kidslauncher/mdm/lock/PinLockActivity.kt")).contains("HomeFront.bring(this, \"the lock left\", noAnimation = true, arrival = arrival)"))
+        assertTrue(code(file("java/com/kidslauncher/mdm/lock/UsbHome.kt")).contains("HomeFront.bring(app, \"over BlockedAppActivity after a power change\", noAnimation = true)"))
         assertTrue(text.contains("private val main = Handler(Looper.getMainLooper())"))
         // Design 132: no lock-up starts Home any more - nothing starts it unanimated.
         val sources = file("java/com/kidslauncher/mdm").walk().filter { it.isFile && it.name.endsWith(".kt") }.toList()
