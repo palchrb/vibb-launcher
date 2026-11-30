@@ -24,6 +24,9 @@ class RowTitleTest {
 
     @Test fun neverCutsInsideAWord() {
         assertEquals("Kokosbananas 3", rowTitle("Kokosbananas 3", "Kokos"))
+        assertEquals("Pippi's eventyr", rowTitle("Pippi's eventyr", "Pippi"))
+        assertEquals("Serie! Tittel", rowTitle("Serie! Tittel", "Serie"))
+        assertEquals("Bole", rowTitle("Ole-Bole", "Ole"))
     }
 
     @Test fun keepsTheFullTitleWhenNothingUsefulRemains() {

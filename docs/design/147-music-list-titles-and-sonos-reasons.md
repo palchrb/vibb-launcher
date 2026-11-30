@@ -12,8 +12,8 @@ Rule (`logic/RowTitle.kt`, `rowTitle`; display only, in `ListRowView`):
 - Drop the leading text the title shares with the row's own entry name (case-insensitive, both trimmed) and the
   separators after it (whitespace and `- – — : , . | · /`): "Kokosbananas - Tittel" -> "Tittel".
 - A number stays: "Kokosbananas 3: Tittel" -> "3: Tittel".
-- The full title stays when the name is blank, the title doesn't start with it, the name ends mid-word ("Kokos" vs
-  "Kokosbananas 3"), or nothing with a letter or digit would remain.
+- The full title stays when the name is blank, the title doesn't start with it, the name is not followed by whitespace or a
+  separator ("Kokos" vs "Kokosbananas 3", "Pippi" vs "Pippi's eventyr"), or nothing with a letter or digit would remain.
 - The row title takes up to 2 lines (ellipsis after); the row is `heightIn(min = 56.dp)` in a `LazyColumn`, so it grows;
   nothing assumes a fixed height (`rowBadge` is a string). The sub-line stays one line.
 - The favourites list (`named = true`) strips relative to each row's own entry.
@@ -36,4 +36,7 @@ platform exceptions only and keep it):
 - `UpnpFault` -> "upnp fault 714", plus " (description)" when present and at most 40 characters.
 - `SpeakerUnreachable` -> "unreachable", plus " (SocketTimeoutException)" when the cause is a java/javax/android
   class; never the message (it can carry the speaker's LAN address).
-- `UnknownUid` -> "unknown speaker"; other `SonosException` -> "sonos error"; anything else -> its simple name.
+- `UnknownUid` -> "unknown speaker"; `StorytelUnavailable` -> "storytel unavailable <short code>"; `ShareRefused` ->
+  "share refused"; `NotInQueue` -> "not in queue"; other `SonosException` -> "sonos error".
+- Anything else: a java, javax, kotlin or android class keeps its simple name; any other class (ours, okhttp's) is
+  "app error", since R8 would rename it.

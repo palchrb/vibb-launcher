@@ -29,5 +29,9 @@ class FailureReasonTest {
         assertEquals("unknown speaker", failureReason(UnknownUid("RINCON_1")))
         assertEquals("sonos error", failureReason(SonosException("boom")))
         assertEquals("IllegalStateException", failureReason(IllegalStateException("x")))
+        assertEquals("app error", failureReason(me.vibb.music.media.SealLostException("x")))
+        assertEquals("storytel unavailable login_failed", failureReason(StorytelUnavailable("login_failed")))
+        assertEquals("share refused", failureReason(ShareRefused("x")))
+        assertEquals("not in queue", failureReason(NotInQueue("x")))
     }
 }
