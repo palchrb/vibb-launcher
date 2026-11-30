@@ -475,6 +475,7 @@ class SonosTransport(
         listed: List<String>? = null,
         index: Int? = null,
         gate: () -> Boolean = { true },
+        retarget: ((live: Int) -> Int?)? = null,
     ): PlayResult? = mutex.withLock {
         val uid = session.uid
         if (uid == null || uid != ifUid || session.kind != Kind.SPOTIFY_SHARELINK) return@withLock null
@@ -489,11 +490,22 @@ class SonosTransport(
         val result = try {
             val capped = capRow(spk, uid, cap, members)
             if (!gate()) return@withLock null
-            playFromQueue(spk, uid, target)
+            // design 151 §3 B: a step from a row our list doesn't name reads `Track` once more right before the jump -
+            // the speaker may have moved on since the poll; [retarget] gives the position from there (null: as asked)
+            val to = retarget?.let { re ->
+                val live = try {
+                    spk.positionInfo().track?.toIntOrNull()
+                } catch (e: SonosException) {
+                    log("share: the step's Track read failed (${failureReason(e)}) - the step as asked")
+                    null
+                }
+                live?.let(re)
+            } ?: target
+            playFromQueue(spk, uid, to)
             session.jumped(hintS)
             if (capped != null) session.ownVolume(capped)
             val sought = if (startS >= 5) seekSettled(spk, startS) else true
-            PlayResult(uid, queueUri(uid), sought, "", capped, share = ShareStart(target, session.shareRead?.length ?: target, target, true, 0, session.shareRead ?: QueueRead(target, emptyMap(), null)))
+            PlayResult(uid, queueUri(uid), sought, "", capped, share = ShareStart(to, session.shareRead?.length ?: to, to, true, 0, session.shareRead ?: QueueRead(to, emptyMap(), null)))
         } finally {
             unhush()
         }

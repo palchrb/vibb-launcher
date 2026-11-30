@@ -105,6 +105,24 @@ class QueueMap(private val listed: List<String>, val read: QueueRead) {
     /** The confirm (§2.5): the polled [position] holds our item whose uri is [uri]. */
     fun verifies(position: Int, uri: String?): Boolean = itemAt(position)?.let { listed[it] == uri } == true
 
+    /**
+     * Design 151 §3 B: from queue [position] (a row our listing may not name) the listed item whose slot comes first after
+     * it, among those [accept]ed (our queue holds them); null past the last.
+     */
+    fun after(position: Int, accept: (Int) -> Boolean = { true }): Int? =
+        items.keys.filter { it > position && accept(items.getValue(it)) }.minOrNull()?.let { items[it] }
+
+    /** Design 151 §3 B: the listed item whose slot comes last before queue [position], among those [accept]ed; null before the first. */
+    fun before(position: Int, accept: (Int) -> Boolean = { true }): Int? =
+        items.keys.filter { it < position && accept(items.getValue(it)) }.maxOrNull()?.let { items[it] }
+
+    /**
+     * Design 151 §3 B: next ([forward]) or previous from queue [position] - [after] or [before] it, past the ends the
+     * usual wrap (the first slot, the last); null when no [accept]ed item has a slot.
+     */
+    fun stepListed(position: Int, forward: Boolean, accept: (Int) -> Boolean = { true }): Int? =
+        if (forward) after(position, accept) ?: after(0, accept) else before(position, accept) ?: before(Int.MAX_VALUE, accept)
+
     /** Untrusted (§2.3): our item with [uri], the occurrence nearest the [expected] index; null when we don't list it. */
     fun nearest(uri: String, expected: Int): Int? =
         listed.indices.filter { listed[it] == uri }.minByOrNull { abs(it - expected) }

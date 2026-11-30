@@ -226,4 +226,22 @@ class SonosQueueTest {
         assertNull(didlTitle("NOT_IMPLEMENTED"))
         assertNull(didlTitle(null))
     }
+
+    @Test
+    fun `d151 after and before a row - gaps, duplicates, before the first slot, past the last, the wrap`() {
+        // our listing A, C, D, A; the queue: ep9 A ep9 C D ep9 A ep9
+        val m = QueueMap(listOf(a, c, d, a), read(ep9, a, ep9, c, d, ep9, a, ep9))
+        assertEquals("from the unlisted row 3: C (slot 4)", 1, m.after(3))
+        assertEquals("before it: the first A (slot 2)", 0, m.before(3))
+        assertEquals("before the first slot: nothing", null, m.before(2))
+        assertEquals("from row 1: the first A", 0, m.after(1))
+        assertEquals("past the last slot: nothing", null, m.after(7))
+        assertEquals("the second A by its own slot", 3, m.before(8))
+        assertEquals("an item our queue lacks is passed over", 2, m.after(3) { it != 1 })
+        assertEquals("next past the last wraps to the first slot", 0, m.stepListed(8, forward = true))
+        assertEquals("previous before the first wraps to the last", 3, m.stepListed(1, forward = false))
+        assertEquals(2, m.stepListed(4, forward = true))
+        assertEquals(1, m.stepListed(5, forward = false))
+        assertNull("nothing slotted", QueueMap(listOf(e), read(a, c)).stepListed(1, forward = true))
+    }
 }

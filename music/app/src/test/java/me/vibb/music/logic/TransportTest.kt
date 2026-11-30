@@ -112,4 +112,16 @@ class TransportTest {
         assertEquals("back goes back", 5_000L, skipWithin(20_000, -SKIP_BACK_MS, null))
         assertEquals(0L, skipWithin(20_000, -SKIP_BACK_MS * 2, 0))
     }
+
+    @Test
+    fun `d151 the mash - the leading press at once, a held want 400 ms after the latest press, at most 1,5 s held`() {
+        assertEquals(true, mashLeading(now = 10_000, lastPressAt = 9_600, busy = false))
+        assertEquals("within 400 ms of the last press", false, mashLeading(now = 10_000, lastPressAt = 9_700, busy = false))
+        assertEquals("a play in flight or a want held", false, mashLeading(now = 10_000, lastPressAt = 0, busy = true))
+        assertEquals(0L, mashDelay(now = 10_000, lastPressAt = 10_000, firstHeldAt = 10_000, leading = true))
+        assertEquals("nothing held", 0L, mashDelay(now = 10_000, lastPressAt = 10_000, firstHeldAt = null, leading = false))
+        assertEquals("400 ms after the latest press", 400L, mashDelay(now = 10_000, lastPressAt = 10_000, firstHeldAt = 9_800, leading = false))
+        assertEquals("the cap: 1,5 s after the first held press", 100L, mashDelay(now = 10_000, lastPressAt = 10_000, firstHeldAt = 8_600, leading = false))
+        assertEquals("already due", 0L, mashDelay(now = 10_000, lastPressAt = 9_000, firstHeldAt = 9_000, leading = false))
+    }
 }

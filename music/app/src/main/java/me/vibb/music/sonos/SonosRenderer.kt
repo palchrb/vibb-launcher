@@ -22,6 +22,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -249,6 +251,12 @@ internal class SonosRenderer(
         }.also { it.start() }
         // any change of the Wi-Fi network closes the socket and opens it on the new one
         watches += scope.launch { home.wifiNetwork.collect { updateSocket() } }
+        // design 151 §2.1 (AM-115): a topology that moved our speaker's ip, or saw it back, redials the socket at once
+        watches += scope.launch {
+            home.cache.players.map { controller.uid.let { u -> u to it[u] } }.distinctUntilChanged().collect { (u, seen) ->
+                if (!released) socket.cacheChanged(u, seen)
+            }
+        }
         // the player coming on screen polls at once (the 1 s display poll starts now, not at the next cadence)
         watches += scope.launch { PlayerHub.playerShown.collect { if (it) poller?.wake() } }
         // design 53 §2.8: the group as the rows say now (no baseline yet: that is the first start's, an adopt's)
@@ -380,9 +388,14 @@ internal class SonosRenderer(
     override fun pause() = controller.pause()
     override fun prepare() = Unit
 
-    /** Another item is a step (coalesced, at 0); the current one a seek. */
-    override fun seekTo(index: Int, ms: Long) = if (index == controller.index) controller.seek(ms) else controller.stepTo(index, ms)
+    /**
+     * Another item is a step (coalesced, at 0); the current one a seek - but under the unmapped look (design 151 §3 B) the
+     * index only marks a place near the speaker's row, so going to it is a step too.
+     */
+    override fun seekTo(index: Int, ms: Long) = if (index == controller.index && !controller.unmappedNow) controller.seek(ms) else controller.stepTo(index, ms)
     override fun seekTo(ms: Long) = controller.seek(ms)
+
+    override fun stepFrom(forward: Boolean): Int? = controller.stepFrom(forward)
 
     override fun clear() {
         controller.clear()

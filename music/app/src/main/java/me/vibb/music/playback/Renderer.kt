@@ -77,6 +77,13 @@ interface Renderer {
 
     /** A seek within the current item. */
     fun seekTo(ms: Long)
+
+    /**
+     * Next ([forward]) or previous from where the renderer really is, when that isn't [currentIndex] (design 151 §3 B: a
+     * room playing a row of a share link's queue our list doesn't name): the item to go to, or null - the service's own
+     * `nextAction`/`previousAction`. Null for every other case and renderer.
+     */
+    fun stepFrom(forward: Boolean): Int? = null
     fun clear()
 
     /**

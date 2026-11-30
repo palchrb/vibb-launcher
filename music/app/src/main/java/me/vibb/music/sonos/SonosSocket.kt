@@ -379,6 +379,15 @@ class SocketBackoff {
         refused = 0
     }
 
+    /**
+     * The cache moved the uid to another ip (design 151 §2.2, AM-115): the refused streak starts over, and the delays
+     * too when that ip is [fresh] - not dialled in the last [FLAP_MS] (an ip that flaps A/B/A keeps its pace).
+     */
+    fun moved(fresh: Boolean) {
+        refused = 0
+        if (fresh) step = 0
+    }
+
     /** Healthy and live: the sequence starts over. */
     fun passed() {
         step = 0
@@ -392,6 +401,12 @@ class SocketBackoff {
 
         /** While parked the cache's ip is looked at again this often (a moved ip voids the park), and at its end. */
         const val PARK_RECHECK_MS = 300_000L
+
+        /** Design 151 §2.2: a redial the cache asked for goes no sooner than this after the last dial. */
+        const val REDIAL_FLOOR_MS = 1_000L
+
+        /** Design 151 §2.3: an ip dialled this recently is no fresh start ([moved]). */
+        const val FLAP_MS = 300_000L
     }
 }
 
@@ -545,6 +560,16 @@ class SonosSocket(
     /** This target's park was logged (the re-checks don't log it again). */
     private var parkNoted = false
 
+    /** The ip the host gate refused ([gateRefused]; null: none cached): the cache naming it again dials nothing. */
+    private var refusedIp: String? = null
+
+    /** The last dial (the redial floor, design 151 §2.2) and each ip's last dial (the flap rule, §2.3). */
+    private var lastDialAt: Long? = null
+    private val dialedAt = mutableMapOf<String, Long>()
+
+    /** The cache's last word on a uid ([cacheChanged]): a newer stamp at the same ip is a fresh topology answer. */
+    private var known: Pair<String, Seen?>? = null
+
     @Volatile
     private var healthyNow = false
 
@@ -557,10 +582,46 @@ class SonosSocket(
         close("re-target")
         backoff = SocketBackoff()
         gateRefused = false
+        refusedIp = null
         lastIp = null
+        dialedAt.clear()
         parkNoted = false
         retryToken++
         if (next != null) connect()
+    }
+
+    /**
+     * The cache's ip and stamp of [uid] changed (design 151 §2.1-§2.3, AM-115; `SpeakerCache.players`, main). Nothing
+     * without a target for it, while a connection is open (it answered; if it ends, the retry reads the cache), or for
+     * the ip the gate refused. Another ip than the last dial's: a connect still opening at the old one is cancelled (not
+     * counted), the backoff moved ([SocketBackoff.moved]) and the wait dropped - a dial. The same ip with a newer stamp
+     * while we wait to retry (a speaker back after a reboot): the wait dropped, the backoff kept - a dial. Either goes at
+     * once, or [SocketBackoff.REDIAL_FLOOR_MS] after the last dial. The socket never triggers discovery.
+     */
+    fun cacheChanged(uid: String, seen: Seen?) {
+        val before = known?.takeIf { it.first == uid }?.second
+        known = uid to seen
+        val t = target?.takeIf { it.uid == uid } ?: return
+        if (seen == null) return
+        val c = conn
+        if (c != null && c.opened) return
+        if (gateRefused && seen.ip == refusedIp) return
+        val now = clock()
+        if (seen.ip != (c?.ip ?: lastIp)) {
+            if (c != null) close("the speaker moved")
+            gateRefused = false
+            refusedIp = null
+            backoff.moved(fresh = dialedAt[seen.ip]?.let { now - it < SocketBackoff.FLAP_MS } != true)
+            log("sonos socket: ${t.uid} moved in the cache - redial")
+        } else {
+            val newer = before != null && before.ip == seen.ip && (seen.seenAt ?: return) > (before.seenAt ?: Double.NEGATIVE_INFINITY)
+            // only while we wait to retry (a connect opening at this ip is still the one to wait for)
+            if (!newer || c != null || gateRefused) return
+            log("sonos socket: ${t.uid} answered a topology again - redial")
+        }
+        retryToken++
+        val wait = lastDialAt?.let { it + SocketBackoff.REDIAL_FLOOR_MS - now } ?: 0L
+        if (wait > 0) schedule(t, wait) else connect()
     }
 
     private fun connect() {
@@ -570,8 +631,9 @@ class SonosSocket(
         val ip = resolveIp(t.uid)
         val url = ip?.let(::socketUrl)
         if (url == null || !socketGate(url, ip)) {
-            // a public or unknown address is never dialled (design 53 §2.2): polling only, until a new target
+            // a public or unknown address is never dialled (design 53 §2.2): polling only, until a new target or ip
             gateRefused = true
+            refusedIp = ip
             log("sonos socket: ${t.uid} has no private ip literal in the cache - not dialled")
             return
         }
@@ -584,6 +646,9 @@ class SonosSocket(
             return schedule(t, minOf(it - now, SocketBackoff.PARK_RECHECK_MS))
         }
         parkNoted = false
+        lastDialAt = now
+        dialedAt.entries.removeAll { now - it.value >= SocketBackoff.FLAP_MS }
+        dialedAt[ip] = now
         val id = ++seq
         val request = Request.Builder()
             .url(url)

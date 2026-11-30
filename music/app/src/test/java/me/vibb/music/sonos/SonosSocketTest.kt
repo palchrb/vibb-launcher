@@ -396,6 +396,127 @@ class SonosSocketTest {
         assertEquals("the same target: nothing new", 3, opened.size)
     }
 
+    // -- design 151 §2 (AM-115): the cache's word redials --
+
+    private val moved = "192.168.1.30"
+
+    private fun fail(e: Exception = java.io.IOException("reset")) = listener().onFailure(ws(), e, null)
+
+    /** The next delayed block's time, and the clock moved there with every block due run. */
+    private fun next(): Long {
+        val at = main.delayed.minOf { it.first }
+        clock.advance(at - clock.now)
+        main.runDue()
+        return at
+    }
+
+    /** The wait last scheduled (an older one its token voided may still sit in the list). */
+    private fun waitsFor(): Long = main.delayed.last().first - clock.now
+
+    @Test
+    fun `d151 at the 60 s step a moved ip dials at once and starts the delays over - the old wait never fires`() {
+        socket.want(SonosSocket.Target(uid, network))
+        socket.cacheChanged(uid, Seen(ip, 1.0)) // the collector's first value
+        repeat(4) {
+            fail()
+            next()
+        }
+        fail()
+        assertEquals("the 60 s step", 60_000L, waitsFor())
+        socket.cacheChanged(uid, Seen(ip, 1.0))
+        assertEquals("the same ip and stamp: nothing", 5, opened.size)
+        clock.advance(5_000)
+        cachedIp = moved
+        socket.cacheChanged(uid, Seen(moved, 2.0))
+        assertEquals("dialled at once", 6, opened.size)
+        assertEquals("https://$moved:1443/websocket/api", ws().request().url.toString())
+        clock.advance(60_000)
+        main.runDue()
+        assertEquals("the old wait never fires", 6, opened.size)
+        fail(ConnectException("refused"))
+        assertEquals("the new ip refused: 1 s", 1_000L, waitsFor())
+    }
+
+    @Test
+    fun `d151 the same ip with a newer stamp while waiting dials - the streak kept, the park still comes`() {
+        socket.want(SonosSocket.Target(uid, network))
+        socket.cacheChanged(uid, Seen(ip, 1.0))
+        repeat(4) {
+            fail(ConnectException("refused"))
+            if (it < 3) next()
+        }
+        clock.advance(1_000)
+        socket.cacheChanged(uid, Seen(ip, 2.0)) // a speaker back after a reboot at its address, 1 s into the 15 s wait
+        assertEquals(5, opened.size)
+        fail(ConnectException("refused"))
+        assertNotNull("five refusals park it all the same", parks.parkedUntil(uid, ip, clock.now))
+        socket.cacheChanged(uid, Seen(ip, 3.0))
+        assertEquals("parked at this ip: no dial", 5, opened.size)
+    }
+
+    @Test
+    fun `d151 the 1 s floor, an opening connect redialled, an open one kept, a refused ip never, a park at the old ip void`() {
+        socket.want(SonosSocket.Target(uid, network))
+        socket.cacheChanged(uid, Seen(ip, 1.0))
+        val opening = ws()
+        clock.advance(300)
+        cachedIp = moved
+        socket.cacheChanged(uid, Seen(moved, 2.0))
+        assertTrue("the connect still opening at the old ip is cancelled", opening.cancelled)
+        assertEquals("1 s after the last dial", 700L, waitsFor())
+        assertEquals(1, opened.size)
+        next()
+        assertEquals(2, opened.size)
+        assertEquals("https://$moved:1443/websocket/api", ws().request().url.toString())
+        handshake()
+        assertTrue(socket.healthy)
+        socket.cacheChanged(uid, Seen("192.168.1.31", 3.0))
+        assertFalse("an open socket stays", ws().cancelled)
+        assertEquals(2, opened.size)
+
+        // a public ip the gate refused is never dialled for that ip again; a private one then is
+        socket.want(null)
+        cachedIp = "93.184.215.14"
+        socket.want(SonosSocket.Target(uid, network))
+        socket.cacheChanged(uid, Seen("93.184.215.14", 4.0))
+        clock.advance(2_000)
+        main.runDue()
+        assertEquals(2, opened.size)
+        cachedIp = ip
+        socket.cacheChanged(uid, Seen(ip, 5.0))
+        assertEquals(3, opened.size)
+
+        // parked at the old ip (an HTTP answer): the cache naming another dials it
+        listener().onFailure(ws(), java.net.ProtocolException("Expected HTTP 101"), response(403))
+        assertNotNull(parks.parkedUntil(uid, ip, clock.now))
+        clock.advance(1_000)
+        cachedIp = moved
+        socket.cacheChanged(uid, Seen(moved, 6.0))
+        assertEquals(4, opened.size)
+        assertNull(parks.parkedUntil(uid, moved, clock.now))
+    }
+
+    @Test
+    fun `d151 an ip flapping A-B-A within 5 minutes keeps its pace`() {
+        socket.want(SonosSocket.Target(uid, network))
+        socket.cacheChanged(uid, Seen(ip, 1.0))
+        fail()
+        next()
+        fail()
+        assertEquals(2_000L, waitsFor())
+        clock.advance(1_000)
+        cachedIp = moved
+        socket.cacheChanged(uid, Seen(moved, 2.0))
+        fail()
+        assertEquals("B is new: the delays start over", 1_000L, waitsFor())
+        clock.advance(1_000)
+        cachedIp = ip
+        socket.cacheChanged(uid, Seen(ip, 3.0))
+        assertEquals(4, opened.size)
+        fail()
+        assertEquals("A was dialled 2 s ago: no fresh start", 2_000L, waitsFor())
+    }
+
     @Test
     fun `a stale connection's word is dropped`() {
         healthyNow()

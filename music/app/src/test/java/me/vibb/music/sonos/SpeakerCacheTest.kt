@@ -172,6 +172,21 @@ class SpeakerCacheTest {
     }
 
     @Test
+    fun `d151 players - each write publishes every player's ip and stamp, read back from the file at start`() {
+        val file = tmp.root.resolve("sonos.json")
+        var now = 10.0
+        val cache = SpeakerCache(file, wallS = { now })
+        assertEquals(emptyMap<String, Seen>(), cache.players.value)
+        val stua = Zone("RINCON_A", "192.168.1.16", 1400, "Stua")
+        cache.applyTopology(Household(mapOf("RINCON_A" to stua), emptyList()))
+        assertEquals(mapOf("RINCON_A" to Seen("192.168.1.16", 10.0)), cache.players.value)
+        now = 70.0
+        cache.applyTopology(Household(mapOf("RINCON_A" to stua.copy(ip = "192.168.1.30")), emptyList()))
+        assertEquals("a DHCP move, a newer stamp", Seen("192.168.1.30", 70.0), cache.players.value["RINCON_A"])
+        assertEquals("a new cache starts from the file", cache.players.value, SpeakerCache(file).players.value)
+    }
+
+    @Test
     fun `the resolver - the cached ip, the uid compared on the play path only`() {
         TinyHttp { TinyHttp.Response(200, SonosFakes.fixture("device_description.xml")) }.use { server ->
             val cache = SpeakerCache(tmp.root.resolve("sonos.json"))

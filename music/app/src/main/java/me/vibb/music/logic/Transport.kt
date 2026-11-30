@@ -75,3 +75,27 @@ fun skipWithin(posMs: Long, deltaMs: Long, durationMs: Long?): Long {
     val last = maxOf(minOf(pos, duration), duration - SKIP_END_MARGIN_MS).coerceAtLeast(0)
     return (pos + deltaMs).coerceIn(0, last)
 }
+
+// --- design 151 §4: a mash of next/previous on a room (ours; vibb has none on Sonos) ---
+
+/**
+ * A press this long after the last one is a new start: above Android's double-tap timeout (300 ms) and a mash's tap
+ * gaps, below a "listen, then next" (design 151 §4.1).
+ */
+const val MASH_QUIET_MS = 400L
+
+/** A held want waits at most this long after the first held press: a long mash plays its want then and holds again. */
+const val MASH_HOLD_MAX_MS = 1_500L
+
+/** The leading press plays at once: nothing in flight or held ([busy] false) and the previous press [MASH_QUIET_MS] ago. */
+fun mashLeading(now: Long, lastPressAt: Long, busy: Boolean): Boolean = !busy && now - lastPressAt >= MASH_QUIET_MS
+
+/**
+ * How long a want held since [firstHeldAt] still waits at [now] (design 151 §4.2): until [MASH_QUIET_MS] after the latest
+ * press ([lastPressAt]) or [MASH_HOLD_MAX_MS] after the first held one, whichever is first; 0 for a [leading] press or
+ * nothing held. The play in flight lands first either way (the caller's rule).
+ */
+fun mashDelay(now: Long, lastPressAt: Long, firstHeldAt: Long?, leading: Boolean): Long {
+    if (leading || firstHeldAt == null) return 0
+    return (minOf(lastPressAt + MASH_QUIET_MS, firstHeldAt + MASH_HOLD_MAX_MS) - now).coerceAtLeast(0)
+}

@@ -1,6 +1,7 @@
 # 151 - Sonos: a moved speaker redials, steps past an unlisted row, a mash plays twice
 
-Status: design rev 2, 2026-11-30 (no code; rev 1 8f2a0bdd2, its design QA in §8). Music app only, `sonos/`,
+Status: rev 2 BUILT 2026-11-30 on `music-151` with variant B (§9 Build notes; A not built), awaiting code QA (rev 1
+8f2a0bdd2, its design QA in §8). Music app only, `sonos/`,
 `playback/` + `logic/`; no server, contract or DIDL change - the DIDL, `ShareLink`'s metadata and `PlayBodies` are
 untouched (the owner's "Ikke endre noe i didl!!"). Prior art: vibb main 102b2ae (AM-115), df5e050 + 36bb199 (AM-119) -
 a reference, not a constraint (the owner, 2026-11-30: "jeg ønsker best funksjon"); §6 says where we differ. Paths are
@@ -143,3 +144,25 @@ race rule -> §3 is two variants, B (no edits) the default, A cut to one job wit
 1.5 s (§4.2). L1: the collector is per uid and distinct, a refused ip is remembered. L2: a same-ip topology answer
 redials. L5: a pick is a press, the not-playing branch drops the token. L6: the flap rule (§2.3). Nits: StartingIndex
 1-based and the 1000 cut in A only; the cancelled dial's race (§2.2); the title.
+
+## 9. Build notes (2026-11-30, `music-151`, variant B; A not built, no `RemoveTrack*` anywhere)
+
+Built as §2, §3 B and §4, with these choices where the code asked for one (the owner's "best funksjon"):
+- §2: `SpeakerCache.players` holds `Seen(ip, seenAt)` per uid and starts from the file, so the collector's first value
+  equals what the socket dialled (no redial). The collector hands `(uid, seen)`; the socket checks the uid against its
+  target. The flap rule keeps the step only; the refused streak starts over on any move, as qa-53c-code 1 already did.
+- §3 B: `SonosController.stepFrom` (the renderer's `stepFrom`) needs a trusted map read whole; else the service's own
+  rule. The re-read is a `retarget` lambda handed to `queuePlay`: one `GetPositionInfo` in the same actor job, after
+  the hush and the cap, right before `Seek TRACK_NR`; a failed read keeps the asked target. Only next and previous
+  from the look re-read - a pick is the kid's own choice. Under the look a pick (or a previous) to the place-holding
+  `index` is a step, not a seek (`SonosRenderer.seekTo`, `unmappedNow`). The landing's position corrects `index`; the
+  tail cadence's hint stays the asked item's until the next confirmed change. A natural advance from our item onto an
+  unlisted row was already corrected toward our next (§2.6 of design 54), so the look comes from a pressed move, a mode
+  we didn't set or a guessed boundary - the tests use a pressed move.
+- §4: one timer and token for the list and the context; a timer that fires sends (a newer press re-arms with a new
+  token). A follow keeps a held want: it goes to the room the stream moved to, as a want in flight always has (dropping
+  it would leave the screen on a want nobody sends). A context's held want is dropped at a pause (a context has no
+  index of ours to start it from later: play resumes what plays); at a seek it goes at once, the seek after it.
+- Tests: `SonosSocketTest` (4), `SpeakerCacheTest` (1), `SonosQueueTest` (1), `TransportTest` (1), `SonosShareTest`
+  (3, one updated: the look's index), `SonosControllerTest` (3, one updated: a new burst waits out the quiet),
+  `GuardsTest` (the renderer's `seekTo` line).
