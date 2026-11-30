@@ -42,16 +42,18 @@ under `music/app/src/main/java/me/vibb/music/`.
    socket stays main-confined. No new traffic: the socket never triggers discovery.
 2. `cacheChanged`: nothing without a target or while a connection is **open** (it answered; if it ends, the retry
    reads the cache), and nothing for an ip the gate refused (`refusedIp`, kept with `gateRefused`). Otherwise:
-   - **another ip** than `lastIp`: a connect still opening at the old ip is cancelled (not counted; its late callbacks
+   - **another ip** than `lastIp`, or any ip but the refused one after a gate refusal (code QA L3): a connect still opening at the old ip is cancelled (not counted; its late callbacks
      carry an old id and are dropped - harmless), `gateRefused` cleared, `backoff.moved()` (step and refused streak to
      0), `retryToken++` (the wait or park re-check dropped), and a dial;
-   - **the same ip, a newer `seenAt`** while we wait to retry (the speaker is in a fresh topology again: a reboot at the
-     same address): `retryToken++` and a dial, the step and the refused streak kept - five refusals still park it.
+   - **the same ip, a `seenAt` more than `REBOOT_GAP_S` (90 s) newer** while we wait to retry (code QA L2: the 60 s
+     group watch stamps it every answer, so only answers missed and then one again - a reboot at the same address):
+     `retryToken++` and a dial, the step and the refused streak kept - five refusals still park it.
    - Either dial goes at once, or at the last dial + `REDIAL_FLOOR_MS` (1 s) if that is later, as one scheduled dial.
      `connect` reads the cache as today; a park at the old ip is void (`parkedUntil`), one earned at this ip holds.
 3. Bounds: every redial needs a topology answer (groups events debounced 300 ms, the 60 s group watch, the sheet, the
    follow probe) and is 1 s after the last at the soonest. `moved()` resets the step only for an ip not dialled in the
-   last 5 minutes, so an ip that flaps A/B/A keeps its backoff and its dials stay at the backoff's pace.
+   last 5 minutes, so an ip that flaps A/B/A keeps its step: each flap still dials once (>= 1 s apart), and a failure
+   there waits the step it had reached, never 1 s again (code QA nit b).
 
 ## 3. AM-119: steps past an unlisted row - two variants, B the default
 
@@ -166,3 +168,22 @@ Built as §2, §3 B and §4, with these choices where the code asked for one (th
 - Tests: `SonosSocketTest` (4), `SpeakerCacheTest` (1), `SonosQueueTest` (1), `TransportTest` (1), `SonosShareTest`
   (3, one updated: the look's index), `SonosControllerTest` (3, one updated: a new burst waits out the quiet),
   `GuardsTest` (the renderer's `seekTo` line).
+
+Code QA (2M 5L 3 nits), all fixed on `music-151`:
+- M2 - **§3 B.2 changed** (best behaviour over the note): the re-read takes `RelTime` too (`QueueMap.retarget`, before
+  the hush). The speaker still on the polled row, or nothing read: as asked. Moved onto another row less than
+  `PREV_RESTART_AFTER_MS` (5 s) ago: as asked - and when that row is the asked one, nothing is sent (`PlayResult.sent`
+  false, no event owed): Sonos skipped the dead row and just started D, D plays on. On the new row 5 s or more: from
+  there (next after it, previous before it). Never a song twice, never a song skipped unheard.
+- M1: a held step refused at its send (`mayPlay()` false) is `dropped` - no pending left to hold the poll at the settle.
+- L1: a reorder with a held want keeps it when it is the kept item (now 0), else drops it.
+- L2, L3, nit b: §2.2 and §2.3 above.
+- L4: `Renderer.offQueue` (a room's unmapped look): `startedPlaying` clears no news and marks nothing for the
+  place-holding index.
+- L5: a seek while a context's want is held starts the held jump there (`queuePlay`'s start), never a seek of the
+  track in flight.
+- Nit a: `stepFrom`'s answer counts only while the speaker's row is the one it was asked from. Nit c: play/tile/seek
+  send the held want without the quiet once (`flushNow`); a press after it keeps the quiet rule.
+- Tests added: the refused send and the belt, the retarget rule (pure) and the three re-read outcomes (no jump, from
+  live, a failed read keeps the target), a reorder and a follow with a held want, the 60 s watch never redials, the old
+  ip back after a gate refusal, the context's held seek, `startedPlaying`'s guard.

@@ -192,17 +192,38 @@ class SonosShareTest {
     }
 
     @Test
-    fun `d151 the speaker moved on before the step's job - it goes from there, the song it moved to never replays`() {
+    fun `d151 the speaker moved on before the step's job - never a song twice, never a song skipped unheard`() {
+        // Sonos skipped the dead row by itself and just started D, the step's own target: nothing is sent
         val r = onUnlisted()
         assertEquals(2, r.c.stepFrom(forward = true))
         r.c.stepTo(2, 0)
-        r.at(4, d, "0:00:01") // Sonos skipped the dead row by itself before the job ran
+        r.at(4, d, "0:00:01")
         r.work.drain()
-        val jumps = r.spk.log.filter { it.startsWith("seektrack") }
-        assertFalse("D is never played again", jumps.drop(1).contains("seektrack 4"))
-        assertEquals("E, the next after where the speaker is", "seektrack 5", jumps.last())
-        assertEquals("the landing corrects the index", 3, r.c.index)
+        assertEquals("no jump: D plays on from where it is", listOf("seektrack 1"), r.spk.log.filter { it.startsWith("seektrack") })
+        assertEquals(2, r.c.index)
+        r.poll()
+        assertEquals("landed on D", 2, r.c.index)
+        assertNull(r.c.unmappedShown)
         assertEquals("a press from the list again counts from the index", null, r.c.stepFrom(forward = true))
+
+        // ... and on D for a while already (the screen was behind): the next goes on from D, D never again
+        val w = onUnlisted()
+        w.c.stepFrom(forward = true)
+        w.c.stepTo(2, 0)
+        w.at(4, d, "0:00:20")
+        w.work.drain()
+        val jumps = w.spk.log.filter { it.startsWith("seektrack") }
+        assertEquals("E, the next after where the speaker is", listOf("seektrack 1", "seektrack 5"), jumps)
+        assertEquals("the landing corrects the index", 3, w.c.index)
+
+        // the Track read fails: the step as asked
+        val f = onUnlisted()
+        f.c.stepFrom(forward = true)
+        f.c.stepTo(2, 0)
+        f.spk.failOn = mapOf("getposition" to { SpeakerUnreachable("no answer") })
+        f.work.drain()
+        assertEquals("seektrack 4", f.spk.log.last { it.startsWith("seektrack") })
+        assertEquals(2, f.c.index)
         // a pick (not a next or previous) reads nothing more: it is the kid's own choice
         val s = onUnlisted()
         val reads = s.spk.log.count { it == "getposition" }
@@ -423,6 +444,40 @@ class SonosShareTest {
         r.work.drain()
         assertEquals("the held want went nowhere; the pause did", "seektrack 2", jumps().last())
         assertEquals("pause", r.spk.commands.last())
+    }
+
+    @Test
+    fun `d151 qa L5 a seek while a context's want is held and a jump in flight starts the held jump there`() {
+        val r = rig()
+        r.startContext("1FakeTrackX00000000009")
+        r.at(1, a, "0:00:01")
+        r.poll()
+        r.c.stepContext(forward = true) // in flight
+        r.c.stepContext(forward = true) // held
+        r.c.seek(30_000)
+        r.work.drain()
+        val held = r.spk.log.indexOf("seektrack 3")
+        val sought = r.spk.log.indexOfFirst { it.startsWith("seek 0:00:30") }
+        assertTrue("the held jump went", held >= 0)
+        assertTrue("the seek after it, never on the track in flight", sought > held)
+    }
+
+    @Test
+    fun `d151 qa M1 a held step refused at its send leaves no pending - the poll goes on and the belt pauses`() {
+        val r = rig()
+        r.startShare()
+        r.at(1, a, "0:00:10")
+        r.poll()
+        r.c.stepTo(1, 0) // leading
+        r.c.stepTo(2, 0) // held
+        r.work.drain(afters = false)
+        r.allowed = false // the time rule came on while the want was held
+        r.work.drain() // the held want's send is refused
+        r.advance(1_000)
+        r.at(2, c, "0:00:02")
+        r.poll()
+        assertTrue("the belt's Pause: the poll got past the settle", r.spk.commands.contains("pause"))
+        assertEquals("the want waits at its place", 2, r.c.index)
     }
 
     @Test

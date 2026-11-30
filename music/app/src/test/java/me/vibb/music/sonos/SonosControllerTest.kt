@@ -633,6 +633,33 @@ class SonosControllerTest {
     }
 
     @Test
+    fun `d151 qa L1 a reorder while a want is held - the kept want plays as the new first item`() {
+        playing()
+        r.c.stepTo(1, 0)
+        r.work.drain(afters = false)
+        r.c.stepTo(2, 0) // held: ep3
+        r.c.reorder(2, listOf(r.items[0], r.items[1])) // shuffle on: ep3 first, as the service keeps the shown item
+        r.work.drain()
+        assertEquals("ep3 plays, never the old index's item of the new order", r.url(2), r.spk.lastUri)
+        assertEquals(0, r.c.index)
+    }
+
+    @Test
+    fun `d151 a follow while a want is held - the want goes to the room the stream moved to`() {
+        playing()
+        // the stream moved while it plays on: the adopt waits in the actor
+        r.c.onPoll(Tick.Next(5_000), hinted().copy(transport = TransportState.PLAYING))
+        r.c.stepTo(1, 0) // leading: queued behind the adopt
+        r.c.stepTo(2, 0) // held
+        r.work.drain(afters = false)
+        assertEquals("RINCON_KITCHEN01400", r.c.uid)
+        r.resolvedUids.clear()
+        r.work.drain()
+        assertEquals("the held want went", r.url(2), r.spk.lastUri)
+        assertEquals("to the new room", "RINCON_KITCHEN01400", r.resolvedUids.last())
+    }
+
+    @Test
     fun `d39 - a flip while ep2 plays reorders the queue, sends the speaker nothing, and next goes the shown way`() {
         r.start(index = 1)
         r.speaker("0:03:00")

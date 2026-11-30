@@ -244,4 +244,17 @@ class SonosQueueTest {
         assertEquals(1, m.stepListed(5, forward = false))
         assertNull("nothing slotted", QueueMap(listOf(e), read(a, c)).stepListed(1, forward = true))
     }
+
+    @Test
+    fun `d151 qa M2 retarget - never a song twice, never a song skipped unheard`() {
+        // our listing C D E; the queue C X(dead) D E; the kid saw X (row 2) and pressed next: D (row 3) asked
+        val m = QueueMap(listOf(c, d, e), read(c, ep9, d, e))
+        assertNull("still on X: as asked", m.retarget(3, 2, live = 2, liveRelS = 9.0, forward = true))
+        assertNull("nothing read: as asked", m.retarget(3, 2, live = null, liveRelS = null, forward = true))
+        assertEquals("Sonos just started D itself: nothing sent", Retarget(3, jump = false), m.retarget(3, 2, live = 3, liveRelS = 0.4, forward = true))
+        assertEquals("no RelTime: never skipped unheard", Retarget(3, jump = false), m.retarget(3, 2, live = 3, liveRelS = null, forward = true))
+        assertEquals("on D a while: from there", Retarget(4), m.retarget(3, 2, live = 3, liveRelS = 20.0, forward = true))
+        assertNull("just onto another row: as asked", m.retarget(3, 2, live = 4, liveRelS = 1.0, forward = true))
+        assertEquals("previous from where it is", Retarget(1), m.retarget(1, 2, live = 3, liveRelS = 20.0, forward = false))
+    }
 }

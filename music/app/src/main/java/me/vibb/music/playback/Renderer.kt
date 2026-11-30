@@ -84,6 +84,12 @@ interface Renderer {
      * `nextAction`/`previousAction`. Null for every other case and renderer.
      */
     fun stepFrom(forward: Boolean): Int? = null
+
+    /**
+     * The renderer plays something our queue doesn't name (design 151 §3 B: a room's unmapped look): [currentIndex] only
+     * marks a place near it, so nothing counts as started there (no news cleared, no played mark).
+     */
+    val offQueue: Boolean get() = false
     fun clear()
 
     /**

@@ -407,6 +407,12 @@ class SocketBackoff {
 
         /** Design 151 §2.3: an ip dialled this recently is no fresh start ([moved]). */
         const val FLAP_MS = 300_000L
+
+        /**
+         * Design 151 §2.2 (qa L2): a stamp at the same ip this much (seconds) newer than the last one is a speaker back
+         * after a reboot - the group watch answers every 60 s, so a gap past it means answers were missed.
+         */
+        const val REBOOT_GAP_S = 90.0
     }
 }
 
@@ -593,9 +599,10 @@ class SonosSocket(
     /**
      * The cache's ip and stamp of [uid] changed (design 151 §2.1-§2.3, AM-115; `SpeakerCache.players`, main). Nothing
      * without a target for it, while a connection is open (it answered; if it ends, the retry reads the cache), or for
-     * the ip the gate refused. Another ip than the last dial's: a connect still opening at the old one is cancelled (not
-     * counted), the backoff moved ([SocketBackoff.moved]) and the wait dropped - a dial. The same ip with a newer stamp
-     * while we wait to retry (a speaker back after a reboot): the wait dropped, the backoff kept - a dial. Either goes at
+     * the ip the gate refused. Another ip than the last dial's, or any private ip after a gate refusal: a connect still
+     * opening at the old one is cancelled (not counted), the backoff moved ([SocketBackoff.moved]) and the wait dropped - a
+     * dial. The same ip with a stamp more than [SocketBackoff.REBOOT_GAP_S] newer while we wait to retry (a speaker back
+     * after a reboot): the wait dropped, the backoff kept - a dial. Either goes at
      * once, or [SocketBackoff.REDIAL_FLOOR_MS] after the last dial. The socket never triggers discovery.
      */
     fun cacheChanged(uid: String, seen: Seen?) {
@@ -607,16 +614,20 @@ class SonosSocket(
         if (c != null && c.opened) return
         if (gateRefused && seen.ip == refusedIp) return
         val now = clock()
-        if (seen.ip != (c?.ip ?: lastIp)) {
+        // qa L3: after a gate refusal a private ip back in the cache (the old one too) is a move - never the same-ip wait
+        if (gateRefused || seen.ip != (c?.ip ?: lastIp)) {
             if (c != null) close("the speaker moved")
             gateRefused = false
             refusedIp = null
             backoff.moved(fresh = dialedAt[seen.ip]?.let { now - it < SocketBackoff.FLAP_MS } != true)
             log("sonos socket: ${t.uid} moved in the cache - redial")
         } else {
-            val newer = before != null && before.ip == seen.ip && (seen.seenAt ?: return) > (before.seenAt ?: Double.NEGATIVE_INFINITY)
+            // qa L2: every topology answer stamps it (the 60 s group watch): only a gap past REBOOT_GAP_S - answers it
+            // missed, then one again - is a speaker back after a reboot
+            val stamp = seen.seenAt ?: return
+            val newer = before != null && before.ip == seen.ip && stamp - (before.seenAt ?: Double.NEGATIVE_INFINITY) > SocketBackoff.REBOOT_GAP_S
             // only while we wait to retry (a connect opening at this ip is still the one to wait for)
-            if (!newer || c != null || gateRefused) return
+            if (!newer || c != null) return
             log("sonos socket: ${t.uid} answered a topology again - redial")
         }
         retryToken++

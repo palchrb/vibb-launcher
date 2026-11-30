@@ -2433,6 +2433,8 @@ class PlaybackService : MediaSessionService() {
 
     /** An item started: it leaves Nytt (21 §4.5), and on the phone it is played (design 30 §1.5). */
     private fun startedPlaying(a: Active, index: Int) {
+        // design 151 (qa L4): a room on a row our list doesn't name - the index is only a place, that item wasn't heard
+        if (renderer.offQueue) return
         val entryId = a.entry.id
         val key = a.items[index].key
         // `playedFromTray` as one statement: a read and a replace here would race the sync's tray

@@ -438,7 +438,7 @@ class SonosSocketTest {
     }
 
     @Test
-    fun `d151 the same ip with a newer stamp while waiting dials - the streak kept, the park still comes`() {
+    fun `d151 the same ip back after missed answers dials - the streak kept, the park still comes, the 60 s watch never`() {
         socket.want(SonosSocket.Target(uid, network))
         socket.cacheChanged(uid, Seen(ip, 1.0))
         repeat(4) {
@@ -446,12 +446,28 @@ class SonosSocketTest {
             if (it < 3) next()
         }
         clock.advance(1_000)
-        socket.cacheChanged(uid, Seen(ip, 2.0)) // a speaker back after a reboot at its address, 1 s into the 15 s wait
+        socket.cacheChanged(uid, Seen(ip, 61.0)) // the group watch's next answer (qa L2)
+        assertEquals("a stamp 60 s on is no reboot", 4, opened.size)
+        socket.cacheChanged(uid, Seen(ip, 200.0)) // answers missed, then one again: back after a reboot at its address
         assertEquals(5, opened.size)
         fail(ConnectException("refused"))
         assertNotNull("five refusals park it all the same", parks.parkedUntil(uid, ip, clock.now))
-        socket.cacheChanged(uid, Seen(ip, 3.0))
+        socket.cacheChanged(uid, Seen(ip, 400.0))
         assertEquals("parked at this ip: no dial", 5, opened.size)
+    }
+
+    @Test
+    fun `d151 qa L3 after a gate refusal the old ip back in the cache dials`() {
+        socket.want(SonosSocket.Target(uid, network))
+        socket.cacheChanged(uid, Seen(ip, 1.0))
+        fail()
+        cachedIp = "93.184.215.14" // the cache named a public address meanwhile: the retry's gate refuses it
+        next()
+        assertEquals(1, opened.size)
+        clock.advance(1_000)
+        cachedIp = ip
+        socket.cacheChanged(uid, Seen(ip, 2.0))
+        assertEquals("the old ip back: dialled", 2, opened.size)
     }
 
     @Test

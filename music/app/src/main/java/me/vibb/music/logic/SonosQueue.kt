@@ -123,6 +123,19 @@ class QueueMap(private val listed: List<String>, val read: QueueRead) {
     fun stepListed(position: Int, forward: Boolean, accept: (Int) -> Boolean = { true }): Int? =
         if (forward) after(position, accept) ?: after(0, accept) else before(position, accept) ?: before(Int.MAX_VALUE, accept)
 
+    /**
+     * Design 151 §3 B (qa M2): where a step asked from the polled row [polled] to queue position [asked] goes once its
+     * job read the speaker's [live] row, [liveRelS] into it. Null: as asked - the speaker is still on the polled row, or
+     * nothing was read, or it moved onto another row less than [PREV_RESTART_AFTER_MS] ago (the kid hasn't heard it: a
+     * song is never skipped unheard). [Retarget.jump] false: the speaker just started the asked row by itself - nothing
+     * is sent (never a song twice). On the new row a while: from there, as next or previous from it would.
+     */
+    fun retarget(asked: Int, polled: Int, live: Int?, liveRelS: Double?, forward: Boolean, accept: (Int) -> Boolean = { true }): Retarget? {
+        if (live == null || live == polled) return null
+        if (liveRelS == null || liveRelS * 1000 < PREV_RESTART_AFTER_MS) return if (live == asked) Retarget(asked, jump = false) else null
+        return stepListed(live, forward, accept)?.let(::slotOf)?.let { Retarget(it) }
+    }
+
     /** Untrusted (§2.3): our item with [uri], the occurrence nearest the [expected] index; null when we don't list it. */
     fun nearest(uri: String, expected: Int): Int? =
         listed.indices.filter { listed[it] == uri }.minByOrNull { abs(it - expected) }
@@ -138,6 +151,9 @@ class QueueMap(private val listed: List<String>, val read: QueueRead) {
 
     override fun toString(): String = "QueueMap(listed=${listed.size}, slotted=${items.size}, read=$read)"
 }
+
+/** [QueueMap.retarget]'s answer: the queue [position] the step ends on, and whether a jump goes there ([jump]). */
+data class Retarget(val position: Int, val jump: Boolean = true)
 
 /** Browse pages of this many items (SoCo's `get_queue` default, design 54 §2.3). */
 const val QUEUE_PAGE = 100

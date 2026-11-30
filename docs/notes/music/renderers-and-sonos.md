@@ -57,7 +57,8 @@ Moved from music/CLAUDE.md on 2026-11-01.
   300 s), not `socketWanted`'s (qa-53c-code 1). **The cache redials** (design 151 §2, AM-115): `SpeakerCache.players`
   (uid -> ip and `seen_at`, set by every write) -> `SonosSocket.cacheChanged`: while no connection is open, another ip
   cancels a connect still opening, moves the backoff (`moved`: the delays start over unless that ip was dialled in the
-  last 5 min) and dials; the same ip with a newer stamp while waiting dials with the backoff kept (a reboot); never
+  last 5 min) and dials; the same ip with a stamp over 90 s newer while waiting dials with the backoff kept (a reboot;
+  the 60 s group watch alone never redials); never
   sooner than 1 s after the last dial, never the ip the gate refused; the socket never triggers discovery. An event (on main, `SonosController.onSocket`): BUFFERING is TRANSITIONING (the phase only - never
   the transport, `playWhenReady`, a `Paused`/`Resumed` or a USER pause); our own verb wins until `SETTLE_MS` (a matching
   state confirms it); outside it a PLAYING or PAUSED newer than the last poll is the effective transport and a
@@ -250,8 +251,9 @@ Moved from music/CLAUDE.md on 2026-11-01.
   own is natural (the previous anchor within 3 s of its end: a done mark, the correction toward our next after the
   mode read) or pressed (followed as it is); an unlisted track of our queue is ours with the speaker's title
   (`unmappedShown`) and no bookmark, `index` on our item with the slot before it, and next/previous go from that row
-  (design 151 §3 B: `Renderer.stepFrom`, `QueueMap.after`/`before`; the step's jump reads `Track` once more and goes
-  from where the speaker is then, so a song Sonos moved to never replays; the speaker's queue is never edited). **A
+  (design 151 §3 B: `Renderer.stepFrom`, `QueueMap.after`/`before`; the step reads `Track` and `RelTime` once more
+  (`QueueMap.retarget`): the speaker just started the asked row - nothing sent; another row under 5 s - as asked; a
+  row 5 s or more - from there: never a song twice, never one skipped unheard; the speaker's queue is never edited). **A
   mash** (design 151 §4, list and context alike): the leading press plays at once, later ones are held and the want
   goes once the play in flight landed and 400 ms passed since the latest press (`MASH_QUIET_MS`), at most 1.5 s after
   the first held press; play, the tile or a seek send it at once, a pause keeps it for the next play. **The gate on the speaker's own advance**: NORMAL; the belt (one Pause per

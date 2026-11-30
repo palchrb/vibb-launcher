@@ -397,6 +397,8 @@ internal class SonosRenderer(
 
     override fun stepFrom(forward: Boolean): Int? = controller.stepFrom(forward)
 
+    override val offQueue: Boolean get() = controller.unmappedNow
+
     override fun clear() {
         controller.clear()
         mediaItems = emptyList()
