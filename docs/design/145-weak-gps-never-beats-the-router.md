@@ -496,6 +496,7 @@ row away from home in the trail, and `gps held` lines where rc.8 had outliers.
 - **Q3.** Was the 15:13:53 UTC `gps ±14` row (13 satellites, against a supported link fix of ±90) at home on the
   trail? If it too was off, the strong bar doesn't stop it: a strong fix wins over the router by design (D3), and the
   bar would need a second look with more data. D2 has nothing to tighten from today's log.
+  *Answered 2026-11-30 (the owner): at home, and the point lay about right - not an outlier. The strong bar stands.*
 - **Q4.** D3 applies to a supported link fix only - a learned fix with `rest=fix`, or the router-only fix whose
   neighbours' fix lies inside (16:15 [assumed]: only if its neighbours made a fix - rc.9's `router fix ... supported=`
   line tells). A router heard with nothing else placed keeps today's rule, so
