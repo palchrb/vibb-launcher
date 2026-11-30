@@ -244,6 +244,8 @@ pub enum Entry {
     RulePause,
     /// Design 102 §3.2: the Wi-Fi sign-in's keypad - one opening of the sign-in window (or a reopen), one-shot.
     WifiSignin,
+    /// Design 150 §2.3: Settings' "Install from Aurora" - install mode's window for Aurora.
+    AuroraMode,
 }
 
 impl Entry {
@@ -256,6 +258,7 @@ impl Entry {
             "install_mode" => Entry::InstallMode,
             "rule_pause" => Entry::RulePause,
             "wifi_signin" => Entry::WifiSignin,
+            "aurora_mode" => Entry::AuroraMode,
             _ => return None,
         })
     }
@@ -269,6 +272,7 @@ impl Entry {
             Entry::InstallMode => "install_mode",
             Entry::RulePause => "rule_pause",
             Entry::WifiSignin => "wifi_signin",
+            Entry::AuroraMode => "aurora_mode",
         }
     }
 }
@@ -354,6 +358,7 @@ pub fn log_line(event: &PinEvent) -> security::Detail {
         Entry::InstallMode => "security.detail.pin.place.install_mode",
         Entry::RulePause => "security.detail.pin.place.rule_pause",
         Entry::WifiSignin => "security.detail.pin.place.wifi_signin",
+        Entry::AuroraMode => "security.detail.pin.place.aurora_mode",
     };
     let with_at = |detail: security::Detail| match at {
         Some(at) => detail.at("at", at),
@@ -377,6 +382,8 @@ pub fn log_line(event: &PinEvent) -> security::Detail {
                 (Entry::RulePause, true) => "security.detail.pin.rule_pause_until",
                 (Entry::RulePause, false) => "security.detail.pin.rule_pause",
                 (Entry::WifiSignin, _) => "security.detail.pin.wifi_signin",
+                (Entry::AuroraMode, true) => "security.detail.pin.aurora_mode_until",
+                (Entry::AuroraMode, false) => "security.detail.pin.aurora_mode",
             };
             with_until(with_at(security::Detail::words(key, &[])))
         }
@@ -646,6 +653,15 @@ mod tests {
             (
                 ev(Kind::Wrong, Entry::WifiSignin, NOW),
                 "9 Oct 2025 08:53 UTC: wrong parent PIN at the Wi-Fi sign-in.",
+            ),
+            // Design 150 §2.3: Aurora's window says Aurora, not Play.
+            (
+                unlocked(Entry::AuroraMode, Some(NOW + 15 * 60_000)),
+                "9 Oct 2025 08:53 UTC: Aurora install mode started, until 9 Oct 2025 09:08 UTC.",
+            ),
+            (
+                ev(Kind::Wrong, Entry::AuroraMode, NOW),
+                "9 Oct 2025 08:53 UTC: wrong parent PIN for Aurora install mode.",
             ),
             (
                 PinEvent {

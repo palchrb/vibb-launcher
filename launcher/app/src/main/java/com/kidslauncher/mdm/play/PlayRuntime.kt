@@ -39,6 +39,7 @@ private const val PREFS = "play_state"
 private const val UNTIL = "install_mode_until"
 private const val ELAPSED = "install_mode_elapsed_start"
 private const val BOOT = "install_mode_boot"
+private const val STORE = "install_mode_store"
 private const val ACTION_END_INSTALL_MODE = "com.kidslauncher.mdm.action.END_INSTALL_MODE"
 
 /**
@@ -54,22 +55,37 @@ object PlayRuntime {
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    private fun installModeStart(context: Context): WindowStart? {
+    /** The stored window and its store (design 150 §2.3: one window, Play's or Aurora's); `null` without one. */
+    private fun storedWindow(context: Context): Pair<InstallStore, WindowStart>? {
         val p = prefs(context)
         if (!p.contains(UNTIL)) return null
-        return WindowStart(p.getLong(UNTIL, 0L), p.getLong(ELAPSED, 0L), p.getInt(BOOT, -1))
+        val store = InstallStore.of(p.getString(STORE, null)) ?: return null
+        return store to WindowStart(p.getLong(UNTIL, 0L), p.getLong(ELAPSED, 0L), p.getInt(BOOT, -1))
     }
 
-    /** Ends by itself after 15 minutes by every clock, and on reboot. */
-    fun installModeActive(context: Context): Boolean =
-        installModeActive(installModeStart(context), System.currentTimeMillis(), SystemClock.elapsedRealtime(), BootClock.bootCount())
+    /** The store whose window is open now - it ends by itself after 15 minutes by every clock, and on reboot. */
+    fun installStore(context: Context): InstallStore? = storedWindow(context)?.takeIf { (_, start) ->
+        installModeActive(start, System.currentTimeMillis(), SystemClock.elapsedRealtime(), BootClock.bootCount())
+    }?.first
+
+    /** Play's install mode is on. */
+    fun installModeActive(context: Context): Boolean = installStore(context) == InstallStore.PLAY
+
+    /** Design 150 §2.3: Aurora's by-hand window is on. */
+    fun auroraModeActive(context: Context): Boolean = installStore(context) == InstallStore.AURORA
 
     /** Whether the drawer may list the Play Store (design 28): install mode, or the override or
      * the pause open. Home's grid also asks [playPackageOnHome] with [installModeActive]. */
     fun storeListable(context: Context): Boolean = playStoreListable(installModeActive(context), overrideActive())
 
-    fun installModeUntil(context: Context): Long? =
-        installModeStart(context)?.untilWallMs?.takeIf { installModeActive(context) }
+    /** The open window's end, when [store]'s (any store's for `null`). */
+    fun windowUntil(context: Context, store: InstallStore? = null): Long? {
+        val (stored, start) = storedWindow(context) ?: return null
+        return start.untilWallMs.takeIf { (store == null || stored == store) && installStore(context) == stored }
+    }
+
+    /** Play's install mode's end, while it is on (the status report's `install_mode`). */
+    fun installModeUntil(context: Context): Long? = windowUntil(context, InstallStore.PLAY)
 
     fun installModeReport(context: Context): InstallModeReport? = installModeUntil(context)?.let { InstallModeReport(it) }
 
@@ -98,10 +114,13 @@ object PlayRuntime {
 
     fun updateWindowActive(context: Context): Boolean = updateWindowActive(minuteOfDay(), screenInteractive(context))
 
-    fun state(context: Context): PlayState = PlayState(
-        installMode = installModeActive(context),
-        updateWindow = updateWindowActive(context),
-    )
+    fun state(context: Context): PlayState = installStore(context).let { store ->
+        PlayState(
+            installMode = store == InstallStore.PLAY,
+            updateWindow = updateWindowActive(context),
+            auroraMode = store == InstallStore.AURORA,
+        )
+    }
 
     private fun playStoreInstalled(context: Context): Boolean = try {
         context.packageManager.getApplicationInfo(PLAY_STORE, PackageManager.MATCH_UNINSTALLED_PACKAGES).enabled
@@ -109,14 +128,14 @@ object PlayRuntime {
         false
     }
 
-    /** The next install-mode end or update-window edge, for the boundary alarm; `null` when the
+    /** The next install-mode end (either store's) or update-window edge, for the boundary alarm; `null` when the
      * phone isn't managed or has no Play Store (no wakeups for nothing). */
     fun nextEdge(context: Context): Instant? {
         val managed = currentPolicyDecision().policy?.allowlist != null
         val edges = mutableListOf<Instant>()
         // Install mode is a window on the wall clock bounded by elapsed realtime: its end moved onto the decisions'
         // clock, as the update window's edges are.
-        installModeUntil(context)?.let { edges += Instant.ofEpochMilli(it - System.currentTimeMillis() + TrustedClock.nowMs()) }
+        windowUntil(context)?.let { edges += Instant.ofEpochMilli(it - System.currentTimeMillis() + TrustedClock.nowMs()) }
         if (managed && playStoreInstalled(context)) {
             val minutes = DEFAULT_UPDATE_WINDOW.minutesToNextEdge(minuteOfDay())
             val startOfMinute = TrustedClock.nowMs() / 60_000L * 60_000L
@@ -155,39 +174,50 @@ object PlayRuntime {
 
     private fun overrideActive() = OfflineOverride.isActive() || RestrictionsPause.isActive()
 
-    /** Whether install mode may start now (the PIN is asked afterwards, by the caller). */
-    fun canStart(context: Context): InstallModeStart {
+    /** Whether [store]'s window may start now (the PIN is asked afterwards, by the caller). Aurora's needs the update
+     * store verified (design 150 §2.1); one store at a time. */
+    fun canStart(context: Context, store: InstallStore = InstallStore.PLAY): InstallModeStart {
         val pin = ParentPin.status(context)
         val policy = currentPolicyDecision().policy
         val lock = TimeRulesRuntime.currentLock(context, policy, overrideActive())
+        val open = installStore(context)
         return canStartInstallMode(
             appsManaged = policy?.allowlist != null && !overrideActive(),
             pinConfigured = pin.configured,
             pinLockedOut = pin.lockoutMs > 0L,
             timeLocked = lock.locked,
-            playStoreInstalled = playStoreInstalled(context),
+            storeReady = when (store) {
+                InstallStore.PLAY -> playStoreInstalled(context)
+                InstallStore.AURORA -> AuroraStore.verified(context, policy?.allowlist)
+            },
+            otherOpen = open != null && open != store,
         )
     }
 
-    /** Starts install mode from [start] - called only by [ParentPin.check] after a correct PIN
+    /** Starts [store]'s window from [start] - called only by [ParentPin.check] after a correct PIN
      * (asked once [canStart] said OK) and its committed `unlocked` event (design 24 §2). Pins and
-     * unsuspends the Play Store (in the background), then opens it. Any thread. */
-    fun startInstallMode(context: Context, start: WindowStart) {
+     * unsuspends the store (in the background; Aurora's also lifts the install restrictions, design 150 §2.3), then
+     * opens it. Any thread. */
+    fun startInstallMode(context: Context, start: WindowStart, store: InstallStore) {
         val app = context.applicationContext
         prefs(app).edit()
             .putLong(UNTIL, start.untilWallMs)
             .putLong(ELAPSED, start.elapsedStartMs)
             .putInt(BOOT, start.bootCount)
+            .putString(STORE, store.wire)
             .commit()
-        Log.i(LOG_TAG, "Install mode on until ${Date(start.untilWallMs)}")
-        showNotification(app, start.untilWallMs)
+        Log.i(LOG_TAG, "Install mode (${store.wire}) on until ${Date(start.untilWallMs)}")
+        showNotification(app, start.untilWallMs, store)
         scope.launch {
             // Never let an exception reach the crash handler (it would end the call path too).
             try {
                 AppEnforcer.applyCurrent(app)
                 TimeRuleAlarm.schedule(app)
-                val launch = app.packageManager.getLaunchIntentForPackage(PLAY_STORE)
-                if (launch != null) app.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                // Only once the apply kept the window (Aurora's ends there when it no longer verifies).
+                if (installStore(app) == store) {
+                    val launch = app.packageManager.getLaunchIntentForPackage(store.packageName)
+                    if (launch != null) app.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
                 // The server logs it (status `install_mode`).
                 SyncRunner.request(app, "install_mode")
             } catch (e: Exception) {
@@ -196,10 +226,12 @@ object PlayRuntime {
         }
     }
 
-    /** "End now" (Settings or the notification). Expiry and reboot end it by themselves. */
+    /** "End now" (Settings, the notification, the PWA's "Lås igjen"). Expiry and reboot end it by themselves. Aurora's
+     * closes here first, before the apply (design 150 §2.4). */
     fun endInstallMode(context: Context) {
         val app = context.applicationContext
         prefs(app).edit().clear().commit()
+        AuroraStore.closeNow(app)
         scope.launch {
             try {
                 AppEnforcer.applyCurrent(app)
@@ -231,7 +263,7 @@ object PlayRuntime {
      */
     fun onInstallModeEnded(context: Context) {
         val app = context.applicationContext
-        if (!installModeActive(app)) prefs(app).edit().clear().commit()
+        if (installStore(app) == null) prefs(app).edit().clear().commit()
         try {
             app.getSystemService(NotificationManager::class.java)?.cancel(INSTALL_MODE_NOTIFICATION_ID)
         } catch (e: Exception) {
@@ -241,7 +273,7 @@ object PlayRuntime {
         com.kidslauncher.mdm.lock.HomeFront.bringAfterUnlock(app, "install mode ended")
     }
 
-    private fun showNotification(context: Context, untilMs: Long) {
+    private fun showNotification(context: Context, untilMs: Long, store: InstallStore) {
         try {
             val end = PendingIntent.getBroadcast(
                 context, 0,
@@ -249,9 +281,13 @@ object PlayRuntime {
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             val time = com.kidslauncher.mdm.ui.ClockFormat.formatUntil(context, untilMs)
+            val title = when (store) {
+                InstallStore.PLAY -> R.string.notification_install_mode_title
+                InstallStore.AURORA -> R.string.notification_aurora_mode_title
+            }
             val notification = NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_INSTALL_MODE)
                 .setSmallIcon(R.drawable.ic_stat_vibb)
-                .setContentTitle(context.getString(R.string.notification_install_mode_title, time))
+                .setContentTitle(context.getString(title, time))
                 .setContentText(context.getString(R.string.notification_install_mode_text))
                 .setOngoing(true)
                 .setSilent(true)

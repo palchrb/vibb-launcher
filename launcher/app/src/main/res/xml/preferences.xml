@@ -64,6 +64,13 @@
         android:title="@string/settings_play_install_mode"
         android:summary="@string/settings_play_install_mode_summary" />
 
+    <!-- Design 150 §2.3: Aurora's by-hand window, shown in code while Aurora is the verified update store. -->
+    <Preference
+        android:key="settings_aurora_install_mode"
+        android:title="@string/settings_aurora_install_mode"
+        android:summary="@string/settings_aurora_install_mode_summary"
+        app:isPreferenceVisible="false" />
+
     <SwitchPreference
         android:key="@string/settings_mdm_restrictions_paused_key"
         android:defaultValue="false"

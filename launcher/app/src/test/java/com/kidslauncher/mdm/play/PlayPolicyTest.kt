@@ -236,11 +236,113 @@ class PlayPolicyTest {
     @Test
     fun `install mode needs a managed phone, the PIN and no time lock`() {
         assertEquals(InstallModeStart.OK, canStartInstallMode(true, true, false, false, true))
-        assertEquals(InstallModeStart.NO_PLAY_STORE, canStartInstallMode(true, true, false, false, false))
+        assertEquals(InstallModeStart.NO_STORE, canStartInstallMode(true, true, false, false, false))
         assertEquals(InstallModeStart.NOT_NEEDED, canStartInstallMode(false, true, false, false, true))
         assertEquals(InstallModeStart.NO_PIN, canStartInstallMode(true, false, false, false, true))
         assertEquals(InstallModeStart.LOCKED_OUT, canStartInstallMode(true, true, true, false, true))
         assertEquals(InstallModeStart.TIME_LOCKED, canStartInstallMode(true, true, false, true, true))
+        // Design 150 §2.3: one store at a time - the other's window open refuses before anything else but the store.
+        assertEquals(InstallModeStart.OTHER_OPEN, canStartInstallMode(false, false, true, true, true, otherOpen = true))
+        assertEquals(InstallModeStart.NO_STORE, canStartInstallMode(true, true, false, false, false, otherOpen = true))
+    }
+
+    // Design 150 rev 3: Aurora, the update store by hand
+
+    private val auroraControllable = controllable + AURORA_STORE
+
+    private fun auroraPlan(
+        allowlist: List<String>?,
+        overrideActive: Boolean = false,
+        locked: Boolean = false,
+        usable: Set<String> = emptySet(),
+        aurora: Boolean = false,
+        kiosk: Boolean = true,
+    ): EnforcementPlan = computeEnforcementPlan(
+        allowlist, kioskDesired = kiosk, serverLockTaskFeatures = 0, overrideActive = overrideActive,
+        controllable = auroraControllable, ownPackage = OWN, systemDialer = DIALER, ourDialerActive = true,
+        scheduleLocked = locked, lockUsableApps = usable, playState = PlayState(auroraMode = aurora),
+        packageInstaller = INSTALLER,
+    )
+
+    @Test
+    fun `Aurora is suspended whenever there is an allowlist - in a pause and a lock too - and never pinned`() {
+        val allowed = listOf(GAME, AURORA_STORE)
+        for (p in listOf(
+            auroraPlan(allowed),
+            auroraPlan(allowed, overrideActive = true),
+            auroraPlan(allowed, locked = true, usable = setOf(AURORA_STORE)),
+            auroraPlan(emptyList()),
+            // Its window cut short: a pause or a lock (apply ends the window too) keeps it closed in the plan.
+            auroraPlan(allowed, overrideActive = true, aurora = true),
+            auroraPlan(allowed, locked = true, usable = setOf(AURORA_STORE), aurora = true),
+            // Not allowed: no window opens it (it is hidden as any app).
+            auroraPlan(listOf(GAME), aurora = true),
+        )) {
+            assertTrue(AURORA_STORE in p.suspend)
+            assertFalse(AURORA_STORE in p.kioskPackages.orEmpty())
+            assertFalse(INSTALLER in p.kioskPackages.orEmpty())
+        }
+        // Allowed, it is never hidden by its own rule.
+        assertFalse(AURORA_STORE in auroraPlan(allowed).hide)
+        // Unmanaged: left alone, as every app.
+        assertFalse(AURORA_STORE in auroraPlan(null).suspend)
+    }
+
+    @Test
+    fun `Aurora's window unsuspends it and pins it with the package installer`() {
+        val p = auroraPlan(listOf(GAME, AURORA_STORE), aurora = true)
+        assertFalse(AURORA_STORE in p.suspend)
+        assertTrue(AURORA_STORE in p.kioskPackages!!)
+        assertTrue(INSTALLER in p.kioskPackages!!)
+        assertTrue(GAME in p.kioskPackages!!)
+        // Kiosk off: nothing pinned, Aurora still unsuspended.
+        val noKiosk = auroraPlan(listOf(GAME, AURORA_STORE), aurora = true, kiosk = false)
+        assertFalse(AURORA_STORE in noKiosk.suspend)
+        assertEquals(null, noKiosk.kioskPackages)
+    }
+
+    @Test
+    fun `Aurora is never listed, in any window`() {
+        for (listable in listOf(true, false)) assertFalse(playPackageLaunchable(AURORA_STORE, listable))
+    }
+
+    @Test
+    fun `the play key changes with Aurora's window`() {
+        assertTrue(PlayState().key() != PlayState(auroraMode = true).key())
+    }
+
+    @Test
+    fun `the update store - installed, the catalog's key, allowlisted and not blocked`() {
+        val pin = "ab".repeat(32)
+        val other = "cd".repeat(32)
+        val allowed = listOf(GAME, AURORA_STORE)
+        assertTrue(updateStoreVerified(setOf(pin), pin, allowed, emptySet()))
+        // A rotated key keeps the old certificate in its history.
+        assertTrue(updateStoreVerified(setOf(other, pin), pin, allowed, emptySet()))
+        assertFalse(updateStoreVerified(null, pin, allowed, emptySet()))
+        assertFalse(updateStoreVerified(setOf(other), pin, allowed, emptySet()))
+        assertFalse(updateStoreVerified(setOf(pin), null, allowed, emptySet()))
+        assertFalse(updateStoreVerified(setOf(pin), pin, listOf(GAME), emptySet()))
+        assertFalse(updateStoreVerified(setOf(pin), pin, null, emptySet()))
+        assertFalse(updateStoreVerified(setOf(pin), pin, allowed, setOf(AURORA_STORE)))
+    }
+
+    @Test
+    fun `an app Aurora installs passes the install check only while Aurora is trusted`() {
+        val now = 1_000_000L
+        val vipps = com.kidslauncher.mdm.server.InstalledPackage("no.dnb.vipps", setOf("ee".repeat(32)), now - 1_000L, AURORA_STORE)
+        val trusted = setOf(PLAY_STORE, OWN, AURORA_STORE)
+        assertEquals(null, com.kidslauncher.mdm.server.blockAfterInstall(vipps, emptyMap(), emptyMap(), trusted, now))
+        val blocked = com.kidslauncher.mdm.server.blockAfterInstall(vipps, emptyMap(), emptyMap(), setOf(PLAY_STORE, OWN), now)
+        assertTrue(blocked!!.containsKey("no.dnb.vipps"))
+    }
+
+    @Test
+    fun `a stored window's store`() {
+        assertEquals(InstallStore.PLAY, InstallStore.of("play"))
+        assertEquals(InstallStore.AURORA, InstallStore.of("aurora"))
+        assertEquals(null, InstallStore.of(null))
+        assertEquals(null, InstallStore.of("fdroid"))
     }
 
     // Links and sources
@@ -267,5 +369,6 @@ class PlayPolicyTest {
         const val DIALER = "com.android.dialer"
         const val GAME = "org.example.game"
         const val SMS = "com.google.android.apps.messaging"
+        const val INSTALLER = "com.google.android.packageinstaller"
     }
 }

@@ -553,6 +553,14 @@
     <string name="notification_install_mode_title">Play er åpen til %1$s</string>
     <string name="notification_install_mode_text">Nye apper er skjult til en forelder tillater dem.</string>
     <string name="notification_install_mode_end">Avslutt nå</string>
+    <string name="settings_aurora_install_mode">Installer fra Aurora</string>
+    <string name="settings_aurora_install_mode_summary">Åpner Aurora i 15 minutter.</string>
+    <string name="settings_aurora_install_mode_pin_title">Opplåsingskode for å åpne Aurora</string>
+    <string name="toast_aurora_mode_not_needed">Avslutt pausen først.</string>
+    <string name="toast_aurora_mode_needs_pin">Å åpne Aurora krever en PIN. Sett en for denne telefonen på serveren først.</string>
+    <string name="toast_aurora_mode_no_store">Aurora er ikke klar på denne telefonen.</string>
+    <string name="toast_install_mode_other_open">%1$s er åpen – avslutt den først.</string>
+    <string name="notification_aurora_mode_title">Aurora er åpen til %1$s</string>
     <string name="play_link_blocked_title">Play Butikk er stengt</string>
     <string name="play_link_blocked_text">Spør en forelder hvis du vil ha en ny app.</string>
     <!-- Handys egen PIN-lås og samtaleskjermene (steg 10). -->
@@ -926,6 +934,7 @@
     <string name="setup_step_full_screen_intent">Fullskjermvarsler</string>
     <string name="setup_step_write_settings">Endre systeminnstillinger</string>
     <string name="setup_step_usage_access">Data om appbruk</string>
+    <string name="setup_step_aurora">Aurora</string>
     <string name="setup_step_assistant">Digital assistent</string>
     <string name="setup_step_wifi_airplane">Wi-Fi i flymodus</string>
     <string name="setup_step_call_filter">Samtalefilter</string>
@@ -956,6 +965,7 @@
     <string name="setup_how_full_screen_intent">Slå på Tillat fullskjermvarsler.</string>
     <string name="setup_how_write_settings">Slå på Tillat.</string>
     <string name="setup_how_usage_access">Slå på Vibb One. Grå bryter: trykk på den, OK, så Appinfo › ⋮ › Tillat begrensede innstillinger.</string>
+    <string name="setup_how_aurora">Installer ukjente apper: På.</string>
     <string name="setup_how_assistant">Velg Vibb One, og trykk OK.</string>
     <string name="setup_how_wifi_airplane">Slå på Wi-Fi i panelet.</string>
     <string name="setup_how_call_filter">Velg Vibb One begge gangene.</string>

@@ -756,7 +756,8 @@ private suspend fun dispatchPendingCommand(
         // end, and the phone locks again (the relock right after this sync's apply, or the worker).
         "end_windows" -> {
             val ended = WindowRelock.lockAgain(context, RelockTrigger.COMMAND)
-            val installMode = com.kidslauncher.mdm.play.PlayRuntime.installModeActive(context)
+            // Play's install mode or Aurora's by-hand window (design 150 §2.3), whichever is open.
+            val installMode = com.kidslauncher.mdm.play.PlayRuntime.installStore(context) != null
             if (installMode) com.kidslauncher.mdm.play.PlayRuntime.endInstallMode(context)
             reportCommandResult(context, api, pending, success = true, message = endWindowsResult(ended, installMode))
             // A command queued behind it (a lock, a locate) follows within seconds (QA #8).
@@ -1745,7 +1746,8 @@ fun reevaluateLockReasonFromCache(context: Context, snapshot: TimeRulesRuntime.S
     if (!changed && !keyChanged && AppEnforcer.lastEnforcedLockKey == key && !playChanged) return null
     if (changed) mdm.lockReason(reason)
     if (keyChanged) mdm.lockKey(key)
-    val installModeEnded = enforcedPlay?.installMode == true && !play.installMode
+    val installModeEnded = (enforcedPlay?.installMode == true && !play.installMode) ||
+        (enforcedPlay?.auroraMode == true && !play.auroraMode)
     val appContext = context.applicationContext
     scheduleScope.launch {
         try {

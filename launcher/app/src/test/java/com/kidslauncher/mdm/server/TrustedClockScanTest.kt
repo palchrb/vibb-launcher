@@ -199,8 +199,8 @@ class TrustedClockScanTest {
         ),
         // install mode: a window on the wall clock bounded by elapsed realtime, moved onto the decisions' clock for the alarm
         "play/PlayRuntime.kt" to listOf(
-            "installModeActive(installModeStart(context), System.currentTimeMillis(), SystemClock.elapsedRealtime(), BootClock.bootCount())",
-            "installModeUntil(context)?.let { edges += Instant.ofEpochMilli(it - System.currentTimeMillis() + TrustedClock.nowMs()) }",
+            "installModeActive(start, System.currentTimeMillis(), SystemClock.elapsedRealtime(), BootClock.bootCount())",
+            "windowUntil(context)?.let { edges += Instant.ofEpochMilli(it - System.currentTimeMillis() + TrustedClock.nowMs()) }",
         ),
         // a fix without an elapsed time, the active fetch's stamp
         "server/LocateCommands.kt" to listOf(

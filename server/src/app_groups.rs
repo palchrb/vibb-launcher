@@ -36,11 +36,13 @@ pub struct PolicyGroup {
     pub days: Vec<Option<i64>>,
 }
 
-/// Packages a group never offers (D8, code QA L3): the Play Store and Play services, the system WebView, the usual
+/// Packages a group never offers (D8, code QA L3): the Play Store, Aurora (design 150) and Play services, the system WebView, the usual
 /// dialers, clocks and keyboards - the phone spares them anyway (its `neverRestrict`, the alarm apps, the Play Store), so
 /// the PWA never shows them as closable.
 pub const NEVER_GROUPED: &[&str] = &[
     "com.android.vending",
+    // Design 150 §2.2: Aurora Store, the update store - its own rule (suspended outside its by-hand window).
+    "com.aurora.store",
     "com.google.android.gms",
     "com.google.android.gsf",
     "com.google.android.webview",

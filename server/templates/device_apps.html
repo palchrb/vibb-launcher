@@ -24,6 +24,8 @@
 
     <section id="allowed" aria-labelledby="allowed-title">
         <h2 class="group-header" id="allowed-title">{{ self.t("device.summary.blocked.allowed") }}</h2>
+        {#- Design 150 §2.6: a missing setup step of an allowed app (Aurora's switch). -#}
+        {% for line in setup_warnings.at("allowed") %}{% include "partials/setup_warning.html" %}{% endfor %}
         <div class="group group-avatars group-small group-apps">
             {% for app in allowed %}
             {% include "partials/device_app_row.html" %}

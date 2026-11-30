@@ -486,6 +486,7 @@ impl Phone {
             Entry::InstallMode => "install_mode",
             Entry::RulePause => "rule_pause",
             Entry::WifiSignin => "wifi_signin",
+            Entry::AuroraMode => "aurora_mode",
         };
         let params = PinParams {
             phone: self.name.clone(),

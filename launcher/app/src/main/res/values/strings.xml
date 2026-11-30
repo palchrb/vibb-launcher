@@ -633,6 +633,14 @@
     <string name="notification_install_mode_title">Play is open until %1$s</string>
     <string name="notification_install_mode_text">New apps stay hidden until a parent allows them.</string>
     <string name="notification_install_mode_end">End now</string>
+    <string name="settings_aurora_install_mode">Install from Aurora</string>
+    <string name="settings_aurora_install_mode_summary">Opens Aurora for 15 minutes.</string>
+    <string name="settings_aurora_install_mode_pin_title">Unlock code to open Aurora</string>
+    <string name="toast_aurora_mode_not_needed">End the pause first.</string>
+    <string name="toast_aurora_mode_needs_pin">Opening Aurora needs a PIN. Set one for this phone on the server first.</string>
+    <string name="toast_aurora_mode_no_store">Aurora isn\'t ready on this phone.</string>
+    <string name="toast_install_mode_other_open">%1$s is open - end it first.</string>
+    <string name="notification_aurora_mode_title">Aurora is open until %1$s</string>
     <string name="play_link_blocked_title">The Play Store is closed</string>
     <string name="play_link_blocked_text">Ask a parent if you want a new app.</string>
     <!-- The lock's glance and the call screens (step 10, design 10-lock-and-call-ui.md; design 132: no keypad). -->
@@ -1018,6 +1026,7 @@
     <string name="setup_step_full_screen_intent">Full-screen notifications</string>
     <string name="setup_step_write_settings">Modify system settings</string>
     <string name="setup_step_usage_access">App usage data</string>
+    <string name="setup_step_aurora">Aurora</string>
     <string name="setup_step_assistant">Digital assistant</string>
     <string name="setup_step_wifi_airplane">Wi-Fi in airplane mode</string>
     <string name="setup_step_call_filter">Call filter</string>
@@ -1048,6 +1057,7 @@
     <string name="setup_how_full_screen_intent">Turn on Allow full-screen notifications.</string>
     <string name="setup_how_write_settings">Turn on Allow.</string>
     <string name="setup_how_usage_access">Turn on Vibb One. Greyed switch: tap it, OK, then App info › ⋮ › Allow restricted settings.</string>
+    <string name="setup_how_aurora">Install unknown apps: On.</string>
     <string name="setup_how_assistant">Choose Vibb One, then OK.</string>
     <string name="setup_how_wifi_airplane">Turn on Wi-Fi in the panel.</string>
     <string name="setup_how_call_filter">Choose Vibb One both times.</string>

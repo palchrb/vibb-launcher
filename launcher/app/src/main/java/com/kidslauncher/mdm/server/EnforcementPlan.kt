@@ -4,6 +4,7 @@ import com.kidslauncher.mdm.calls.CallPolicyState
 import com.kidslauncher.mdm.calls.ChannelMode
 import com.kidslauncher.mdm.calls.managed
 import com.kidslauncher.mdm.calls.smsMode
+import com.kidslauncher.mdm.play.AURORA_STORE
 import com.kidslauncher.mdm.play.PLAY_CORE
 import com.kidslauncher.mdm.play.PLAY_NEVER_RESTRICT
 import com.kidslauncher.mdm.play.PLAY_STORE
@@ -198,6 +199,8 @@ fun computeEnforcementPlan(
     timeRulesSet: Boolean = false,
     budgetSet: Boolean = false,
     playState: PlayState = PlayState(),
+    /** Design 150 §2.3: the system package installer, pinned with Aurora in its by-hand window (its confirmation). */
+    packageInstaller: String? = null,
     blockActivityStart: Boolean = false,
     lockTaskHelpers: Set<String> = emptySet(),
     recentsPackage: String? = null,
@@ -291,6 +294,12 @@ fun computeEnforcementPlan(
     val playSuspended = playStoreSuspended(appsManaged, locked, playState) || (locked && !playState.updateWindow)
     if (playSuspended && PLAY_STORE in controllable) suspend += PLAY_STORE
     val installModePin = playState.installMode && !locked && PLAY_STORE in controllable
+    // Design 150 §2.2-§2.3: Aurora by name - suspended whenever there is an allowlist (a pause too), except in its
+    // by-hand window (managed, no lock, allowed); pinned only then, with the package installer.
+    val auroraOpen = playState.auroraMode && appsManaged && !locked && AURORA_STORE in allowed && AURORA_STORE in controllable
+    if (allowlist != null && !auroraOpen && AURORA_STORE in controllable) suspend += AURORA_STORE
+    if (auroraOpen) suspend -= AURORA_STORE
+    val auroraPins = if (auroraOpen) setOfNotNull(AURORA_STORE, packageInstaller) else emptySet()
     // The other Home apps: suspended (never hidden) while apps are managed; the recents provider is in neverRestrict.
     // With no recents provider known none is (the gesture rule: a vendor launcher may carry the gestures) - they are
     // still visited, so an earlier suspension is undone.
@@ -324,7 +333,8 @@ fun computeEnforcementPlan(
         // Bug 25b-H: the Emergency SOS activity is pinned with or without the block bit - without
         // it a non-pinned package's new task is a lock-task violation, and the five presses would
         // do nothing in kiosk (with it: "App is not available" over the lock).
-        (withoutDialer - PLAY_CORE) + helpers + (setOfNotNull(emergencySos) - PLAY_CORE) + setOfNotNull(PLAY_STORE.takeIf { installModePin })
+        (withoutDialer - PLAY_CORE - AURORA_STORE) + helpers + (setOfNotNull(emergencySos) - PLAY_CORE) +
+            setOfNotNull(PLAY_STORE.takeIf { installModePin }) + auroraPins
     } else {
         null
     }

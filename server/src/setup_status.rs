@@ -61,6 +61,8 @@ pub enum When {
     /// Design 144 §7.10: the phone has an app group with a limit on some day (design 139 §5.3), or the lock screen's
     /// usage reads are on (`launcher_ui.lock_front_reads`) with Android's lock in use.
     GroupsOrFrontReads,
+    /// Design 150 §2.6: Aurora Store (the update store) is installed and allowlisted.
+    UpdateStore,
 }
 
 /// In the summary's N, or its own Attention row (§2.1).
@@ -364,6 +366,19 @@ pub const STEPS: &[Step] = &[
         "setup.how.map_vibb_links",
         Some("setup.warn.map_vibb_links")
     ),
+    // Design 150 §2.6: Aurora's "Install unknown apps" switch - its by-hand window installs nothing without it.
+    step!(
+        "aurora",
+        Required,
+        Phone,
+        UpdateStore,
+        Count,
+        Action,
+        ["update_store"],
+        "setup.step.aurora",
+        "setup.how.aurora",
+        Some("setup.warn.aurora")
+    ),
     step!(
         "fingerprint",
         Optional,
@@ -600,6 +615,12 @@ pub const FEATURES: &[Feature] = &[
         page: "time",
         anchor: "groups",
     },
+    // Design 150 §2.6: Device › Apps' Allowed group, where Aurora is ticked.
+    Feature {
+        key: "update_store",
+        page: "apps",
+        anchor: "allowed",
+    },
 ];
 
 /// The need rule's inputs (§2.3), from the policy and, for `map_links`, the installed apps.
@@ -619,6 +640,8 @@ pub struct Inputs {
     pub app_groups: bool,
     /// Design 144 §7.14: the lock screen's usage reads are on (`device_policy.lock_front_reads`).
     pub front_reads: bool,
+    /// Design 150 §2.6: the latest report lists Aurora Store and the allowlist has it ([update_store_input]).
+    pub update_store: bool,
 }
 
 /// The readings: step key to `Some(true)`/`Some(false)`, `None` unreadable; a key left out is absent (not on this
@@ -666,6 +689,7 @@ pub fn applies(step: &Step, inputs: &Inputs, readings: &Readings) -> bool {
         When::GroupsOrFrontReads => {
             inputs.app_groups || (inputs.front_reads && inputs.android_lock)
         }
+        When::UpdateStore => inputs.update_store,
     }
 }
 
@@ -718,6 +742,8 @@ const REPORT_READINGS: &[&str] = &[
     // Design 144 §7.10: read on every phone; the report's `time_state.usage_access` (a phone with app groups) still
     // overrides it in [readings_of].
     "usage_access",
+    // Design 150 §2.6: Aurora's "Install unknown apps" switch, while Aurora is installed.
+    "aurora",
 ];
 
 /// The report's `setup`, cleaned field by field (the contract's `clean`): the readings kept as booleans or `null`,
@@ -810,7 +836,27 @@ pub fn inputs_of(policy: &DevicePolicy, latest: Option<&DeviceStatus>, part: &Se
         location_interval: policy.location_mode == "interval",
         app_groups: part.inputs.contains(&APP_GROUPS_INPUT),
         front_reads: policy.lock_front_reads,
+        update_store: update_store_input(policy, latest),
     }
+}
+
+/// Aurora Store, the update store (design 150).
+pub const AURORA_STORE: &str = "com.aurora.store";
+
+/// Design 150 §2.6: the latest report's installed apps list Aurora Store (a hidden app counts) and the allowlist has
+/// it - the launcher's `updateStoreInput` over the same two.
+fn update_store_input(policy: &DevicePolicy, latest: Option<&DeviceStatus>) -> bool {
+    let installed = latest.is_some_and(|st| {
+        st.installed_apps()
+            .iter()
+            .any(|app| app.package_name == AURORA_STORE)
+    });
+    installed
+        && policy
+            .allowlist_json
+            .as_deref()
+            .and_then(|json| serde_json::from_str::<Vec<String>>(json).ok())
+            .is_some_and(|list| list.iter().any(|p| p == AURORA_STORE))
 }
 
 /// The setup part's input that says an app group limits some day (design 139, `Integrations::setup`).
@@ -1410,6 +1456,7 @@ fn feature_on(feature: &str, choices: &Choices) -> bool {
         "map_links" => inputs.map_links_on,
         "app_groups" => inputs.app_groups,
         "lock_front" => inputs.front_reads,
+        "update_store" => inputs.update_store,
         _ => true,
     }
 }
@@ -1452,6 +1499,7 @@ mod tests {
             When::LinkGate => "link_gate",
             When::LocationInterval => "location_interval",
             When::GroupsOrFrontReads => "groups_or_front_reads",
+            When::UpdateStore => "update_store",
         }
     }
 
@@ -1534,6 +1582,7 @@ mod tests {
             location_interval: row["location_interval"].as_bool().unwrap(),
             app_groups: row["app_groups"].as_bool().unwrap(),
             front_reads: row["front_reads"].as_bool().unwrap(),
+            update_store: row["update_store"].as_bool().unwrap(),
         }
     }
 
@@ -1644,6 +1693,48 @@ mod tests {
             Some(&Some(true))
         );
         assert!(!keys(&policy, &with_groups).contains(&"usage_access"));
+    }
+
+    /// Design 150 §2.6: `aurora` applies while the report lists Aurora and the allowlist has it, read from the report's
+    /// `setup`; it warns at Device › Apps' `#allowed`.
+    #[test]
+    fn aurora_needs_its_switch_while_installed_and_allowed() {
+        let stored = clean(&json!({"device_owner": true, "aurora": false})).unwrap();
+        let installed = r#"[{"package_name":"com.aurora.store","label":"Aurora Store"}]"#;
+        let latest = DeviceStatus {
+            setup_json: Some(stored),
+            installed_apps_json: Some(installed.to_string()),
+            ..Default::default()
+        };
+        let allowed = DevicePolicy {
+            allowlist_json: Some(r#"["com.aurora.store"]"#.to_string()),
+            ..Default::default()
+        };
+        let part = SetupPart::default();
+        let keys = |policy: &DevicePolicy, latest: &DeviceStatus| -> Vec<&'static str> {
+            state_of(policy, Some(latest), &part, &[])
+                .0
+                .iter()
+                .map(|step| step.key)
+                .collect()
+        };
+        assert!(keys(&allowed, &latest).contains(&"aurora"));
+        let warnings = page_warnings(
+            crate::i18n::Lang::En,
+            &allowed,
+            Some(&latest),
+            &part,
+            "apps",
+        );
+        assert_eq!(warnings.at("allowed").len(), 1);
+        assert_eq!(warnings.at("allowed")[0].title, "Aurora lacks access");
+        // Not allowed, or not installed: no step.
+        assert!(!keys(&DevicePolicy::default(), &latest).contains(&"aurora"));
+        let gone = DeviceStatus {
+            installed_apps_json: Some("[]".to_string()),
+            ..latest.clone()
+        };
+        assert!(!keys(&allowed, &gone).contains(&"aurora"));
     }
 
     /// Design 114b (code QA M2): the server's `child_pin` from the phone's reading and whether a Child PIN is stored

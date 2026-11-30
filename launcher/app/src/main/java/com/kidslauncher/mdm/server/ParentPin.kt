@@ -139,7 +139,7 @@ object ParentPin {
 
     private fun windowDuration(entry: ParentPinEntry): Long? = when (entry) {
         ParentPinEntry.PAUSE -> RESTRICTIONS_PAUSE_DURATION_MS
-        ParentPinEntry.INSTALL_MODE -> INSTALL_MODE_DURATION_MS
+        ParentPinEntry.INSTALL_MODE, ParentPinEntry.AURORA_MODE -> INSTALL_MODE_DURATION_MS
         ParentPinEntry.SETTINGS, ParentPinEntry.RULE_PAUSE, ParentPinEntry.WIFI_SIGNIN -> null
     }
 
@@ -174,7 +174,8 @@ object ParentPin {
     private fun startWindow(context: Context, entry: ParentPinEntry, start: WindowStart) {
         when (entry) {
             ParentPinEntry.PAUSE -> RestrictionsPause.start(context, start)
-            ParentPinEntry.INSTALL_MODE -> PlayRuntime.startInstallMode(context, start)
+            ParentPinEntry.INSTALL_MODE -> PlayRuntime.startInstallMode(context, start, com.kidslauncher.mdm.play.InstallStore.PLAY)
+            ParentPinEntry.AURORA_MODE -> PlayRuntime.startInstallMode(context, start, com.kidslauncher.mdm.play.InstallStore.AURORA)
             ParentPinEntry.SETTINGS, ParentPinEntry.RULE_PAUSE, ParentPinEntry.WIFI_SIGNIN -> Unit
         }
     }

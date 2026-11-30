@@ -453,6 +453,18 @@ object AppEnforcer {
             return
         }
         val admin = ComponentName(context, MdmDeviceAdminReceiver::class.java)
+        // While a locally-entered offline override is active, or a parent has turned on the
+        // PIN-gated "pause all restrictions" switch in Settings, everything is released - the
+        // plan below treats an active override like "no policy", and so does every restriction
+        // further down.
+        val overrideActive = OfflineOverride.isActive() || RestrictionsPause.isActive()
+        // Design 150 §2.4 (design QA M1): outside Aurora's by-hand window the install restrictions (not in a pause) and
+        // Aurora's suspension (with an allowlist, a pause too) are closed first - before anything below can throw, so
+        // no later step has to succeed for the window to close. Its lift comes near the pass's end (applySideloadRestriction).
+        val auroraWindow = PlayRuntime.auroraModeActive(context)
+        if (!auroraWindow) {
+            com.kidslauncher.mdm.play.AuroraStore.close(context, dpm, admin, restrictions = !overrideActive, suspend = policy?.allowlist != null)
+        }
         // Design 149 §5: a system app the parent turned on that isn't installed for this user is installed first - only
         // in a sync's apply, before the lock, controllablePackages and the plan, so it is planned like any other app.
         if (fromSync) {
@@ -461,12 +473,6 @@ object AppEnforcer {
                 effectiveAllowlist(policy?.allowlist, WindowRelock.blockedPackages(context)), parentChoice,
             )
         }
-
-        // While a locally-entered offline override is active, or a parent has turned on the
-        // PIN-gated "pause all restrictions" switch in Settings, everything is released - the
-        // plan below treats an active override like "no policy", and so does every restriction
-        // further down.
-        val overrideActive = OfflineOverride.isActive() || RestrictionsPause.isActive()
 
         enforceDefaultHome(dpm, admin, context)
         // Design 114 §7.1: Vibb's own fine and coarse location, always, whatever Locate says (the Wi-Fi page's scan and
@@ -598,10 +604,19 @@ object AppEnforcer {
         val allowlist = effectiveAllowlist(policy?.allowlist, WindowRelock.blockedPackages(context))
         val (enabledImes, systemImes) = inputMethodsWithSystem(context)
         var playState = PlayRuntime.state(context)
-        if (playState.installMode && scheduleLocked) {
+        if ((playState.installMode || playState.auroraMode) && scheduleLocked) {
             // A time rule or the used-up budget began during install mode: it ends (QA #3).
             PlayRuntime.cancelInstallMode(context)
-            playState = playState.copy(installMode = false)
+            playState = playState.copy(installMode = false, auroraMode = false)
+        }
+        // Design 150 §2.3: Aurora's window ends with a pause too, and once Aurora no longer verifies.
+        if (playState.auroraMode && (overrideActive || !com.kidslauncher.mdm.play.AuroraStore.verified(context, policy?.allowlist))) {
+            PlayRuntime.cancelInstallMode(context)
+            playState = playState.copy(auroraMode = false)
+        }
+        // §2.4: a window open at the pass's top but not now (cut short above, or expired since) closes here, at once.
+        if (auroraWindow && !playState.auroraMode) {
+            com.kidslauncher.mdm.play.AuroraStore.close(context, dpm, admin, restrictions = !overrideActive, suspend = policy?.allowlist != null)
         }
         // Cached for the lock's SOS yield (qa-25b-25f L3: never resolved at a lock stop).
         val sos = emergencySosPackage(context)
@@ -653,6 +668,7 @@ object AppEnforcer {
             timeRulesSet = timePolicy != null && (timePolicy.rules.isNotEmpty() || hasBudget(timePolicy)),
             budgetSet = timePolicy != null && hasBudget(timePolicy),
             playState = playState,
+            packageInstaller = if (playState.auroraMode) com.kidslauncher.mdm.play.AuroraStore.packageInstaller(context) else null,
             blockActivityStart = policy?.blockActivityStart == true,
             lockTaskHelpers = if (policy?.blockActivityStart == true) resolveLockTaskHelpers(context) else emptySet(),
             recentsPackage = systemRecentsPackage(context),
@@ -896,7 +912,9 @@ object AppEnforcer {
 
         applyPrivateDnsLock(dpm, admin)
 
-        applySideloadRestriction(dpm, admin, blockSideloading = !overrideActive)
+        // Design 150 §2.3-§2.4: lifted for Aurora's by-hand window too - here, near the pass's end, so a pass that threw
+        // before here left them as its top closed them.
+        applySideloadRestriction(dpm, admin, blockSideloading = !overrideActive && !playState.auroraMode)
 
         // Last, after the always-on VPN is in place (DISALLOW_CONFIG_VPN). Not lifted by the
         // override or pause - see hardeningPlan.
@@ -1906,8 +1924,8 @@ object AppEnforcer {
     fun enforceOnNewPackage(context: Context, packageName: String): Boolean {
         val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
         if (!dpm.isDeviceOwnerApp(context.packageName)) return false
-        // The Play Store (re)installed or updated: the full plan decides its suspension.
-        if (packageName == PLAY_STORE) {
+        // The Play Store or Aurora (design 150 §2.2) (re)installed or updated: the full plan decides its suspension.
+        if (packageName == PLAY_STORE || packageName == com.kidslauncher.mdm.play.AURORA_STORE) {
             applyCurrent(context)
             return false
         }

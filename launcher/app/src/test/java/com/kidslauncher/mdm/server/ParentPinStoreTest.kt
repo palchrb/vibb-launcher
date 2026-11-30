@@ -128,8 +128,11 @@ class ParentPinStoreTest {
         assertEquals(listOf("settings", "pause", "install_mode", "rule_pause", "settings"), store.queue().map { it.entry })
         // The time lock's `override` is gone (2026-11-01, PWA only); design 98's Foreldrekode is the fifth entry, design
         // 102's Wi-Fi sign-in the sixth (the server's `Entry::WifiSignin`).
-        // Design 132: the lock's "Parent code" (`pin_lock`) went with our keypad.
-        assertEquals(listOf("settings", "pause", "install_mode", "rule_pause", "wifi_signin"), ParentPinEntry.entries.map { it.wire })
+        // Design 132: the lock's "Parent code" (`pin_lock`) went with our keypad. Design 150: Aurora's window the seventh.
+        assertEquals(
+            listOf("settings", "pause", "install_mode", "rule_pause", "wifi_signin", "aurora_mode"),
+            ParentPinEntry.entries.map { it.wire },
+        )
         val before = prefs.map.toMap()
         // Even the right PIN: refused without hashing, nothing counted, no event.
         assertEquals(ParentPinResult.LockedOut(10 * min), check(pin, at(now.wallMs + 5 * min), ParentPinEntry.SETTINGS))

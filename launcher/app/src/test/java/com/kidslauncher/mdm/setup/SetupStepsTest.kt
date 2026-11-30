@@ -16,6 +16,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -95,7 +96,16 @@ class SetupStepsTest {
         locationInterval = row.getValue("location_interval").jsonPrimitive.boolean,
         appGroups = row.getValue("app_groups").jsonPrimitive.boolean,
         frontReads = row.getValue("front_reads").jsonPrimitive.boolean,
+        updateStore = row.getValue("update_store").jsonPrimitive.boolean,
     )
+
+    @Test
+    fun `update_store - Aurora reported and allowlisted, as the server reads it`() {
+        assertTrue(updateStoreInput(listOf("com.aurora.store", "no.vipps"), listOf("com.aurora.store")))
+        assertFalse(updateStoreInput(listOf("com.aurora.store"), listOf("no.vipps")))
+        assertFalse(updateStoreInput(listOf("no.vipps"), listOf("com.aurora.store")))
+        assertFalse(updateStoreInput(listOf("com.aurora.store"), null))
+    }
 
     @Test
     fun `every needed row through the one rule`() {
@@ -191,7 +201,10 @@ class SetupStepsTest {
         assertTrue(mapAppInstalled(listOf("com.example", "app.comaps")))
         assertEquals(false, mapAppInstalled(listOf("com.google.android.apps.maps")))
         val readings = File(main, "java/com/kidslauncher/mdm/setup/SetupReadings.kt").readText()
-        assertTrue("mapAppInstalled = mapAppInstalled(reportedPackages(context))" in readings)
+        // Design 150: Aurora's `update_store` reads the same set.
+        assertTrue("val packages = reportedPackages(context)" in readings)
+        assertTrue("mapAppInstalled = mapAppInstalled(packages)" in readings)
+        assertTrue("updateStore = updateStoreInput(packages, policy.allowlist)" in readings)
         assertTrue("controllablePackages(context.packageManager)" in readings.substringAfter("private fun reportedPackages("))
     }
 }

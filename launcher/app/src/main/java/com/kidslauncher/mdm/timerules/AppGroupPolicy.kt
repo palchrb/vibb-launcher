@@ -49,11 +49,12 @@ data class GroupState(
 val VIBB_ONE_PACKAGES = setOf("me.vibb.launcher", "me.vibb.launcher.debug")
 
 /** Packages a group never closes (D8, code QA L3, L5): Vibb One, the Play Store (its own rule decides it, so other
- * apps' FCM keeps working), and the trusted Vibb music app ([music], `MusicTrust.installed`). The plan also spares
- * `neverRestrict` (the dialer, the WebView, Play services, the keyboards) and the alarm apps; the server never offers
- * any of these for a group. */
+ * apps' FCM keeps working), Aurora (design 150 §2.2: its own rule), and the trusted Vibb music app ([music],
+ * `MusicTrust.installed`). The plan also spares `neverRestrict` (the dialer, the WebView, Play services, the keyboards)
+ * and the alarm apps; the server never offers any of these for a group. */
 fun neverGrouped(pkg: String, music: Set<String> = emptySet()): Boolean =
-    pkg in VIBB_ONE_PACKAGES || pkg == com.kidslauncher.mdm.play.PLAY_STORE || pkg in music
+    pkg in VIBB_ONE_PACKAGES || pkg == com.kidslauncher.mdm.play.PLAY_STORE || pkg == com.kidslauncher.mdm.play.AURORA_STORE ||
+        pkg in music
 
 /** A group's limit on [date]: Monday first; a [AppGroup.days] of the wrong size is 0 (D6), a value clamped to a day. */
 fun groupLimitFor(group: AppGroup, date: LocalDate): Int? {
