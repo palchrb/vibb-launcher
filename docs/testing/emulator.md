@@ -4535,3 +4535,51 @@ memory killer's kill (row 1) only logged `Performing cleanup operations`: no `Up
 
 Each emulator was shut down (`adb shell sync`, `emu kill`) right after its last row (Android 16 at 14:24:44, Android 14
 at 14:35:31 UTC), the lock released and the AVD copies deleted.
+
+## 6cv. Control for §6cu: is Aurora's lost `UpdateWorker` job caused by the suspension? - run 2026-11-30
+
+With the owner's OK (2026-11-30, daytime), one emulator at a time on port 5556 under `/home/palchrb/heavy.lock`: a
+wiped copy of `jelly36` (Android 16, Play image, 16:19-16:34 UTC) and a wiped copy of `compat34` (Android 14,
+google_apis, 16:35-16:40 UTC), both deleted afterwards. §6ct's plain DO setup (`probe.fakevibb` as Device Owner,
+Aurora 4.8.4 from F-Droid by `adb install`, install op and battery exemption set, anonymous login, auto-update on by
+default). Aurora's WorkManager is 2.11.2 (`META-INF/androidx.work_work-runtime.version`). Each row: clock moved 3.5 h
+forward (past the period), `cmd jobscheduler run -f -n androidx.work.systemjobscheduler com.aurora.store <id>` with
+Aurora's pid unchanged, 40-75 s, then the `JOB` entries of `dumpsys jobscheduler` for Aurora.
+
+Note on §6cu: WorkManager 2.11 puts its jobs in the `androidx.work.systemjobscheduler` namespace, so `run -f` without
+`-n` answers "Could not find job n" whether the job exists or not; §6cu's "Could not find job 8/2" lines prove nothing.
+Its `dumpsys` captures (the job missing) stand.
+
+| Row | Aurora | The run found | 16 | 14 |
+|---|---|---|---|---|
+| C1 | not suspended, no restrictions | no update Aurora may install (`23 cannot be auto-updated`) | job back after the run, 2/2 (`#u0a218/2` rescheduled 19:52:56.292, 23:23:47.583) | back, 1/1 |
+| C2 | **suspended** (`refused=[]`), no restrictions | no update | **job back**, 1/1 (02:54:42.567) | back, 1/1 |
+| C2b | suspended + both restrictions (as §6cu) | Fossify v10 (owner Aurora): `Enqueued download worker`, `status=-1` | **lost**, 1/1 | (§6cu row 4) |
+| C4 | **not suspended, no restrictions** | Fossify v10: download, `status=0, INSTALL_SUCCEEDED`, v10 in | **lost**, 2/2 | **lost**, 1/1 |
+
+**The cause is WorkManager, not the suspension.** The job is lost whenever the `UpdateWorker` run enqueues a
+`DownloadWorker` (an update Aurora may install), suspended or not; a run that finds nothing to install keeps it,
+suspended or not. The log order tells the two apart every time (Aurora's pid only):
+- kept (C1, C2; 5/5): `executed on JobScheduler` -> `WM-GreedyScheduler: Cancelling work ID 73bf1df0...` ->
+  `WM-SystemJobScheduler: Scheduling work ID 73bf1df0... Job ID 2` - the cancel first, the new job after it.
+- lost (C2b, C4; 4/4, and §6cu's rows): `Enqueued download worker for org.fossify.math` -> `executed on JobScheduler` ->
+  `Scheduling work ID 73bf1df0... Job ID n` (the enqueue's scheduling pass picks up the reset periodic work) ->
+  `GreedyScheduler: Cancelling work ID 73bf1df0...` 4-9 ms later - the finished-work cancel lands after the new job
+  and takes it (device times: 16 C4 06:27:38.677 -> .683; C2b 10:01:26.871 -> .880; 14 C4 03:09:26.498 -> .502). The system's
+  `Job didn't exist in JobStore: ... #u0a218/8` for the `DownloadWorker`'s own job (16 C4, 06:27:43.925) is the same
+  cancel; Gboard's WorkManager jobs show the same warning (C2b). Read from the log order; WorkManager's source not read.
+- Suspending Aurora with its job in place (C2, 16 and 14) and a run while suspended both left the job alone, as §6ct's
+  A3 saw.
+- Back only at a start WorkManager reads as a force stop: `am force-stop` + a launch gave `Application was
+  force-stopped, rescheduling` and the job (new ids 10 and 14, on 16), and abandoned the pending session (`Session [522217665] was
+  destroyed because of [Session was abandoned]`).
+
+**Read for design 150:** keeping Aurora unsuspended (hidden from Home, its traffic blocked outside the window) would
+not keep its job: the first run that finds an update - in the window or before it, installed or left pending - drops
+Aurora's periodic check until its process is force-stopped (or, untested, a reboot). A run that finds nothing keeps
+it. So for each update after the first, something has to restart Aurora as a force stop inside the window (as §6cu
+read); suspension is not the lever either way. Not tested: whether a DPM `setApplicationHidden` cycle (it kills the
+app) counts as a force stop for WorkManager, a reboot, a natural (not forced) run.
+
+Each emulator was shut down (`adb shell sync`, `emu kill`) right after its last row (Android 16 at 16:34:34, Android 14
+at 16:40:47 UTC), the lock released and the AVD copies deleted.
