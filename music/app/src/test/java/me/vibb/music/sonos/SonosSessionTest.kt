@@ -259,7 +259,7 @@ class SonosSessionTest {
         }
         s.maybeProbeMigration(stoppedEmpty, failing)
         assertEquals(2, s.migrateTriesLeft)
-        assertTrue(logs.any { it == "migration probe failed (SpeakerUnreachable)" })
+        assertTrue(logs.any { it == "migration probe failed (unreachable)" })
     }
 
     @Test
@@ -552,7 +552,7 @@ class SonosSessionTest {
         val bad = s.snapshot
         assertFalse(bad.reachable)
         assertEquals(TransportState.UNREACHABLE, bad.transport)
-        assertEquals("SpeakerUnreachable", bad.error)
+        assertEquals("unreachable", bad.error)
         assertEquals(good.relS, bad.relS)
         assertEquals(good.uri, bad.uri)
         assertTrue(bad.ours)

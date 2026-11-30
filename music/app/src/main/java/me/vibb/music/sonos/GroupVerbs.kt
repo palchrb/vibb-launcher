@@ -71,7 +71,7 @@ class GroupVerbs(private val speakers: SpeakerResolver, private val log: (String
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                log("group: $uid didn't join (${e.javaClass.simpleName})")
+                log("group: $uid didn't join (${failureReason(e)})")
                 failed += uid
             }
         }
@@ -88,7 +88,7 @@ class GroupVerbs(private val speakers: SpeakerResolver, private val log: (String
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            log("group: $uid didn't leave (${e.javaClass.simpleName})")
+            log("group: $uid didn't leave (${failureReason(e)})")
             false
         }
     }
@@ -103,7 +103,7 @@ class GroupVerbs(private val speakers: SpeakerResolver, private val log: (String
         val was = try {
             spk.volume()
         } catch (e: UpnpFault) {
-            log("group: a joining room's volume unknown (${e.javaClass.simpleName}) - joining anyway")
+            log("group: a joining room's volume unknown (${failureReason(e)}) - joining anyway")
             return
         }
         if (was > cap) {
@@ -157,7 +157,7 @@ class RoomVolumes(
                         try {
                             speakers.speaker(u, verify = false, budgetMs = SET_BUDGET_MS).setVolume(v)
                         } catch (e: SonosException) {
-                            log("group: a room's volume not set (${e.javaClass.simpleName})")
+                            log("group: a room's volume not set (${failureReason(e)})")
                         }
                     }
                 }

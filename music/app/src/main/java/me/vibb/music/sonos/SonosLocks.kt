@@ -82,7 +82,7 @@ class SonosLocks(context: Context) {
                 if (wifi?.isHeld == true) wifi.release()
             }
         } catch (e: RuntimeException) {
-            SonosHome.log("sonos: wake/Wi-Fi lock ${if (want) "not taken" else "not released"} (${e.javaClass.simpleName})")
+            SonosHome.log("sonos: wake/Wi-Fi lock ${if (want) "not taken" else "not released"} (${failureReason(e)})")
         }
         SonosHome.log("sonos: wake and Wi-Fi locks ${if (want) "held" else "released"}")
     }

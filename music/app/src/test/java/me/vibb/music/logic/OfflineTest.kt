@@ -530,4 +530,11 @@ class OfflineTest {
         assertTrue("withdrawn since, it stays visible: it is on the phone", snap.visible(e).any { it.key == "k19" })
         assertEquals(Playability.LOCAL, playability(snap.hasCopy(1, "k19"), false, null, false))
     }
+
+    @Test fun `the row mark goes when the list line says all downloaded`() {
+        assertEquals(false, showRowDownloadMark(true, OfflineSummary.All))
+        assertEquals(true, showRowDownloadMark(true, OfflineSummary.Some(1, 2)))
+        assertEquals(true, showRowDownloadMark(true, null))
+        assertEquals(false, showRowDownloadMark(false, OfflineSummary.Some(1, 2)))
+    }
 }

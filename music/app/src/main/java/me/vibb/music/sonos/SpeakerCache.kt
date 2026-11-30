@@ -434,7 +434,7 @@ class RoomDirectory(
         view()
         true
     } catch (e: IOException) {
-        log("rooms: the scope's look at the groups got no answer (${e.javaClass.simpleName})")
+        log("rooms: the scope's look at the groups got no answer (${failureReason(e)})")
         false
     }
 
@@ -555,7 +555,7 @@ class RoomDirectory(
         refreshTopology()
         view()
     } catch (e: IOException) {
-        log("rooms: nobody answered (${e.javaClass.simpleName}) - the cache, stale")
+        log("rooms: nobody answered (${failureReason(e)}) - the cache, stale")
         answeredOn = null
         failedOn = wifi()?.handle
         if (onWifi()) rescanInBackground()
@@ -574,7 +574,7 @@ class RoomDirectory(
             val answered = try {
                 round().also { log("background scan: ${if (it) "the household answered" else "nobody answered"}") }
             } catch (e: Exception) {
-                log("background scan failed (${e.javaClass.simpleName})")
+                log("background scan failed (${failureReason(e)})")
                 false
             }
             // the new rows, still stale if no household answered on this connection; scanning ends below
@@ -599,7 +599,7 @@ class RoomDirectory(
                 answered(link, household, scanned = true)
                 return true
             } catch (e: IOException) {
-                log("scan: ${e.javaClass.simpleName} from a speaker - trying the next")
+                log("scan: ${failureReason(e)} from a speaker - trying the next")
             }
         }
         return false

@@ -1045,7 +1045,7 @@ class SonosController(
         val g = gen
         work.submit({ transport.resume(target) }) { r ->
             r.exceptionOrNull()?.let {
-                host.log("sonos: resume failed (${it.javaClass.simpleName})")
+                host.log("sonos: resume failed (${failureReason(it)})")
                 optTr = null
                 if (fallback && g == gen && !closed) restart()
             }
@@ -1075,7 +1075,7 @@ class SonosController(
         val target = uid
         work.submit({ transport.pause(target) }) { r ->
             r.exceptionOrNull()?.let {
-                host.log("sonos: pause failed (${it.javaClass.simpleName})")
+                host.log("sonos: pause failed (${failureReason(it)})")
                 optTr = null
                 frozen = null
             }
@@ -1107,7 +1107,7 @@ class SonosController(
         if (ours) {
             val target = uid
             work.submit({ transport.stop(target) }) { r ->
-                r.exceptionOrNull()?.let { host.log("sonos: stop failed (${it.javaClass.simpleName})") }
+                r.exceptionOrNull()?.let { host.log("sonos: stop failed (${failureReason(it)})") }
                 host.changed()
             }
         }
@@ -1178,7 +1178,7 @@ class SonosController(
         seekWant = null
         val target = uid
         work.submit({ transport.seek(want, target) }) { r ->
-            r.exceptionOrNull()?.let { host.log("sonos: seek failed (${it.javaClass.simpleName}) - the poller re-reads the truth") }
+            r.exceptionOrNull()?.let { host.log("sonos: seek failed (${failureReason(it)}) - the poller re-reads the truth") }
             // pace outside the actor; latest-wins keeps the final target
             work.after(SEEK_SPACING_MS) { seekNext() }
         }
@@ -1340,7 +1340,7 @@ class SonosController(
                         tookVolume(res, volSet)
                         if (res.restored) restoredBy(volume)
                     }
-                    r.onFailure { host.log("sonos: a superseded play failed (${it.javaClass.simpleName})") }
+                    r.onFailure { host.log("sonos: a superseded play failed (${failureReason(it)})") }
                 } else {
                     r.fold({ res ->
                         if (res == null) {
@@ -1352,12 +1352,12 @@ class SonosController(
                             if (owes) events.owed(now, elapsedMs())
                         }
                     }, {
-                        HandOverTiming.step("the play failed (${it.javaClass.simpleName})", timeline)
+                        HandOverTiming.step("the play failed (${failureReason(it)})", timeline)
                         failed(why, it)
                     })
                 }
             } catch (t: Exception) {
-                host.log("sonos: play result failed (${t.javaClass.simpleName})")
+                host.log("sonos: play result failed (${failureReason(t)})")
             } finally {
                 done()
                 host.changed()
@@ -1989,7 +1989,7 @@ class SonosController(
                     syncSleepTimer()
                 }
             }
-            r.onFailure { host.log("sonos: adopt failed (${it.javaClass.simpleName}) - retried next tick") }
+            r.onFailure { host.log("sonos: adopt failed (${failureReason(it)}) - retried next tick") }
             host.changed()
         }
         return true
@@ -2036,7 +2036,7 @@ class SonosController(
             endedFlag = true
             val target = uid
             work.submit({ transport.stop(target) }) { r ->
-                r.exceptionOrNull()?.let { host.log("sonos: stop failed (${it.javaClass.simpleName})") }
+                r.exceptionOrNull()?.let { host.log("sonos: stop failed (${failureReason(it)})") }
                 host.changed()
             }
         }
@@ -2190,7 +2190,7 @@ class SonosController(
                         tookVolume(res, volSet)
                         if (res.restored) restoredBy(volume)
                     }
-                    r.onFailure { host.log("sonos: a superseded play failed (${it.javaClass.simpleName})") }
+                    r.onFailure { host.log("sonos: a superseded play failed (${failureReason(it)})") }
                 } else {
                     r.fold({
                         if (res == null || start?.played == false) {
@@ -2202,14 +2202,14 @@ class SonosController(
                             if (owes) events.owed(now, elapsedMs())
                         }
                     }, { x ->
-                        HandOverTiming.step("the play failed (${x.javaClass.simpleName})", timeline)
+                        HandOverTiming.step("the play failed (${failureReason(x)})", timeline)
                         // §2.4: a refused jump - untrusted, the index stays on what plays; the next press heals
                         if (jump && x !is NotInQueue) qmap?.let { untrust(it, "a jump was refused") }
                         failed(why, x)
                     })
                 }
             } catch (t: Exception) {
-                host.log("sonos: play result failed (${t.javaClass.simpleName})")
+                host.log("sonos: play result failed (${failureReason(t)})")
             } finally {
                 done()
                 host.changed()
@@ -2235,7 +2235,7 @@ class SonosController(
                 host.shared(m.target, read.updateId)
                 host.log("sonos: share - the queue read: ${m.map.slots.count { it != null }} of ${m.listed.size} items in it")
             } else {
-                r.exceptionOrNull()?.let { untrust(m, "the queue couldn't be read (${it.javaClass.simpleName})") }
+                r.exceptionOrNull()?.let { untrust(m, "the queue couldn't be read (${failureReason(it)})") }
             }
             host.changed()
         }
@@ -2255,7 +2255,7 @@ class SonosController(
             if (closed || g != gen || at != uid) return@submit
             val read = r.getOrNull()
             if (read == null) {
-                host.log("sonos: share - the adopted queue couldn't be read (${r.exceptionOrNull()?.javaClass?.simpleName ?: "no session"}) - the next press transfers")
+                host.log("sonos: share - the adopted queue couldn't be read (${r.exceptionOrNull()?.let(::failureReason) ?: "no session"}) - the next press transfers")
                 return@submit
             }
             qmap = QMap(e.id, at, target, uris, read, uris).also { it.reading = false }
@@ -2519,7 +2519,7 @@ class SonosController(
                         pending = Pending(items.firstOrNull()?.key.orEmpty(), elapsedMs(), res.uri, share = true, track = null, position = want)
                         ownsSpeaker = true
                     } else {
-                        r.exceptionOrNull()?.let { host.log("sonos: share - a context step failed (${it.javaClass.simpleName})") }
+                        r.exceptionOrNull()?.let { host.log("sonos: share - a context step failed (${failureReason(it)})") }
                         pending = null
                         optTr = null
                         ctxBase = null
@@ -2562,7 +2562,7 @@ class SonosController(
         val target = uid
         work.submit({ transport.pause(target) }) { r ->
             r.exceptionOrNull()?.let {
-                host.log("sonos: pause failed (${it.javaClass.simpleName})")
+                host.log("sonos: pause failed (${failureReason(it)})")
                 optTr = null
                 frozen = null
             }
@@ -2587,7 +2587,7 @@ class SonosController(
         if (closed || !share) return
         val target = uid
         work.submit({ transport.sleepTimer(null, target) }) { r ->
-            r.exceptionOrNull()?.let { host.log("sonos: the speaker's sleep timer not cleared (${it.javaClass.simpleName})") }
+            r.exceptionOrNull()?.let { host.log("sonos: the speaker's sleep timer not cleared (${failureReason(it)})") }
         }
     }
 
@@ -2666,7 +2666,7 @@ class SonosController(
                 bmHold = null
                 val target = uid
                 work.submit({ transport.seek(0.0, target) }) { r ->
-                    r.exceptionOrNull()?.let { host.log("sonos: seek failed (${it.javaClass.simpleName})") }
+                    r.exceptionOrNull()?.let { host.log("sonos: seek failed (${failureReason(it)})") }
                     host.changed()
                 }
             }
@@ -2708,7 +2708,7 @@ class SonosController(
         if (closed || !session) return
         val target = uid
         work.submit({ transport.syncSleepTimer(suspendAt(), wallMs(), target) }) { r ->
-            r.exceptionOrNull()?.let { host.log("sonos: the speaker's sleep timer not set (${it.javaClass.simpleName})") }
+            r.exceptionOrNull()?.let { host.log("sonos: the speaker's sleep timer not set (${failureReason(it)})") }
         }
     }
 
@@ -2815,7 +2815,7 @@ class SonosController(
                 // our own verb's intent counts (a pause pressed just before the switch, the live read failed; L5)
                 s != null && s.ours && s.reachable && effectiveTransport(elapsedMs()) == TransportState.PLAYING
             } catch (e: Exception) {
-                host.log("sonos: hand-off bookkeeping failed (${e.javaClass.simpleName})")
+                host.log("sonos: hand-off bookkeeping failed (${failureReason(e)})")
                 false
             }
             val ours = if (park) parkGate() else snap?.ours == true || pending != null
@@ -2826,7 +2826,7 @@ class SonosController(
             val target = uid
             if (ours) {
                 work.submit({ if (park) transport.park(target) else transport.stop(target) }) { stopped ->
-                    stopped.exceptionOrNull()?.let { host.log("sonos: stop failed (${it.javaClass.simpleName}) - the speaker may play on") }
+                    stopped.exceptionOrNull()?.let { host.log("sonos: stop failed (${failureReason(it)}) - the speaker may play on") }
                     // design 54 §2.9 item 3: a park that didn't go out is no answer - retried
                     if (park) parkNoAnswer = stopped.getOrNull() != true
                     then(wasPlaying)
@@ -2875,7 +2875,7 @@ class SonosController(
         lockFor(false)
         if (ours) {
             val target = uid
-            work.submit({ transport.stop(target) }) { r -> r.exceptionOrNull()?.let { host.log("sonos: stop failed (${it.javaClass.simpleName})") } }
+            work.submit({ transport.stop(target) }) { r -> r.exceptionOrNull()?.let { host.log("sonos: stop failed (${failureReason(it)})") } }
         }
     }
 
@@ -2979,7 +2979,7 @@ class SonosController(
         val c = cap()?.takeIf { it in 1..99 } ?: return
         work.submit({ transport.capMembers(rooms, c) }) { r ->
             r.getOrNull()?.let { set -> if (!closed) set.forEach { (u, v) -> ownMemberSet(u, v) } }
-            r.exceptionOrNull()?.let { host.log("sonos: a joiner's cap failed (${it.javaClass.simpleName})") }
+            r.exceptionOrNull()?.let { host.log("sonos: a joiner's cap failed (${failureReason(it)})") }
             host.changed()
         }
     }
@@ -2995,7 +2995,7 @@ class SonosController(
         val target = uid
         work.submit({ transport.leave(target) }) { r ->
             val ok = r.getOrNull() == true
-            r.exceptionOrNull()?.let { host.log("sonos: leaving the group failed (${it.javaClass.simpleName})") }
+            r.exceptionOrNull()?.let { host.log("sonos: leaving the group failed (${failureReason(it)})") }
             if (ok && !closed) {
                 host.log("sonos: our coordinator left its group - following the stream")
                 followSoon(candidate)
@@ -3061,7 +3061,7 @@ class SonosController(
         volSets++
         val target = uid
         work.submit({ transport.volume(v, target) }) { r ->
-            r.exceptionOrNull()?.let { host.log("sonos: volume failed (${it.javaClass.simpleName})") }
+            r.exceptionOrNull()?.let { host.log("sonos: volume failed (${failureReason(it)})") }
             host.changed()
         }
         host.changed()
@@ -3129,7 +3129,7 @@ class SonosController(
                 val d = keyDelta ?: return@submit
                 keyDelta = null
                 if (r.getOrNull() != null) volumeReadAt = elapsedMs()
-                r.exceptionOrNull()?.let { host.log("sonos: volume read failed (${it.javaClass.simpleName})") }
+                r.exceptionOrNull()?.let { host.log("sonos: volume read failed (${failureReason(it)})") }
                 if (!closed) stepVolume(volOpt ?: r.getOrNull() ?: snap?.volume ?: 50, d)
             }
             return
@@ -3266,7 +3266,7 @@ class SonosController(
             work.submit({ transport.readVolume(target) }) { r ->
                 if (fade === reading) fade = null
                 if (r.getOrNull() != null) volumeReadAt = elapsedMs()
-                r.exceptionOrNull()?.let { host.log("sonos: volume read failed (${it.javaClass.simpleName})") }
+                r.exceptionOrNull()?.let { host.log("sonos: volume read failed (${failureReason(it)})") }
                 // a pause or a new timer meanwhile cancelled it: no ramp, no end reported (as a cancelled ramp)
                 if (!reading.get()) fadeFrom(done, r.getOrNull())
             }
@@ -3314,7 +3314,7 @@ class SonosController(
             others.keys.forEach { volGen[it] = (volGen[it] ?: 0) + 1 }
             if (fade === cancel) fade = null
             host.ramp(null)
-            r.exceptionOrNull()?.let { host.log("sonos: sleep fade failed (${it.javaClass.simpleName})") }
+            r.exceptionOrNull()?.let { host.log("sonos: sleep fade failed (${failureReason(it)})") }
             if (r.getOrNull() == true) {
                 val at = elapsedMs()
                 frozen = OptPos(spec(at).positionAt(at) / 1000.0, at, snap?.uri)
