@@ -151,6 +151,12 @@ setup-status.md, `docs/setup/aurora-store.md`.
   (`status=-1`), Aurora's process **left alive** (no `am kill`, no forced job), the clock past 01:00: does the
   in-window run install? If not, design 150 stops before build and goes back to the owner (the candidate: Vibb's DNS
   filter refusing Aurora's lookups outside the window by uid - new machinery, its own design).
+  **Result (2026-11-30, emulator.md §6cu; 16 three times, 14 once, a plain DO probe): FAIL.** Window opened with
+  Aurora's pid unchanged: Android doesn't retry the pending session, and no in-window run comes - after each
+  `UpdateWorker` run its JobScheduler job was gone (WorkManager still counts it scheduled; back only at a start it reads
+  as a force stop: `am kill`, `am force-stop`), so v10 stayed out. A second commit of the same session (Aurora's
+  `already queued`, here by a tap in Aurora) installs silently once the restrictions are lifted (`status=0`, 3/3). So
+  design 150 goes back to the owner, as above.
 - **G5 a real night on the Jelly** (owner's hands): an Aurora-owned app with an update waiting; next morning the
   version in the PWA, `dumpsys jobscheduler` history. Again after a week (the anonymous login holds).
 - **G6 by hand** (16): Settings › Installer fra Aurora: PIN, Aurora opens pinned, an update by hand goes in; "End now",
