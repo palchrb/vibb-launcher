@@ -12,6 +12,9 @@ gates the release). E1-E5 and J1 owed; **E1 before any release with the stub**.
 Revision 3 (2026-11-30, approved by the owner, built on branch `stub-off-in-window`): the stub is off while a login
 window is open (§10). Code QA 0H 1M 2L 3 nits, all taken (§10's last part). E6 owed.
 
+Revision 4 (2026-11-30, the owner's yes to Q3, built on branch `close-grace`): the window stays open for 2 minutes after
+✕ or Back on Vibb One's tab (§11). Code QA 0H 0M 3L 5 nits, all taken (§11's last part). E6 h owed.
+
 ## 1. The finding (the owner's Jelly Star, Android 16, 2026-11-30)
 
 - **Chrome ticked as a full app:** Vipps (`no.dnb.vipps`) registers with BankID in a Custom Tab. `BankIdBrowserActivity`
@@ -302,7 +305,7 @@ stub when the window opens. Disabling a service component makes the system bring
   in front: code QA M below).
   Whether BankID in Vipps ever gives such a retry is open. If it doesn't, the pause stays Vipps's path (§9, Q1).
   **Q3 for the owner:** keep the window open for a short grace after ✕ (an end like `left`, Chrome out for that long
-  with only the listed sites)? Not built.
+  with only the listed sites)? **Answered yes (2026-11-30): revision 4, §11.**
 - **Every app during a window.** Any app that looks for a provider during a window finds Chrome, not just the window's
   caller. Its tab skips the gate's rules: a site that isn't listed shows Chrome's blocked page, not the gate's note, and
   isn't kept in "Stoppet nylig". This widens §4.8's residue (an app starting Chrome by name) from apps that rank
@@ -342,7 +345,7 @@ the action and an https App Link forced verified (as in E0).
 | c | During the window: the probe's `getPackageName(ctx, null)`; its helper scan; a launch on the old session | `null`; Chrome; the gate (a window, Vibb One as the client) |
 | d | During the window: the probe binds Chrome (from the scan), opens a tab with its own session to the page, and the page `setTimeout`-redirects to the App Link with no gesture | Chrome's tab in the probe's task with the probe as its client; the redirect hands off to the probe (E0's control) |
 | d2 | (Code QA M) As d, the probe's tab left open over the gate's for 2 minutes; then the same with Vibb One's usage access revoked; then Home for 70 s | the window kept (logcat "the window kept"); without usage access `left` after 60 s, the probe's tab gone; at Home `left` after 60 s |
-| e | Close the probe's tab, then ✕ on the gate's tab (the window ends `closed`) | Chrome hidden; `query-services` shows Vibb One again within 1 s |
+| e | Close the probe's tab, then ✕ on the gate's tab (rev 4: the window ends `closed` 2 minutes later) | Chrome out and `query-services` Chrome only for the 2 minutes; then Chrome hidden and `query-services` Vibb One again within 1 s |
 | f | `dumpsys role` at a, b, d and e | the browser role Vibb One's throughout |
 | g | (Code QA L2, regression) E2's AppAuth sample through a window, the listed IdP | it still ends in the app (`end: done`) although the stub goes off about 1 s after the window opens (its `onServiceDisconnected` / `onBindingDied` logged) |
 | J1 addition | On the Jelly with the next RC: Vipps's BankID registration; logcat `CustomTabsClient\|LoginWindow\|LinkGate` | whether Vipps rebinds after the disconnect and retries within the window (c and d), or only after ✕ (Q3); and (code QA L2) that the first try through the window isn't cut off by the stub going off |
@@ -362,7 +365,7 @@ the action and an https App Link forced verified (as in E0).
   The window still ends at its cap (`LOGIN_WINDOW_MAX_MS`, 5 minutes, checked before the grace), and at once on ✕, the
   result, the screen lock, a time rule, a pause or the apply's rule: those events never wait for the read. While a read
   is out no timer runs (the answer steps the window again; the 5 minutes' alarm is the backstop). A read that can't
-  start counts as no usage access. No grace after ✕ (Q3 is still the owner's).
+  start counts as no usage access. No grace after ✕ (Q3 was still the owner's; revision 4, §11, added it).
 - **L1:** `stubAfterWindow` read its inputs before the lock, so a pause starting in between could leave the stub on in
   the pause. Now read under the lock.
 - **L2:** E6 g and the J1 addition: a login that worked through a window still works with the stub going off about 1 s
@@ -370,3 +373,80 @@ the action and an https App Link forced verified (as in E0).
 - **Nits:** a source row pins `switchStub`'s `on && enabled(context)`; `stubAfterWindow` runs last in the end's step and
   catches everything (`LoginWindowReceiver`'s bare thread has no catch). The redundant write from DEFAULT to DISABLED
   is left as it is.
+
+## 11. Revision 4: a grace after ✕ (Q3)
+
+**The owner's answer (2026-11-30): yes.** After the kid closes Vibb One's tab with ✕ or Back, the window stays open for
+2 minutes (`LOGIN_CLOSE_GRACE_MS`) instead of ending `closed` at once. Why: during the window the stub is off and Chrome
+is the only Custom Tabs provider (§10), so a retry in the app (Vipps) within the grace goes straight to Chrome with the
+**app** as the tab's client, and Chrome's App Link hand-off back to the app works (§3, E0's control). Without the grace
+the retry meets the stub, a new window and Vibb One as the client again. Costs the owner took: Chrome out 2 minutes
+longer (reachable through Recents; still only the `URLAllowlist` login sites; the 5 minutes' cap holds), and apps'
+tabs in those 2 minutes go to Chrome directly (no gate note, no "Stoppet nylig": §10's "every app during a window").
+
+**The rule** (pure, in `loginWindowStep`; the close grace's start `closedSince` in memory next to the tab grace's):
+- ✕ or Back (the anchor resumed, `ANCHOR_RESUMED`, also an anchor recreated after its tab closed, code QA L7) starts the
+  close grace; the anchor finishes as before. A running tab grace gives way to it, also one that has just run out and
+  waits for its check or read (code QA L1). Vibb One's tab is gone, so its late `TAB_HIDDEN`/`TAB_SHOWN` change nothing.
+- **Not for a caller that asked for a result** (`startActivityForResult`, an Auth Tab): ✕ hands Chrome's
+  `RESULT_CANCELED` to the gate before it resumes, so the window ends `result` at once, as before - the login's flow
+  is back with the app. Such an app's retry meets the stub and a new window.
+- **2 minutes later** the window ends `closed` - after the front read (design 144's, as the tab grace's: rev 3's code
+  QA M, `graceAsksFront`): Chrome in front (the app's own retry tab) keeps the window under the tab grace's rule, a new
+  60 s grace from now, read again at its end; unsettled reads again in 5 s; anything else or no usage access ends it
+  `closed`. Without this read the grace's end would hide Chrome under a BankID login the retry started.
+- **Earlier ends, as before:** the 5 minutes from the first opening (`timeout`, checked first), the screen locked
+  (`locked`), the apply's `rule` (a time rule, a pause or the override, the role off) and `tightened`, a record of
+  another boot or process (`stale`), and a later window's `done` or `result`. Such an event names the end even when a
+  grace has run out unread (code QA L2: `locked`, not `closed` or `left`).
+- **Home or another app in front:** not watched during the close grace - the app the kid returns to is in front then
+  by design, and the 2 minutes bound it (Home costs at most those 2 minutes, not 60 s). The tab grace (60 s) still
+  runs before ✕.
+- **A new tab** from the app within the grace: straight to Chrome (the stub is off) - the window just stays, which is
+  the point. A new tab through the gate (an app with androidx's plain lookup, a plain `VIEW`) opens as a second link:
+  the first opening's 5 minutes, both graces reset under the window's lock, a new anchor.
+- **The screen watch** moved from the anchor to the window (`LoginWindow.syncScreenWatch`, on its worker): on while a
+  window is open, the close grace included, off at its end. Synced at every step that keeps the window, so a failed
+  registration is tried again at the next one (code QA nit).
+- **Open while a run-out grace waits for its read** (`loginWindowCountsOpen`): the plan's Chrome, `chromeStep` and the
+  stub's switch read the window as open until the read answers, so an apply in between doesn't hide Chrome under a tab
+  the read keeps. The read is bounded by the 5 minutes. This also closes the same gap for rev 3's tab grace.
+
+**Fail closed across process death.** `closedSince` is in memory like the tab grace: a dead main process's record is
+`stale` at the next process start and at every apply, and the 5 minutes' inexact alarm (`LoginWindowReceiver`) wakes a
+process that stays dead. So a main process that dies in the close grace leaves Chrome out (with only the listed sites)
+until Vibb One starts again - at once as Home in practice - or at worst until that alarm, which Android may delay as an
+inexact one (code QA L3: left as it is; the same bound as rev 3's tab grace). The live process's handler timer runs to the nearest end (`windowDeadline`: the cap, the tab
+grace or the close grace). The stub and Chrome follow the window as in §10: an end outside the apply switches the stub
+back at once.
+
+**Android 14-17:** no new API; `ContextCompat.registerReceiver(..., RECEIVER_NOT_EXPORTED)` for `ACTION_SCREEN_OFF` as
+the anchor had it. By source, the same on 14, 15, 16 and 17.
+
+**Tests:** `login_rules.json`'s `window` rows gain `closed_since`/`closed_after` (✕ starts the grace and replaces a
+running tab grace; a check keeps it; just under and at 2 minutes; late tab events; the lock, a rule, a tightening, a
+later `done` and `result`; the cap first; `stale`); `LoginBrowserTest` covers the front read at the close grace's end
+(Chrome kept under the tab grace, unsure re-read, other and no access `closed`), `windowDeadline` with the close grace,
+`loginWindowCountsOpen`, and source rows (the opening resets both graces under the lock; the screen watch is the
+window's, none in the anchor).
+
+**E6 gains a row** (`compat34`, `jelly36`):
+
+| Step | What | Expected |
+|---|---|---|
+| h | A window from the probe's first try (stub -> gate); ✕ on Vibb One's tab; within 2 minutes the probe looks up a provider again (its helper scan) and opens a tab to the listed page, which `setTimeout`-redirects to the App Link with no gesture; then the same with no retry, and with Home pressed after ✕ | the window kept after ✕ (no `closed` in logcat); the scan finds Chrome; Chrome's tab in the probe's task with the probe as its client; the redirect hands off to the probe; at 2 minutes with the probe's tab in front "the closed grace ran out with chrome in front: the window kept". No retry, or Home: `closed` 2 minutes after ✕, Chrome hidden, `query-services` Vibb One again |
+| J1 addition (rev 4) | Vipps's BankID registration: ✕ on the first tab if Vipps doesn't hand off, then retry in Vipps within 2 minutes | the retry's `START` with `pkg=com.android.chrome` from Vipps (not Vibb One), BankID back in Vipps |
+
+**Code QA (2026-11-30, on 337ab1d70: 0H 0M 3L 5 nits, all taken).**
+- **L1:** ✕ just after the tab grace ran out (its read out, or before the tick) ended `left` at once. Now ✕ wins over a
+  run-out tab grace and starts the close grace (a `window` row).
+- **L2:** a run-out grace caught `SCREEN_LOCKED`, `RULE` and `TIGHTENED` and reported `closed`/`left`. Now an ending
+  event names the end (`done`, `result`, `locked`, `rule`, `tightened`), checked before the graces (rows).
+- **L3:** a process death in the close grace is bounded by `stale` at the restart and the inexact 5 minutes' alarm;
+  left as it is, said above.
+- **Nits:** `loginGraceAfterFront`'s "no new grace for Vibb's tab shown again" only for `left` (a test for `closed`);
+  the stale comments (the anchor's restore, `loginGraceAfterFront`, `duringApply`); the screen watch synced at every
+  step, so a failed registration is retried; a refused unhide under an already open window (a second link) ends that
+  window through the end path (`rule`: its `last_window`, Chrome hidden, the anchors, the stub) instead of a bare
+  removal of its record - a first window's refused unhide still just removes its record; the for-result caller's
+  `result` at once (above).

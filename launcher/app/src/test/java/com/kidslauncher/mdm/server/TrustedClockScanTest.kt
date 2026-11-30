@@ -194,7 +194,7 @@ class TrustedClockScanTest {
         ),
         // the window's record and report stamps, bounded by elapsed realtime
         "logins/LoginWindow.kt" to listOf(
-            "val record = windowOpenRecord(readRecord(context), now, System.currentTimeMillis(), BootClock.bootCount(), processToken(), session)",
+            "val record = windowOpenRecord(existing, now, System.currentTimeMillis(), BootClock.bootCount(), processToken(), session)",
             "val last = LastWindow(record.openedMs, System.currentTimeMillis(), end, record.session)",
         ),
         // install mode: a window on the wall clock bounded by elapsed realtime, moved onto the decisions' clock for the alarm

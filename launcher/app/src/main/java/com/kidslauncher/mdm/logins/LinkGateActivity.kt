@@ -1,11 +1,9 @@
 package com.kidslauncher.mdm.logins
 
 import android.app.KeyguardManager
-import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -23,7 +21,6 @@ import androidx.browser.customtabs.CustomTabsIntent
 import androidx.browser.customtabs.CustomTabsServiceConnection
 import androidx.browser.customtabs.CustomTabsSession
 import androidx.browser.customtabs.ExperimentalOpenInBrowser
-import androidx.core.content.ContextCompat
 import com.kidslauncher.mdm.R
 import com.kidslauncher.mdm.map.MapLinkActivity
 import java.util.concurrent.CountDownLatch
@@ -37,9 +34,10 @@ import java.util.concurrent.TimeUnit
  *
  * For a login it opens a window ([LoginWindow]): Chrome unhidden, Vibb's own Custom Tabs session (H2), the tab started
  * above this activity, which stays as its invisible anchor. The anchor sees two ends itself: destroyed by the system (a
- * redirect into a `singleTask` or `CLEAR_TOP` activity, `done`) and resumed after the tab (✕ or Back, `closed`); a
- * caller that asked for a result gets Chrome's (`result`, §4.5). The session's `TAB_HIDDEN` starts the minute's grace,
- * `TAB_SHOWN` cancels it; the screen locked ends it (`locked`).
+ * redirect into a `singleTask` or `CLEAR_TOP` activity, `done`) and resumed after the tab (✕ or Back: the window's close
+ * grace, `closed` 2 minutes later - design 119b rev 4); a caller that asked for a result gets Chrome's (`result`, §4.5).
+ * The session's `TAB_HIDDEN` starts the minute's grace, `TAB_SHOWN` cancels it. The screen lock is the window's watch
+ * ([LoginWindow], rev 4: it outlives the anchor).
  */
 class LinkGateActivity : AppCompatActivity() {
     private val main = Handler(Looper.getMainLooper())
@@ -57,7 +55,6 @@ class LinkGateActivity : AppCompatActivity() {
     private var stopped = false
     private var dialog: AlertDialog? = null
     private var connection: CustomTabsServiceConnection? = null
-    private var screenOff: BroadcastReceiver? = null
 
     /** §4.5: the tab's result for a caller that asked for one - relayed as a fresh intent (only the redirect's URI). */
     private val tabResult = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -77,7 +74,7 @@ class LinkGateActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         // A restore: after a process death that window ended with the process (L5, `stale`); an anchor recreated by a
         // configuration change it doesn't handle (a SIM swap, say) comes back only once its tab is gone - the tab
-        // closed (code QA L7), so the window ends now, not by the grace or the ceiling.
+        // closed (code QA L7), so the window's close grace starts now (design 119b rev 4), as after ✕.
         if (savedInstanceState != null) {
             if (savedInstanceState.getBoolean(STATE_ANCHOR)) LoginWindow.event(applicationContext, WindowEvent.ANCHOR_RESUMED)
             return finishGate()
@@ -213,7 +210,6 @@ class LinkGateActivity : AppCompatActivity() {
         callerExtra { copyAuthTab(tab) }
         anchor = true
         LoginWindow.anchorStarted(this)
-        watchScreen()
         try {
             if (callingActivity != null) tabResult.launch(tab) else startActivity(tab)
         } catch (e: Exception) {
@@ -265,20 +261,6 @@ class LinkGateActivity : AppCompatActivity() {
         keys.forEach { (key, value) -> tab.putExtra(key, value) }
     }
 
-    /** The screen off with a secure lock ends the window (`locked`). */
-    private fun watchScreen() {
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) {
-                val keyguard = context.getSystemService(KeyguardManager::class.java)
-                if (keyguard?.isDeviceSecure == true || keyguard?.isKeyguardLocked == true) {
-                    LoginWindow.event(context, WindowEvent.SCREEN_LOCKED)
-                }
-            }
-        }
-        ContextCompat.registerReceiver(this, receiver, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
-        screenOff = receiver
-    }
-
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(STATE_ANCHOR, anchor && !ended)
@@ -293,7 +275,7 @@ class LinkGateActivity : AppCompatActivity() {
         super.onResume()
         stopped = false
         if (anchor && tabShown && !ended) {
-            // The tab closed (✕, Back): the app comes back.
+            // The tab closed (✕, Back): the app comes back, the window's close grace starts (rev 4).
             ended = true
             LoginWindow.event(applicationContext, WindowEvent.ANCHOR_RESUMED)
             finishGate()
@@ -320,8 +302,6 @@ class LinkGateActivity : AppCompatActivity() {
             // Destroyed under the tab by the system: the login's redirect cleared the task above its activity.
             LoginWindow.event(applicationContext, WindowEvent.ANCHOR_DESTROYED)
         }
-        screenOff?.let { runCatching { unregisterReceiver(it) } }
-        screenOff = null
         unbind()
         LoginWindow.anchorGone(this)
         super.onDestroy()
