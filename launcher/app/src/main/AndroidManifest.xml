@@ -845,11 +845,13 @@
             android:targetActivity=".logins.LinkGateActivity" />
         <!-- Design 119b D1: a Custom Tabs provider that serves nothing (constant answers), so an app looking for any
              provider finds Vibb One and its tab meets the gate. Enabled with the gate, only while the login role is on
-             and no pause or override (D3). The action alone: no TWA, Auth Tab or feature category. -->
+             and no pause or override (D3). The action alone: no TWA, Auth Tab or feature category. Its own process
+             (code QA L1): callers' sessions never live next to the device owner; Application.onCreate returns there. -->
         <service
             android:name=".logins.CustomTabsStub"
             android:enabled="false"
-            android:exported="true">
+            android:exported="true"
+            android:process=":cts">
             <intent-filter>
                 <action android:name="android.support.customtabs.action.CustomTabsService" />
             </intent-filter>

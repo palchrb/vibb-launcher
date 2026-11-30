@@ -273,6 +273,7 @@
     {"name": "the login role off: no provider, as before", "gate_lock": true, "role": "off", "stub": false},
     {"name": "the role failed for another package", "gate_lock": true, "role": "package", "stub": false},
     {"name": "a pause or the override: Chrome's own provider serves", "gate_lock": false, "role": "on", "stub": false},
+    {"name": "a pause with the role failed for another package", "gate_lock": false, "role": "package", "stub": false},
     {"name": "the gate off (a free browser, unmanaged)", "gate_lock": false, "role": "off", "stub": false}],
   "captcha": {
       "paths": [
