@@ -1082,7 +1082,7 @@ async fn allowlist_save_removes() {
         lookup(&app.db, &element).await.unwrap(),
         Lookup::Live(_)
     ));
-    crate::handlers::devices::remove_from_allowlist(&app.state, emma, "io.element.android.x")
+    crate::handlers::devices::parent_toggle(&app.state, emma, "io.element.android.x", false)
         .await
         .unwrap();
     assert_eq!(lookup(&app.db, &element).await.unwrap(), Lookup::Gone);

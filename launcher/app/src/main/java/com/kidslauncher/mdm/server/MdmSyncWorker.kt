@@ -22,6 +22,7 @@ import com.kidslauncher.mdm.notifyAppInstallResult
 import com.kidslauncher.mdm.notifyAppInstalling
 import com.kidslauncher.mdm.server.dto.InstallProgressReport
 import com.kidslauncher.mdm.server.dto.InstalledApp
+import com.kidslauncher.mdm.server.dto.withInstallState
 import com.kidslauncher.mdm.server.dto.KidLock
 import com.kidslauncher.mdm.server.dto.LocationReport
 import com.kidslauncher.mdm.server.dto.PendingCommand
@@ -1545,6 +1546,7 @@ private fun collectInstalledApps(context: Context): List<InstalledApp> {
                 )
                 val info = pkg.applicationInfo
                     ?: pm.getApplicationInfo(packageName, PackageManager.MATCH_UNINSTALLED_PACKAGES)
+                val installed = (info.flags and ApplicationInfo.FLAG_INSTALLED) != 0
                 InstalledApp(
                     packageName = packageName,
                     label = pm.getApplicationLabel(info).toString(),
@@ -1555,10 +1557,10 @@ private fun collectInstalledApps(context: Context): List<InstalledApp> {
                     access = AppAccessReader.report(context, pkg),
                     otherSigner = com.kidslauncher.mdm.server.dto.otherSignerOf(
                         packageName,
-                        installed = (info.flags and ApplicationInfo.FLAG_INSTALLED) != 0,
+                        installed = installed,
                         trusted = com.kidslauncher.mdm.music.trustedMusicNames(com.kidslauncher.mdm.BuildConfig.DEBUG),
                     ) { com.kidslauncher.mdm.music.MusicTrust.signerMatches(context, it) },
-                ).also {
+                ).withInstallState(installed, failed = packageName in lastEnableFailed).also {
                     logoSources += com.kidslauncher.mdm.appdisplay.AppLogos.Source(
                         packageName, pkg.longVersionCode, pkg.lastUpdateTime, info,
                     )

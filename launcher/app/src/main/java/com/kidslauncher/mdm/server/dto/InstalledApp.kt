@@ -42,6 +42,19 @@ data class InstalledApp(
      * ([com.kidslauncher.mdm.music.MusicTrust.signerMatches]): the phone refuses it (no bridge, no grants), and the PWA
      * says so. `null` (left out) otherwise. */
     val otherSigner: Boolean? = null,
+    /** Design 149 §3: `true` when the package lacks `FLAG_INSTALLED` for this user (a system app an OEM's setup or a
+     * `pm uninstall --user 0` left out; a hidden app keeps the flag). `null` (left out) otherwise ([withInstallState]). */
+    val notInstalled: Boolean? = null,
+    /** Design 149 §3: `true` only beside [notInstalled], when the latest sync's try asked Android to install it and it
+     * stayed out ([com.kidslauncher.mdm.server.lastEnableFailed]). `null` (left out) otherwise. */
+    val enableFailed: Boolean? = null,
+)
+
+/** This entry with design 149's two keys: [InstalledApp.notInstalled] when not [installed] for this user, and
+ * [InstalledApp.enableFailed] only beside it when the latest sync's try [failed]; each left out when false. */
+fun InstalledApp.withInstallState(installed: Boolean, failed: Boolean): InstalledApp = copy(
+    notInstalled = true.takeIf { !installed },
+    enableFailed = true.takeIf { !installed && failed },
 )
 
 /**

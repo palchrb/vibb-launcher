@@ -393,7 +393,7 @@ pub(crate) async fn render(
     let dialer_note = data.dialer_note(lang, &row);
     let login_only = package == "com.android.chrome"
         && data.policy.login_browser_enabled
-        && !crate::logins::chrome_ticked(&data.policy);
+        && !crate::logins::chrome_ticked(&data.policy, &data.rows.installed);
     let device = data.device;
     Html(
         AppPageTemplate {

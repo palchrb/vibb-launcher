@@ -1693,6 +1693,7 @@
   "device.apps.install_failed_because": "Installeringen mislyktes · {reason}",
   "device.apps.installing": "Installerer {percent} %",
   "device.apps.not_installed": "Ikke installert",
+  "device.apps.setting_up": "Installerer …",
   "device.apps.refused_play": "Installert fra Play Butikk, så den kan ikke også komme fra katalogen. Avinstaller den kopien først.",
   "device.apps.refused_changed": "Denne appen er endret i katalogen siden siden ble lastet. Prøv igjen.",
   "error.device_not_found": "Fant ikke enheten",

@@ -392,7 +392,9 @@ page, not under its row; what this section says of them is history.
   icon, else the catalog's, else the first letter), the name the kid sees (this phone's Name and icon name, else the
   catalog's, else the phone's label or the catalog app's name - `UnifiedAppRow::label`, the sort key; 2026-11-03), the
   state as a sub-line ("Installing 40%", "Not installed · No release yet", a refusal red; the app's own name first,
-  "Element X · Installed", when the shown one differs - `own_label`, as the Apps tab's Katalog does) and a switch, its
+  "Element X · Installed", when the shown one differs - `own_label`, as the Apps tab's Katalog does; design 149: a
+  package the phone has but not for its user "Not installed" off, "Installing…" on, "Install failed" orange after the
+  last sync's try - allowed only on the parent's tick, `system_apps::allowed_on_phone`) and a switch, its
   own form; an allowed app with a package has its `app_display_form` in a `<details>` under the row ("Name and icon:
   …"; its name field's placeholder stays the app's own; "On Home"'s explanation behind an ⓘ left of its switch,
   `.on-home`). Directly under Vibb One's row sits **Meldinger's** (design 82 D10: "Messages", "Part of Vibb One", no

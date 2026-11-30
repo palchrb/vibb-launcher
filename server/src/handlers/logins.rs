@@ -108,7 +108,11 @@ fn browser_report(latest: Option<&DeviceStatus>) -> Option<BrowserReport> {
 }
 
 /// The Web Filter page's Sign-in row's value: "Wi-Fi: på · Apper: av".
-pub fn row_sub(lang: Lang, policy: &DevicePolicy) -> String {
+pub fn row_sub(
+    lang: Lang,
+    policy: &DevicePolicy,
+    installed: &[crate::models::InstalledApp],
+) -> String {
     let word = |on: bool| {
         t(
             lang,
@@ -126,7 +130,7 @@ pub fn row_sub(lang: Lang, policy: &DevicePolicy) -> String {
             ("wifi", word(policy.captive_portal_enabled)),
             (
                 "apps",
-                word(policy.login_browser_enabled && !logins::chrome_ticked(policy)),
+                word(policy.login_browser_enabled && !logins::chrome_ticked(policy, installed)),
             ),
         ],
     )
@@ -369,8 +373,17 @@ pub async fn view(
     let chrome_present = latest
         .and_then(|s| s.installed_apps_json.as_deref())
         .and_then(|json| serde_json::from_str::<Vec<crate::models::InstalledApp>>(json).ok())
-        .map(|apps| apps.iter().any(|a| a.package_name == logins::CHROME));
-    let chrome_ticked = logins::chrome_ticked(&policy);
+        // Design 149 §4: a Chrome the phone has but not for its user is as absent as one it doesn't have.
+        .map(|apps| {
+            apps.iter()
+                .any(|a| a.package_name == logins::CHROME && !a.not_installed)
+        });
+    let chrome_ticked = logins::chrome_ticked(
+        &policy,
+        &latest
+            .map(crate::models::DeviceStatus::installed_apps)
+            .unwrap_or_default(),
+    );
     let apps_on = policy.login_browser_enabled && !chrome_ticked;
     let browser = browser_report(latest);
     let listed = logins::hosts_of(
@@ -485,7 +498,12 @@ pub async fn save(
             ),
             "apps" => {
                 // §5.2: refused while Chrome is ticked under Apps (the switch is disabled then; this is a stale page).
-                if on(&form) && logins::chrome_ticked(&policy) {
+                if on(&form)
+                    && logins::chrome_ticked(
+                        &policy,
+                        &crate::handlers::devices::latest_installed(&state.db, id).await?,
+                    )
+                {
                     return Ok(crate::settings_log::refused(Redirect::to(&format!(
                         "{page}#logins-apps"
                     ))));

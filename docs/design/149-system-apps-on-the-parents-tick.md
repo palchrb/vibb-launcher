@@ -146,13 +146,17 @@ gated on `fromSync`); the report's two keys from a pure helper (left out when fa
 | E4 | Bedtime on, then turn on another not-installed app | installed and suspended in the same apply |
 | E5 | Turn it off, then on | hidden (`FLAG_INSTALLED` kept, row plain off); on: unhidden, no `enableSystemApp` |
 
-## 8. Owner questions (the design QA agrees with all three recommendations)
+## 8. Owner questions (the design QA agrees with all three recommendations; the owner, 2026-11-30: yes to all three)
 
 1. **Un-ticked: hidden, never "not installed" again** (§2) - the same as every preinstalled app. Recommend yes.
 2. **Duplicates already on a phone's stored list** are not allowed on any page (§4's one rule), rather than the server
    pruning the stored list from a report. Recommend the rule: no heartbeat rewrites a parent's list.
 3. **Any tick of any package records the signal** (the phone picks the missing system apps), not only a tick of a row
    reported "Ikke installert" - a stale report can't lose a tick. Recommend yes.
+
+Answered 2026-11-30, yes to all: (1) an app turned off is only hidden, never returned to not-installed; (2) bootstrapped
+duplicates count as not allowed on every page through the one rule, and the stored list is never pruned; (3) any tick
+of any package records the signal.
 
 ## 9. Design QA (rev 1 e777ea6c2: 0H 2M 4L, 4 nits - all taken)
 
@@ -164,3 +168,20 @@ gated on `fromSync`); the report's two keys from a pure helper (left out when fa
   nothing measured yet; API 21.
 - Nits: a corrupt set is overwritten by the next toggle; `tests::music` reads the contract; the device owner's uninstall
   reworded; pre-149 ticks of a missing app show off until ticked again (§4).
+
+## 10. Code QA (d48488749: 0H 0M 4L, 4 nits - all taken)
+
+- L1: a third-party app missing for the user (archived, `pm uninstall -k --user 0`) was reported `not_installed` and,
+  ticked, said "Installerer …" for good -> the intake keeps `not_installed` (and `enable_failed`) only on a
+  `preinstalled` app (`device_api::cap_installed_apps`), the one place every reader goes through.
+- L2: a fallback sync emptied `lastEnableFailed` -> only an apply with the parent's choice (a try) replaces it. A new
+  process's report-only post (Flymodus) before its first sync still reports none: the orange line returns at the
+  next sync's try.
+- L3: "on" for an app already allowed (a stale tab after the upgrade) recorded a tick and told the parents ->
+  `app_added` for a tick-only change only when the last report had the app `not_installed`.
+- L4: the sync's `lockKey` is computed before the apply's install, so an app installed at bedtime costs one more full
+  apply at the next check. Harmless; left as it is.
+- Nits: the Web Filter's bypass lines read `allowed_on_phone`; the SMS re-add and Element X's check skip a
+  `not_installed` package; a not-installed Chrome is absent on the Sign-in page (as a Chrome the phone doesn't have:
+  the role may be on, with the page's "Chrome isn't on the phone"); the Apps tab's count calls `on_phone`; a
+  behavioural test of the dialer and SMS re-add.

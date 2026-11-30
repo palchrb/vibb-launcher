@@ -795,6 +795,10 @@ pub(crate) async fn build_policy(
 
     let dns_filter_version = compute_dns_filter_version(state, device_id).await?;
 
+    // Design 149 §2: the parent's ticks on the allowlist (a corrupt set is none: nothing installed).
+    let install_system_apps =
+        crate::system_apps::served(allowlist.as_deref(), &crate::system_apps::ticks(&policy));
+
     let packages_to_uninstall: Vec<String> = sqlx::query_scalar(
         "SELECT package_name FROM device_pending_uninstalls WHERE device_id = ?",
     )
@@ -944,6 +948,7 @@ pub(crate) async fn build_policy(
         dns_upstream_provider,
         dns_upstream,
         packages_to_uninstall,
+        install_system_apps,
         call_policy,
         hardening: policy.hardening,
         launcher_ui: LauncherUi {
@@ -1360,6 +1365,11 @@ pub(crate) fn cap_installed_apps(apps: Vec<InstalledApp>) -> Vec<InstalledApp> {
                 // Only a music package can be the refused music app.
                 other_signer: app.other_signer
                     && crate::music::MUSIC_PACKAGES.contains(&app.package_name.as_str()),
+                // Design 149 §3 (code QA L1): only a system app is installed on the parent's tick, so only a
+                // preinstalled one is "not installed" (a third-party app archived or kept for another user isn't);
+                // a failed install only beside it.
+                not_installed: app.not_installed && app.preinstalled,
+                enable_failed: app.enable_failed && app.not_installed && app.preinstalled,
                 ..app
             }
         })
@@ -1490,10 +1500,12 @@ pub(crate) fn sms_apps_to_restore(
     call_state: Option<&serde_json::Value>,
     installed: Option<&serde_json::Value>,
 ) -> Vec<String> {
+    // Design 149 §2: never a package the phone has but not installed for its user.
     let installed: Vec<&str> = installed
         .and_then(serde_json::Value::as_array)
         .map(|apps| {
             apps.iter()
+                .filter(|app| app.get("not_installed") != Some(&serde_json::Value::Bool(true)))
                 .filter_map(|app| app.get("package_name")?.as_str())
                 .collect()
         })
@@ -2539,8 +2551,10 @@ async fn status_intake(
             .call_state
             .as_ref()
             .and_then(|call_state| role_package(call_state, "default_sms_package"));
+        // Design 149 §2: never a package the phone has but not installed for its user.
         let package_names: Vec<&str> = installed
             .iter()
+            .filter(|a| !a.not_installed)
             .map(|a| a.package_name.as_str())
             .filter(|p| {
                 let text_app = TEXT_APPS.contains(p) || sms_role.as_deref() == Some(*p);

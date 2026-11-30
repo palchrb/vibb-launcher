@@ -1311,7 +1311,11 @@ impl Choices {
             wifi_signin: policy.captive_portal_enabled,
             locate: policy.location_mode != "off",
             app_push: false,
-            login_browser: policy.login_browser_enabled && !crate::logins::chrome_ticked(policy),
+            login_browser: policy.login_browser_enabled
+                && !crate::logins::chrome_ticked(
+                    policy,
+                    &latest.map(DeviceStatus::installed_apps).unwrap_or_default(),
+                ),
         }
     }
 }
