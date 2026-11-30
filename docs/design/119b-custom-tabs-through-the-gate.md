@@ -10,7 +10,7 @@ code QA 0H 0M 3L 3 nits, all taken (L1: the stub's own process `:cts`; L2: the s
 gates the release). E1-E5 and J1 owed; **E1 before any release with the stub**.
 
 Revision 3 (2026-11-30, approved by the owner, built on branch `stub-off-in-window`): the stub is off while a login
-window is open (§10). E6 owed.
+window is open (§10). Code QA 0H 1M 2L 3 nits, all taken (§10's last part). E6 owed.
 
 ## 1. The finding (the owner's Jelly Star, Android 16, 2026-11-30)
 
@@ -261,9 +261,10 @@ itself, under the window's lock:
   A lookup reads the package settings, which change in the call itself. Only the `PACKAGE_CHANGED` broadcast is
   batched with `DONT_KILL_APP` [assumed: about 1 s on 14-17, PackageManagerService's broadcast delay].
 - **The end, outside the apply** (`closed`, `done`, `result`, `left`, `timeout`, `locked`, `stale` at a process start,
-  the gate's own `rule`): once Chrome is hidden, the stub goes back to the rule. Its inputs are read before the lock:
-  the gate's component state, no pause or override, and the cached policy's role. Under the lock the stub is set unless
-  a new window opened meanwhile (that one keeps it off). No other lock is taken under the window's.
+  the gate's own `rule`): last in the end's step (after the record, the hide and the bookkeeping; in a `try`), the stub
+  goes back to the rule. Under the lock (code QA L1): unless a new window opened meanwhile (that one keeps it off), the
+  rule is read there - the gate's component state, no pause or override, the cached policy's role (prefs reads, no
+  other lock) - and the stub set.
 - **The end in the apply** (`duringApply`'s `rule` or `stale`, `BrowserConfig`'s `rule` or `tightened` through
   `eventNow`): left alone. `afterLoop` switches the stub later in the same pass: one hash change, not two.
 - **The apply** (`afterLoop`): now reads the window under its lock (`LoginWindow.underLock`) and makes the gate and
@@ -297,7 +298,8 @@ stub when the window opens. Disabling a service component makes the system bring
 - **✕ ends the window at once.** The tab's ✕ or Back resumes the anchor, and the window ends `closed`: Chrome is
   hidden and the stub is back. So a retry the kid starts after closing the tab meets the stub and a new window with
   Vibb One as the client again. The change helps only a tab the app opens **while the window is still open**: a
-  second tab from the app's own flow, or a retry within the minute's grace after the tab was hidden (`left`).
+  second tab from the app's own flow, or a retry while the gate's tab is only hidden (its grace, kept while Chrome is
+  in front: code QA M below).
   Whether BankID in Vipps ever gives such a retry is open. If it doesn't, the pause stays Vipps's path (§9, Q1).
   **Q3 for the owner:** keep the window open for a short grace after ✕ (an end like `left`, Chrome out for that long
   with only the listed sites)? Not built.
@@ -322,9 +324,13 @@ same on 14, 15, 16 and 17 [assumed]. E6 runs on `compat34` and `jelly36`.
     `customTabsStubOn(gateLock, role, windowOpen)`;
   - `open` turns the stub off under the lock, after the unhide;
   - the gate's `openWindow` calls `open` before `startTab`;
-  - an end outside the apply calls `stubAfterWindow` (the role read before the lock, the switch under it unless a
-    window is open);
-  - the apply's ends pass `fromApply`.
+  - an end outside the apply calls `stubAfterWindow` last (the rule read and the switch under the lock, unless a
+    window is open; in a `try`);
+  - the apply's ends pass `fromApply`;
+  - `switchStub` never turns the stub on with the gate off (`on && enabled(context)`).
+- The grace (code QA M): `graceFrontOf` (Chrome resumed and not stopped, Chrome stopped, Vibb One, another app, none,
+  pending screen events, no usage access), `loginGraceAfterFront` for each front and event, `leftAsksFront` for every
+  event, and the 5 minutes' `timeout` before the grace.
 
 **E6 (emulator, owed; `compat34`, `jelly36`):** the role on, a test page listed, and a probe that has `<queries>` for
 the action and an https App Link forced verified (as in E0).
@@ -335,6 +341,32 @@ the action and an https App Link forced verified (as in E0).
 | b | The probe binds the stub, opens a session, and `launchUrl`s the listed page | a window; within 1 s, `query-services` shows Chrome only; the probe's connection gets `onServiceDisconnected` / `onBindingDied` (record which, and when) |
 | c | During the window: the probe's `getPackageName(ctx, null)`; its helper scan; a launch on the old session | `null`; Chrome; the gate (a window, Vibb One as the client) |
 | d | During the window: the probe binds Chrome (from the scan), opens a tab with its own session to the page, and the page `setTimeout`-redirects to the App Link with no gesture | Chrome's tab in the probe's task with the probe as its client; the redirect hands off to the probe (E0's control) |
-| e | ✕ on the gate's tab (the window ends `closed`) | Chrome hidden; the probe's Chrome tab gone; `query-services` shows Vibb One again within 1 s |
+| d2 | (Code QA M) As d, the probe's tab left open over the gate's for 2 minutes; then the same with Vibb One's usage access revoked; then Home for 70 s | the window kept (logcat "the window kept"); without usage access `left` after 60 s, the probe's tab gone; at Home `left` after 60 s |
+| e | Close the probe's tab, then ✕ on the gate's tab (the window ends `closed`) | Chrome hidden; `query-services` shows Vibb One again within 1 s |
 | f | `dumpsys role` at a, b, d and e | the browser role Vibb One's throughout |
-| J1 addition | On the Jelly with the next RC: Vipps's BankID registration; logcat `CustomTabsClient\|LoginWindow\|LinkGate` | whether Vipps rebinds after the disconnect and retries within the window (c and d), or only after ✕ (Q3) |
+| g | (Code QA L2, regression) E2's AppAuth sample through a window, the listed IdP | it still ends in the app (`end: done`) although the stub goes off about 1 s after the window opens (its `onServiceDisconnected` / `onBindingDied` logged) |
+| J1 addition | On the Jelly with the next RC: Vipps's BankID registration; logcat `CustomTabsClient\|LoginWindow\|LinkGate` | whether Vipps rebinds after the disconnect and retries within the window (c and d), or only after ✕ (Q3); and (code QA L2) that the first try through the window isn't cut off by the stub going off |
+
+**Code QA (2026-11-30, on e324960c6: 0H 1M 2L 3 nits, all taken).**
+- **M - the app's own tab covers Vibb One's, whose grace then ends the window.** With the app's tab in front, Chrome
+  sends `TAB_HIDDEN` for Vibb One's tab. After `LOGIN_TAB_GRACE_MS` (60 s) the window would end `left` and hide
+  Chrome, killing the app's tab mid-login, and BankID likely takes longer. Now a `left` found on a check or the tab's
+  own hidden/shown (`leftAsksFront`) first asks design 144's front read (`FrontReads.read`, the usage events, held for
+  the fold only, as `UsbHome` does - not behind the lock's `lock_front_reads` switch, which is the glance's). The rule
+  is pure `graceFrontOf` and `loginGraceAfterFront`:
+  - Chrome resumed and not stopped in front: the window kept, with a new grace from now (none when Vibb One's tab
+    itself came back);
+  - pending screen events (unsettled): read again in `LOGIN_GRACE_REREAD_MS` (5 s);
+  - anything else - Home, another app, nothing known - or no usage access: `left`, the 60 s rule as before.
+
+  The window still ends at its cap (`LOGIN_WINDOW_MAX_MS`, 5 minutes, checked before the grace), and at once on ✕, the
+  result, the screen lock, a time rule, a pause or the apply's rule: those events never wait for the read. While a read
+  is out no timer runs (the answer steps the window again; the 5 minutes' alarm is the backstop). A read that can't
+  start counts as no usage access. No grace after ✕ (Q3 is still the owner's).
+- **L1:** `stubAfterWindow` read its inputs before the lock, so a pause starting in between could leave the stub on in
+  the pause. Now read under the lock.
+- **L2:** E6 g and the J1 addition: a login that worked through a window still works with the stub going off about 1 s
+  after the opening.
+- **Nits:** a source row pins `switchStub`'s `on && enabled(context)`; `stubAfterWindow` runs last in the end's step and
+  catches everything (`LoginWindowReceiver`'s bare thread has no catch). The redundant write from DEFAULT to DISABLED
+  is left as it is.

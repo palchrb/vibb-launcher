@@ -334,16 +334,71 @@ class LoginBrowserTest {
         assertTrue(underLock.indexOf("setApplicationHidden(admin(context), CHROME_PACKAGE, false)") in 0 until
             underLock.indexOf("if (ok) LinkGateRuntime.switchStub(context, on = false)"))
         val step = window.substringAfter("private fun step(").substringBefore("\n    }\n")
-        assertTrue(step.contains("if (!fromApply) stubAfterWindow(context)"))
-        val restore = window.substringAfter("private fun stubAfterWindow(").substringBefore("\n    }\n")
-        assertTrue(restore.contains("customTabsStubOn(LinkGateRuntime.enabled(context) && !liftedNow(), LinkGateRuntime.loginRole(), windowOpen = false)"))
-        assertTrue(restore.contains("synchronized(lock) { if (!openLocked(context)) LinkGateRuntime.switchStub(context, on) }"))
+        // Code QA nit: last, after the end's bookkeeping.
+        assertTrue(step.trimEnd().endsWith("if (!fromApply) stubAfterWindow(context)"))
+        val restore = window.substringAfter("private fun stubAfterWindow(context: Context) {").substringBefore("\n    }\n")
+        // Code QA L1: the rule read and the switch both under the window's lock; the whole in a try.
+        val locked = restore.substringAfter("synchronized(lock) {")
+        assertTrue(restore.trimStart().startsWith("try {"))
+        assertTrue(locked.indexOf("if (!openLocked(context)) {") in 0 until
+            locked.indexOf("val on = customTabsStubOn(LinkGateRuntime.enabled(context) && !liftedNow(), LinkGateRuntime.loginRole(), windowOpen = false)"))
+        assertTrue(locked.contains("LinkGateRuntime.switchStub(context, on)"))
+        // Code QA nit: the stub is never switched on with the gate off.
+        val runtime = java.io.File(src, "com/kidslauncher/mdm/logins/LinkGateRuntime.kt").readText()
+        val switch = runtime.substringAfter("fun switchStub(").substringBefore("\n    }\n")
+        assertTrue(switch.contains("val state = if (on && enabled(context)) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED"))
         assertTrue(window.contains("step(context.applicationContext, if (ruleEnds) WindowEvent.RULE else WindowEvent.CHECK, fromApply = true)"))
         assertTrue(window.contains("fun eventNow(context: Context, event: WindowEvent) = step(context.applicationContext, event, fromApply = true)"))
         // The gate's tab starts only after open() returned (the stub is off by then).
         val gate = java.io.File(src, "com/kidslauncher/mdm/logins/LinkGateActivity.kt").readText()
         val openWindow = gate.substringAfter("private fun openWindow(")
         assertTrue(openWindow.indexOf("LoginWindow.open(app") in 0 until openWindow.indexOf("startTab(link, held)"))
+    }
+
+    /** Rev 3's code QA M: a grace that ran out keeps the window while Chrome is in front (an app's own tab over Vibb's),
+     * reads again when unsure, and ends `left` otherwise or without usage access; only a check or the tab's own events
+     * wait for the read. */
+    @Test
+    fun `a grace that ran out with Chrome in front keeps the window`() {
+        fun state(pkg: String?, access: Boolean = true, ended: Boolean = false, pending: Boolean = false) =
+            com.kidslauncher.mdm.lock.FrontReadState(
+                fold = com.kidslauncher.mdm.lock.FrontFold(
+                    n = pkg?.let { com.kidslauncher.mdm.lock.FrontActivity(it, "x.Activity", 1L) },
+                    ended = ended,
+                    pending = if (pending) {
+                        listOf(com.kidslauncher.mdm.lock.FrontEvent(com.kidslauncher.mdm.lock.FrontEventKind.SCREEN_OFF, 1L, "", ""))
+                    } else {
+                        emptyList()
+                    },
+                ),
+                access = access,
+            )
+        assertEquals(GraceFront.CHROME, graceFrontOf(state(CHROME_PACKAGE)))
+        assertEquals(GraceFront.OTHER, graceFrontOf(state(CHROME_PACKAGE, ended = true)))
+        assertEquals(GraceFront.OTHER, graceFrontOf(state("me.vibb.launcher")))
+        assertEquals(GraceFront.OTHER, graceFrontOf(state("no.dnb.vipps")))
+        assertEquals(GraceFront.OTHER, graceFrontOf(state(null)))
+        assertEquals(GraceFront.UNSURE, graceFrontOf(state(CHROME_PACKAGE, pending = true)))
+        assertEquals(GraceFront.NO_ACCESS, graceFrontOf(state(CHROME_PACKAGE, access = false)))
+
+        val now = 1_000_000L
+        assertEquals(WindowStep(null, now), loginGraceAfterFront(GraceFront.CHROME, WindowEvent.CHECK, now))
+        assertEquals(WindowStep(null, now), loginGraceAfterFront(GraceFront.CHROME, WindowEvent.TAB_HIDDEN, now))
+        assertEquals(WindowStep(null, null), loginGraceAfterFront(GraceFront.CHROME, WindowEvent.TAB_SHOWN, now))
+        assertEquals(WindowStep(null, now - LOGIN_TAB_GRACE_MS + LOGIN_GRACE_REREAD_MS), loginGraceAfterFront(GraceFront.UNSURE, WindowEvent.CHECK, now))
+        assertEquals(WindowStep("left", null), loginGraceAfterFront(GraceFront.OTHER, WindowEvent.CHECK, now))
+        assertEquals(WindowStep("left", null), loginGraceAfterFront(GraceFront.NO_ACCESS, WindowEvent.CHECK, now))
+
+        for (event in WindowEvent.entries) {
+            val waits = event == WindowEvent.CHECK || event == WindowEvent.TAB_HIDDEN || event == WindowEvent.TAB_SHOWN
+            assertEquals(event.name, waits, leftAsksFront("left", event))
+            assertFalse(leftAsksFront(null, event))
+            assertFalse(leftAsksFront("timeout", event))
+        }
+        // The cap holds: past the 5 minutes the step is `timeout` (checked before the grace), which never waits.
+        val record = WindowRecord(0L, 0L, 1, "p", true)
+        assertEquals("timeout", loginWindowStep(record, 10L, WindowEvent.CHECK, LOGIN_WINDOW_MAX_MS, 1, "p").end)
+        assertEquals("left", loginWindowStep(record, 10L, WindowEvent.CHECK, 10L + LOGIN_TAB_GRACE_MS, 1, "p").end)
     }
 
     /** Code QA M1 and M2: when the apply ends a window, and Play's update window - Chrome out for its update while the

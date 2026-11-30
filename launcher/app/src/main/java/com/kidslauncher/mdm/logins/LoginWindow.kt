@@ -137,12 +137,25 @@ object LoginWindow {
 
     private fun check(context: Context) = step(context, WindowEvent.CHECK)
 
-    /** [fromApply]: the apply's own end (`duringApply`, [eventNow]) - its `afterLoop` switches the stub later in the same
-     * pass, so the end leaves it (one hash change, not two). */
-    private fun step(context: Context, event: WindowEvent, fromApply: Boolean = false) {
+    /**
+     * [fromApply]: the apply's own end (`duringApply`, [eventNow]) - its `afterLoop` switches the stub later in the same
+     * pass, so the end leaves it (one hash change, not two). [front]: design 119b rev 3's front read (code QA M) for a
+     * `left` that waited for it ([leftAsksFront], [loginGraceAfterFront]); `null` asks for one first.
+     */
+    private fun step(context: Context, event: WindowEvent, fromApply: Boolean = false, front: GraceFront? = null) {
+        var ask = false
         val ended: Pair<WindowRecord, String>? = synchronized(lock) {
             val record = readRecord(context) ?: return@synchronized null
-            val result = loginWindowStep(record, graceSince, event, SystemClock.elapsedRealtime(), BootClock.bootCount(), processToken())
+            val now = SystemClock.elapsedRealtime()
+            var result = loginWindowStep(record, graceSince, event, now, BootClock.bootCount(), processToken())
+            if (leftAsksFront(result.end, event)) {
+                if (front == null) {
+                    ask = true
+                    return@synchronized null
+                }
+                result = loginGraceAfterFront(front, event, now)
+                if (result.end == null) Log.i(LOG_TAG, "The tab's grace ran out with ${front.name.lowercase()} in front: the window kept")
+            }
             val end = result.end
             if (end == null) {
                 graceSince = result.graceSince
@@ -162,33 +175,61 @@ object LoginWindow {
                 record to end
             }
         }
+        if (ask) {
+            // No timer meanwhile: the answer steps the window again (the 5 minutes' alarm stays the backstop).
+            askFront(context, event)
+            return
+        }
         if (ended == null) {
             schedule(context)
             return
         }
         val (record, end) = ended
         Log.i(LOG_TAG, "The login window ended: $end")
-        if (!fromApply) stubAfterWindow(context)
         val last = LastWindow(record.openedMs, System.currentTimeMillis(), end, record.session)
         prefs(context).edit().putString(KEY_LAST, ServerJson.encodeToString(LastWindow.serializer(), last)).apply()
         main.removeCallbacks(tick)
         cancelAlarm(context)
         main.post { finishAnchors() }
         com.kidslauncher.mdm.push.SyncRunner.request(context, "login_window")
+        if (!fromApply) stubAfterWindow(context)
+    }
+
+    /**
+     * Rev 3 (code QA M): design 144's front read ([com.kidslauncher.mdm.lock.FrontReads], usage events, held for the fold
+     * only) for a grace that ran out; the answer steps the window on its worker. A read that can't start counts as no
+     * usage access: the window ends `left`, as before.
+     */
+    private fun askFront(context: Context, event: WindowEvent) {
+        try {
+            com.kidslauncher.mdm.lock.FrontReads.read(context) { state ->
+                val front = graceFrontOf(state)
+                worker.execute { step(context, event, front = front) }
+            }
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "Couldn't read the front: ${e.javaClass.simpleName}")
+            worker.execute { step(context, event, front = GraceFront.NO_ACCESS) }
+        }
     }
 
     /**
      * Design 119b rev 3 (§10): after a window's end (not the apply's), the stub back to [customTabsStubOn] at once, not
-     * at the next apply. The rule's inputs are read before the lock (cheap reads: the gate's component, the pause, the
-     * cached policy); under it the stub is set unless a new window opened meanwhile (that one keeps it off).
+     * at the next apply - read and set under the window's lock (code QA L1: a pause starting between a read outside it
+     * and the switch would leave the stub on in the pause), unless a new window opened meanwhile (that one keeps it off).
+     * Cheap reads: the gate's component, the pause, the cached policy. Last in [step], and never throws (code QA nit:
+     * the alarm's receiver runs it on a bare thread).
      */
     private fun stubAfterWindow(context: Context) {
-        val on = try {
-            customTabsStubOn(LinkGateRuntime.enabled(context) && !liftedNow(), LinkGateRuntime.loginRole(), windowOpen = false)
+        try {
+            synchronized(lock) {
+                if (!openLocked(context)) {
+                    val on = customTabsStubOn(LinkGateRuntime.enabled(context) && !liftedNow(), LinkGateRuntime.loginRole(), windowOpen = false)
+                    LinkGateRuntime.switchStub(context, on)
+                }
+            }
         } catch (e: Exception) {
-            false
+            Log.w(LOG_TAG, "Couldn't switch the stub after the window: ${e.javaClass.simpleName}")
         }
-        synchronized(lock) { if (!openLocked(context)) LinkGateRuntime.switchStub(context, on) }
     }
 
     /** A pause or the parent code's override is on: every restriction lifted, Chrome unhidden with every app. */

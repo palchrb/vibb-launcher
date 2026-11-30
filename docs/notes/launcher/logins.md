@@ -231,7 +231,7 @@ when the login is done (the user, 2026-11-19).
   session (androidx.browser 1.9.0, bound within 2 s, else none and `session: false`, H2); the gate stays under the tab
   as its invisible anchor. Ends: the anchor destroyed by the system (`done`), resumed after the tab (`closed`), the
   relayed result (`result`, Activity Result API), `TAB_HIDDEN`/`onMinimized` past a minute's grace that
-  `TAB_SHOWN`/`onUnminimized` cancels (`left`, M4), 5 minutes (`timeout`; a handler timer and an inexact elapsed alarm,
+  `TAB_SHOWN`/`onUnminimized` cancels (`left`, M4; design 119b rev 3's code QA M: a grace that runs out with Chrome in front - an app's own tab over Vibb One's - is kept, by design 144's front read, `graceFrontOf`/`loginGraceAfterFront`; without usage access `left` as before), 5 minutes (`timeout`; a handler timer and an inexact elapsed alarm,
   `LoginWindowReceiver`), the screen off with a secure lock (`locked`), the apply (`rule`, `loginWindowRuleEnds`: a time rule, the
   role off or not ready, the gate off, Play's update window, a pause's or the override's start (code QA M2) or end; `tightened`: `BrowserConfig`'s tightening, which ends the window before it
   hides Chrome), a record of another boot or main process (`stale`, at the process start and every apply). A second
