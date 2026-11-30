@@ -1,8 +1,9 @@
 # Design 119b: Custom Tabs through the link gate
 
-Status: design note, revision 1, 2026-11-30, branch `design-119b`. Docs only. Launcher only, size S: one service, one
-line in the apply, no policy key, no contract, no server or PWA change. It amends design 119 §4.1 ("no
-`CustomTabsService`") and takes design 143's stub idea (§3.4, W27) for the login role alone.
+Status: design note, revision 2, 2026-11-30, branch `design-119b` (revision 1: bdf550109). Docs only. Launcher only,
+size S: one service, one switch in the apply, no policy key, no contract, no server or PWA change. It amends design 119
+§4.1 ("no `CustomTabsService`") and takes design 143's stub idea (§3.4, W27) for the login role alone. Revision 2
+takes the design QA (1H 1M 4L 3 nits, §8). **The main risk is §3, not the stub**: E0 runs first.
 
 ## 1. The finding (the owner's Jelly Star, Android 16, 2026-11-30)
 
@@ -25,8 +26,9 @@ checksum change. A hand-made `Service` is rejected: callers speak `ICustomTabsSe
 answers garbage. Manifest: `exported="true"`, `enabled="false"`, no permission, the main process, one filter with the
 action alone and **no category**:
 - no `TRUSTED_WEB_ACTIVITY_CATEGORY`, so no TWA verifies against Vibb;
-- no `CATEGORY_AUTH_TAB`: `isAuthTabSupported(Vibb)` stays false, so Auth Tab callers fall back to a Custom Tab
-  (avoiding design 119 L6's https failure);
+- no `CATEGORY_AUTH_TAB`: `isAuthTabSupported(Vibb)` is false, so a caller that checks falls back to a Custom Tab
+  (avoiding the https failure of design 119's code QA L6, §4.5). A caller that launches `AuthTabIntent` unchecked
+  sees no change: the gate copies Auth Tab's keys as today (`LinkGateActivity.copyAuthTab`);
 - none of the feature categories.
 
 **D2 - what it answers.** Each answer is a constant; nothing reaches Chrome or the network:
@@ -42,13 +44,22 @@ action alone and **no category**:
 
 androidx keeps one death recipient per session, dropped when the caller dies. The stub never binds Chrome's service,
 never starts anything, and holds no `Intent` or `PendingIntent`. Proxying to Chrome's provider is rejected: it would
-let any app drive Chrome's session (prefetch, postMessage) outside a window.
+let any app drive Chrome's session (prefetch, postMessage) outside a window. The exported binder unparcels a caller's
+bundles in Vibb's main process. A bad parcel comes back to the caller as an exception, and the stub reads none of them,
+so this is no new risk next to the exported gate.
 
-**D3 - on exactly while the gate is on and no pause or override**: the apply's existing `gateLock`
-(`AppEnforcer.kt:559`). It is set in `LinkGateRuntime.afterLoop` with the gate's switch, in one
-`PackageManager.setComponentEnabledSettings` call (API 33: no SDK gate) when both change. So the role service sees one
-hash change, and the stub is never on with the gate off. If it were, a caller would send a tab to a Vibb with no
-matching activity and crash.
+**D3 - on while the gate is on, the login role is on, and no pause or override.** The switch is
+`stubOn = gateLock && loginRoleOf(...) is LoginRole.On`:
+- `gateLock` is the apply's existing `gateOn && !overrideActive` (`AppEnforcer.kt:559`);
+- the role is read as in `LoginBrowser.kt:161`.
+
+The gate alone is on even with the role off (`linkGateOn` = managed and no free browser, `LinkGate.kt:186`). So a phone
+that never set up logins keeps today's behaviour, and no link of its apps changes path.
+
+`LinkGateRuntime.afterLoop` gains a `stubOn` parameter (its call at `AppEnforcer.kt:779`). It sets the gate and the
+stub together, in one `PackageManager.setComponentEnabledSettings` call (API 33: no SDK gate) when both change. So the
+role service sees one hash change, and the stub is never on with the gate off - else a caller would send a tab to a
+Vibb with no matching activity and crash.
 - **Off in a pause or the override:** Chrome is unhidden then and offers its own provider, so callers find Chrome as
   today. The pause - design 119 ASK 2's fallback for any app the stub can't serve - stays the path proven with Vipps.
   If the stub stayed on, the gate's step 2 would turn a Custom Tab into a plain `VIEW` in Chrome's own task: an
@@ -59,7 +70,14 @@ matching activity and crash.
 
 **D4 - the link's path: the gate as built, no change.** A Custom Tab intent with Vibb's package (session or not)
 resolves to `LinkGateActivity`: `VIEW`, `https` data, `DEFAULT` added by the start, no category outside the filter
-(androidx adds none). Vibb has no other activity for a non-map host. The gate runs §4.3 unchanged:
+(androidx adds none).
+
+Two other Vibb activities take some https links. `PlayLinkBlockedActivity` (always enabled) takes
+`play.google.com/store`, and `MapLinkActivity` takes the map hosts while map links are on. A package-set intent for
+such a link might show a chooser of two "Vibb One" rows, unless the persistent preferred activities pick one (E1).
+If E1 shows a chooser, the build drops the overlap from the gate's resolution.
+
+The gate runs §4.3 unchanged:
 - **A login site:** a window opens. Chrome is unhidden, Vibb binds its **own** session, and Chrome's **Custom Tab**
   opens in the caller's task with the gate as its anchor (§4.4), so the window's ends keep working. A plain `VIEW`
   would lose the session and `TAB_HIDDEN`, and it would need `NEW_TASK`.
@@ -68,15 +86,40 @@ resolves to `LinkGateActivity`: `VIEW`, `https` data, `DEFAULT` added by the sta
   extras are dropped. Copied are the safe headers, the colour scheme and Auth Tab's keys, each read in a `try`.
 
 **What a caller loses (accepted).** Its session never reaches Chrome, so `onNavigationEvent`, postMessage, engagement
-signals, `validateRelationship`, partial or side-sheet tabs and custom toolbar items are gone. An app waiting for its
-own `TAB_HIDDEN` hears nothing; most apps learn of the tab's end from their `onResume` or the redirect. Vipps's
-callback is an https App Link that Chrome fires, so it needs no session.
+signals, `validateRelationship`, partial or side-sheet tabs and custom toolbar items are gone. A caller that waits on
+`onNavigationEvent`, `onMessageChannelReady` or `onRelationshipValidationResult` waits forever. No known login SDK
+blocks on them: AppAuth bounds its bind wait at 1 s, and most apps learn of the tab's end from their `onResume` or the
+redirect.
 
 **Never a free browser.** The stub adds no activity and starts nothing. Every link still meets the gate's rules, so
 nothing opens that a plain `VIEW` couldn't open today. Chrome stays hidden outside a window, and a hidden package has
 no provider and can't be started.
 
-## 3. Interplay
+## 3. The main risk: an https App Link callback from a tab Vibb owns
+
+**This applies to every app whose login callback is an https App Link through a login window**, with or without the
+stub (design 119's window already has it). The stub only lets Vipps reach this point.
+
+- **The mechanism [assumed, from Chrome's source]:** Chrome lets a tab hand a navigation to an app without a fresh
+  user gesture when the target app is the tab's client (`CustomTabNavigationDelegate.isForTrustedCallingApp`,
+  `ExternalNavigationHandler.navigationChainBlocksExternalNavigation`'s `FOR_TRUSTED_CALLER`).
+  - In the owner's working run the client was Vipps and the target `api.vipps.no` was Vipps, so the bypass held.
+  - Through a window the client is Vibb (its own session, and the launching package).
+- **What may then fail [assumed]:** a redirect the page makes without a fresh gesture, for example BankID finishing
+  with a JS redirect after a poll. So may an expired navigation chain, or a chain Chrome started that didn't come
+  from an intent. Chrome may keep `api.vipps.no` in the tab (the site is listed, so it loads) or show an "open in
+  app" prompt.
+  - With no prompt: the window ends `left` or `timeout`, and Vipps never gets its callback.
+  - With a prompt: the kid's tap is the gesture, and the hand-off goes through.
+- **No design change avoids it.** Chrome takes the client from the session's binder uid or the launching package, and
+  Vibb can't present itself as the caller. The caller's binder in `EXTRA_SESSION` belongs to Vibb's stub, not
+  Chrome. Forwarding the caller's own intent is still Vibb's start. So the design accepts a prompt (a tap, then the
+  window's grace) and keeps the pause as the fallback where Chrome neither hands off nor prompts.
+- **E0 measures it first**, before anything is built: a forced-verified App Link, reached with and without a gesture.
+  A failing (b) with no prompt means no app that calls back by https App Link without a gesture can log in through a
+  window. That lowers Q1's odds further, and the build waits for the owner.
+
+## 4. Interplay
 
 - **androidx `getPackageName(ctx, null)`** tries only the default `VIEW http://` handler, the gate, which holds the
   role: it returns Vibb instead of null. A list with the default not ignored tries Vibb first, and the classic
@@ -84,64 +127,87 @@ no provider and can't be started.
   with `ignoreDefault`, or a package or signature check after the lookup, fails (J1 tells).
 - **AppAuth:** Vibb now counts as a browser with Custom Tabs (`useCustomTab` true), so AppAuth binds the stub and
   opens a session, and `setPackage(Vibb)` reaches the gate. The end is the same as today.
-- **Element X (MAS):** session-less, no package; unchanged.
+- **Element X (MAS):** the path changes - it now binds the stub - but the tab still reaches the gate (E3).
 - **MSAL:** its own signature list, without Vibb, so its WebView stays; unchanged.
 - **An explicit `setPackage(chrome)`:** `ActivityNotFoundException` while Chrome is hidden, as today (design 119
   §4.8). Accepted: such an app logs in during a pause (ASK 2).
-- **"Custom Tab, else our WebView" apps:** they find a provider now, so their links meet the gate (the note unless
-  listed) instead of their own WebView (Q2).
+- **"Custom Tab, else our WebView" apps** on a phone with the login role on: they find a provider now, so their links
+  meet the gate (the note unless listed) instead of their own WebView (Q2).
 - **TWA apps:** with no TWA category, `TwaProviderPicker` picks the Custom Tab mode with Vibb. The gate's note unless
   the site is listed is the same end as today's plain `VIEW`. A WebView fallback stays a WebView.
 - **During a window:** Chrome's provider is visible too, so a caller ranking providers by name could pick Chrome
   directly. This is design 119 §4.8's residue (`URLBlocklist *`, at most the window).
 - **Chrome ticked:** the gate and the stub are off, and Chrome's provider serves, as in the owner's working run.
 - **Design 143 (shelved)** needs no stub of its own. With web apps listed Chrome isn't a free browser, so this stub
-  is on outside a pause. When 143 is revived:
+  is on whenever the role is (outside a pause). When 143 is revived:
   - its "sessions refused" gives way to D2's "accepted, ignored";
   - its W27 becomes E1-E3 and J1, plus its MSAL row;
-  - its §3.4 bullet points here.
+  - its §3.4 bullet points here, with its own term if web apps without the role need the stub.
 - **Vibb's own code:** the window binds Chrome by package and never asks `getPackageName`. The music app has no Custom
   Tabs (`SourceScanTest`).
 
-## 4. Android 14-17 (by source; the rows on 14 and 16, 17 when an image is at hand)
+## 5. Android 14-17 (by source; the rows on 14 and 16, 17 when an image is at hand)
 
 - **Package visibility (11+):** a caller needs `<queries>` for the action (Vipps has it); one without sees no
   provider, as today.
 - **Hidden packages:** a hidden package resolves no service, so outside a window and a pause Vibb is the only provider.
 - **A bound service** starts no activity, so no background-start rule applies.
-- **Android 15 safer intents:** the package-only intent matches the gate's filter (D4).
+- **Intent matching (14, targetSdk 34+):** the package-only intent matches the gate's filter (D4).
 - **Android 16 intent redirection:** the gate's fresh intent never forwards the caller's binder.
 - **The role hash:** a stub flip at a pause's edges changes it, but the holder still qualifies and keeps the role
   (E4).
 
-## 5. Tests (lean, JVM)
+## 6. Tests (lean, JVM)
 
 - **`LoginManifestTest` (new, `UpManifestTest`'s pattern):** the stub is disabled and exported, with no permission and
   no process, and has one filter: the action, no category.
 - **A source scan of `CustomTabsStub.kt`** (code only): no `startActivity`, `bindService`, `Intent(`, `PendingIntent`,
   `CHROME_PACKAGE` or network. It also joins `KidScreensEscapeTest`'s guarded list.
-- **`LoginBrowserTest`'s source-order row:** `afterLoop` sets the gate and the stub in one call, the stub on
-  `gateLock`.
+- **A pure `customTabsStubOn(gateLock, role)`** with `order` rows:
+  - on with `LoginRole.On`;
+  - off with the role off, failed or another package;
+  - off in a pause.
 
-## 6. Rows
+  Plus a source-order row: `afterLoop` sets the gate and the stub in one call.
 
-Emulator (`compat34`, `jelly36`), role on, a site listed; a probe with `<queries>` for the action, an AppAuth sample:
+## 7. Rows
+
+Emulator (`compat34`, `jelly36`), role on, a site listed; a probe with `<queries>` for the action, an AppAuth sample.
+**E0 runs first; a failing E0 goes to the owner before the build.**
 
 | # | What | Expected |
 |---|---|---|
-| E1 | probe: `getPackageName(ctx, null)`, the helper scan, bind, `newSession`, `warmup`, `mayLaunchUrl`; `launchUrl` to the listed host, then `example.com` | Vibb, Vibb, bound, a session, `true`, `false`; a window (tab in the probe's task, ✕ ends `closed`); the note |
+| E0 | Probe app with an https App Link forced verified (`pm set-app-links --package <probe> 2 all`); a listed test page (a local server, listed as a site) redirecting to it (a) on a tap, (b) by `setTimeout` with no gesture; opened through a window by the probe's Custom Tab to Vibb. Control: the same with Chrome ticked and the probe as the client | (a) hands off to the probe, `done`/`left`; (b) **unknown**: a hand-off, a prompt, or the page in the tab (§3); the control hands off both |
+| E1 | probe: `getPackageName(ctx, null)`, the helper scan, bind, `newSession`, `warmup`, `mayLaunchUrl`; `launchUrl` to the listed host, `example.com`, `play.google.com/store/...` and a map link | Vibb, Vibb, bound, a session, `true`, `false`; a window (tab in the probe's task, ✕ ends `closed`); the note; the Play blocker and the map handler with no chooser |
 | E2 | AppAuth sample, the listed IdP | the stub bound, the tab through the gate, back in the app, `end: done` |
-| E3 | probe: `setPackage(chrome)`, `isAuthTabSupported(Vibb)`; Element X's MAS login | `ActivityNotFoundException`, Chrome hidden; `false`; a window as in design 119 M4 |
-| E4 | `cmd package query-services -a android.support.customtabs.action.CustomTabsService` before, in and after a pause; `dumpsys role` | Vibb; Chrome; Vibb; the browser role Vibb's throughout |
+| E3 | probe: `setPackage(chrome)`, `isAuthTabSupported(Vibb)`; Element X's MAS login | `ActivityNotFoundException`, Chrome hidden; `false`; the stub bound, a window as in design 119 M4 |
+| E4 | `cmd package query-services -a android.support.customtabs.action.CustomTabsService` before, in and after a pause; with the role off; `dumpsys role` | Vibb; Chrome; Vibb; none; the browser role Vibb's throughout |
 | E5 | Chrome ticked, then unticked | Chrome only; then Vibb only, the role Vibb's |
-| J1 | Jelly, release RC: Vipps's BankID registration under the role, `vipps.no` and `bankid.no` listed; logcat `LinkGate\|LoginWindow\|vipps\|bankid\|ActivityTaskManager: START` | `VIEW app-eid-auth.vipps.no ... pkg=me.vibb.launcher`, a window, Chrome's tab, `api.vipps.no` to `BankIdCallbackActivity`, Chrome hidden; `last_window.end` `done` or `left` |
+| J1 | Jelly, release RC: Vipps's BankID registration under the role, `vipps.no` and `bankid.no` listed; first `pm get-app-links no.dnb.vipps`; logcat `LinkGate\|LoginWindow\|vipps\|bankid\|ActivityTaskManager: START` | `api.vipps.no` verified; `VIEW app-eid-auth.vipps.no ... pkg=me.vibb.launcher`, a window, Chrome's tab, `api.vipps.no` to `BankIdCallbackActivity` (perhaps after a prompt), Chrome hidden; `last_window.end` `done` or `left` |
 
-If J1 shows no start, Vipps wants Chrome by name (Q1). If Chrome keeps `api.vipps.no` in the tab, it won't fire the
-App Link for a tab whose client is Vibb. Either way the pause is the fallback.
+If J1 shows no start, Vipps wants Chrome by name. If Chrome keeps `api.vipps.no` in the tab with no prompt, §3's risk
+holds. Either way the pause is the fallback (Q1).
 
-## 7. Owner questions
+## 8. Design QA (2026-11-30, on bdf550109: 1H 1M 4L 3 nits, all taken)
 
-- **Q1 - Vipps still refuses Vibb in J1** (Chrome by name or signature only): BankID registration in Vipps then needs
-  a pause, as ASK 2 settled. Recommendation: accept; build nothing more for it.
-- **Q2 - apps that fell back to their own WebView** now meet the gate: the note, or a window for a listed site.
-  Recommendation: accept. It is design 119's rule, and "Stoppet nylig" shows what to add.
+- **H:** the App Link hand-off depends on Chrome's trusted-caller bypass, which a Vibb-owned tab doesn't get: §3, E0
+  first, J1 records `pm get-app-links`, Q1's odds.
+- **M:** the stub needs the login role on, not only the gate: D3, `afterLoop`'s parameter, the `order` rows, Q2
+  limited.
+- **L1:** Vibb's other https handlers and a possible chooser: D4, E1.
+- **L2:** an unchecked `AuthTabIntent` is unchanged: D1.
+- **L3:** callbacks that never come: D2's line.
+- **L4:** Element X now binds the stub: §4, E3.
+- **Nits:** intent matching is Android 14 (targetSdk 34); "code QA L6"; the exported binder's unparcelling (D2).
+
+## 9. Owner questions
+
+- **Q1 - if Vipps still fails in J1** (it wants Chrome by name or signature, or §3's hand-off doesn't happen),
+  BankID registration in Vipps needs a pause, as ASK 2 settled. The odds are **moderate**, mostly because of §3.
+  Recommendation: build the stub anyway (S, and it serves AppAuth-style apps whatever J1 shows), accept the pause for
+  Vipps if J1 fails, and build nothing more for it.
+- **Q2 - a tightening to accept:** on a phone with the login role on, apps that today fall back to their own WebView
+  when no Custom Tabs provider exists will find Vibb's and meet the gate - the note, or a window for a listed site.
+  Examples [assumed]: Stripe's 3-D Secure fallback WebView, Spotify's login without the Spotify app, in-app help
+  pages. Phones without the role see no change (D3). Recommendation: accept. It is design 119's rule, and "Stoppet
+  nylig" shows what to add.
