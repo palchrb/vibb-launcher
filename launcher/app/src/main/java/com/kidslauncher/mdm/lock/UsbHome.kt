@@ -29,10 +29,14 @@ object UsbHome {
     /** The running chain; a read or a post of an older one is dropped. */
     private var chain = 0
 
-    /** `ACTION_POWER_CONNECTED`/`DISCONNECTED` reached us at [atMs] (elapsed): a new budget of starts. */
+    /** The running chain's trigger (wall ms): only a read that ran since counts ([usbHomeRead], code QA L1). */
+    private var chainSince = 0L
+
+    /** `ACTION_POWER_CONNECTED`/`DISCONNECTED` reached us at [atMs] (elapsed): a new budget of starts, unless it is
+     * the same plug-in episode ([usbHomeStartsAfterPower]). */
     fun powerChanged(context: Context, atMs: Long) {
+        startsSpent = usbHomeStartsAfterPower(powerAt, startsSpent, atMs)
         powerAt = atMs
-        startsSpent = 0
         look(context)
     }
 
@@ -50,6 +54,7 @@ object UsbHome {
     private fun look(context: Context) {
         val app = context.applicationContext
         val mine = ++chain
+        chainSince = System.currentTimeMillis()
         // No read outside the window (every Home pause comes here).
         if (step(app, UsbHomeRead.NOT_YET) == UsbHomeStep.READ_AGAIN) read(app, mine)
     }
@@ -57,7 +62,7 @@ object UsbHome {
     private fun read(app: Context, mine: Int) {
         FrontReads.read(app) { state ->
             if (mine != chain) return@read
-            val found = usbHomeRead(state, app.packageName)
+            val found = usbHomeRead(state, app.packageName, chainSince)
             when (step(app, found)) {
                 UsbHomeStep.START -> {
                     startsSpent++
@@ -67,21 +72,25 @@ object UsbHome {
                 }
                 UsbHomeStep.READ_AGAIN -> main.postDelayed({ if (mine == chain) read(app, mine) }, USB_HOME_READ_PACE_MS)
                 UsbHomeStep.DONE -> if (found == UsbHomeRead.BLOCKED && startsSpent >= USB_HOME_STARTS_MAX) {
-                    Log.i(LOG_TAG, "BlockedAppActivity over Home again: left ($USB_HOME_STARTS_MAX starts this power change)")
+                    Log.i(LOG_TAG, "BlockedAppActivity over Home again: left ($USB_HOME_STARTS_MAX starts this plug-in)")
                 }
             }
         }
     }
 
-    private fun step(app: Context, read: UsbHomeRead): UsbHomeStep = usbHomeStep(
-        locked = PinLockRuntime.mode == LockMode.LOCKED,
-        kioskOn = LauncherPreferences.mdm().kioskEnabled() && !RestrictionsPause.isActive(),
-        interactive = app.getSystemService(PowerManager::class.java)?.isInteractive == true,
-        homeResumed = homeResumed,
-        homePausedAt = homePausedAt,
-        powerAt = powerAt,
-        startsSpent = startsSpent,
-        nowMs = SystemClock.elapsedRealtime(),
-        read = read,
-    )
+    private fun step(app: Context, read: UsbHomeRead): UsbHomeStep {
+        // The window first: no preference read or binder call for an ordinary Home pause (code QA nit).
+        if (!usbHomeWindow(homeResumed, homePausedAt, powerAt)) return UsbHomeStep.DONE
+        return usbHomeStep(
+            locked = PinLockRuntime.mode == LockMode.LOCKED,
+            kioskOn = LauncherPreferences.mdm().kioskEnabled() && !RestrictionsPause.isActive(),
+            interactive = app.getSystemService(PowerManager::class.java)?.isInteractive == true,
+            homeResumed = homeResumed,
+            homePausedAt = homePausedAt,
+            powerAt = powerAt,
+            startsSpent = startsSpent,
+            nowMs = SystemClock.elapsedRealtime(),
+            read = read,
+        )
+    }
 }

@@ -14,7 +14,7 @@ class UsbHomeTest {
     private fun blocked(at: Long) = r(at, "android", BLOCKED_APP_ACTIVITY)
 
     private fun read(vararg events: FrontEvent, access: Boolean = true) =
-        usbHomeRead(FrontReadState(fold = foldFront(FrontFold(), events.toList(), emptyList(), 0L, 100_000L), access = access), us)
+        usbHomeRead(FrontReadState(fold = foldFront(FrontFold(), events.toList(), emptyList(), 0L, 100_000L), lastReadAt = 100_000L, access = access), us, sinceWallMs = 99_000L)
 
     @Test
     fun `the class the usage events name is our Home's`() {
@@ -31,6 +31,8 @@ class UsbHomeTest {
     fun `not yet - Home's pause or the blocked start not stored`() {
         assertEquals(UsbHomeRead.NOT_YET, read(r(0, us, HOME_CLASS)))
         assertEquals(UsbHomeRead.NOT_YET, read(r(0, us, HOME_CLASS), p(1_000, us, HOME_CLASS)))
+        // Code QA L3: the blocked start stored, Home's PAUSED not yet.
+        assertEquals(UsbHomeRead.NOT_YET, read(r(0, us, HOME_CLASS), blocked(1_000)))
         assertEquals(UsbHomeRead.NOT_YET, read())
     }
 
@@ -43,6 +45,22 @@ class UsbHomeTest {
         assertEquals(UsbHomeRead.NOT_YET, read(r(0, us, HOME_CLASS), p(1_000, us, HOME_CLASS), r(1_005, us, call), p(1_500, us, call), blocked(1_503)))
         // An older blocked start, Home back since (dismissed, or our own start), Home paused again by a press.
         assertEquals(UsbHomeRead.NOT_YET, read(r(0, us, HOME_CLASS), p(1_000, us, HOME_CLASS), blocked(1_003), r(2_000, us, HOME_CLASS), p(3_000, us, HOME_CLASS)))
+    }
+
+    @Test
+    fun `only a read that ran since the trigger counts - a failed read's old fold never starts Home`() {
+        val fold = foldFront(FrontFold(), listOf(r(0, us, HOME_CLASS), p(1_000, us, HOME_CLASS), blocked(1_003)), emptyList(), 0L, 100_000L)
+        val state = FrontReadState(fold = fold, lastReadAt = 100_000L)
+        assertEquals(UsbHomeRead.BLOCKED, usbHomeRead(state, us, sinceWallMs = 100_000L))
+        assertEquals(UsbHomeRead.NOT_YET, usbHomeRead(state, us, sinceWallMs = 100_001L))
+        assertEquals(UsbHomeRead.NOT_YET, usbHomeRead(state.copy(lastReadAt = null), us, sinceWallMs = 0L))
+    }
+
+    @Test
+    fun `one plug-in episode keeps its budget - a change within the window doesn't renew it`() {
+        assertEquals(0, usbHomeStartsAfterPower(null, 0, 10_000L))
+        assertEquals(2, usbHomeStartsAfterPower(10_000L, 2, 10_000L + POWER_LOSS_AFTER_MS))
+        assertEquals(0, usbHomeStartsAfterPower(10_000L, 2, 10_000L + POWER_LOSS_AFTER_MS + 1))
     }
 
     @Test

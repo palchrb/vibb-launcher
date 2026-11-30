@@ -11,7 +11,7 @@ package com.kidslauncher.mdm.lock
  * the glue is [UsbHome].
  */
 
-/** Home's starts over a blocked start per power change, at most: a dialog that opens again is answered once more. */
+/** Home's starts over a blocked start per plug-in episode, at most: a dialog that opens again is answered once more. */
 const val USB_HOME_STARTS_MAX = 2
 
 /** The reads run this long after the later of Home's pause and the power change: the blocked start's RESUMED is
@@ -38,12 +38,26 @@ fun blockedOverHome(fold: FrontFold, ourPkg: String, homeClass: String = HOME_CL
     return n.pkg == ourPkg && n.cls == homeClass && fold.pausedSince && blockedAt >= n.atMs
 }
 
-/** A read's answer: no usage access, the blocked start over Home, or not (yet). */
-fun usbHomeRead(state: FrontReadState, ourPkg: String, homeClass: String = HOME_CLASS): UsbHomeRead = when {
+/**
+ * A read's answer: no usage access, the blocked start over Home, or not (yet). Only a read that ran at or after
+ * [sinceWallMs] (the trigger, wall ms) counts: a failed read hands back the last fold unchanged (`FrontReads`), and an
+ * old fold may still hold the blocked start Home was started over (code QA L1) - unreadable is "not yet", never a start.
+ */
+fun usbHomeRead(state: FrontReadState, ourPkg: String, sinceWallMs: Long, homeClass: String = HOME_CLASS): UsbHomeRead = when {
     !state.access -> UsbHomeRead.NO_ACCESS
+    (state.lastReadAt ?: Long.MIN_VALUE) < sinceWallMs -> UsbHomeRead.NOT_YET
     blockedOverHome(state.fold, ourPkg, homeClass) -> UsbHomeRead.BLOCKED
     else -> UsbHomeRead.NOT_YET
 }
+
+/** Home lost the front around the power change and isn't back: the cheap part of [usbHomeStep], read first. */
+fun usbHomeWindow(homeResumed: Boolean, homePausedAt: Long?, powerAt: Long?): Boolean =
+    !homeResumed && homePausedAt != null && powerAt != null && powerLossAround(powerAt, homePausedAt)
+
+/** The starts spent after a power change at [atMs]: one plug-in episode keeps its budget - a change within
+ * [POWER_LOSS_AFTER_MS] of the last one (a cable that flickers, a re-plug) doesn't renew it (code QA nit). */
+fun usbHomeStartsAfterPower(lastPowerAt: Long?, startsSpent: Int, atMs: Long): Int =
+    if (lastPowerAt != null && atMs - lastPowerAt in 0..POWER_LOSS_AFTER_MS) startsSpent else 0
 
 /** What the glue does next. */
 enum class UsbHomeStep { START, READ_AGAIN, DONE }
@@ -51,7 +65,8 @@ enum class UsbHomeStep { START, READ_AGAIN, DONE }
 /**
  * The rule. [locked]: our lock is LOCKED (design 144's glance answers there). [kioskOn]: the kiosk is on and no pause
  * runs. [homePausedAt], [powerAt], [nowMs]: elapsed ms; [homeResumed]: Home is in front again. [startsSpent]: Home's
- * starts for this power change. [read]: what the last read found ([UsbHomeRead.NOT_YET] before the first).
+ * starts in this plug-in episode ([usbHomeStartsAfterPower]). [read]: what the last read found
+ * ([UsbHomeRead.NOT_YET] before the first).
  */
 fun usbHomeStep(
     locked: Boolean,
@@ -64,8 +79,8 @@ fun usbHomeStep(
     nowMs: Long,
     read: UsbHomeRead,
 ): UsbHomeStep = when {
-    locked || !kioskOn || !interactive || homeResumed -> UsbHomeStep.DONE
-    homePausedAt == null || powerAt == null || !powerLossAround(powerAt, homePausedAt) -> UsbHomeStep.DONE
+    homePausedAt == null || powerAt == null || !usbHomeWindow(homeResumed, homePausedAt, powerAt) -> UsbHomeStep.DONE
+    locked || !kioskOn || !interactive -> UsbHomeStep.DONE
     startsSpent >= USB_HOME_STARTS_MAX || read == UsbHomeRead.NO_ACCESS -> UsbHomeStep.DONE
     read == UsbHomeRead.BLOCKED -> UsbHomeStep.START
     nowMs - maxOf(homePausedAt, powerAt) < USB_HOME_READ_MS -> UsbHomeStep.READ_AGAIN
