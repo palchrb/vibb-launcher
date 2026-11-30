@@ -15,6 +15,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -244,9 +245,14 @@ class LoginBrowserTest {
         for (row in rows("window")) {
             val event = WindowEvent.valueOf(row.getValue("event").jsonPrimitive.content.uppercase())
             val grace = row["grace_since"]?.takeIf { it !is JsonNull }?.jsonPrimitive?.long
-            val step = loginWindowStep(record(row["record"]), grace, event, row.long("now"), row.getValue("boot").jsonPrimitive.int, row.getValue("process").jsonPrimitive.content)
+            val closed = row["closed_since"]?.takeIf { it !is JsonNull }?.jsonPrimitive?.long
+            val step = loginWindowStep(
+                record(row["record"]), grace, event, row.long("now"), row.getValue("boot").jsonPrimitive.int,
+                row.getValue("process").jsonPrimitive.content, closed,
+            )
             assertEquals(row.name(), str(row["end"]), step.end)
             assertEquals(row.name(), row["grace_after"]?.takeIf { it !is JsonNull }?.jsonPrimitive?.long, step.graceSince)
+            assertEquals(row.name(), row["closed_after"]?.takeIf { it !is JsonNull }?.jsonPrimitive?.long, step.closedSince)
         }
         for (row in rows("window_open")) {
             val opened = windowOpenRecord(
@@ -260,8 +266,12 @@ class LoginBrowserTest {
         assertEquals(1_300_000L, windowDeadline(rec, null))
         assertEquals(1_100_000L, windowDeadline(rec, 1_040_000))
         assertEquals(1_300_000L, windowDeadline(rec, 1_280_000))
+        // Rev 4: the close grace's end, the ceiling still first.
+        assertEquals(1_150_000L, windowDeadline(rec, null, 1_030_000))
+        assertEquals(1_300_000L, windowDeadline(rec, null, 1_250_000))
         assertEquals(300_000L, LOGIN_WINDOW_MAX_MS)
         assertEquals(60_000L, LOGIN_TAB_GRACE_MS)
+        assertEquals(120_000L, LOGIN_CLOSE_GRACE_MS)
     }
 
     @Test
@@ -391,14 +401,56 @@ class LoginBrowserTest {
 
         for (event in WindowEvent.entries) {
             val waits = event == WindowEvent.CHECK || event == WindowEvent.TAB_HIDDEN || event == WindowEvent.TAB_SHOWN
-            assertEquals(event.name, waits, leftAsksFront("left", event))
-            assertFalse(leftAsksFront(null, event))
-            assertFalse(leftAsksFront("timeout", event))
+            assertEquals(event.name, waits, graceAsksFront("left", event))
+            assertEquals(event.name, waits, graceAsksFront("closed", event))
+            assertFalse(graceAsksFront(null, event))
+            for (end in listOf("timeout", "stale", "locked", "rule", "tightened", "done", "result")) assertFalse(graceAsksFront(end, event))
         }
         // The cap holds: past the 5 minutes the step is `timeout` (checked before the grace), which never waits.
         val record = WindowRecord(0L, 0L, 1, "p", true)
         assertEquals("timeout", loginWindowStep(record, 10L, WindowEvent.CHECK, LOGIN_WINDOW_MAX_MS, 1, "p").end)
         assertEquals("left", loginWindowStep(record, 10L, WindowEvent.CHECK, 10L + LOGIN_TAB_GRACE_MS, 1, "p").end)
+    }
+
+    /** Rev 4 (design 119b §11, Q3): the close grace after ✕ ends `closed` after 2 minutes - unless the front read finds
+     * Chrome (the app's own retry tab), which keeps the window under the tab grace's rule; the window counts as open
+     * while a run-out grace waits for its read; the screen watch is the window's, not the anchor's. */
+    @Test
+    fun `the close grace after the tab's close`() {
+        val now = 1_000_000L
+        assertEquals(WindowStep(null, now), loginGraceAfterFront(GraceFront.CHROME, WindowEvent.CHECK, now, "closed"))
+        assertEquals(WindowStep(null, null, now - LOGIN_CLOSE_GRACE_MS + LOGIN_GRACE_REREAD_MS), loginGraceAfterFront(GraceFront.UNSURE, WindowEvent.CHECK, now, "closed"))
+        assertEquals(WindowStep("closed", null), loginGraceAfterFront(GraceFront.OTHER, WindowEvent.CHECK, now, "closed"))
+        assertEquals(WindowStep("closed", null), loginGraceAfterFront(GraceFront.NO_ACCESS, WindowEvent.CHECK, now, "closed"))
+        // An unsure read comes back after 5 s, the cap still first.
+        val record = WindowRecord(0L, 0L, 1, "p", true)
+        val unsure = loginGraceAfterFront(GraceFront.UNSURE, WindowEvent.CHECK, 200_000L, "closed")
+        assertEquals(200_000L + LOGIN_GRACE_REREAD_MS, windowDeadline(record, unsure.graceSince, unsure.closedSince))
+        assertNull(loginWindowStep(record, null, WindowEvent.CHECK, 200_000L + LOGIN_GRACE_REREAD_MS - 1, 1, "p", unsure.closedSince).end)
+        assertEquals("closed", loginWindowStep(record, null, WindowEvent.CHECK, 200_000L + LOGIN_GRACE_REREAD_MS, 1, "p", unsure.closedSince).end)
+        // Chrome in front at the close grace's end: the tab grace from now, then its own read.
+        val kept = loginGraceAfterFront(GraceFront.CHROME, WindowEvent.CHECK, 200_000L, "closed")
+        assertEquals("left", loginWindowStep(record, kept.graceSince, WindowEvent.CHECK, 200_000L + LOGIN_TAB_GRACE_MS, 1, "p", kept.closedSince).end)
+        assertEquals("timeout", loginWindowStep(record, kept.graceSince, WindowEvent.CHECK, LOGIN_WINDOW_MAX_MS, 1, "p", kept.closedSince).end)
+
+        assertTrue(loginWindowCountsOpen(null))
+        assertTrue(loginWindowCountsOpen("closed"))
+        assertTrue(loginWindowCountsOpen("left"))
+        for (end in listOf("timeout", "stale", "locked", "rule", "tightened", "done", "result")) assertFalse(end, loginWindowCountsOpen(end))
+
+        val src = listOf("src/main/java", "app/src/main/java").map { java.io.File(it) }.first { it.isDirectory }
+        val window = java.io.File(src, "com/kidslauncher/mdm/logins/LoginWindow.kt").readText()
+        // A new tab through the gate in the close grace keeps the window: both graces reset under the opening's lock.
+        val open = window.substringAfter("fun open(").substringBefore("\n    }\n")
+        val underLock = open.substringAfter("synchronized(lock) {").substringBefore("\n        }\n")
+        assertTrue(underLock.contains("closedSince = null"))
+        assertTrue(window.contains("return loginWindowCountsOpen(step.end)"))
+        assertTrue(window.substringAfter("private fun schedule(").contains("windowDeadline(record, graceSince, closedSince)"))
+        // The screen lock ends the close grace too: the watch is the window's, the anchor has none.
+        assertTrue(window.contains("IntentFilter(Intent.ACTION_SCREEN_OFF)"))
+        assertEquals(2, Regex("""worker\.execute \{ syncScreenWatch\(""").findAll(window).count())
+        val gate = java.io.File(src, "com/kidslauncher/mdm/logins/LinkGateActivity.kt").readText()
+        assertFalse(gate.contains("ACTION_SCREEN_OFF"))
     }
 
     /** Code QA M1 and M2: when the apply ends a window, and Play's update window - Chrome out for its update while the

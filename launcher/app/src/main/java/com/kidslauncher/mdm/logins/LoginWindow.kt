@@ -2,17 +2,20 @@ package com.kidslauncher.mdm.logins
 
 import android.app.Activity
 import android.app.AlarmManager
+import android.app.KeyguardManager
 import android.app.PendingIntent
 import android.app.admin.DevicePolicyManager
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.kidslauncher.mdm.server.MdmDeviceAdminReceiver
 import com.kidslauncher.mdm.server.BootClock
 import com.kidslauncher.mdm.server.ServerJson
@@ -47,6 +50,15 @@ object LoginWindow {
     @Volatile
     private var graceSince: Long? = null
 
+    /** Rev 4 (design 119b §11, Q3): the close grace's start - ✕ or Back on Vibb's tab - `null` while none runs. In memory
+     * like [graceSince]: a restart ends the window `stale` anyway, and the 5 minutes' alarm wakes a dead process. */
+    @Volatile
+    private var closedSince: Long? = null
+
+    /** Rev 4: the screen-off watch of an open window (the worker only, [syncScreenWatch]) - the window's, not the anchor's,
+     * since the close grace has no anchor. */
+    private var screenWatch: BroadcastReceiver? = null
+
     private val tick = Runnable { worker.execute { appContext?.let { check(it) } } }
 
     @Volatile
@@ -73,7 +85,8 @@ object LoginWindow {
 
     private fun openLocked(context: Context): Boolean {
         val record = readRecord(context) ?: return false
-        return loginWindowStep(record, graceSince, WindowEvent.CHECK, SystemClock.elapsedRealtime(), BootClock.bootCount(), processToken()).end == null
+        val step = loginWindowStep(record, graceSince, WindowEvent.CHECK, SystemClock.elapsedRealtime(), BootClock.bootCount(), processToken(), closedSince)
+        return loginWindowCountsOpen(step.end)
     }
 
     private fun dpm(context: Context) = context.getSystemService(DevicePolicyManager::class.java)
@@ -105,14 +118,21 @@ object LoginWindow {
                 false
             }
             if (!ok) prefs(context).edit().remove(KEY_RECORD).commit()
+            // Rev 4: a new tab through the gate during the close grace keeps the window - under the lock, so a step
+            // can't end the window on the old close grace between the record and here.
+            if (ok) {
+                graceSince = null
+                closedSince = null
+            }
             // Design 119b rev 3 (§10): the stub off while the window is open, before the gate starts the tab - Chrome is
             // the only provider then, so an app's own next tab has the app as its client.
             if (ok) LinkGateRuntime.switchStub(context, on = false)
             ok
         }
         if (opened) {
-            graceSince = null
             schedule(context)
+            val app = context.applicationContext
+            worker.execute { syncScreenWatch(app) }
             Log.i(LOG_TAG, "A login window is open")
         }
         return opened
@@ -140,31 +160,35 @@ object LoginWindow {
     /**
      * [fromApply]: the apply's own end (`duringApply`, [eventNow]) - its `afterLoop` switches the stub later in the same
      * pass, so the end leaves it (one hash change, not two). [front]: design 119b rev 3's front read (code QA M) for a
-     * `left` that waited for it ([leftAsksFront], [loginGraceAfterFront]); `null` asks for one first.
+     * `left` - or rev 4's `closed`, the close grace run out - that waited for it ([graceAsksFront],
+     * [loginGraceAfterFront]); `null` asks for one first.
      */
     private fun step(context: Context, event: WindowEvent, fromApply: Boolean = false, front: GraceFront? = null) {
         var ask = false
         val ended: Pair<WindowRecord, String>? = synchronized(lock) {
             val record = readRecord(context) ?: return@synchronized null
             val now = SystemClock.elapsedRealtime()
-            var result = loginWindowStep(record, graceSince, event, now, BootClock.bootCount(), processToken())
-            if (leftAsksFront(result.end, event)) {
+            var result = loginWindowStep(record, graceSince, event, now, BootClock.bootCount(), processToken(), closedSince)
+            val due = result.end
+            if (due != null && graceAsksFront(due, event)) {
                 if (front == null) {
                     ask = true
                     return@synchronized null
                 }
-                result = loginGraceAfterFront(front, event, now)
-                if (result.end == null) Log.i(LOG_TAG, "The tab's grace ran out with ${front.name.lowercase()} in front: the window kept")
+                result = loginGraceAfterFront(front, event, now, due)
+                if (result.end == null) Log.i(LOG_TAG, "The $due grace ran out with ${front.name.lowercase()} in front: the window kept")
             }
             val end = result.end
             if (end == null) {
                 graceSince = result.graceSince
+                closedSince = result.closedSince
                 null
             } else {
                 // Delete the record, then hide Chrome - its process, its tab and any full Chrome task end. Not in a pause or
                 // the override (code QA M2): every app is unhidden then, Chrome too; the pause's end hides it.
                 prefs(context).edit().remove(KEY_RECORD).commit()
                 graceSince = null
+                closedSince = null
                 if (!liftedNow()) {
                     try {
                         dpm(context).setApplicationHidden(admin(context), CHROME_PACKAGE, true)
@@ -191,6 +215,7 @@ object LoginWindow {
         main.removeCallbacks(tick)
         cancelAlarm(context)
         main.post { finishAnchors() }
+        worker.execute { syncScreenWatch(context) }
         com.kidslauncher.mdm.push.SyncRunner.request(context, "login_window")
         if (!fromApply) stubAfterWindow(context)
     }
@@ -229,6 +254,42 @@ object LoginWindow {
             }
         } catch (e: Exception) {
             Log.w(LOG_TAG, "Couldn't switch the stub after the window: ${e.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * Rev 4 (worker only): the screen-off watch follows [isOpen] - on while a window is open, the close grace included
+     * (no anchor then), off once it ended. Reads the state, so the order of the posts doesn't matter. The screen off
+     * with a secure lock ends the window `locked`.
+     */
+    private fun syncScreenWatch(context: Context) {
+        val open = try {
+            isOpen(context)
+        } catch (e: Exception) {
+            false
+        }
+        val held = screenWatch
+        if (open && held == null) {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    if (intent.action != Intent.ACTION_SCREEN_OFF) return
+                    val keyguard = context.getSystemService(KeyguardManager::class.java)
+                    if (keyguard?.isDeviceSecure == true || keyguard?.isKeyguardLocked == true) event(context, WindowEvent.SCREEN_LOCKED)
+                }
+            }
+            try {
+                ContextCompat.registerReceiver(context, receiver, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
+                screenWatch = receiver
+            } catch (e: Exception) {
+                Log.w(LOG_TAG, "Couldn't watch the screen: ${e.javaClass.simpleName}")
+            }
+        } else if (!open && held != null) {
+            screenWatch = null
+            try {
+                context.unregisterReceiver(held)
+            } catch (e: Exception) {
+                Log.w(LOG_TAG, "Couldn't stop the screen watch: ${e.javaClass.simpleName}")
+            }
         }
     }
 
@@ -310,7 +371,7 @@ object LoginWindow {
 
     private fun schedule(context: Context) {
         val record = synchronized(lock) { readRecord(context) } ?: return
-        val at = windowDeadline(record, graceSince)
+        val at = windowDeadline(record, graceSince, closedSince)
         main.removeCallbacks(tick)
         main.postDelayed(tick, (at - SystemClock.elapsedRealtime()).coerceAtLeast(0L) + 50L)
         try {
