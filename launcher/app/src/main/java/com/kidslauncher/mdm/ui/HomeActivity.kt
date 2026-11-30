@@ -515,6 +515,8 @@ class HomeActivity : UIObjectActivity() {
         resumedNow = true
         startWork()
         PinLockRuntime.onHomeResumed()
+        // Design 148 (A): Home is in front again - a look for a blocked start over it ends.
+        com.kidslauncher.mdm.lock.UsbHome.homeResumed()
         // Design 78 §5.4: a change of look that had to wait for a page to leave the screen runs now.
         com.kidslauncher.mdm.ui.look.PageLook.onHomeResumed(this)
         // Deliberately triggered here, not from Application.onCreate() - see TsnetClient's own
@@ -581,6 +583,8 @@ class HomeActivity : UIObjectActivity() {
         LauncherLocales.onHomePaused()
         resumedNow = false
         night?.stop()
+        // Design 148 (A): Android's BlockedAppActivity over Home right after a power change brings Home back.
+        com.kidslauncher.mdm.lock.UsbHome.homePaused(this)
         super.onPause()
     }
 
