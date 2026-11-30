@@ -187,8 +187,10 @@ fun linkGateOn(managed: Boolean, freeBrowsers: Collection<String>): Boolean = ma
 
 /** Design 119b D3: the Custom Tabs stub ([CustomTabsStub]) is on while the gate holds ([gateLock]: the gate on, no pause
  * or override - Chrome's own provider serves then) and the login role is on; a phone that never set up logins keeps no
- * provider, as before. */
-fun customTabsStubOn(gateLock: Boolean, role: LoginRole): Boolean = gateLock && role is LoginRole.On
+ * provider, as before. Revision 3 (§10): off while a login window is open ([windowOpen]) - Chrome is out then, the only
+ * provider, so an app's own next tab has the app as its client. */
+fun customTabsStubOn(gateLock: Boolean, role: LoginRole, windowOpen: Boolean): Boolean =
+    gateLock && role is LoginRole.On && !windowOpen
 
 /** Code QA L1: the stub's own process (`android:process=":cts"`) - any app's sessions live there, never in the main
  * process; `Application.onCreate` returns at once in it. */

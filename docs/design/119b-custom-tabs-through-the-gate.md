@@ -9,6 +9,9 @@ Built 2026-11-30 on branch `custom-tabs-119b` after E0 (`docs/testing/emulator.m
 code QA 0H 0M 3L 3 nits, all taken (L1: the stub's own process `:cts`; L2: the source scan an allow-list; L3: E1
 gates the release). E1-E5 and J1 owed; **E1 before any release with the stub**.
 
+Revision 3 (2026-11-30, approved by the owner, built on branch `stub-off-in-window`): the stub is off while a login
+window is open (§10). E6 owed.
+
 ## 1. The finding (the owner's Jelly Star, Android 16, 2026-11-30)
 
 - **Chrome ticked as a full app:** Vipps (`no.dnb.vipps`) registers with BankID in a Custom Tab. `BankIdBrowserActivity`
@@ -234,3 +237,104 @@ holds. Either way the pause is the fallback (Q1).
   E0 (§3) showed that a script redirect without a recent gesture doesn't hand the App Link back when Vibb is the
   tab's client.
 - **Q2: accepted.** On phones with the login role on, apps that fell back to their own WebView now meet the gate.
+
+## 10. Revision 3: the stub off while a login window is open
+
+**Why (the owner, 2026-11-30).** Through a window the tab's client is Vibb One, and Chrome hands an https App Link
+back to the app after a script redirect only for its trusted caller (§3, E0). With the stub off during the window,
+Chrome is the only Custom Tabs provider. An app's own next tab then goes straight to Chrome with the **app** as its
+client, and a no-gesture redirect hands off as in the owner's full-Chrome run. The first try still goes stub -> gate ->
+window. Chrome still loads only the parent's login sites (`URLAllowlist`), and only while the window is open.
+
+**The rule.** `stubOn = gateLock && role is LoginRole.On && !windowOpen` (pure `customTabsStubOn(gateLock, role,
+windowOpen)`, the `stub` rows with a `window` column). `windowOpen` is `LoginWindow.isOpen`: the record (`WindowRecord`)
+read under the window's lock and stepped with `CHECK` (`openLocked`), the same reading the plan's `loginWindowOpen` and
+the role's Chrome hide step (`chromeStep`, M3) use.
+
+**When it switches.** Neither the opening nor the end runs an apply. The opening unhides Chrome under the window's
+lock, and `enforceOnNewPackage` only re-checks Chrome there (`chromeAppeared`). The end asks for a sync
+(`SyncRunner.request(..., "login_window")`), which runs an apply only after the network. So each switches the stub
+itself, under the window's lock:
+- **The opening** (`LoginWindow.open`): after Chrome is out, still under the lock, the stub off
+  (`LinkGateRuntime.switchStub`, `DONT_KILL_APP`). A refused unhide leaves the stub as it was. The gate starts Chrome's
+  tab only after `open` returns, so the kid sees the tab, and the app can retry, only once the stub is off: **no race**.
+  A lookup reads the package settings, which change in the call itself. Only the `PACKAGE_CHANGED` broadcast is
+  batched with `DONT_KILL_APP` [assumed: about 1 s on 14-17, PackageManagerService's broadcast delay].
+- **The end, outside the apply** (`closed`, `done`, `result`, `left`, `timeout`, `locked`, `stale` at a process start,
+  the gate's own `rule`): once Chrome is hidden, the stub goes back to the rule. Its inputs are read before the lock:
+  the gate's component state, no pause or override, and the cached policy's role. Under the lock the stub is set unless
+  a new window opened meanwhile (that one keeps it off). No other lock is taken under the window's.
+- **The end in the apply** (`duringApply`'s `rule` or `stale`, `BrowserConfig`'s `rule` or `tightened` through
+  `eventNow`): left alone. `afterLoop` switches the stub later in the same pass: one hash change, not two.
+- **The apply** (`afterLoop`): now reads the window under its lock (`LoginWindow.underLock`) and makes the gate and
+  stub switch in the same block. Without this, an apply during a window (a sync, a time-rule recheck) would turn the
+  stub back on, and a window opening between the plan's read and the switch would race it. The lock order is the
+  existing one: the apply already takes the window's lock for `chromeStep`.
+- **Fail safe:** a stub left off after a missed switch (a crash mid-window) is design 119's state until the next
+  apply or the process start's `stale`. One left on routes through the gate, as before revision 3.
+
+**An app whose session is bound to the stub when it goes off.** The first try's app usually holds a session on the
+stub when the window opens. Disabling a service component makes the system bring it down. Its clients get
+`onServiceDisconnected`, then `onBindingDied` [assumed, from AOSP: `PACKAGE_CHANGED` with `DONT_KILL_APP` runs
+`cleanupDisabledPackageComponentsLocked`]. The `:cts` process stays. What the app does next:
+- Its tab is already with the gate, which has no tie to the stub, so the window goes on.
+- A later call on the old session (`mayLaunchUrl`, `warmup`) fails quietly: androidx catches the `RemoteException` and
+  answers `false`.
+- A launch built on the old session still carries `setPackage(Vibb One)` and reaches the gate, so the retry goes
+  through the window again with Vibb One as the client. That is no worse than before revision 3 [assumed: AppAuth keeps
+  its chosen browser, Vibb One, for the life of its `AuthorizationService`].
+- An app that looks the provider up again on the disconnect or the retry finds Chrome. That is the path this revision
+  is for.
+- [Assumed, rare:] an app that treats a dead binding as a failed login and gives up. E6 records what Vipps does.
+
+**What the change does not reach (found in the design, for the owner):**
+- **androidx's plain lookup.** `CustomTabsClient.getPackageName(ctx, null)` tries only the default `VIEW http://`
+  handler, the gate (verified in androidx.browser 1.9.0's bytecode: no scan without a list). During a window it
+  returns `null`, because Vibb One has no provider then. Only an app that scans the providers (`queryIntentServices`,
+  the classic `CustomTabsHelper`) or passes Chrome in its list reaches Chrome. An app with the plain lookup falls back
+  as it did before 119b: a plain `VIEW` to the gate (the window again), its own WebView, or nothing. Vipps queries
+  the action in its `<queries>`, which fits a scan, but that is not known (E6).
+- **✕ ends the window at once.** The tab's ✕ or Back resumes the anchor, and the window ends `closed`: Chrome is
+  hidden and the stub is back. So a retry the kid starts after closing the tab meets the stub and a new window with
+  Vibb One as the client again. The change helps only a tab the app opens **while the window is still open**: a
+  second tab from the app's own flow, or a retry within the minute's grace after the tab was hidden (`left`).
+  Whether BankID in Vipps ever gives such a retry is open. If it doesn't, the pause stays Vipps's path (§9, Q1).
+  **Q3 for the owner:** keep the window open for a short grace after ✕ (an end like `left`, Chrome out for that long
+  with only the listed sites)? Not built.
+- **Every app during a window.** Any app that looks for a provider during a window finds Chrome, not just the window's
+  caller. Its tab skips the gate's rules: a site that isn't listed shows Chrome's blocked page, not the gate's note, and
+  isn't kept in "Stoppet nylig". This widens §4.8's residue (an app starting Chrome by name) from apps that rank
+  providers by name to every app with a scan. It is still bounded by `URLAllowlist` and the window's 5 minutes.
+
+**The role hash.** Each window's opening and end changes Vibb One's package hash (the stub flipped) next to Chrome's
+unhide or hide. The holder still qualifies (the gate's activity is on), so the browser role stays Vibb One's.
+During the window the phone is in the same state as in a pause (gate on, stub off, Chrome visible), which E4
+measures. The repair (`roleRepairDue`) is unchanged.
+
+**Android 14-17** (by source; no emulator run yet). `setComponentEnabledSetting(s)` is API 33, so no SDK gate is needed.
+Disabling a bound service, the bring-down of its connections and the package-visibility rules for the scan are the
+same on 14, 15, 16 and 17 [assumed]. E6 runs on `compat34` and `jelly36`.
+
+**Tests.**
+- The `stub` rows gain `window`: a window open with the role on, in a pause, and with the role off; all off.
+- `LoginBrowserTest`'s source rows:
+  - `afterLoop` sets the gate and the stub in one call, inside `LoginWindow.underLock` with
+    `customTabsStubOn(gateLock, role, windowOpen)`;
+  - `open` turns the stub off under the lock, after the unhide;
+  - the gate's `openWindow` calls `open` before `startTab`;
+  - an end outside the apply calls `stubAfterWindow` (the role read before the lock, the switch under it unless a
+    window is open);
+  - the apply's ends pass `fromApply`.
+
+**E6 (emulator, owed; `compat34`, `jelly36`):** the role on, a test page listed, and a probe that has `<queries>` for
+the action and an https App Link forced verified (as in E0).
+
+| Step | What | Expected |
+|---|---|---|
+| a | Before any window: `cmd package query-services -a android.support.customtabs.action.CustomTabsService`; the probe's `getPackageName(ctx, null)` and its helper scan | Vibb One; Vibb One; Vibb One |
+| b | The probe binds the stub, opens a session, and `launchUrl`s the listed page | a window; within 1 s, `query-services` shows Chrome only; the probe's connection gets `onServiceDisconnected` / `onBindingDied` (record which, and when) |
+| c | During the window: the probe's `getPackageName(ctx, null)`; its helper scan; a launch on the old session | `null`; Chrome; the gate (a window, Vibb One as the client) |
+| d | During the window: the probe binds Chrome (from the scan), opens a tab with its own session to the page, and the page `setTimeout`-redirects to the App Link with no gesture | Chrome's tab in the probe's task with the probe as its client; the redirect hands off to the probe (E0's control) |
+| e | ✕ on the gate's tab (the window ends `closed`) | Chrome hidden; the probe's Chrome tab gone; `query-services` shows Vibb One again within 1 s |
+| f | `dumpsys role` at a, b, d and e | the browser role Vibb One's throughout |
+| J1 addition | On the Jelly with the next RC: Vipps's BankID registration; logcat `CustomTabsClient\|LoginWindow\|LinkGate` | whether Vipps rebinds after the disconnect and retries within the window (c and d), or only after ✕ (Q3) |

@@ -27,6 +27,26 @@ object LinkGateRuntime {
 
     fun component(context: Context) = ComponentName(context, LinkGateActivity::class.java)
 
+    /** Design 119b's Custom Tabs stub. */
+    private fun stubComponent(context: Context) = ComponentName(context, CustomTabsStub::class.java)
+
+    /**
+     * 119b rev 3 (§10): the stub alone, at a login window's opening (off) and end (back to [customTabsStubOn]), called
+     * under [LoginWindow]'s lock; never on with the gate off. `DONT_KILL_APP`: a lookup sees the change at once; a caller
+     * bound to the stub loses its connection when the system brings the disabled service down. Never throws.
+     */
+    fun switchStub(context: Context, on: Boolean) {
+        try {
+            val pm = context.packageManager
+            val state = if (on && enabled(context)) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+            if (pm.getComponentEnabledSetting(stubComponent(context)) == state) return
+            pm.setComponentEnabledSetting(stubComponent(context), state, PackageManager.DONT_KILL_APP)
+            Log.i(LOG_TAG, "The Custom Tabs stub ${if (state == PackageManager.COMPONENT_ENABLED_STATE_ENABLED) "on" else "off"} (the login window)")
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "Couldn't switch the Custom Tabs stub: ${e.javaClass.simpleName}")
+        }
+    }
+
     /** The no-op alias whose flip changes the role service's package hash (M1). */
     private fun nudgeComponent(context: Context) = ComponentName(context.packageName, "com.kidslauncher.mdm.logins.RoleNudge")
 
@@ -85,29 +105,41 @@ object LinkGateRuntime {
 
     /**
      * After the apply's package loop (M1: Chrome hidden first, then the gate enabled, in the same apply): the gate and
-     * design 119b's Custom Tabs stub ([stubOn], [customTabsStubOn]) switched, then the repair - a no-op component flipped
-     * once when the gate is on, Chrome hidden and the role not Vibb One's, at most once an hour, at once when a pause just
-     * ended ([roleRepairDue]). Never throws.
+     * design 119b's Custom Tabs stub ([customTabsStubOn] from [gateLock], [role] and the login window) switched, then the
+     * repair - a no-op component flipped once when the gate is on, Chrome hidden and the role not Vibb One's, at most once
+     * an hour, at once when a pause just ended ([roleRepairDue]). Never throws.
      */
-    fun afterLoop(context: Context, dpm: DevicePolicyManager, admin: ComponentName, gateOn: Boolean, stubOn: Boolean, pauseEnded: Boolean) {
+    fun afterLoop(
+        context: Context,
+        dpm: DevicePolicyManager,
+        admin: ComponentName,
+        gateOn: Boolean,
+        gateLock: Boolean,
+        role: LoginRole,
+        pauseEnded: Boolean,
+    ) {
         val pm = context.packageManager
         val wasOn = enabled(context)
         try {
-            // 119b D3: both in one call - the role service sees one hash change, and the stub is never on with the gate
-            // off (a caller's tab would find no activity in Vibb One).
-            val stub = stubOn && gateOn
-            val changes = listOf(component(context) to gateOn, ComponentName(context, CustomTabsStub::class.java) to stub)
-                .mapNotNull { (component, on) ->
-                    val state = if (on) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-                    if (pm.getComponentEnabledSetting(component) == state) {
-                        null
-                    } else {
-                        PackageManager.ComponentEnabledSetting(component, state, PackageManager.DONT_KILL_APP)
+            // 119b rev 3 (§10): the window read under its own lock - a window's opening and end switch the stub under it
+            // too, so neither falls between this read and this switch.
+            LoginWindow.underLock(context) { windowOpen ->
+                // 119b D3: both in one call - the role service sees one hash change, and the stub is never on with the
+                // gate off (a caller's tab would find no activity in Vibb One).
+                val stub = customTabsStubOn(gateLock, role, windowOpen) && gateOn
+                val changes = listOf(component(context) to gateOn, stubComponent(context) to stub)
+                    .mapNotNull { (component, on) ->
+                        val state = if (on) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                        if (pm.getComponentEnabledSetting(component) == state) {
+                            null
+                        } else {
+                            PackageManager.ComponentEnabledSetting(component, state, PackageManager.DONT_KILL_APP)
+                        }
                     }
+                if (changes.isNotEmpty()) {
+                    pm.setComponentEnabledSettings(changes)
+                    Log.i(LOG_TAG, "The link gate ${if (gateOn) "on" else "off"}, the Custom Tabs stub ${if (stub) "on" else "off"}")
                 }
-            if (changes.isNotEmpty()) {
-                pm.setComponentEnabledSettings(changes)
-                Log.i(LOG_TAG, "The link gate ${if (gateOn) "on" else "off"}, the Custom Tabs stub ${if (stub) "on" else "off"}")
             }
         } catch (e: Exception) {
             Log.w(LOG_TAG, "Couldn't switch the link gate: ${e.javaClass.simpleName}")
