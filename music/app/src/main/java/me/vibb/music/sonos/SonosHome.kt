@@ -83,7 +83,7 @@ class SonosHome(context: Context) {
         try {
             connectivity?.registerNetworkCallback(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), callback)
         } catch (e: RuntimeException) {
-            Log.w(TAG, "no Wi-Fi tracking (${e.javaClass.simpleName}): Sonos stays unreachable")
+            Log.w(TAG, "no Wi-Fi tracking (${failureReason(e)}): Sonos stays unreachable")
         }
     }
 
@@ -147,7 +147,7 @@ class SonosHome(context: Context) {
                 try {
                     rooms.view()
                 } catch (e: RuntimeException) {
-                    log("rooms: not published at a network change (${e.javaClass.simpleName})")
+                    log("rooms: not published at a network change (${failureReason(e)})")
                 }
             }
         }
@@ -167,7 +167,7 @@ class SonosHome(context: Context) {
             // the home's evidence for the report (P-L2): the room the phone plays on
             choice.uid?.takeIf { choice.sonos }?.let { uid -> runCatching { cache.markPlayed(uid) } }
         } catch (e: java.io.IOException) {
-            log("renderer.json not written (${e.javaClass.simpleName})")
+            log("renderer.json not written (${failureReason(e)})")
         }
     }
 

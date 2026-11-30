@@ -119,6 +119,9 @@ fun offlineSummary(visible: Collection<String>, onPhone: Set<String>): OfflineSu
     return if (have == visible.size) OfflineSummary.All else OfflineSummary.Some(have, visible.size)
 }
 
+/** A row's own download mark: only on a downloaded row, and not when the list line already says "all downloaded". */
+fun showRowDownloadMark(rowOffline: Boolean, summary: OfflineSummary?): Boolean = rowOffline && summary != OfflineSummary.All
+
 /**
  * The items shown and played (21b §6): a `url: null` item without a copy is hidden; everything
  * else stays (a withdrawn episode with a copy keeps playing).

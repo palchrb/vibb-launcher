@@ -244,7 +244,7 @@ class SonosTransport(
                 try {
                     capVolume(speakers.speaker(m, verify = false, budgetMs = MEMBER_CAP_BUDGET_MS), cap)
                 } catch (e: Exception) {
-                    log("volume cap: a grouped room isn't known (${e.javaClass.simpleName}) - playing anyway")
+                    log("volume cap: a grouped room isn't known (${failureReason(e)}) - playing anyway")
                 }
             }
         }
@@ -371,7 +371,7 @@ class SonosTransport(
                 positionNearest(read, uri, near)?.let { return it to read }
             }
         } catch (e: SonosException) {
-            log("share: the queue couldn't be read (${e.javaClass.simpleName})")
+            log("share: the queue couldn't be read (${failureReason(e)})")
         }
         return null to read
     }
@@ -569,7 +569,7 @@ class SonosTransport(
             spk.configureSleepTimer(value)
             session.ownSleepTimer(uid, ((hmsToS(value) ?: 0.0) * 1000).toLong())
         } catch (e: SonosException) {
-            log("sleep timer not set (${e.javaClass.simpleName})")
+            log("sleep timer not set (${failureReason(e)})")
         }
     }
 
@@ -583,7 +583,7 @@ class SonosTransport(
         try {
             if (sleepTimerOurs(hmsToS(spk.remainingSleepTimer()), own)) spk.configureSleepTimer("")
         } catch (e: SonosException) {
-            log("sleep timer not cleared (${e.javaClass.simpleName})")
+            log("sleep timer not cleared (${failureReason(e)})")
         }
     }
 
@@ -630,7 +630,7 @@ class SonosTransport(
                 cap
             }
         } catch (e: Exception) {
-            log("volume cap not checked (${e.javaClass.simpleName}) - playing anyway")
+            log("volume cap not checked (${failureReason(e)}) - playing anyway")
             null
         }
     }
@@ -699,7 +699,7 @@ class SonosTransport(
         val fields = try {
             session.classify(speakers.speaker(uid, verify = false, budgetMs = budgetMs), aux)
         } catch (e: SonosException) {
-            log("adopt: no answer from the room (${e.javaClass.simpleName})")
+            log("adopt: no answer from the room (${failureReason(e)})")
             session.disarm()
             return@withLock null
         }
@@ -757,13 +757,13 @@ class SonosTransport(
         try {
             it.setAvTransportUri(queueUri(uid), "")
         } catch (e: SonosException) {
-            log("park: the queue uri was refused (${e.javaClass.simpleName}) - stopped only")
+            log("park: the queue uri was refused (${failureReason(e)}) - stopped only")
         }
         if (session.kind == Kind.SPOTIFY_SHARELINK) {
             try {
                 it.removeAllTracksFromQueue()
             } catch (e: SonosException) {
-                log("park: the queue wasn't cleared (${e.javaClass.simpleName})")
+                log("park: the queue wasn't cleared (${failureReason(e)})")
             }
         }
         clearOwnSleepTimer(it, uid)
@@ -827,7 +827,7 @@ class SonosTransport(
             try {
                 capVolume(speakers.speaker(m, verify = false, budgetMs = MEMBER_CAP_BUDGET_MS), cap)?.let { set[m] = it }
             } catch (e: Exception) {
-                log("volume cap: a joining room isn't known (${e.javaClass.simpleName})")
+                log("volume cap: a joining room isn't known (${failureReason(e)})")
             }
         }
         set
@@ -853,7 +853,7 @@ class SonosTransport(
             session.publish(fields)
             session.snapshot
         } catch (e: SonosException) {
-            log("live refresh failed (${e.javaClass.simpleName}) - keeping the last snapshot")
+            log("live refresh failed (${failureReason(e)}) - keeping the last snapshot")
             null
         }
     }
@@ -872,7 +872,7 @@ class SonosTransport(
                 spk.play()
                 if (retryAt >= 5) seekSettled(spk, retryAt)
             } catch (e: SonosException) {
-                log("stall retry failed (${e.javaClass.simpleName})")
+                log("stall retry failed (${failureReason(e)})")
             }
         }
         tick

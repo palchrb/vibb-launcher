@@ -523,7 +523,7 @@ class SonosSession(
             publish(fields.copy(probeMissed = missed))
         } catch (e: Exception) {
             fails++
-            publishUnreachable(e.javaClass.simpleName)
+            publishUnreachable(failureReason(e))
         }
         val snap = snapshot
         val tr = snap.transport
@@ -822,7 +822,7 @@ class SonosSession(
         try {
             probeMigration(probe)
         } catch (e: Exception) {
-            log("migration probe failed (${e.javaClass.simpleName})")
+            log("migration probe failed (${failureReason(e)})")
         }
         if (moved == null && migrateTries <= 0) log("migration probe: no coordinator carries our stream - settling into lost-session")
         // only the last try's miss says nobody carries it: right after a coordinator left, the new one can still be

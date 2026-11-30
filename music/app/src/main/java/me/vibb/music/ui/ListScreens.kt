@@ -55,6 +55,8 @@ import me.vibb.music.logic.formatDuration
 import me.vibb.music.logic.isSpotifyContext
 import me.vibb.music.logic.kindOf
 import me.vibb.music.logic.rowBadge
+import me.vibb.music.logic.rowTitle
+import me.vibb.music.logic.showRowDownloadMark
 import me.vibb.music.model.Category
 import me.vibb.music.model.Entry
 import me.vibb.music.model.PlayItem
@@ -161,7 +163,7 @@ fun ListScreen(
         LazyColumn(state = state, verticalArrangement = Arrangement.spacedBy(6.dp)) {
             // keyed by entry and item: two entries' items can share a key in a favourites queue (design r12 §0)
             items(rows, key = { pageKey(it.item) }) { row ->
-                ListRowView(row, entryOf?.invoke(row.item) ?: entry, categoryOf(row.item), pictures, named = entryOf != null, onPick, onFavourite)
+                ListRowView(row, entryOf?.invoke(row.item) ?: entry, categoryOf(row.item), pictures, named = entryOf != null, summary, onPick, onFavourite)
             }
         }
     }
@@ -204,6 +206,8 @@ private fun ListRowView(
     pictures: Boolean,
     /** The sub-line names the row's entry first (the favourites list, design r12 §3.2: "<entry> · 12:34"). */
     named: Boolean,
+    /** The list line's state: "all downloaded" there replaces every row's mark. */
+    summary: OfflineSummary?,
     onPick: (PlayItem) -> Unit,
     onFavourite: (PlayItem, Boolean) -> Unit,
 ) {
@@ -230,7 +234,7 @@ private fun ListRowView(
             }
         }
         Column(Modifier.weight(1f)) {
-            Line(row.item.title, 15, 800, Palette.white)
+            Line(rowTitle(row.item.title, entry.name), 15, 800, Palette.white, maxLines = 2)
             val sub = when {
                 row.playing -> playing
                 row.heard -> stringResource(R.string.row_heard, duration)
@@ -238,7 +242,7 @@ private fun ListRowView(
             }
             Line(if (named) listOf(entry.name, sub).filter { it.isNotEmpty() }.joinToString(" · ") else sub, 12, 700, Palette.sub)
         }
-        if (row.offline) {
+        if (showRowDownloadMark(row.offline, summary)) {
             val label = stringResource(R.string.downloaded)
             Box(
                 Modifier.size(26.dp).clip(CircleShape).border(2.dp, Palette.peach, CircleShape).semantics { contentDescription = label },

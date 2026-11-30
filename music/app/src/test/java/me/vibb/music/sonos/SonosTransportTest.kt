@@ -288,7 +288,7 @@ class SonosTransportTest {
             clock.advance(5_000)
         }
         assertEquals(listOf("stop"), spk.log.filter { !it.startsWith("get") })
-        assertTrue(logs.contains("stall retry failed (SpeakerUnreachable)"))
+        assertTrue(logs.contains("stall retry failed (unreachable)"))
     }
 
     @Test
@@ -599,7 +599,7 @@ class SonosTransportTest {
         assertTrue(t2.park())
         assertEquals(listOf("stop", "seturi"), stubborn.log)
         assertEquals(queueUri("RINCON_X"), stubborn.lastUri)
-        assertTrue(logs.contains("park: the queue wasn't cleared (UpnpFault)"))
+        assertTrue(logs.contains("park: the queue wasn't cleared (upnp fault 804)"))
         // ours: cleared by the Stop
         val q = queueSpeaker()
         val t3 = rig(q)

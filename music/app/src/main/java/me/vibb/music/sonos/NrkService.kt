@@ -35,7 +35,7 @@ class NrkService(
                 return it
             }
         } catch (e: Exception) {
-            log("nrk serial lookup failed (${e.javaClass.simpleName}) - falling back to sn=$FALLBACK_SERIAL")
+            log("nrk serial lookup failed (${failureReason(e)}) - falling back to sn=$FALLBACK_SERIAL")
         }
         return FALLBACK_SERIAL
     }
