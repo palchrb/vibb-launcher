@@ -146,13 +146,17 @@ gated on `fromSync`); the report's two keys from a pure helper (left out when fa
 | E4 | Bedtime on, then turn on another not-installed app | installed and suspended in the same apply |
 | E5 | Turn it off, then on | hidden (`FLAG_INSTALLED` kept, row plain off); on: unhidden, no `enableSystemApp` |
 
-## 8. Owner questions (the design QA agrees with all three recommendations)
+## 8. Owner questions (the design QA agrees with all three recommendations; the owner, 2026-11-30: yes to all three)
 
 1. **Un-ticked: hidden, never "not installed" again** (§2) - the same as every preinstalled app. Recommend yes.
 2. **Duplicates already on a phone's stored list** are not allowed on any page (§4's one rule), rather than the server
    pruning the stored list from a report. Recommend the rule: no heartbeat rewrites a parent's list.
 3. **Any tick of any package records the signal** (the phone picks the missing system apps), not only a tick of a row
    reported "Ikke installert" - a stale report can't lose a tick. Recommend yes.
+
+Answered 2026-11-30, yes to all: (1) an app turned off is only hidden, never returned to not-installed; (2) bootstrapped
+duplicates count as not allowed on every page through the one rule, and the stored list is never pruned; (3) any tick
+of any package records the signal.
 
 ## 9. Design QA (rev 1 e777ea6c2: 0H 2M 4L, 4 nits - all taken)
 
