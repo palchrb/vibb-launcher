@@ -4381,3 +4381,114 @@ timer was cleared with `pm clear` between rows (a stale timer rang again, as §6
 
 Each emulator was shut down (`adb shell sync`, `emu kill`) right after its last row (Android 16 at 22:51:04, Android 14
 at 22:59:34 UTC) and the lock released; the debug server was stopped after the last row.
+
+## 6ct. Design 119b E0 (an App Link from a tab Vibb owns) and step 0 for an Aurora Store update window - run 2026-11-30
+
+With the owner's OK (2026-11-30, daytime), one emulator at a time on port 5556 under `/home/palchrb/heavy.lock`: a
+wiped copy of `jelly36` (Android 16, Play image, Chrome 133.0.6943.137; 12:25-13:12 UTC) and a wiped copy of `compat34`
+(Android 14, google_apis, Chrome 113.0.5672.136; 13:13-13:26 UTC), both deleted afterwards. No product code changed;
+no Vibb build, no server. Probe apps, page server and scripts lived in the session's scratch dir, never in the repo.
+
+**The approximation (stated, not the real window path).** Vibb was not provisioned. One probe APK in two flavours:
+- `probe.fakevibb` stands in for Vibb: the Device Owner (16; on 14 set after the E0 rows), an exported
+  `GateActivity` that does what `LinkGateActivity.openWindow`/`startTab` do - binds Chrome's `CustomTabsService`,
+  `newSession`, `CustomTabsIntent.Builder(session)`, `setPackage(com.android.chrome)`, `NEW_TASK` cleared, started
+  from the gate activity in the **caller's task** - and a receiver for the DPM calls (`setPackagesSuspended`,
+  `DISALLOW_INSTALL_UNKNOWN_SOURCES` + `_GLOBALLY`, as `AppEnforcer.applySideloadRestriction`).
+- `probe.target` stands in for Vipps: an https App Link (`applink.probe.invalid`, `autoVerify`, forced with
+  `pm set-app-links --package probe.target 2 all` -> `approved`) to a `CallbackActivity` that logs `CALLBACK received`.
+  Its `TabActivity` either starts the fake gate in its own task (**gate**: the tab's client is "Vibb") or opens the
+  tab itself with its own session (**self**: the control, the app as client, as in the owner's working run).
+- Pages from a local server at `http://10.0.2.2:8731` (no gate, so "a listed login site" is moot here). The App Link
+  host doesn't resolve, so a link Chrome keeps shows `DNS_PROBE_FINISHED_NXDOMAIN` in the tab.
+
+Each row: force-stop Chrome and both probes, `am start -f 0x10008000 -n probe.target/.TabActivity --es mode gate|self`,
+7 s, a tap mid-screen (the page is one big link or button), 14-28 s, then logcat, `uiautomator dump`, a screenshot.
+Chrome's first-run screen was passed once with "Use without an account".
+
+### E0 - Chrome's hand-off to an https App Link
+
+| Case | Page | 16 gate | 16 self | 14 gate | 14 self |
+|---|---|---|---|---|---|
+| a | tap on a link to the App Link | hand-off 4/4 | 1/1 | 1/1 | 1/1 |
+| b | `setTimeout` 3 s after the tab's first load, no gesture | **stays** 4/4 (r1 discarded: task reuse) | hand-off 3/3 | **stays** 2/2 | **stays** 1/1 |
+| c | tap -> server 302 -> App Link | hand-off 1/1 | 1/1 | 1/1 | not run |
+| d | tap on a button whose handler sets `location` 10 s later (same page) | **stays** 2/2 | hand-off 1/1 | **stays** 1/1 | **stays** 1/1 |
+| e | tap -> new page -> `setTimeout` 3 s | hand-off 1/1 | 1/1 | 1/1 | not run |
+| f | tap -> new page -> `setTimeout` 10 s | hand-off 1/1 | not run | 1/1 | not run |
+| h | tap -> new page -> `setTimeout` 20 s | **stays** 1/1 | hand-off 1/1 | **stays** 1/1 | **stays** 1/1 |
+
+- **A hand-off** is `ActivityTaskManager: START u0 {act=VIEW cat=[BROWSABLE] dat=https://applink.probe.invalid/...
+  flg=0x14000000 ... cmp=probe.target/probe.CallbackActivity}` from Chrome's uid, then `PROBE: CALLBACK received ...
+  referrer=http://10.0.2.2:8731/ task=<the caller's task>`. With **self** Chrome sets the package on that start
+  (`pkg=probe.target cmp=...`, e.g. 16-self-b 12:42:48.562); with **gate** it doesn't (`cmp=...` alone, 16-gate-a
+  12:35:31.294) - the trusted-caller path versus the ordinary App Link resolution.
+- **Stays**: no `START u0` for the target, no prompt, no message bar - the tab navigates to the App Link URL itself
+  (here the DNS error page; a real host loads in the tab). The fake Vibb's session saw `NAVIGATION_STARTED` and
+  `NAVIGATION_FAILED`/`ABORTED` events, nothing else.
+- So on Chrome 133 a tab with Vibb as client hands an App Link off on a gesture, and on a no-gesture redirect only
+  within a short time after a gesture-started navigation (3 s and 10 s yes, 20 s no; a 10 s timer on the same page
+  after a button tap no). With the app as client (self) every case handed off - the bypass design 119b §3 assumed.
+- **Chrome 113 (the 14 image)** keeps b, d and h in the tab for self too: no bypass in that version. The difference is
+  Chrome's version, not Android's. The owner's phones run a current Chrome, nearer 133's behaviour; a current Chrome
+  wasn't at hand (no Play account on the images).
+- The emulator (16, `swiftshader_indirect`) crashed twice (exit 139, `Failed to find ColorBuffer`) during Chrome rows;
+  with `-feature -Vulkan` it held. Rows cut by a crash were re-run and the cut ones dropped.
+
+**Read for 119b:** (b) fails with no prompt, as §3 feared: a login that ends with a JS redirect long after the kid's
+last tap (BankID's poll after the app switch) leaves Vipps's `api.vipps.no` callback in the tab, the window ends
+`left`/`timeout`. Taps, 302s, and redirects within about 10 s of a tap-started page hand off. Not settled: the real
+BankID/Vipps flow's timing, and a current Chrome.
+
+### Aurora Store as a nightly updater (A1-A4)
+
+Aurora Store 4.8.4 (`com.aurora.store`, versionCode 76, F-Droid's build, targetSdk 37), installed with `adb install`
+(Vibb would install it with its own DO installer). Source read at tag 4.8.4 (`UpdateWorker.kt`, `UpdateHelper.kt`,
+`AppInstaller.kt`, `SessionInstaller.kt`). Test app: Fossify Calculator (`org.fossify.math`, targetSdk 36), v9 by
+Aurora's "Manual download", then the Play's v10 as the update. Plain DO test (`probe.fakevibb`), not Vibb. Logcat times
+on the devices run ahead of UTC from here on: the clock was moved forward (`cmd alarm set-time`) to pass Aurora's period.
+
+| Row | Steps | Android 16 | Android 14 |
+|---|---|---|---|
+| A1 the installer grant | Aurora's onboarding "Installer permission", with Vibb's two restrictions on | Settings' "Install unknown apps" for Aurora: "Allow from this source" **"Disabled by admin"**; with the appop set by `appops set ... REQUEST_INSTALL_PACKAGES allow` Aurora still shows "Grant" and an install stops at its own "Permission required" screen | not run |
+| A1 first install | the restrictions lifted, the appop allowed, "Anonymous" login (worked), Manual download v9, Install | `START u0 {act=android.content.pm.action.CONFIRM_INSTALL ... com.google.android.packageinstaller}`: "Do you want to install this app?" - a tap needed; then `installerPackageName=com.aurora.store`, `updateOwnerPackageName=com.aurora.store`, `packageSource=2` | the same (13:21:39), owner Aurora |
+| A2 an update, restrictions **lifted** | the update job run (see A3 for how), Aurora battery-exempt | `UpdateWorker: Found 23 updates out of which 22 cannot be auto-updated`, `DownloadWorker: Finished downloading & verifying org.fossify.math`, `PackageManager: installation completed for package:org.fossify.math`, `org.fossify.math (10) ... status=0, extra=INSTALL_SUCCEEDED` - **no user action**, v10 | the same at the window row: v10, no prompt |
+| A2 an update, restrictions **on** | the same with `DISALLOW_INSTALL_UNKNOWN_SOURCES(_GLOBALLY)` set | `status=-1` (pending user action), `Background activity launch blocked! ... callingPackage: com.aurora.store`, `START u0 {act=...CONFIRM_INSTALL ...}` aborted; v9 stays (twice: with Aurora's notifications allowed and denied) | `status=-1`, v9 stays |
+| A3 jobs while suspended | Aurora suspended (`refused=[]`) + restricted, its process `am kill`ed, screen off, `cmd activity idle-maintenance` | **jobs run while suspended**: `Start proc ...com.aurora.store for service {.../SystemJobService}`, `UpdateWorker`, `DownloadWorker` with `WM-SystemFgDispatcher: Started foreground service`, then the restricted install's `status=-1` (01:16 device time, not forced). `setPackagesSuspended` left both WorkManager jobs in place | forced run while suspended: the same, `status=-1` |
+| A3 the window opens | unsuspend + lift the restrictions, `am kill`, screen off, the hourly job forced (to start the process), idle | the stuck session `INSTALL_FAILED_ABORTED: Session was abandoned`, then `UpdateWorker` at once (overdue), download, **v10 installed silently** (04:20 device time) | the same: abandoned, `UpdateWorker`, v10 silently (19:29 device time) |
+| A4 Doze | `dumpsys deviceidle force-idle` (deep `IDLE`) | Aurora's job keeps `DEVICE_NOT_DOZING` satisfied: it is on the user allowlist (`user,com.aurora.store,10219`) | not run |
+
+**How Aurora updates (source, matched by `dumpsys jobscheduler`):** a WorkManager periodic `UpdateWorker`, every
+`PREFERENCE_UPDATES_CHECK_INTERVAL` hours (default 3, flex 30 min), constraints by default **unmetered network,
+battery not low, device idle** (`Required constraints: BATTERY_NOT_LOW TIMING_DELAY IDLE CONNECTIVITY`, `NOT_METERED`).
+Mode `PREFERENCE_UPDATES_AUTO` defaults to check-and-install. It installs without asking only when: Aurora is the
+update owner, the app is already installed, **Aurora is exempt from battery optimisation** (else it only notifies),
+the cert matches Play's, and the target SDK rule holds (16: >= 34; 15: >= 33; 14: >= 31) - **any other SDK, Android 17
+included, is `else -> false` in 4.8.4**: notify only. A session is `USER_ACTION_NOT_REQUIRED` + `setRequestUpdateOwnership(true)`.
+A periodic run that finished wasn't seen re-registered with JobScheduler until Aurora's process started again (twice
+on 16); the process starts hourly for its `CacheWorker` job, which re-registered it. Forcing a WorkManager periodic job
+early only logs `Delaying execution ... before schedule`; the rows moved the clock past the period instead.
+
+**What a window has to handle (read):**
+- Vibb's own `DISALLOW_INSTALL_UNKNOWN_SOURCES(_GLOBALLY)` turns every Aurora update into a pending prompt - the window
+  has to lift them (both) while Aurora is unsuspended, and an attempt outside the window leaves a session that is only
+  abandoned at Aurora's next start (seen) - no harm seen, v10 came in the next window.
+- Suspension doesn't stop Aurora's jobs: it checks and downloads outside the window too (data, a foreground service
+  while the screen is off); only the install waits.
+- Aurora needs, once, on the phone: the "install unknown apps" appop (Settings, with the restrictions lifted - no DPM
+  call sets it), the battery exemption (a system dialog), and an anonymous login. Its notifications ("updates",
+  "installed", the download's foreground service) are hidden while it is suspended; denying POST_NOTIFICATIONS hides
+  them in the window too (the update still went through with it denied).
+- Unmetered + idle: no update on mobile data alone, and only once the phone is idle. Because the jobs run while
+  suspended, a run just before the window spends the 3 h period (its install left pending) and the next may fall
+  after it: Aurora's own timing doesn't line up with a 02:00-04:00 window. Seen here: an overdue run starts as soon as
+  Aurora's process starts in the window (the hourly job did it); something has to make the check fall inside the window.
+- Vibb's install check trusts only Play and Vibb as installers (`WindowRelockPlan.kt:222-238`); an app Aurora installs
+  is `outside_play` today (code read, not run here).
+- Android 17: Aurora 4.8.4 never updates silently there (source).
+
+Not settled: a real night (Doze maintenance windows, the natural hourly job, the IDLE controller without
+`idle-maintenance`), Vipps itself (size, split APKs, its targetSdk), and the update owner if Play also updates the app.
+
+Each emulator was shut down (`adb shell sync`, `emu kill`) right after its last row (Android 16 at 13:12:18, Android 14
+at 13:26:29 UTC), the lock released, the AVD copies deleted and the page server stopped.
