@@ -23,10 +23,11 @@ unanimated - Home is already behind the dialog) only when all hold:
 
 Two triggers, either order: Home's pause and the power broadcast. Each runs reads (144's `FrontReads` executor) every
 100 ms until start or done, at most 1 s after the later of the two (the blocked RESUMED is stamped 2-81 ms after the
-pause and read within 56 ms, 144 §6.1). A newer trigger or Home's resume ends them. Any other Home pause costs a mode,
-two preference reads and `isInteractive` - no usage read.
+pause and read within 56 ms, 144 §6.1). Only a read that ran after the trigger counts (a failed read hands back the old
+fold). A newer trigger or Home's resume ends them. Any other Home pause costs two elapsed-time compares.
 
-**Bounds**: at most 2 starts per power change (a dialog that opens again is answered once more, then left, logged);
+**Bounds**: at most 2 starts per plug-in episode - a power change within 1.5 s of the last keeps the budget (a dialog
+that opens again is answered once more, then left, logged);
 each start needs a new `BlockedAppActivity` RESUMED over Home, so no start of ours feeds another.
 
 **Without usage access: nothing**, the dialog stays until dismissed (today). Nothing else names the screen: Home's pause
@@ -50,8 +51,9 @@ From upstream 1d0061377: a system app on the phone but not installed for user 0 
 suspension then holds), `DevicePolicyManager.enableSystemApp(admin, pkg)` for each package that is on the effective
 allowlist (the relock's blocked apps out) of a policy carrying the parent's choice (fresh or `Ok` cache - never a
 `Fallback` or `Apply(null)`), `FLAG_SYSTEM` without `FLAG_INSTALLED` (`MATCH_UNINSTALLED_PACKAGES`), and not in this
-pass's `plan.hide` nor the policy's `packagesToUninstall`. Once per package per apply, logged; every failure caught -
-the apply goes on; no call-state read (142 M3 unchanged).
+pass's `plan.hide` nor the policy's `packagesToUninstall`. Once per package per apply; the state is read back after the
+call and logged as it is, and a package that stayed uninstalled isn't asked again until the process restarts. Every
+failure caught - the apply goes on; no call-state read (142 M3 unchanged).
 
 **It can't undo Vibb's own removals**: Vibb hides with `setApplicationHidden`, which keeps `FLAG_INSTALLED`, so a hidden
 app never matches (and `enableSystemApp`, which also unhides, is never called on one); the plan's hides are kept off
@@ -66,6 +68,7 @@ user) is kept off, or the two would alternate every sync. No other debloat path 
   own typed HOME task from the device owner (exempt from the background-start rules); the glance's start over
   `BlockedAppActivity` from the same process was measured on 14 and 16. 17 owed (no API 37 image).
 - B: `enableSystemApp` (API 21, unchanged through 36 [docs]; 17 [assumed], owed), `ApplicationInfoFlags` (API 33).
+
 **Out of scope**: USB data off (`setUsbDataSignalingEnabled(false)` behind "Blokker USB-feilsøking", option B) - its
 own round; A stays the fallback. A blocked start over an allowed app (not Home) is left: Home would close the kid's app.
 
@@ -78,3 +81,13 @@ own round; A stays the fallback. A blocked start over an allowed app (not Home) 
 | A5 | Three plug-ins at Home; `dumpsys activity activities \| grep -c BlockedAppActivity`, `dumpsys activity lock-task`; a pause | the leftovers counted; the pause -> `NONE` (141) |
 | E-A | Emulator, Home in front: `dumpsys battery unplug; dumpsys battery set usb 1` and §6cm's blocked start; also the start 0.5 s before the plug change; a third start | Home over it both ways; the third left |
 | E-B | `pm uninstall --user 0` a system app with an icon (the clock), allowlist it; then a time rule | `Installed the allowlisted system app`, then suspended by the loop; not allowlisted: stays out; a hidden app stays hidden |
+
+## 5. Code QA (2026-11-30, 3629d8083: 0H 1M 3L, 2 nits)
+
+- **M1** (B enables an allowlisted duplicate, e.g. a second clock or camera an OEM left uninstalled for user 0): to the
+  owner, not changed.
+- **L1** (A): a failed read returned the old fold with access on; after a start a later pause could act on it. Now
+  `usbHomeRead` counts only a read whose `lastReadAt` is at or after the trigger; `FrontReads` unchanged.
+- **L2** (B): `enableSystemApp`'s outcome is read back; a package that stayed out is kept off for the process.
+- **L3**: the `pausedSince` term tested (the blocked start stored before Home's PAUSED). Nits: the budget per plug-in
+  episode (`usbHomeStartsAfterPower`); the window is checked before the preference reads and `isInteractive`.
