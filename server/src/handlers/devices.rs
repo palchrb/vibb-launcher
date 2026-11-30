@@ -2242,7 +2242,7 @@ pub(crate) async fn app_rows(
         // or its last sync's try failed (orange).
         let missing = app
             .not_installed
-            .then(|| match (checked, app.enable_failed) {
+            .then_some(match (checked, app.enable_failed) {
                 (false, _) => ("device.apps.not_installed", false),
                 (true, false) => ("device.apps.setting_up", false),
                 (true, true) => ("device.apps.install_failed", true),
