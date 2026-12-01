@@ -1,7 +1,9 @@
-# 153 - The kid asks for more time for a used-up app group
+# 153 - The kid asks for more time for an app group (used up, or "Ikke i dag")
 
-Status: design, **revision 2**, 2026-12-01 (branch `design-153`), read against `main` 028f128ed. Not built.
+Status: design, **revision 3**, 2026-12-01 (branch `design-153r3`), read against `main` 577595cab. Not built.
 Revision 2 takes the design QA of revision 1 (dcead55c6; 0 High, 4 Medium, 8 Low, nits); §13 maps each finding.
+Revision 3 builds the owner's answers to Q1-Q4 (2026-12-01): Q4 (b), the ask on "Ikke i dag" too, so a yes opens a
+0-minute day (§3a). §14 lists every change.
 PLAN's queue item 7b (the owner, 2026-11-30: "legg det med at barnet kan be om mer tid på listen"). It is design 139's
 Q3 (a), left for later in v1 (Q3 (b): extra time for a group from the parent only). Both directories and the contract
 `contracts/core/time_request.json` change in one commit. **No migration.**
@@ -15,6 +17,11 @@ The flow is design 100 §14's, end to end:
 6. the phone learns the answer from its policy.
 
 ## 0. The owner's choices (visible costs first)
+
+**The owner's answers (2026-12-01):** Q1 **(a)** one open request per target. Q2 **(a)** three a day in all, shared.
+Q3 **(a)** no ask while the phone is locked. Q4 **(b)**, chosen over the recommendation: the sheet offers the ask on
+"Ikke i dag" too, and a parent's yes opens a group whose day is set to 0, for the yes's minutes, today only. §3a holds
+the rule; Q5 is the one new choice it brings. The questions below are kept as they were put.
 
 **Q1 - One open request in all, or one per target? (a visible cost)**
 - (a) **One open request per target**: screen time, and each group, each have their own open request. A group request
@@ -73,14 +80,36 @@ Recommended: **(a)**. The parent who wants a 0 day opened edits the day's limit,
 sheet "Hva: Spill". (A lift on a 0 day is delivered and counted, but it opens nothing. That is today's behaviour and
 is unchanged.)
 
-The design below builds (a) for all four.
+**Chosen: (b)** (the owner, 2026-12-01). "Kan ikke telle nå" and a group lifted by the pause keep no ask (§3a).
+
+**Q5 - New in revision 3: the time already used on a 0 day (a visible cost, small)**
+
+Revision 3's rule (§3a) is the one every day has: a group is open while its time today is under the day's limit plus
+its extra minutes. On a day set to 0 from the morning, the group's apps were closed all day, so its time is 0 and a
+yes of 15 gives exactly 15 minutes. Two cases give less, or nothing:
+- the group's apps ran during "Pause all restrictions" or the offline override that day (design 139 D10: the time
+  still counts);
+- the parent set today to 0 after the kid had used the group (the request stays open now, D6).
+
+Then a yes of 15 after 20 minutes used opens nothing, and the PWA's group row says "Brukt opp". A limit lowered
+mid-day behaves this way already on any day.
+- (a) **One rule** (limit + extra minutes, against all the day's time). No new state; the phone, the report and the
+  PWA's group row keep one sum.
+- (b) A 0 day's minutes count from the moment the phone first sees the lift: a per-group base in the ledger, a new
+  report field, and the PWA's row reading it. Exact in both cases; about S more on each side, and a second sum to keep
+  in step.
+
+Recommended: **(a)**. Both cases need the parent to have done something unusual that day, and the PWA's group row
+says what happened ("Brukt opp").
+
+The design below builds Q1-Q4 as answered and Q5 (a).
 
 ## 1. Short answer
 
 - **Where the kid asks:** on the sheet a dimmed app's tap opens (design 139 §4.3, `AppGroupTiles.showSheet`). The
   sheet has:
   - the group's name;
-  - "Brukt opp i dag";
+  - "Brukt opp i dag", or "Ikke i dag" (Q4 (b));
   - **design 100's ask block**: the "Be om mer tid" pill, the note ("Spurt kl. 14:02 · venter på svar", "Mamma ga deg
     15 min", "Pappa svarte nei kl. 14:10"), "Spør igjen", or the cap's line.
 
@@ -95,6 +124,8 @@ The design below builds (a) for all four.
 - **The card**: one per open request. A group's card is `section#ask-g{gid}`, "Emma ber om mer tid til Spill", with
   the clock and the same four buttons. "+15 min" writes a `group` lift for that group, through design 139's lift row,
   in the answer's transaction.
+- **A 0 day opens with a yes** (Q4 (b), §3a): a group lift on "Ikke i dag" gives the group the lift's minutes, today
+  only. Quick actions' group lift does the same: one rule for both.
 - **The policy** keeps `time_policy.answer` for screen time only, and gains `time_policy.group_answers`: the newest
   answered request of the phone's day, per group.
 - **No migration**: the target lives in the event's params, and the answer row is `time_request_answers` as it is.
@@ -115,7 +146,12 @@ The design below builds (a) for all four.
 - `timerules/AppGroupTiles.kt` + `layout/sheet_app_group.xml`: the dimmed tile's sheet shows the name, one line
   (`app_group_used_up` / `_not_today` / `_cant_count`) and Lukk, with "no ask in v1".
 - `timerules/AppGroupPolicy.kt`: `GroupState(id, name, apps, limitMinutes, usedMs, extraMinutes, status, lifted)`. A
-  `TARGET_GROUP` lift is added once per id to `ledger.groupExtraMinutes`.
+  `TARGET_GROUP` lift is added once per id to `ledger.groupExtraMinutes` (`applyGroupLifts`, :109-119), on any day,
+  a 0 day included. `groupStates` (:89-95) decides `limit == 0 -> NOT_TODAY` (:91) before it reads the extra minutes,
+  so **a 0 day is closed whatever the extra time**; that line is the only place on the phone that says so.
+  `groupLimitFor` (:59-63) gives a wrong-size `days` a limit of 0 (D6, fail closed). The ledger's new day clears the
+  groups' extra minutes (`ScreenTime.kt` :67-68, `newDay`). The report's `closed` is `it.status.closes`
+  (`TimeRulesRuntime.kt` :322-326).
 
 **The server**
 - `handlers::device_api::time_request` is the intake: the cap counts every `extra_time_request` of the phone's day,
@@ -127,7 +163,12 @@ The design below builds (a) for all four.
   - `policy_answer` is the newest yes/no of the day.
 - `handlers::time_answer::answer` is the card's post. It writes a `budget` lift (or a `rule` lift under D9) through
   `lifts::insert_lift`.
-- `handlers::lifts::record_group_lift` is Quick actions' group lift. It answers no request today.
+- `handlers::lifts::record_group_lift` is Quick actions' group lift. It answers no request today. It doesn't look at
+  the group's days: a lift on a 0 day is written and delivered (`lifts.rs` :241-301), and the Hva picker offers every
+  group (`device_detail.html` :240-248).
+- `handlers::schedules::group_rows` (Device › Time Rules' Appgrupper row) says "Ikke i dag" for `(Some(0), _)`
+  (`schedules.rs` :1916) before the arms that add the extra minutes (:1917, :1928): the server's one "closed whatever
+  the extra time" for a 0 day. `app_groups.rs`, `lifts.rs` and `time_answers.rs` have none.
 - `handlers::devices::ask_card` and `device_detail.html`'s `section#ask`: one card.
 - `handlers::app_groups::delete_group` deletes the row only.
 
@@ -137,9 +178,10 @@ The design below builds (a) for all four.
   rule pause under D9 as today) or one group (`group_id`). Each target has at most one open request. Opening and
   closing follow design 100 §14.1 as they are: open until a parent's answer arrives, the phone's day ends, or the
   server answers `stale`/`capped`/`gone`/404. A new request supersedes only an open request **of its own target**.
-- **D2 - Where the kid asks.** For a group: only on its sheet (Q3 (a)), and only while the group is `USED_UP` and
-  closed (not lifted), the phone is unlocked by every time rule and the budget (`!snap.lock.locked`), outside the
-  pause and the override, and enrolled. Nothing is added to the shade or to the time-rule screen:
+- **D2 - Where the kid asks.** For a group: only on its sheet (Q3 (a)), and only while the group is `askable` (§3a:
+  `USED_UP`, or `NOT_TODAY` that a yes would open) and closed (not lifted), the phone is unlocked by every time rule
+  and the budget (`!snap.lock.locked`), outside the pause and the override, and enrolled. Nothing is added to the
+  shade or to the time-rule screen:
   - The shade's note and the Mer tid disc speak of screen time. A second request in the shade would need a group
     chooser, which is words the kid's phone doesn't need.
   - The time-rule screen is Q3.
@@ -166,10 +208,11 @@ The design below builds (a) for all four.
   the delete's own transaction (one `BEGIN IMMEDIATE`). The card goes, and a stale card's post finds it gone
   (§5.4). On the phone, the group leaves the policy, so the tile undims, and the record is dropped at the next
   sync (§4.1).
-  **A save that makes today's limit 0 or none closes it too** (QA L8): `save_group`'s write and `close_group_request`
-  in one transaction, when the saved `days` give the phone's today (its `phone_zone`) `0` or `null`. A 0 day can't be
-  opened by a yes (Q4) and a day with no limit needs none, so the card would only offer buttons that do nothing. A
-  raised limit leaves the request open: the parent may still answer, and a yes still adds.
+  **A save that makes today's limit none closes it too** (QA L8, revision 3): `save_group`'s write and
+  `close_group_request` in one transaction, when the saved `days` give the phone's today (its `phone_zone`) `null`. A
+  day with no limit needs no minutes, so the card would only offer buttons that do nothing. **A save that makes today
+  0 leaves the request open** (Q4 (b)): a yes now opens a 0 day (§3a), so the card's buttons still do what they say.
+  A raised or lowered limit leaves it open too: the parent may still answer, and a yes still adds.
 - **D7 - No migration.** The target lives in the event's params (`group_id`, `group`). The answer row
   (`time_request_answers`) and the lift row (`time_lifts.group_id`/`group_name`, migration 0186's rebuild) already
   hold the rest. The queries read `json_extract(e.params, '$.group_id')`. A day holds at most three request rows per
@@ -180,6 +223,76 @@ The design below builds (a) for all four.
   `group_id` and stores a group ask as a screen-time request, whose yes would be screen time. So **the launcher RC
   requires the 153 server** (design 140: `assets/vibb/min_server` through `scripts/min-server.sh`, the server's Cargo
   version bumped in the same build so the app tag names it; §11).
+
+## 3a. A yes on a 0 day (Q4 (b), revision 3)
+
+**The rule.** A group's day is open while its time today is under **the day's limit plus its extra minutes**; a limit
+of 0 is no exception once the group has extra minutes. So:
+- a 0 day with no extra minutes is "Ikke i dag", closed all day, as design 139 D3 says;
+- a group lift for G that the phone applies on a 0 day gives G the lift's minutes (`0 + extra`), counted against G's
+  time today. On a day that was 0 from the morning that time is 0 (the apps were closed), so the group gets exactly
+  the lift's minutes. Time counted during a pause, or before the day was set to 0, comes off as on any day (Q5 (a));
+- **today only**: the lift is added once, to the day the phone first sees it (design 139 D9, `applyGroupLifts`), and
+  the next day's ledger starts with no extra minutes (`ScreenTime.kt` :67-68). Tomorrow's 0 day is closed again. A yes
+  that reaches a phone offline past midnight lands on the new day, as every group lift and budget lift does today;
+- once the minutes are used, the group is `USED_UP` ("Brukt opp i dag"), and the kid may ask again (D2, the cap).
+
+**One rule for both lifts.** The card's yes and Quick actions' group lift write the same `time_lifts` row (D4), and
+the phone can't tell them apart and shouldn't. So Quick actions' "Hva: Spill +15" opens a 0 day too. Today it is
+delivered, counted into `groupExtraMinutes` and opens nothing (Q4's note), which is a button that does nothing; the
+change fixes that as well. Nothing is added to the Hva picker: it offers every group already.
+
+**Fail closed stays.** Two cases stay closed whatever the extra minutes:
+- a wrong-size `days` list (design 139 D6: read as a limit of 0, because the limit can't be read);
+- a 0 day with extra minutes while the phone can't count (no usage access, an unreadable ledger, a failed read) is
+  `CANT_COUNT`, as a limited day is: the minutes can't be measured, so the group stays closed.
+
+**The phone** (`timerules/AppGroupPolicy.kt`):
+- `GroupStatus.NOT_TODAY`'s doc (:18-19): "Today's limit is 0 (D3) and no extra minutes: closed all day".
+- `GroupState` (:26-35) gains `val askable: Boolean = false`: a yes's minutes would open this group. Set by
+  `groupStates`; read by `groupAsk`/`groupAskStep` (§4.2).
+- `groupStates` (:89-95), the `when`:
+  ```kotlin
+  val readDays = g.days.size == 7
+  val status = when {
+      limit == null -> GroupStatus.NO_LIMIT
+      limit == 0 && (extra == 0 || !readDays) -> GroupStatus.NOT_TODAY   // :91, was `limit == 0`
+      cantCount -> GroupStatus.CANT_COUNT
+      used >= (limit + extra) * 60_000L -> GroupStatus.USED_UP
+      else -> GroupStatus.OPEN
+  }
+  val askable = status == GroupStatus.USED_UP || (status == GroupStatus.NOT_TODAY && readDays && !cantCount)
+  ```
+  A 0 day with extra minutes falls through to the same three arms as any limited day. `remainingMs` (:40-45),
+  `groupRunsOutDelayMs` (:122-123) and `groupWarning` (:130-133) need nothing: `limitMinutes` is `0`, not `null`, so
+  the timer and the 5-minute title ("Spill: 5 min igjen") run for the lift's minutes as for any open group.
+- `groupLimitFor` (:59-63) and `applyGroupLifts` (:109-119) are unchanged. `applyGroupLifts` already adds a lift on
+  a 0 day; only `groupStates` ignored it.
+- The report (`TimeRulesRuntime.kt` :322-326) is unchanged: `closed` is `status.closes`, so a 0 day opened by a lift
+  reports `closed: false`, `extra_minutes: 15`.
+- The tiles and the sheet (`AppGroupTiles.kt`) are unchanged but for the ask (§4.3): `groupOf` (:76-80) finds a
+  closed group, so an opened 0 day's apps undim; `lineRes` (:83-87) says "Ikke i dag" for `NOT_TODAY` and "Brukt opp
+  i dag" once the lift's minutes are used.
+
+**The server** (the view; it decides nothing):
+- `handlers/schedules.rs` `group_rows` (:1916): `(Some(0), _)` becomes
+  `(Some(0), r) if r.map_or(true, |r| r.extra_minutes == 0)` -> "Ikke i dag". With the report's extra minutes, a 0
+  day falls through to the existing arms: "Brukt opp" when `used >= 0 + extra` (:1917), "Kan ikke telle nå" (alarm)
+  when the phone reports it closed with time left (:1921: right, the lift can't open it until the access is
+  on), else "5 av 15 min" (:1922-1932, `limit + extra`). The report is the phone's, of the phone's day (`phone_day`),
+  so yesterday's lift never shows on today's row.
+- `app_groups.rs`, `lifts.rs` (`record_group_lift`, :241-301), `time_answers.rs` and Activity's lift line
+  (`device.summary.lift.group_extra`, `lifts.rs` :638-643) change nothing for this: none of them reads the days.
+- The request card names a 0-day ask (§5.1, §5.5), and a save to 0 no longer closes a request (D6).
+
+**The other no-ask cases stay.**
+- **"Kan ikke telle nå"** (`CANT_COUNT`): a yes can't open it. Design 139 D6 keeps the group closed until the usage
+  access is on (or the ledger reads), whatever the minutes, and the fix is the parent's, which the PWA already shows
+  as the group row's orange "Kan ikke telle nå" with its (i). A pill here would send a request whose yes does nothing.
+  This holds on a 0 day too (`askable` needs `!cantCount`).
+- **A group lifted by the pause or the override**: it is open, so there is nothing to ask for. Its tile isn't dimmed
+  (`closed` is false), so the sheet isn't reached; `groupAsk`'s `lifted` check stays as the guard for a sheet left
+  open when the pause starts.
 
 ## 4. The phone
 
@@ -235,16 +348,18 @@ The design below builds (a) for all four.
 /** The group sheet's ask block (design 153 §4.2): design 100's LockAsk, or null - no block. */
 fun groupAsk(group: GroupState, phoneLocked: Boolean, windowOpen: Boolean, enrolled: Boolean,
              state: RequestState, note: AskNote): LockAsk? =
-    if (group.status != GroupStatus.USED_UP || group.lifted || phoneLocked || windowOpen || !enrolled) null
+    if (!group.askable || group.lifted || phoneLocked || windowOpen || !enrolled) null
     else lockAsk(ruleInForce = false, budgetToday = true, windowOpen = false, enrolled = true, state = state, note = note)
 
 fun groupAskStep(group: GroupState, phoneLocked: Boolean, windowOpen: Boolean, enrolled: Boolean,
                  state: RequestState): AskStep =
-    if (group.status == GroupStatus.USED_UP && !group.lifted && !phoneLocked && !windowOpen && enrolled &&
+    if (group.askable && !group.lifted && !phoneLocked && !windowOpen && enrolled &&
         (state == RequestState.Idle || (state is RequestState.Answered && state.canAskAgain))) AskStep.ASK
     else AskStep.IGNORE
 ```
 
+- `group.askable` (§3a, revision 3) is `USED_UP`, or `NOT_TODAY` whose days read and whose time can be counted: the
+  states a yes's minutes would open. It was `status == USED_UP` in revision 2 (Q4 (a)).
 - `phoneLocked` is `snap.lock.locked` (a rule, bedtime, or the used-up budget). The sheet can't be reached
   then, so this is a guard for a stale sheet, not a path (Q3 (a)).
 - `note` is `askNote(state, policy, nowMs, NoteSurface.SCREEN, dayStartMs, AskSource.Group(g))` (QA M1). Today
@@ -277,7 +392,10 @@ renders `groupAsk(...)`:
 | `Note`, `NONE` (Sending, Waiting) | The note as a line, 16 sp, `kid_core_dim`: "Spurt kl. 14:02 · venter på svar" (`ask_note_waiting` / `_sending` / `_offline`). No button |
 | `Note`, `ASK_AGAIN` | The note as a line, 16 sp, `kid_core` ("Pappa svarte nei kl. 14:10", "Mamma ga deg 15 min"), then a 52 dp pill "Spør igjen" (`lock_ask_again`), with a 1.5 dp `kid_accent` ring on no fill (a new `bg_sheet_ask_outline`; the lock's outline is filled with the lock's dark `kid_lock_pill_dim`, which doesn't suit the sheet's ground in Lys) |
 | `Note`, `CAPPED` | The note line when there is one, then "Du har spurt tre ganger i dag." (`lock_ask_capped`), `kid_core_dim`. No button |
-| `null` | The block is gone ("Ikke i dag", "Kan ikke telle nå", a lifted group: the sheet as today) |
+| `null` | The block is gone ("Kan ikke telle nå", a lifted group, a 0 day that a yes can't open: the sheet as today) |
+
+On a 0 day the sheet is "Spill", "Ikke i dag" and the same block (Q4 (b)). The line stays the state; the block says
+the rest. Once the lift's minutes are used, the line is "Brukt opp i dag" (§3a).
 
 - **One binder for both screens.** `LockActivity.renderAsk`'s text and live-region logic moves to a small
   `ui/AskBlock.kt`, `bind(views, ask, look)`. It keeps code QA L2 (only a changed text is set) and L3 (the pill is
@@ -291,7 +409,8 @@ renders `groupAsk(...)`:
   - **the group's own state**: `TimeRulesRuntime.addLockListener`. It is handed every re-check's snapshot, which
     carries `groups`, and `recheck` runs at every accepted policy, the pause's start and end, boundaries, screen-on
     and the group timer. So a raised limit, a pause, a lift or a new day re-renders the sheet, never leaving "Brukt opp
-    i dag" and a dead pill over an open group;
+    i dag" or "Ikke i dag" and a dead pill over an open group; a save that sets today to 0 re-renders it to "Ikke i
+    dag" with the block as it stands (the request stays open, D6);
   - **the request**: `AnchorNotice.addListener`. Its change key widens from `time to state` to `Triple(time, state,
     groupStates)`, so a group record's write (the tap, the upload's verdict, which run outside `recheck`) tells the
     listeners too.
@@ -301,7 +420,8 @@ renders `groupAsk(...)`:
 - **A yes while the sheet is open.** The policy brings the answer and the lift together. The group opens, the tile
   undims, and the sheet's line becomes the note ("Mamma ga deg 15 min") with no block. If the group opens with no
   answer of its own (the parent raised the limit, a pause started), the sheet closes itself. Either way the kid never
-  sees "Brukt opp i dag" over an open group.
+  sees "Brukt opp i dag" or "Ikke i dag" over an open group. A yes on a 0 day is the same path: `NOT_TODAY` becomes
+  `OPEN` with the lift's minutes (§3a).
 - **TalkBack** works as on the time-rule screen. The pill reads "Be om mer tid, knapp" / "Spør igjen, knapp". The
   note lines are polite live regions. The block is two stops at most.
 - **Swipe down closes it**, as every kid sheet. Nothing about the sheet's open or close changes.
@@ -314,7 +434,7 @@ renders `groupAsk(...)`:
 - `timeRequestAnswer` and `afterTimeRequestAnswer` are reused unchanged per record; `uploadStep` takes the source and
   the gone-group `DROP` (§4.1).
 - `reason: "gone"` already falls under `DROPPED`.
-- The status report is unchanged: `time_state.groups[].closed` already tells the parent the group is used up.
+- The status report is unchanged: `time_state.groups[].closed` already tells the parent the group is closed.
 - `STATUS_CAPABILITIES` is unchanged (C1 emptied it; D8).
 
 ## 5. The server
@@ -323,15 +443,18 @@ renders `groupAsk(...)`:
 
 - `TimeRequestBody` gains `#[serde(default)] group_id: Option<i64>`. Without it, every step is today's.
 - With it:
-  - The group is read **inside** the intake's `BEGIN IMMEDIATE`: `SELECT name FROM app_groups WHERE id = ? AND
-    device_id = ?`. If there is no row (another phone's group, a deleted one, a negative id), the answer is `200
+  - The group is read **inside** the intake's `BEGIN IMMEDIATE`: `SELECT name, days_json FROM app_groups WHERE id = ?
+    AND device_id = ?` (revision 3 adds `days_json`). If there is no row (another phone's group, a deleted one, a negative id), the answer is `200
     {"accepted": false, "reason": "gone"}`, with nothing stored and one log line. The phone drops it.
   - `stale` and the cap work as today. The cap's `COUNT(*)` counts every request of the day, of any target (D3).
   - The event `parent_events::extra_time_request_group(device_id, phone, id, asked, group_id, group_name, push)`:
     - the same kind (`extra_time_request`) and `dedup_key` (the phone's id);
     - `ExtraTimeParams` gains `#[serde(default, skip_serializing_if = "Option::is_none")] group_id: Option<i64>` and
       `group: Option<String>` (the name at the ask, a snapshot like `phone`);
-    - `state` is `"group"`, with no `left_minutes` and no `rule`; the server doesn't read the report for it;
+    - `state` is `"group"`, with no `left_minutes` and no `rule`; or `"group_not_today"` (revision 3) when the group's
+      `days` (`time_rules::parse_budget`) give the phone's today 0: the weekday of `phone_zone(report, setup)
+      .today(now)`, the zone the intake's `day_start` already uses. It is the state at the ask, a snapshot like
+      `group`, so the parent sees that a yes opens a day they closed (§5.5). Days that don't read give `"group"`;
     - `target` is `/devices/{id}#ask-g{gid}`;
     - the push is `Push::Now` while news (`EXTRA_TIME_NEWS_MINUTES`), as today.
   - The supersede is per target (D1). See §5.2.
@@ -358,7 +481,8 @@ A small `Target` enum: `Screen` (`json_extract(e.params, '$.group_id') IS NULL`)
   matched (QA L3), and the answer branches on it (§5.3), never on `serde_json::from_str(params).ok()` (today's
   `OpenRequest.params` is `None` for params that don't decode, which would read as screen time). A `superseded`
   request is `AskedAgain` only while a newer request of **its own target** is open; otherwise it is `Gone`
-  ("Forespørselen er ikke åpen lenger."): a deleted group (D6), or a save that set today to 0 or none.
+  ("Forespørselen er ikke åpen lenger."): a deleted group (D6), or a save that set today to no limit (a save to 0
+  leaves the request open, revision 3).
 - `answer_group_with_lift(conn, device_id, day_start, group_id, lift, admin)`: G's open request answered `yes` with
   the lift (D5). It is called inside `record_group_lift`'s transaction.
 - `policy_answer` gains the `Target::Screen` filter, so `answer` stays screen time only (D8). The new
@@ -399,8 +523,10 @@ The redirect is to `#quick` as today (`assert_lands`). No save jumps to the top.
   15 min".
 - `delete_group`: one `BEGIN IMMEDIATE` with `close_group_request` then the `DELETE` (D6). The return and the flash are
   as today (`#groups`, `group_deleted`).
-- `save_group` (QA L8, D6): `write_group`'s `UPDATE` and, when the saved `days` give the phone's today `0` or `null`,
-  `close_group_request`, in one `BEGIN IMMEDIATE`. The return and the flash are as today (`?saved=1#group`).
+- `save_group` (QA L8, D6, revision 3): `write_group`'s `UPDATE` and, when the saved `days` give the phone's today
+  `null`, `close_group_request`, in one `BEGIN IMMEDIATE`. A save to `0` closes nothing (Q4 (b)). The return and the
+  flash are as today (`?saved=1#group`).
+- `record_group_lift` checks nothing new for a 0 day: a lift there now opens the group (§3a).
 
 ### 5.5 The cards (`handlers::devices::ask_card` -> `ask_cards`, `device_detail.html`)
 
@@ -413,8 +539,12 @@ The redirect is to `#quick` as today (`assert_lands`). No save jumps to the top.
   - the title "{phone} ber om mer tid til {group}", with the group's **current** name from `open_group_requests`'
     join (QA L5: a rename after the ask shows the new name). The params' saved name is the fallback where no group row
     is read: Activity, the inbox and the push word an event from its params alone;
-  - the sub-line: the event's own words, which for `state` `group` is the clock alone ("14:02"), since the sheet only
-    asks while used up and "Brukt opp" would say it twice;
+  - the sub-line: the event's own words, which for `state` `group` is the clock alone ("14:02"), since an ask on a
+    used-up group is what a request means and "Brukt opp" would say it twice. For `group_not_today` (revision 3) it
+    is "14:02 · Ikke i dag" (`events.extra_time_request.group_not_today`): the one case where the yes undoes the
+    parent's own choice for the day, so the card says which day it opens. It is a quiet value, not a warning (CLAUDE.md:
+    a choice the parent made is never a warning). Activity and the inbox read the same words; the push stays the
+    clock alone, as today's pushes do;
   - **a quiet (i) only while the phone is locked** (QA M3): `locked` is true when the phone's fresh report
     (`time_answers::fresh_report`) reads as a rule or used-up screen time (`TimeAsk::of` gives `Rule(_)` or `UsedUp`;
     its `lock_reason` is `SCHOOL`, `BEDTIME`, `RULE` or `SCREEN_TIME`). The (i) is the screen-time card's own
@@ -459,8 +589,11 @@ New rows:
   existing `policy_*` rows are. (Design 100 §14.5 named a `TIME_REQUEST_CONTRACT_WRITE` switch; it was never built,
   and this design doesn't add one.)
 - `group_states`: rows `{group, phone_locked, record, count, policy, day, now_ms} -> {state, note, ask}`, run by the
-  launcher's new `GroupAskTest` through `groupState`, `askNote` and `groupAsk`. They cover:
+  launcher's new `GroupAskTest` through `groupState`, `askNote` and `groupAsk`. `group` is the `GroupState` the row
+  starts from, with `askable` as `groupStates` sets it (revision 3). They cover:
   - Idle used up -> Button;
+  - Idle not today (`NOT_TODAY`, `askable`) -> Button (Q4 (b));
+  - a yes on a not-today group, used up again (`limit 0`, `extra 15`, 15 min used) -> "Given" + ASK_AGAIN;
   - Pending, Waiting;
   - a yes -> "Given" + ASK_AGAIN once used up again;
   - a no;
@@ -469,7 +602,8 @@ New rows:
     note is `none` (QA M1);
   - two PENDING group records of today and one accepted screen-time request -> the screen time's `can_ask` is false
     (`pendingElsewhere`, QA L2);
-  - not today / can't count / lifted / phone locked -> none;
+  - can't count / lifted / phone locked -> none; not today without the usage access, and not today from a wrong-size
+    `days` (`askable` false) -> none;
   - a group gone -> none;
   - a screen-time answer that never closes a group record, and the other way round.
 
@@ -481,6 +615,7 @@ The existing rows are unchanged: a screen-time body has no `group_id`, and `answ
 
 | Where | nb | en | Key |
 |---|---|---|---|
+| Kid's sheet, state line | Brukt opp i dag · Ikke i dag | Used up today · Not today | `app_group_used_up`, `app_group_not_today` (exist) |
 | Kid's sheet, button | Be om mer tid | Ask for more time | `anchor_ask_more_time` (exists) |
 | Kid's sheet, notes | Spurt kl. 14:02 · venter på svar / · sender … / · sendes når telefonen er på nett | Asked at 14:02 · waiting for an answer / · sending… / · sends when the phone is online | `ask_note_*` (exist) |
 | Kid's sheet, answers | Mamma ga deg 15 min · Pappa svarte nei kl. 14:10 · Du fikk 15 min mer · Svaret ble nei kl. 14:10 | Mamma gave you 15 min · Pappa said no at 14:10 · You got 15 min more · The answer was no at 14:10 | `ask_note_given*`, `ask_note_no*` (exist) |
@@ -488,6 +623,8 @@ The existing rows are unchanged: a screen-time body has no `group_id`, and `answ
 | PWA card title | {name} ber om mer tid til {group} | {name} asks for more time for {group} | `device.summary.ask.group_title` (new) |
 | PWA card label (aria) | Forespørsel om mer tid til {group} | Request for more time for {group} | `device.summary.ask.group_label` (new) |
 | PWA card sub-line | 14:02 | 14:02 | the event's clock (exists) |
+| PWA card sub-line, a 0-day ask (rev 3) | 14:02 · Ikke i dag | 14:02 · Not today | `events.extra_time_request.group_not_today` (new) |
+| PWA group row, a 0 day opened (rev 3) | 5 av 15 min · Brukt opp | 5 of 15 min · Used up | `device.groups.used_of`, `device.groups.used_up` (exist) |
 | PWA card (i), phone locked | Telefonen er låst nå. Minuttene gjelder bare i dag. | The phone is locked now. The minutes are for today only. | `device.summary.ask.group_locked` (new) |
 | PWA buttons | +15 min · +30 min · +1 t · Nei | +15 min · +30 min · +1 h · No | `device.summary.ask.*` (exist) |
 | Inbox / Activity title | {name} ber om mer tid til {group} | {name} asks for more time for {group} | `events.extra_time_request.group.inbox.title` (new) |
@@ -499,17 +636,22 @@ Checked against the rule:
 - The kid's phone gets **no new words**. The sheet's ask is the time-rule screen's own block, so the kid learns
   one way to ask. "Be om mer tid" needs no group name on a sheet whose heading is the group's name.
 - The card's title says the group once and its sub-line is the clock alone ("Brukt opp" would repeat what the ask
-  means). Its (i) shows only when what the buttons do differs from what they suggest: the phone is locked, so the
+  means). On a 0-day ask it adds "Ikke i dag" (revision 3): two words of state, because there the yes opens a day the
+  parent closed; not a warning and no (i).
+- The kid's 0-day sheet (revision 3) is "Spill", "Ikke i dag" and the pill: the state line in three words, the ask
+  in the block's own words, nothing that explains that a parent can open the day. Its (i) shows only when what the buttons do differs from what they suggest: the phone is locked, so the
   minutes may go unused (QA M3). It sits behind the (i) with no label, as the screen-time card's `pauses` line does.
 - No state line, footer or orange line is added. A request is not a warning.
-- Five new server keys, in `en.json` and `nb.json` alike. The `i18n::tests` (keys and parameters equal) and
+- Six new server keys (revision 3 adds `group_not_today`), in `en.json` and `nb.json` alike. The `i18n::tests` (keys and parameters equal) and
   `nb_pages_have_no_english` (with a group request seeded in `seeded_family`) cover them.
 
 ## 8. Tests (lean)
 
 **Server** (`src/tests/time_request.rs`, unless named otherwise):
 1. The intake with `group_id` stores the event with `group_id`/`group` and `state` `group`, and the push target
-   `#ask-g{gid}`. Another phone's group, a deleted one or `-1` gives `gone`, with nothing stored.
+   `#ask-g{gid}`. Another phone's group, a deleted one or `-1` gives `gone`, with nothing stored. With the group's
+   `days` 0 on the phone's today, `state` is `group_not_today`, and the card's sub-line is "14:02 · Ikke i dag" (nb)
+   / "Not today" (en); the push body stays the clock (revision 3).
 2. The cap is shared: two screen-time requests + one group request, then a fourth of either is `capped`.
 3. The supersede is per target. A group request leaves the screen-time request open, and the other way round. A
    second request of the same group supersedes the first.
@@ -528,8 +670,15 @@ Checked against the rule:
 7. Quick actions' group lift for G answers G's open request, but not H's and not the screen-time one. A budget lift
    doesn't answer a group request.
 8. `delete_group` supersedes the group's open request (`app_groups` tests). A stale card's post then gives
-   `request_gone` with nothing written. A save that sets today to `0`, and one to no limit, closes it the same way; a
-   save that raises today's limit leaves it open. A renamed group's card shows the new name.
+   `request_gone` with nothing written. A save that sets today to no limit closes it the same way. **A save that sets
+   today to `0` leaves it open, and "+15 min" on the card then writes the group lift and the yes** (revision 3,
+   replacing revision 2's "0 closes it"); a save that raises today's limit leaves it open. A renamed group's card
+   shows the new name.
+8b. The 0 day on Device › Time Rules (revision 3; `tests/app_groups.rs`
+   `device_time_rules_shows_todays_state_and_the_setup_line`, which already seeds a report): today 0 with the
+   report's `extra_minutes` 0 -> "Ikke i dag"; `extra_minutes` 15 and `used_minutes` 5 -> "5 av 15 min"; `used_minutes`
+   15 -> "Brukt opp"; `closed: true` with 5 used -> "Kan ikke telle nå" (alarm). Quick actions' group lift on a 0 day
+   is written as on any day (test 7's setup with today at 0).
 9. The policy: `answer` ignores group requests, and `group_answers` holds the newest per group of the phone's day,
    with yesterday's left out. Plus the contract rows (§6) and `policy_json_keys_snapshot`.
 10. Activity, the inbox and the push word a group request ("… ber om mer tid til Spill · Mamma ga 15 min") in nb and
@@ -538,7 +687,20 @@ Checked against the rule:
     group request).
 
 **Launcher** (JVM):
-- `GroupAskTest` runs the contract's `group_states` rows and `groupAskStep`'s gates.
+- `AppGroupStatesTest.the_limit_of_the_weekday` (revision 3; today's :32 and :37 assert `NOT_TODAY` with no extra and
+  stay):
+  - Tuesday's 0 with `extra = 15` -> `OPEN`, `remainingMs` 15 min, not `closed`, `groupRunsOutDelayMs` 15 min + 1 s;
+    with 10 min used, `groupWarning` names it while one of its apps is on screen;
+  - the same with 15 min used -> `USED_UP`, `askable`; Tuesday's 0 with no extra -> `NOT_TODAY`, `askable`;
+  - Tuesday's 0 with `extra = 15` and no access -> `CANT_COUNT`; with no extra and no access -> `NOT_TODAY`, not
+    `askable`;
+  - the wrong-size `days` with `extra = 15` -> `NOT_TODAY`, not `askable` (fail closed);
+  - Wednesday's `null` and `OPEN` -> not `askable`;
+  - **today only**: a group lift applied on a Tuesday ledger (`applyGroupLifts`), then the ledger's next day (a
+    `ScreenTimeLedger` observed on the next date, whose `newDay` clears the groups' extra) with a 0 limit there too
+    -> `NOT_TODAY`, and the lift's id stays applied (no re-add).
+- `GroupAskTest` runs the contract's `group_states` rows and `groupAskStep`'s gates (a 0 day asks, `CANT_COUNT`
+  never does).
 - `TimeRequestsTest`:
   - decodes `request_group`, `policy_group_*` and `group_answers`;
   - checks `uploadStep` `DROP` for a gone group, the prune of another day's or a gone group's records, and no prune
@@ -573,18 +735,22 @@ phone enrolled to the dev server, the PWA by script.
 | G8 | Data and Wi-Fi off, ask | After 15 s "· sendes når telefonen er på nett"; back online it is sent, the card shows, and there is no push if over 30 min old | x | |
 | G9 | Quick actions › Skjermtid › Hva: Spill › +15 with a Spill request open | The card is gone; the sheet says "{name} ga deg 15 min" | x | |
 | G10 | Delete Spill with a request open | The card is gone; the tile is a plain app again; the next sync drops the record (logcat `TimeRequests`) | x | |
-| G11 | Spill set to 0 today ("Ikke i dag"); usage access off ("Kan ikke telle nå") | The sheet has no ask block | x | x |
+| G11 | Usage access off ("Kan ikke telle nå"), Spill limited today, and again with Spill at 0 today | The sheet has no ask block, both times | x | x |
 | G12 | TalkBack on the sheet | "Be om mer tid, knapp"; the note read out after the tap without moving focus | x | |
 | G13 | Lys and Mørk on the kid's phone | The pill and the "Spør igjen" ring read on both sheet grounds (screenshots) | x | |
 | G14 | Sheet open on "Brukt opp i dag"; the parent raises today's limit in the group editor | The open sheet closes itself (no answer of its own) and the tile undims; the card stays (the request is open) | x | |
-| G15 | Sheet open; the parent sets today to 0 | The sheet re-renders to "Ikke i dag" with no block; the card is gone | x | |
+| G15 | Sheet open on "Brukt opp i dag" with a request waiting; the parent sets today to 0 | The sheet re-renders to "Ikke i dag" with the waiting note ("Spurt kl. … · venter på svar"); the card stays (revision 3: the request stays open) | x | |
+| G16 | **A 0 day** (revision 3). Spill at 0 for today and tomorrow, no extra. Tap its dimmed tile, "Be om mer tid"; the parent "+15 min" on the card | Before: the sheet "Spill", "Ikke i dag", "Be om mer tid"; the card "… ber om mer tid til Spill", "hh:mm · Ikke i dag". After one sync: the tile undims, the sheet's line is "{name} ga deg 15 min", the app opens and counts; the PWA's group row "0 av 15 min", then "… av 15 min"; at 10 min the anchor title "Spill: 5 min igjen". At 15 min: the app is cut to Home, the tile dims, the sheet says "Brukt opp i dag" + the note + "Spør igjen"; the row "Brukt opp". Then the clock past midnight (`cmd alarm set-time`, as §6ct): the sheet says "Ikke i dag" with the pill, the tile dimmed, no extra in the report, the row "Ikke i dag" | x | x |
+| G17 | A 0 day, no request: Quick actions › Skjermtid › Hva: Spill › +15 | Spill opens for 15 min, as G16 (one rule for both lifts) | x | |
 
 ## 10. Android 14-17
 
 No new API. The sheet is a `Dialog` already in use (`KidSheetDialog`). The request path, prefs and alarms are
 design 100's. The group's suspend and the dim state are design 139's. No platform behaviour differs between 14 and
 17 for what changes here; the gate still runs on 14 and 16 (§9). Nothing was probed for this design: it reads
-behaviour already gated in design 100 (§11) and design 139 (§6cd-§6cg).
+behaviour already gated in design 100 (§11) and design 139 (§6cd-§6cg). Revision 3's 0 day is a pure change to
+`groupStates` and the server's row: the suspend, the cut and the timer it drives are design 139's, unchanged on every
+version; G16 runs on 14 and 16.
 
 ## 11. Steps and size
 
@@ -593,7 +759,8 @@ behaviour already gated in design 100 (§11) and design 139 (§6cd-§6cg).
    - `time_answers` per target;
    - the answer branch;
    - `insert_group_lift` (with the lift id), `lift_line`'s group branch, Quick actions' answer;
-   - `delete_group`'s and `save_group`'s close;
+   - `delete_group`'s and `save_group`'s close (no limit only, revision 3);
+   - the intake's `group_not_today` state and its sub-line key; `group_rows`' 0-day arm (`schedules.rs` :1916);
    - the cards;
    - `group_answers`;
    - the five strings;
@@ -604,6 +771,8 @@ behaviour already gated in design 100 (§11) and design 139 (§6cd-§6cg).
 
    Server S+.
 2. **The launcher**:
+   - the 0 day in `groupStates` and `GroupState.askable` (`AppGroupPolicy.kt` :18-19, :26-35, :89-95), with
+     `AppGroupStatesTest`;
    - the group records and upload;
    - `GroupAsk.kt`;
    - `askGroupNow`;
@@ -624,8 +793,18 @@ behaviour already gated in design 100 (§11) and design 139 (§6cd-§6cg).
 
 - **Asking from the shade or the Mer tid disc for a group:** it needs a chooser and more words on the kid's phone
   (D2).
-- **The group's state at the ask on the card ("Brukt opp", minutes used):** the sheet asks only when used up, so it
-  would say what the card's existence already says. The parent's Device › Time Rules row has today's minutes.
+- **The group's state at the ask on the card ("Brukt opp", minutes used):** a used-up ask is what a request means,
+  so it would say what the card's existence already says. The parent's Device › Time Rules row has today's minutes.
+  Only a 0-day ask says its state ("Ikke i dag", revision 3).
+- **A yes on a 0 day only from the card, not from Quick actions** (revision 3): two rules for one lift row, which the
+  phone can't tell apart without a new field, and a Quick actions button that keeps doing nothing on a 0 day.
+- **A new lift target for "open a 0 day"** (revision 3): the existing `group` lift already lands in
+  `groupExtraMinutes` on a 0 day; only `groupStates` ignored it. A new target would add contract rows and a second
+  path for the same minutes.
+- **The phone sending the 0-day state in the request body** (revision 3): the server reads the group's `days` at the
+  intake anyway (the name), in the zone the intake already counts the day in, so the body and the contract stay as
+  revision 2 has them.
+- **Q5 (b), the 0 day's minutes counted from the lift** (revision 3): see Q5.
 - **A per-request answer list in place of `answer`** (`answers[]` for every target): cleaner on paper, but it
   rewrites design 100's tested screen-time path and its contract rows. D8 keeps `answer` and adds `group_answers`
   beside it.
@@ -651,3 +830,22 @@ Each finding was checked against `main` 028f128ed before it was taken. All are t
 | L7 | §4.1: the prune runs only with a non-null policy; §8 test. |
 | L8 | Picked: the save closes the request (D6, §5.4) when today becomes 0 or no limit; the (i) stays for the lock only. `standing` gives `Gone` for a `superseded` request with no newer open one of its target, so the stale card's flash is "Forespørselen er ikke åpen lenger.", not "har spurt på nytt". |
 | Nits | 0186, not 0185. No CSS change (the cards' margins collapse to 22 px). No `TIME_REQUEST_CONTRACT_WRITE` (never built): the rows are compared by `the_contract_policies`, and `TimeRequestAnswer::GONE` joins `the_contract_answers`. `titled_group` fits both names under `TITLE_MAX`. `lift_line` gets a `group` branch. §9 no longer names today's emulator window. `askGroupNow` doesn't call `TimeRuleAlarm.schedule`. Q1 says at most three cards are open at once. |
+
+## 14. Revision 3 (the owner's answers, 2026-12-01)
+
+| Where | What changed |
+|---|---|
+| Header, §0 | The owner's answers recorded: Q1 (a), Q2 (a), Q3 (a), **Q4 (b)** over the recommendation. New **Q5**: the time already used on a 0 day (a pause, a day set to 0 after use) comes off the yes, recommended (a) one rule. |
+| §1 | The sheet's line may be "Ikke i dag"; a yes opens a 0 day, Quick actions too. |
+| §2 | Where the code treats a 0 day as closed whatever the extra time: the phone's `groupStates` (`AppGroupPolicy.kt` :91) and the server's `group_rows` (`schedules.rs` :1916), nothing else (`app_groups.rs`, `lifts.rs`, `time_answers.rs` have none). `applyGroupLifts` already adds a lift on a 0 day. |
+| §3 D2 | The ask's gate is `GroupState.askable` (`USED_UP`, or `NOT_TODAY` a yes would open). |
+| §3 D6 (QA L8 revisited) | A save that sets today to 0 **leaves the request open** (a yes opens it); only a save to no limit closes it. `standing`'s `Gone` case follows (§5.2). |
+| §3a (new) | The rule: open while today's time < limit + extra, a 0 limit included once it has extra; today only (the lift is added once to the day first seen; `newDay` clears it). One rule for the card's yes and Quick actions' group lift. Fail closed stays: a wrong-size `days` and `CANT_COUNT` aren't opened by extra. The code: `AppGroupPolicy.kt` :18-19, :26-35 (`askable`), :89-95 (`limit == 0 && (extra == 0 \|\| !readDays)`); `schedules.rs` :1916 (`(Some(0), r) if r.map_or(true, \|r\| r.extra_minutes == 0)`). "Kan ikke telle nå" and a lifted group keep no ask, with the reasons. |
+| §4.2, §4.3 | `groupAsk`/`groupAskStep` read `askable`; the sheet's 0-day form ("Spill", "Ikke i dag", the block); a save to 0 re-renders the open sheet with its block. |
+| §5.1, §5.5 | The intake reads `days_json` and stores `state` `group_not_today` for a 0-day ask; the card's sub-line "14:02 · Ikke i dag". The push stays the clock. |
+| §5.2, §5.4 | `Gone` for a save to no limit only; `save_group` closes on `null` only; `record_group_lift` unchanged. |
+| §6 | `group_states` rows: a 0-day ask -> Button; a yes on a 0 day used up -> ASK_AGAIN; a 0 day without access or with wrong-size days -> none. |
+| §7 | Copy table: the sheet's state line, the 0-day sub-line (one new key, `events.extra_time_request.group_not_today`: "Ikke i dag" / "Not today"), the PWA row on an opened 0 day (existing keys). Six new server keys in all. |
+| §8 | Server test 1 (the 0-day state and sub-line), test 8 (a save to 0 leaves the request open and a yes lands), new 8b (`group_rows` on a 0 day). Launcher `AppGroupStatesTest` (the 0 day opened, used up, `CANT_COUNT`, wrong-size days, `askable`, today only). |
+| §9 | G11 (no ask on "Kan ikke telle nå", limited and 0); G15 (a save to 0 keeps the request); **G16** (a 0-day ask, +15, open 15 min, used up, closed again past midnight; on 16 and 14); G17 (Quick actions opens a 0 day). |
+| §10-§12 | 14-17: pure logic, G16 on both. Steps name the new lines. Not chosen: Quick actions apart, a new lift target, the state in the body, Q5 (b). |
