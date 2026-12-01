@@ -8,6 +8,7 @@ import com.kidslauncher.mdm.server.ServerJson
 import com.kidslauncher.mdm.server.dto.TimeRequestAnswer
 import com.kidslauncher.mdm.server.dto.TimeRequestBody
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import java.security.SecureRandom
 
 /*
@@ -15,6 +16,8 @@ import java.security.SecureRandom
  * record, the phone's own count of three a day (D5), the state the notice and the time-rule screen show, the tap's step
  * and the server's answer - and the glue that keeps them in device-protected prefs and uploads with the sync. One
  * request is open at a time, until a parent answers it (the policy's `time_policy.answer`) or the phone's day ends.
+ * Design 153: each app group has its own request beside screen time's (D1; `group_records_v1`, answered by the
+ * policy's `time_policy.group_answers`), asked from the group's sheet; the day's three are shared by every target (D3).
  * Nothing personal: an id, instants, counts.
  */
 
@@ -22,14 +25,19 @@ import java.security.SecureRandom
  * i dag." says three (`lock_ask_capped`, pinned in `TimeRequestsTest`). */
 const val TIME_REQUESTS_A_DAY = 3
 
-/** The request's own record. [day] is the ledger's day it was asked on. */
+/** The request's own record. [day] is the ledger's day it was asked on; [groupId] (design 153) the app group it asks
+ * for, `null` for screen time (never encoded, so `record_v1` is as before). */
 @Serializable
 data class TimeRequestRecord(
     val id: String,
     val askedAtMs: Long,
     val day: String,
     val state: TimeRequestPhase,
-)
+    val groupId: Long? = null,
+) {
+    /** Whose request this is. */
+    val source: AskSource get() = groupId?.let { AskSource.Group(it) } ?: AskSource.Screen
+}
 
 @Serializable
 enum class TimeRequestPhase { PENDING, ASKED }
@@ -61,14 +69,23 @@ sealed interface RequestState {
  * The request's state on the ledger's [day] with [policy] (its answer and lifts; design 100 §14.1). A record of today
  * is open - Pending or Waiting - until the policy carries a parent's answer to its id; then it is Answered. With
  * no record of today: Capped when today's accepted count is [TIME_REQUESTS_A_DAY], else Idle. No time limit: the
- * day's end closes it (another day's record is no record).
+ * day's end closes it (another day's record is no record). Design 153: [source] names the answer read (screen time's
+ * `answer`, or the group's `group_answers` entry); [pendingElsewhere] the other targets' requests of today still on
+ * their way (QA L2), which count toward the day's three as the accepted ones do.
  */
-fun requestState(record: TimeRequestRecord?, count: TimeRequestCount?, day: String?, policy: TimePolicy?): RequestState {
+fun requestState(
+    record: TimeRequestRecord?,
+    count: TimeRequestCount?,
+    day: String?,
+    policy: TimePolicy?,
+    source: AskSource = AskSource.Screen,
+    pendingElsewhere: Int = 0,
+): RequestState {
     if (day == null) return RequestState.Idle
     val accepted = count?.takeIf { it.day == day }?.accepted ?: 0
-    val canAskAgain = accepted < TIME_REQUESTS_A_DAY
+    val canAskAgain = accepted + pendingElsewhere < TIME_REQUESTS_A_DAY
     if (record != null && record.day == day) {
-        val answered = policy?.answer?.takeIf { it.requestId == record.id }?.let { answerState(it, policy, canAskAgain) }
+        val answered = source.answer(policy)?.takeIf { it.requestId == record.id }?.let { answerState(it, policy, canAskAgain) }
         if (answered != null) return answered
         return when (record.state) {
             TimeRequestPhase.PENDING -> RequestState.Pending(record.askedAtMs)
@@ -77,6 +94,16 @@ fun requestState(record: TimeRequestRecord?, count: TimeRequestCount?, day: Stri
     }
     return if (canAskAgain) RequestState.Idle else RequestState.Capped
 }
+
+/** Design 153 QA L2: today's PENDING records of targets other than [source] - asks not yet taken by the server, so not
+ * in the accepted count, that the day's three must still count. */
+fun pendingElsewhere(records: List<TimeRequestRecord>, day: String?, source: AskSource): Int =
+    records.count { it.day == day && it.state == TimeRequestPhase.PENDING && it.source != source }
+
+/** Design 153 §4.1: the group records kept - with a policy only (QA L7: never judged off a missing one), today's whose
+ * group is still the phone's; another day's or a gone group's go, whatever their phase. */
+fun prunedGroupRecords(records: List<TimeRequestRecord>, day: String?, policy: TimePolicy?): List<TimeRequestRecord> =
+    if (policy == null) records else records.filter { r -> r.day == day && policy.groups.any { it.id == r.groupId } }
 
 /** [answer] as an Answered state: "no", or "yes" with its minutes (the answer's own, else its lift's); `null` for an
  * answer word this launcher doesn't know (the request stays open). */
@@ -160,10 +187,13 @@ enum class UploadStep {
     COUNT,
 }
 
-/** The step for [record] on the ledger's [day], with [policy] the policy just fetched. */
+/** The step for [record] on the ledger's [day], with [policy] the policy just fetched. Design 153: a group's record
+ * reads its group's answer, and is dropped unsent when its group is no longer in the policy (D6). */
 fun uploadStep(record: TimeRequestRecord?, count: TimeRequestCount?, day: String?, policy: TimePolicy?): UploadStep {
     if (record == null || record.state != TimeRequestPhase.PENDING) return UploadStep.NONE
-    return when (requestState(record, count, day, policy)) {
+    val group = record.groupId
+    if (group != null && policy != null && policy.groups.none { it.id == group }) return UploadStep.DROP
+    return when (requestState(record, count, day, policy, record.source)) {
         is RequestState.Pending -> UploadStep.SEND
         is RequestState.Answered -> UploadStep.COUNT
         else -> UploadStep.DROP
@@ -195,6 +225,57 @@ fun afterTimeRequestAnswer(
     TimeRequestVerdict.RETRY -> record to count
 }
 
+/** Design 153 §4.1: where the upload reads and writes the records (the prefs on the phone, a map in a test). */
+interface TimeRequestStore {
+    /** Screen time's record and the groups'. */
+    fun records(): List<TimeRequestRecord>
+
+    fun count(): TimeRequestCount?
+
+    /** Under one lock: [change] of [source]'s current record and the count; a non-null result is written. True when
+     * written. */
+    fun update(source: AskSource, change: (TimeRequestRecord?, TimeRequestCount?) -> Pair<TimeRequestRecord?, TimeRequestCount?>?): Boolean
+
+    /** Under one lock: the group records [keep] returns are kept. True when any went. */
+    fun keepGroups(keep: (List<TimeRequestRecord>) -> List<TimeRequestRecord>): Boolean
+}
+
+/**
+ * The upload (design 100 §14.1, design 153 QA M2): the group records pruned ([prunedGroupRecords]), then every
+ * PENDING record - screen time's and each group's, one POST each through [send] (`(HTTP code, body)`, `null` code: no
+ * answer) - by its [uploadStep], and [timeRequestAnswer]'s verdict written back to its own place, only to the record
+ * that was sent ([recordAfterUpload]). Nothing ends the loop early: a RETRY leaves the rest to go. True when anything
+ * changed.
+ */
+suspend fun uploadRequests(
+    store: TimeRequestStore,
+    day: String?,
+    policy: TimePolicy?,
+    log: (String) -> Unit = {},
+    send: suspend (TimeRequestBody) -> Pair<Int?, String?>,
+): Boolean {
+    var changed = store.keepGroups { prunedGroupRecords(it, day, policy) }
+    for (record in store.records().filter { it.state == TimeRequestPhase.PENDING }) {
+        val verdict = when (uploadStep(record, store.count(), day, policy)) {
+            UploadStep.NONE -> continue
+            // Another day's, or its group gone: nothing sent.
+            UploadStep.DROP -> TimeRequestVerdict.DROPPED
+            // Code QA L1: the server took it - the day's count follows, so a fourth tap isn't offered.
+            UploadStep.COUNT -> TimeRequestVerdict.ACCEPTED
+            UploadStep.SEND -> {
+                val (code, body) = send(TimeRequestBody(record.id, record.askedAtMs, record.groupId))
+                timeRequestAnswer(code, body).also {
+                    log("Request for more time${if (record.groupId != null) " (app group)" else ""}: $it${code?.let { c -> " (HTTP $c)" } ?: ""}")
+                }
+            }
+        }
+        if (verdict == TimeRequestVerdict.RETRY) continue
+        // Only the record that was sent: a newer one written meanwhile stays.
+        if (store.update(record.source) { current, count -> recordAfterUpload(current, record.id, count, verdict) }) changed = true
+    }
+    return changed
+}
+
 /** A new request's id: 32 lowercase hex characters. */
 fun newTimeRequestId(random: SecureRandom = SecureRandom()): String {
     val bytes = ByteArray(16).also(random::nextBytes)
@@ -207,6 +288,9 @@ private const val LOG_TAG = "TimeRequests"
 private const val PREFS = "time_request"
 private const val RECORD_KEY = "record_v1"
 private const val COUNT_KEY = "count_v1"
+
+/** Design 153 §4.1: the group requests, a JSON list with at most one record per group. */
+private const val GROUP_RECORDS_KEY = "group_records_v1"
 
 /** The Android side: the record and the count in DE prefs, the tap, the upload with the sync. */
 object TimeRequests {
@@ -228,6 +312,13 @@ object TimeRequests {
     fun count(context: Context): TimeRequestCount? =
         read(prefs(context), COUNT_KEY) { ServerJson.decodeFromString(TimeRequestCount.serializer(), it) }
 
+    private val groupListSerializer = ListSerializer(TimeRequestRecord.serializer())
+
+    /** Design 153: the group requests (at most one per group). */
+    @Synchronized
+    fun groupRecords(context: Context): List<TimeRequestRecord> =
+        read(prefs(context), GROUP_RECORDS_KEY) { ServerJson.decodeFromString(groupListSerializer, it) }.orEmpty()
+
     @Synchronized
     private fun write(context: Context, record: TimeRequestRecord?, count: TimeRequestCount?) {
         val edit = prefs(context).edit()
@@ -236,13 +327,59 @@ object TimeRequests {
         if (!edit.commit()) Log.w(LOG_TAG, "Couldn't save the request for more time")
     }
 
+    /** Design 153: the group list as [records] and the count, in one `commit()`. */
+    @Synchronized
+    private fun writeGroups(context: Context, records: List<TimeRequestRecord>, count: TimeRequestCount?) {
+        val edit = prefs(context).edit()
+        if (records.isEmpty()) edit.remove(GROUP_RECORDS_KEY) else edit.putString(GROUP_RECORDS_KEY, ServerJson.encodeToString(groupListSerializer, records))
+        if (count == null) edit.remove(COUNT_KEY) else edit.putString(COUNT_KEY, ServerJson.encodeToString(TimeRequestCount.serializer(), count))
+        if (!edit.commit()) Log.w(LOG_TAG, "Couldn't save the request for more time for an app group")
+    }
+
+    /** [source]'s stored record: screen time's, or its group's entry. */
+    @Synchronized
+    private fun recordOf(context: Context, source: AskSource): TimeRequestRecord? = when (source) {
+        AskSource.Screen -> record(context)
+        is AskSource.Group -> groupRecords(context).firstOrNull { it.groupId == source.id }
+    }
+
+    /** [source]'s record replaced by [record] (`null`: removed), with the count. */
+    @Synchronized
+    private fun writeOf(context: Context, source: AskSource, record: TimeRequestRecord?, count: TimeRequestCount?) {
+        when (source) {
+            AskSource.Screen -> write(context, record, count)
+            is AskSource.Group -> writeGroups(context, groupRecords(context).filter { it.groupId != source.id } + listOfNotNull(record), count)
+        }
+    }
+
     /** The state for [snap] (its ledger's day, its policy's answer and lifts). */
     fun state(context: Context, snap: TimeRulesRuntime.Snapshot): RequestState =
         state(context, snap.ledger?.day, snap.policy)
 
-    /** The state on the ledger's [day] with [policy]. */
+    /** Screen time's state on the ledger's [day] with [policy]; the groups' asks on their way count (QA L2). */
     fun state(context: Context, day: String?, policy: TimePolicy?): RequestState =
-        requestState(record(context), count(context), day, policy)
+        stateOf(context, AskSource.Screen, day, policy)
+
+    /** Design 153 §4.1: group [groupId]'s state on the ledger's [day] with [policy]. */
+    fun groupState(context: Context, groupId: Long, day: String?, policy: TimePolicy?): RequestState =
+        stateOf(context, AskSource.Group(groupId), day, policy)
+
+    /** Each of [policy]'s groups' state (the notice's change key, §4.3: a group record's write tells the listeners). */
+    fun groupStates(context: Context, day: String?, policy: TimePolicy?): Map<Long, RequestState> {
+        val groups = policy?.groups.orEmpty()
+        if (groups.isEmpty()) return emptyMap()
+        val all = listOfNotNull(record(context)) + groupRecords(context)
+        val count = count(context)
+        return groups.associate { g ->
+            val source = AskSource.Group(g.id)
+            g.id to requestState(all.firstOrNull { it.groupId == g.id }, count, day, policy, source, pendingElsewhere(all, day, source))
+        }
+    }
+
+    private fun stateOf(context: Context, source: AskSource, day: String?, policy: TimePolicy?): RequestState {
+        val all = listOfNotNull(record(context)) + groupRecords(context)
+        return requestState(all.firstOrNull { it.source == source }, count(context), day, policy, source, pendingElsewhere(all, day, source))
+    }
 
     /** When the shade's note changes next by itself, for the boundary alarm ([noteChangeMs], QA R2-L3: a stored
      * instant, no handler). */
@@ -274,56 +411,73 @@ object TimeRequests {
     }
 
     /**
-     * With the sync, after the status report (`performMdmSync`, behind the sync mutex): a PENDING record of today still
-     * open is posted, and [timeRequestAnswer] decides; another day's goes unsent. The notice is refreshed after any change.
+     * Design 153 §4.1: the group sheet's tap - with [groupAskStep]'s ASK a new PENDING record for [groupId], replacing
+     * that group's old one (answered, or another day's); else one debug line and nothing.
+     */
+    @Synchronized
+    fun askGroup(context: Context, groupId: Long, enrolled: Boolean, windowOpen: Boolean, snap: TimeRulesRuntime.Snapshot): Boolean {
+        val group = snap.groups.firstOrNull { it.id == groupId }
+        val day = snap.ledger?.day
+        val state = groupState(context, groupId, day, snap.policy)
+        if (group == null || day == null ||
+            groupAskStep(group, snap.lock.locked, windowOpen, enrolled, state) == AskStep.IGNORE
+        ) {
+            Log.d(LOG_TAG, "A tap on a group's \"Be om mer tid\" ignored")
+            return false
+        }
+        val record = TimeRequestRecord(
+            id = newTimeRequestId(), askedAtMs = snap.clocks.wallMs, day = day, state = TimeRequestPhase.PENDING, groupId = groupId,
+        )
+        writeOf(context, record.source, record, count(context))
+        return true
+    }
+
+    /** The prefs as the upload's [TimeRequestStore]: every change under this object's lock, one `commit()` each. */
+    private fun store(context: Context) = object : TimeRequestStore {
+        override fun records(): List<TimeRequestRecord> = listOfNotNull(record(context)) + groupRecords(context)
+
+        override fun update(
+            source: AskSource,
+            change: (TimeRequestRecord?, TimeRequestCount?) -> Pair<TimeRequestRecord?, TimeRequestCount?>?,
+        ): Boolean = synchronized(this@TimeRequests) {
+            val (next, count) = change(recordOf(context, source), count(context)) ?: return false
+            writeOf(context, source, next, count)
+            true
+        }
+
+        override fun keepGroups(keep: (List<TimeRequestRecord>) -> List<TimeRequestRecord>): Boolean = synchronized(this@TimeRequests) {
+            val now = groupRecords(context)
+            val kept = keep(now)
+            if (kept.size == now.size) return false
+            Log.i(LOG_TAG, "Dropped ${now.size - kept.size} group request(s) of another day or a gone group")
+            writeGroups(context, kept, count(context))
+            true
+        }
+
+        override fun count(): TimeRequestCount? = this@TimeRequests.count(context)
+    }
+
+    /**
+     * With the sync, after the status report (`performMdmSync`, behind the sync mutex): [uploadRequests] over the
+     * stored records - screen time's and each group's (design 153 QA M2). The notice is refreshed once after any change.
      */
     suspend fun upload(context: Context, api: MdmApi) {
-        val record = record(context) ?: return
-        if (record.state != TimeRequestPhase.PENDING) return
+        if (record(context)?.state != TimeRequestPhase.PENDING && groupRecords(context).isEmpty()) return
         // Q-3: the policy this sync just fetched - an answer that came while it waited.
         val policy = com.kidslauncher.mdm.server.KidModeEnforcer.timePolicyOf(com.kidslauncher.mdm.server.currentPolicyDecision().policy)
         val day = policy?.let { TimeRulesRuntime.ledger(context, it).day }
-        when (uploadStep(record, count(context), day, policy)) {
-            UploadStep.NONE -> return
-            UploadStep.DROP -> {
-                // Another day's: nothing sent.
-                synchronized(this) {
-                    if (record(context)?.id == record.id) write(context, null, count(context))
-                }
-                changed(context)
-                return
+        val changed = uploadRequests(store(context), day, policy, log = { Log.i(LOG_TAG, it) }) { body ->
+            try {
+                val response = api.sendTimeRequest(body)
+                response.code() to response.body()?.use { it.string() }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(LOG_TAG, "The request for more time didn't get through: ${e.javaClass.simpleName}")
+                null to null
             }
-            UploadStep.COUNT -> {
-                // Code QA L1: the server took it - the day's count follows, so a fourth tap isn't offered.
-                synchronized(this) {
-                    val (next, count) = recordAfterUpload(record(context), record.id, count(context), TimeRequestVerdict.ACCEPTED) ?: return
-                    write(context, next, count)
-                }
-                changed(context)
-                return
-            }
-            UploadStep.SEND -> {}
         }
-        var code: Int? = null
-        var body: String? = null
-        try {
-            val response = api.sendTimeRequest(TimeRequestBody(record.id, record.askedAtMs))
-            code = response.code()
-            body = response.body()?.use { it.string() }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(LOG_TAG, "The request for more time didn't get through: ${e.javaClass.simpleName}")
-        }
-        val verdict = timeRequestAnswer(code, body)
-        Log.i(LOG_TAG, "Request for more time: $verdict${code?.let { " (HTTP $it)" } ?: ""}")
-        if (verdict == TimeRequestVerdict.RETRY) return
-        synchronized(this) {
-            // Only the record that was sent: a newer one written meanwhile stays.
-            val (next, count) = recordAfterUpload(record(context), record.id, count(context), verdict) ?: return
-            write(context, next, count)
-        }
-        changed(context)
+        if (changed) changed(context)
     }
 
     /** The record changed: the notice again, and the boundary alarm for the note's next change (Q-4, QA R2-L3). */

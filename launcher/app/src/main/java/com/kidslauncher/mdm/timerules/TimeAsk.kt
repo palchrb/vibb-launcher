@@ -47,17 +47,53 @@ object TimeAsk {
     }
 
     /**
+     * Design 153 §4.2: the app group sheet's tap - the group's one request path, beside [askNow]. A fresh snapshot, a
+     * PENDING record for [groupId] when `groupAskStep` says so, the notice's listeners told (the open sheet re-renders
+     * from the record: "Spurt kl. 14:02 · sender …"), then - only for a new request - a sync that posts it. No boundary
+     * alarm: its note instants are the shade's (screen time); the sheet re-renders at its own 15-second mark. Any
+     * thread; never throws. True when a request was made.
+     */
+    fun askGroupNow(context: Context, groupId: Long): Boolean {
+        val app = context.applicationContext
+        return try {
+            val snap = TimeRulesRuntime.snapshot(app, currentPolicyDecision().policy)
+            val asked = TimeRequests.askGroup(app, groupId, LauncherPreferences.mdm().enrolled(), windowOpen(), snap)
+            AnchorNotice.refresh(app, snap)
+            if (asked) SyncRunner.request(app, "time_request")
+            asked
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "The request for more time for an app group failed: ${e.javaClass.simpleName}")
+            false
+        }
+    }
+
+    /** Design 153 §4.3: what a group's sheet shows - the [group] now, its [ask] block ([groupAsk]) and its [note] (the
+     * screen's, no time limit, for the group's own answer and gifts), at the snapshot's [nowMs]. */
+    data class GroupSheet(val group: GroupState, val ask: LockAsk?, val note: AskNote, val nowMs: Long)
+
+    /** [snap]'s group [groupId] as its sheet shows it; `null`: not in the policy any more. */
+    fun groupSheetFor(context: Context, snap: TimeRulesRuntime.Snapshot, groupId: Long): GroupSheet? {
+        val group = snap.groups.firstOrNull { it.id == groupId } ?: return null
+        val state = TimeRequests.groupState(context, groupId, snap.ledger?.day, snap.policy)
+        val note = askNote(state, snap.policy, snap.clocks.wallMs, NoteSurface.SCREEN, dayStart(snap), AskSource.Group(groupId))
+        return GroupSheet(group, groupAsk(group, snap.lock.locked, windowOpen(), LauncherPreferences.mdm().enrolled(), state, note), note, snap.clocks.wallMs)
+    }
+
+    /** The ledger day's start in the snapshot's zone (a gift of today on the screen's note), `null` without a day. */
+    private fun dayStart(snap: TimeRulesRuntime.Snapshot): Long? = try {
+        snap.ledger?.day?.let { LocalDate.parse(it).atStartOfDay(snap.zone).toInstant().toEpochMilli() }
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
      * The time-rule screen's ask block for [snap] ([lockAsk]): [ruleInForce] the screen names a rule (D4: the used-up
      * budget's screen only); the note with no time limit (D12, `NoteSurface.SCREEN`), a gift of today counted from the
      * ledger day's start in the snapshot's zone.
      */
     fun lockAskFor(context: Context, snap: TimeRulesRuntime.Snapshot, ruleInForce: Boolean): LockAsk? {
         val state = TimeRequests.state(context, snap)
-        val dayStart = try {
-            snap.ledger?.day?.let { LocalDate.parse(it).atStartOfDay(snap.zone).toInstant().toEpochMilli() }
-        } catch (e: Exception) {
-            null
-        }
+        val dayStart = dayStart(snap)
         val note = askNote(state, snap.policy, snap.clocks.wallMs, NoteSurface.SCREEN, dayStart)
         return lockAsk(
             ruleInForce,

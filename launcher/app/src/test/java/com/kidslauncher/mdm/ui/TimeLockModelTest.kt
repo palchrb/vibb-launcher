@@ -300,12 +300,15 @@ class TimeLockModelTest {
         assertTrue(body(activity, "override fun onStart()").contains("AnchorNotice.addListener(askListener)"))
         assertTrue(body(activity, "override fun onStop()").contains("AnchorNotice.removeListener(askListener)"))
         assertTrue(body(activity, "private fun render()").contains("TimeAsk.lockAskFor(this, it, ruleInForce = rule != null)"))
-        // Code QA L2/L3: a live region's text is set only when it changed; the pill keeps TalkBack's focus.
+        // Design 153 §4.3: the block's one binder, shared with the group sheet, in the screen's own look.
         val renderAsk = body(activity, "private fun renderAsk(ask: LockAsk?)")
-        assertTrue(renderAsk, "if (button.text.toString() != text) button.text = text" in renderAsk)
-        assertTrue(renderAsk, "if (line.text.toString() != note.orEmpty()) line.text = note" in renderAsk)
-        assertTrue(renderAsk, "button.isFocusable = true" in renderAsk)
-        assertFalse(renderAsk, "isFocusable = clickable" in renderAsk)
+        assertTrue(renderAsk, "AskBlock.bind(this, AskViews(binding.lockAsk, binding.lockAskLine, binding.lockAskButton, binding.lockAskCapped), ask, AskBlock.LOCK)" in renderAsk)
+        // Code QA L2/L3: a live region's text is set only when it changed; the pill keeps TalkBack's focus.
+        val bind = body(code("java/com/kidslauncher/mdm/ui/AskBlock.kt"), "fun bind(context: Context, views: AskViews, ask: LockAsk?, look: AskLook)")
+        assertTrue(bind, "if (pill.text.toString() != shown.pillText) pill.text = shown.pillText" in bind)
+        assertTrue(bind, "if (line.text.toString() != shown.line.orEmpty()) line.text = shown.line" in bind)
+        assertTrue(bind, "pill.isFocusable = true" in bind)
+        assertFalse(bind, "isFocusable = clickable" in bind)
     }
 
     /** Launcher round L6 (the user, 2026-10-26: the screen looked dated next to the lock glance): the glance's face. */

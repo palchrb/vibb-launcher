@@ -1,6 +1,6 @@
 # 153 - The kid asks for more time for an app group (used up, or "Ikke i dag")
 
-Status: design, **revision 3**, 2026-12-01 (branch `design-153r3`), read against `main` 577595cab. Not built.
+Status: design, **revision 3**, 2026-12-01 (branch `design-153r3`), read against `main` 577595cab. Built on `build-153` (§15, the build notes).
 Revision 2 takes the design QA of revision 1 (dcead55c6; 0 High, 4 Medium, 8 Low, nits); §13 maps each finding.
 Revision 3 builds the owner's answers to Q1-Q4 (2026-12-01): Q4 (b), the ask on "Ikke i dag" too, so a yes opens a
 0-minute day (§3a). §14 lists every change.
@@ -849,3 +849,49 @@ Each finding was checked against `main` 028f128ed before it was taken. All are t
 | §8 | Server test 1 (the 0-day state and sub-line), test 8 (a save to 0 leaves the request open and a yes lands), new 8b (`group_rows` on a 0 day). Launcher `AppGroupStatesTest` (the 0 day opened, used up, `CANT_COUNT`, wrong-size days, `askable`, today only). |
 | §9 | G11 (no ask on "Kan ikke telle nå", limited and 0); G15 (a save to 0 keeps the request); **G16** (a 0-day ask, +15, open 15 min, used up, closed again past midnight; on 16 and 14); G17 (Quick actions opens a 0 day). |
 | §10-§12 | 14-17: pure logic, G16 on both. Steps name the new lines. Not chosen: Quick actions apart, a new lift target, the state in the body, Q5 (b). |
+
+## 15. Build notes (branch `build-153`, 2026-12-01)
+
+Revision 3 had no design QA of its own, so §3a and §14 were checked against the code before the build (`main`
+f075a7491):
+- **The phone** (`AppGroupPolicy.kt`): the cited lines hold. `groupStates`' `limit == 0 -> NOT_TODAY` was the only place
+  that closed a 0 day whatever the extra; `groupLimitFor` gives a wrong-size `days` 0; `applyGroupLifts` adds a lift on
+  any day; `remainingMs`, `groupRunsOutDelayMs` and `groupWarning` read `limitMinutes` as 0, not `null`, so they need
+  nothing; `ScreenTime.kt`'s `newDay` clears `groupExtraMinutes`; the report's `closed` is `status.closes`. §3a's `when`
+  and `askable` are built as written.
+- **The server** (`schedules.rs` `group_rows`): `(Some(0), _)` was the one "closed whatever the extra"; the arm is now
+  `(Some(0), r) if r.is_none_or(|r| r.extra_minutes == 0)`, and a 0 day with the report's extra falls through to the
+  existing arms ("5 av 15 min", "Brukt opp", "Kan ikke telle nå"), test 8b. Nothing was wrong in §3a or §14.
+
+Where the build chose differently from the note, and why:
+- **The cap before the group** (§5.1): the intake counts the day's requests before it reads the group, so a request
+  that is both over the cap and for a gone group answers `capped`. Both drop the record; `capped` also sets the phone's
+  count to three, which is true either way.
+- **`standing`'s `Gone`** (§5.2): a `superseded` request is `AskedAgain` while a newer request of its own target was
+  asked after it (whether or not that one is still open), else `Gone`. The note's "only while a newer request of its
+  target is open" would turn screen time's stale card into "no longer open" once the newer one is answered, a change
+  to design 100's flash; this way screen time's reads as before, and a group's closed by a delete or a save to no limit
+  is `Gone` (`request_gone`), as D6 wants.
+- **The title** (§5.1, `titled_group`): clipping the group to 40 and fitting the phone's name into the rest left no room
+  for the phone at all (27 characters of words + 40 > 60). The phone's name is cut to what is left, but never under 16
+  characters; then the group is cut instead ("Anna Sofie Marg… asks for more time for Spill og film …").
+- **The source, not the answer** (§4.1): `requestState(…, source: AskSource, pendingElsewhere)` takes the source (which
+  names the answer) rather than an `answer` parameter, so one value picks the answer for `requestState`, `askNote`,
+  `givenLift`, `liftBy` and `noteChangeMs` alike; `uploadStep` reads the source from the record (`TimeRequestRecord.source`).
+  On the launcher `group_answers` decodes into `TimeAnswer` with `groupId` (no second type).
+- **The upload loop** (§4.1, QA M2): the loop is a pure `uploadRequests(store, day, policy, send)` over a
+  `TimeRequestStore` (the prefs on the phone, under `TimeRequests`' lock; a map in `TimeRequestsTest`), and `send` is the
+  POST - a JVM test without a fake `MdmApi`. A DROP and a COUNT go through the same write as a verdict
+  (`recordAfterUpload` with DROPPED/ACCEPTED: only the record that was read). `TimeRequestsTest`'s source scan of the
+  old glue became a behaviour test of the same rule (mutation L15).
+- **The sheet's waiting note** (§4.3): it is shown in the pill's own view with no background, `kid_core_dim`, 16 sp,
+  start-aligned 2 dp in (the sheet's look), not in a separate line: TalkBack's focus stays on the view as "Be om mer
+  tid" turns into "Spurt kl. … · sender …" (code QA L3), as on the time-rule screen.
+- **`group_answers` isn't joined to `app_groups`**: an answer of a group deleted since is harmless on the phone (no
+  sheet reads it) and drops out with the day.
+- **No min-server bump in the code** (D8, §11): `server/Cargo.toml` stays 0.99.0. `server-v0.99.0` is tagged before
+  this branch and `server/src` changed since, so `scripts/min-server.sh launcher` answers 0.99.1 (its case 5: any server
+  released after 0.99.0) - a launcher RC built from this branch needs the next server release, which carries 153. The
+  server's version is bumped at release as usual.
+
+Emulator rows G1-G17 (§9) are written up as `docs/testing/emulator.md` §6cx; none has run.

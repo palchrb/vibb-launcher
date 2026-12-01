@@ -128,6 +128,12 @@ class TimeLeftNoticeTest {
             .filter { Regex("""TimeRequests\.ask\(""").containsMatchIn(it.readText()) }
             .map { it.relativeTo(java).path }.toList()
         assertEquals(listOf("timerules/TimeAsk.kt"), asking)
+        // Design 153 §4.2: a group's one path, beside it - the group sheet's tap through `TimeAsk.askGroupNow`.
+        assertTrue(source("timerules/AppGroupTiles.kt").contains("TimeAsk.askGroupNow(activity, group.id)"))
+        val groupAsking = java.walk().filter { it.isFile && it.extension == "kt" }
+            .filter { Regex("""TimeRequests\.askGroup\(""").containsMatchIn(it.readText()) }
+            .map { it.relativeTo(java).path }.toList()
+        assertEquals(listOf("timerules/TimeAsk.kt"), groupAsking)
     }
 
     /** Q100-H1, Q100-L3: the listeners (the time-rule screen) are told on the main thread, whatever thread the refresh

@@ -40,6 +40,56 @@ class AppGroupStatesTest {
         assertFalse(groupsLimit(null))
     }
 
+    /** Design 153 §3a (revision 3, Q4 (b)): a 0 day opens with a lift's extra minutes, as any limited day (0 + extra),
+     * today only; a day list that doesn't read, or a time that can't be counted, stays closed; [GroupState.askable] is
+     * what a yes's minutes would open. */
+    @Test
+    fun a_zero_day_opens_with_extra_minutes_today_only() {
+        val tuesday = "2026-11-24"
+        val opened = state(ledger(day = tuesday, extra = 15))
+        assertEquals(GroupStatus.OPEN, opened.status)
+        assertFalse(opened.closed)
+        assertEquals(15 * 60_000L, opened.remainingMs)
+        assertEquals(15 * 60_000L + 1_000L, groupRunsOutDelayMs(listOf(opened)))
+        assertFalse(opened.askable)
+        val ten = state(ledger(day = tuesday, usedMin = 10, extra = 15))
+        assertEquals(ten, groupWarning(listOf(ten), setOf("org.example.game")))
+        val usedUp = state(ledger(day = tuesday, usedMin = 15, extra = 15))
+        assertEquals(GroupStatus.USED_UP, usedUp.status)
+        assertTrue(usedUp.askable)
+        val notToday = state(ledger(day = tuesday))
+        assertEquals(GroupStatus.NOT_TODAY, notToday.status)
+        assertTrue("a yes would open it", notToday.askable)
+        assertTrue(state(ledger(usedMin = 60)).askable)
+        // The time can't be counted: closed whatever the minutes, and no ask on a 0 day either.
+        assertEquals(GroupStatus.CANT_COUNT, state(ledger(day = tuesday, extra = 15), access = false).status)
+        val blind = state(ledger(day = tuesday), access = false)
+        assertEquals(GroupStatus.NOT_TODAY, blind.status)
+        assertFalse(blind.askable)
+        assertFalse(state(ledger(), access = false).askable)
+        // A day list that doesn't read stays closed (D6), extra or not, and isn't askable.
+        val bad = TimePolicy(groups = listOf(spill.copy(days = listOf(60))))
+        val wrong = groupStates(bad, ledger(extra = 15), true, false, false).single()
+        assertEquals(GroupStatus.NOT_TODAY, wrong.status)
+        assertFalse(wrong.askable)
+        // No limit, or open: nothing to ask for.
+        assertFalse(state(ledger(day = "2026-11-25")).askable)
+        assertFalse(state(ledger(usedMin = 10)).askable)
+        // Today only: a lift applied on Tuesday, then the ledger's next day - Wednesday's limit set to 0 too.
+        val zeroes = TimePolicy(groups = listOf(spill.copy(days = List(7) { 0 })))
+        val zone = java.time.ZoneOffset.UTC
+        val day = 24 * 3_600_000L
+        val tuesdayNoon = java.time.LocalDate.parse(tuesday).atStartOfDay(zone).toInstant().toEpochMilli() + day / 2
+        val start = observe(ScreenTimeLedger(), Clocks(tuesdayNoon, 1_000, 4), zone).ledger
+        val lifted = applyGroupLifts(start, listOf(Lift(id = 9, target = TARGET_GROUP, minutes = 15, groupId = 3)))
+        assertEquals(GroupStatus.OPEN, groupStates(zeroes, lifted, true, false, false).single().status)
+        val wednesday = observe(lifted, Clocks(tuesdayNoon + day, 1_000 + day, 4), zone).ledger
+        assertEquals("2026-11-25", wednesday.day)
+        val again = applyGroupLifts(wednesday, listOf(Lift(id = 9, target = TARGET_GROUP, minutes = 15, groupId = 3)))
+        assertEquals("never re-added", listOf(9L), again.appliedGroupLifts)
+        assertEquals(GroupStatus.NOT_TODAY, groupStates(zeroes, again, true, false, false).single().status)
+    }
+
     @Test
     fun no_access_an_unreadable_ledger_or_a_failed_read_close_the_group() {
         for (access in listOf(false, null)) assertEquals(GroupStatus.CANT_COUNT, state(ledger(), access = access).status)

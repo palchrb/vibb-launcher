@@ -15,7 +15,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 
 /**
  * Design r13 §2.4-2.5, design 100 §14: the kid's request for more screen time - the shared contract
@@ -235,10 +234,109 @@ class TimeRequestsTest {
         assertNull("a newer record stays", recordAfterUpload(newer, sent.id, null, TimeRequestVerdict.ACCEPTED))
         assertNull("none left", recordAfterUpload(null, sent.id, null, TimeRequestVerdict.DROPPED))
         assertEquals(afterTimeRequestAnswer(sent, null, TimeRequestVerdict.ACCEPTED), recordAfterUpload(sent, sent.id, null, TimeRequestVerdict.ACCEPTED))
-        val glue = listOf("src/main", "app/src/main").map { File(it, "java/com/kidslauncher/mdm/timerules/TimeRequests.kt") }.first { it.exists() }.readText()
-        assertTrue(glue.contains("recordAfterUpload(record(context), record.id, count(context), verdict) ?: return"))
-        assertTrue(glue.contains("when (uploadStep(record, count(context), day, policy))"))
-        // Code QA L1: COUNT takes ACCEPTED's step for the record it read.
-        assertTrue(glue.contains("recordAfterUpload(record(context), record.id, count(context), TimeRequestVerdict.ACCEPTED) ?: return"))
+        // The upload's loop writes the verdict only to the record that was sent (a newer one written meanwhile stays).
+        val store = FakeStore(screen = sent)
+        kotlinx.coroutines.runBlocking {
+            uploadRequests(store, day, null) { store.screen = newer; 200 to """{"accepted":true}""" }
+        }
+        assertEquals(newer, store.screen)
+        assertNull("no count for the record that went", store.count)
+    }
+
+    /** An in-memory [TimeRequestStore]: screen time's record, the groups', the count. */
+    private class FakeStore(
+        var screen: TimeRequestRecord? = null,
+        var groups: List<TimeRequestRecord> = emptyList(),
+        var count: TimeRequestCount? = null,
+    ) : TimeRequestStore {
+        override fun records() = listOfNotNull(screen) + groups
+
+        override fun count() = count
+
+        override fun update(
+            source: AskSource,
+            change: (TimeRequestRecord?, TimeRequestCount?) -> Pair<TimeRequestRecord?, TimeRequestCount?>?,
+        ): Boolean {
+            val current = if (source == AskSource.Screen) screen else groups.firstOrNull { it.source == source }
+            val (next, c) = change(current, count) ?: return false
+            if (source == AskSource.Screen) screen = next else groups = groups.filter { it.source != source } + listOfNotNull(next)
+            count = c
+            return true
+        }
+
+        override fun keepGroups(keep: (List<TimeRequestRecord>) -> List<TimeRequestRecord>): Boolean {
+            val kept = keep(groups)
+            val changed = kept.size != groups.size
+            groups = kept
+            return changed
+        }
+    }
+
+    private val groupPolicy = TimePolicy(groups = listOf(AppGroup(1, "Spill", listOf("org.example.game"), List(7) { 60 })))
+
+    private fun groupRecord(gid: Long = 1, phase: TimeRequestPhase = TimeRequestPhase.PENDING, onDay: String = day, n: Char = 'a') =
+        TimeRequestRecord(id = n.toString().repeat(32), askedAtMs = now, day = onDay, state = phase, groupId = gid)
+
+    /** Design 153 QA M2: no screen-time record and one PENDING group record - one POST with its `group_id`; a
+     * screen-time record that answers RETRY doesn't stop the group's. */
+    @Test
+    fun `the upload sends every pending record, a retry stopping none`() {
+        val sent = mutableListOf<TimeRequestBody>()
+        val store = FakeStore(groups = listOf(groupRecord()))
+        val changed = kotlinx.coroutines.runBlocking {
+            uploadRequests(store, day, groupPolicy) { sent += it; 200 to """{"accepted":true}""" }
+        }
+        assertTrue(changed)
+        assertEquals(listOf(TimeRequestBody("a".repeat(32), now, 1)), sent)
+        assertEquals(TimeRequestPhase.ASKED, store.groups.single().state)
+        assertEquals(TimeRequestCount(day, 1), store.count)
+
+        sent.clear()
+        val both = FakeStore(screen = record(), groups = listOf(groupRecord()))
+        kotlinx.coroutines.runBlocking {
+            uploadRequests(both, day, groupPolicy) { body ->
+                sent += body
+                if (body.groupId == null) 503 to null else 200 to """{"accepted":true}"""
+            }
+        }
+        assertEquals(listOf(null, 1L), sent.map { it.groupId })
+        assertEquals("kept for the next sync", TimeRequestPhase.PENDING, both.screen!!.state)
+        assertEquals(TimeRequestPhase.ASKED, both.groups.single().state)
+    }
+
+    /** Design 153 D6, QA L7: a record whose group left the policy is dropped unsent (DROP); the prune drops another
+     * day's or a gone group's records whatever their phase - never with no policy. */
+    @Test
+    fun `a gone group's request is dropped and pruned, never off a missing policy`() {
+        assertEquals(UploadStep.DROP, uploadStep(groupRecord(gid = 2), null, day, groupPolicy))
+        assertEquals(UploadStep.SEND, uploadStep(groupRecord(), null, day, groupPolicy))
+        assertEquals("no policy: sent, the server judges", UploadStep.SEND, uploadStep(groupRecord(gid = 2), null, day, null))
+        val records = listOf(groupRecord(), groupRecord(gid = 2, phase = TimeRequestPhase.ASKED, n = 'b'), groupRecord(onDay = "2026-10-25", n = 'c'))
+        assertEquals(listOf(groupRecord()), prunedGroupRecords(records, day, groupPolicy))
+        assertEquals(records, prunedGroupRecords(records, day, null))
+        val sent = mutableListOf<TimeRequestBody>()
+        val store = FakeStore(groups = records)
+        kotlinx.coroutines.runBlocking { uploadRequests(store, day, null) { sent += it; 200 to """{"accepted":true}""" } }
+        // No prune without a policy: the gone group's ASKED record stays; another day's PENDING one still goes unsent by
+        // its own step (DROP).
+        assertEquals(listOf("a".repeat(32), "b".repeat(32)), store.groups.map { it.id }.sorted())
+        assertEquals(listOf("a".repeat(32)), sent.map { it.id })
+    }
+
+    /** Design 153 D3: a `capped` on a group's request caps screen time's ask too (one count). */
+    @Test
+    fun `a capped group request caps screen time`() {
+        val store = FakeStore(groups = listOf(groupRecord()), count = TimeRequestCount(day, 1))
+        kotlinx.coroutines.runBlocking { uploadRequests(store, day, groupPolicy) { 200 to """{"accepted":false,"reason":"capped"}""" } }
+        assertEquals(emptyList<TimeRequestRecord>(), store.groups)
+        assertEquals(RequestState.Capped, requestState(null, store.count, day, null))
+        // A group's `gone` drops it, and counts nothing.
+        val gone = FakeStore(groups = listOf(groupRecord()))
+        kotlinx.coroutines.runBlocking { uploadRequests(gone, day, groupPolicy) { 200 to """{"accepted":false,"reason":"gone"}""" } }
+        assertEquals(emptyList<TimeRequestRecord>(), gone.groups)
+        assertNull(gone.count)
+        // A screen-time record's encoding is as before (no `group_id`), a group's names it.
+        assertEquals(false, ServerJson.encodeToString(TimeRequestRecord.serializer(), record()).contains("group_id"))
+        assertEquals(true, ServerJson.encodeToString(TimeRequestRecord.serializer(), groupRecord()).contains("\"group_id\":1"))
     }
 }

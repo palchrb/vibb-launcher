@@ -399,51 +399,8 @@ class LockActivity : UIObjectActivity() {
      */
     private fun renderAsk(ask: LockAsk?) {
         shownAsk = ask
-        val line = binding.lockAskLine
-        val button = binding.lockAskButton
-        val capped = binding.lockAskCapped
-        if (ask == null) {
-            binding.lockAsk.visibility = View.GONE
-            return
-        }
-        binding.lockAsk.visibility = View.VISIBLE
-        val note = (ask as? LockAsk.Note)?.let { com.kidslauncher.mdm.server.AnchorNotice.noteText(this, it.note) }
-        fun pill(text: String, background: Int, color: Int, sizeSp: Float, clickable: Boolean) {
-            button.visibility = View.VISIBLE
-            // Code QA L2: a live region speaks every text set - only a changed one is set (render runs on many signals).
-            if (button.text.toString() != text) button.text = text
-            button.setBackgroundResource(background)
-            button.setTextColor(ContextCompat.getColor(this, color))
-            button.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, sizeSp)
-            button.isClickable = clickable
-            // Code QA L3: always focusable - TalkBack's focus stays on the pill as "Be om mer tid" turns into "Spurt kl.
-            // … · sender …" after the tap (read out by its live region), never dropped to the top of the screen.
-            button.isFocusable = true
-            button.accessibilityDelegate = if (clickable) ButtonRole else null
-        }
-        when {
-            ask == LockAsk.Button -> {
-                line.visibility = View.GONE
-                capped.visibility = View.GONE
-                pill(getString(R.string.anchor_ask_more_time), R.drawable.bg_lock_ask_fill, R.color.kid_ground, 17f, clickable = true)
-            }
-            ask is LockAsk.Note && ask.again == AgainPart.NONE -> {
-                line.visibility = View.GONE
-                capped.visibility = View.GONE
-                if (note == null) button.visibility = View.GONE else pill(note, R.drawable.bg_lock_ask_dim, R.color.kid_core, 16f, clickable = false)
-            }
-            ask is LockAsk.Note -> {
-                if (line.text.toString() != note.orEmpty()) line.text = note
-                line.visibility = if (note == null) View.GONE else View.VISIBLE
-                if (ask.again == AgainPart.ASK_AGAIN) {
-                    capped.visibility = View.GONE
-                    pill(getString(R.string.lock_ask_again), R.drawable.bg_lock_ask_outline, R.color.kid_accent, 17f, clickable = true)
-                } else {
-                    button.visibility = View.GONE
-                    capped.visibility = View.VISIBLE
-                }
-            }
-        }
+        // Design 153 §4.3: one binder with the group sheet's block, each in its own look.
+        AskBlock.bind(this, AskViews(binding.lockAsk, binding.lockAskLine, binding.lockAskButton, binding.lockAskCapped), ask, AskBlock.LOCK)
     }
 
     /** The rows of the last [renderRows], for the open after an unlock. */

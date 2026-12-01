@@ -3,13 +3,20 @@ package com.kidslauncher.mdm.timerules
 import android.app.Activity
 import android.app.Dialog
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.LayoutInflater
 import android.widget.TextView
 import com.kidslauncher.mdm.R
 import com.kidslauncher.mdm.calls.setUpKidSheet
+import com.kidslauncher.mdm.server.AnchorNotice
 import com.kidslauncher.mdm.server.AppEnforcer
 import com.kidslauncher.mdm.server.currentPolicyDecision
+import com.kidslauncher.mdm.ui.AskBlock
+import com.kidslauncher.mdm.ui.AskViews
+import com.kidslauncher.mdm.ui.LockAsk
+import com.kidslauncher.mdm.ui.hasButton
 
 /**
  * Design 139 §4.3 (Q2 (b)): an app suspended by a closed app group and nothing else ([com.kidslauncher.mdm.server
@@ -87,15 +94,89 @@ object AppGroupTiles {
         else -> R.string.app_group_used_up
     }
 
-    /** Home's kid-sheet style (swipe down closes it, as every kid sheet since 2026-11-17); no ask in v1 (Q3 (b)). */
+    /**
+     * Home's kid-sheet style (swipe down closes it, as every kid sheet since 2026-11-17). Design 153 §4.3: the
+     * time-rule screen's ask block for the group ([TimeAsk.groupSheetFor], [AskBlock] in the sheet's look); the tap is
+     * [TimeAsk.askGroupNow]. The sheet follows the group and its request (QA M4): every re-check's snapshot
+     * ([TimeRulesRuntime.addLockListener]) and every change of a request ([AnchorNotice.addListener]) re-render it from
+     * fresh reads, and a Pending note's 15-second mark too. Once the group opens, the line is the group's answer ("Mamma
+     * ga deg 15 min") with no block, or with no answer of its own the sheet closes itself; a group gone closes it.
+     */
     private fun showSheet(activity: Activity, group: GroupState) {
         val view = LayoutInflater.from(activity).inflate(R.layout.sheet_app_group, null)
         val dialog = Dialog(activity, R.style.KidSheetDialog)
         dialog.setContentView(view)
         dialog.setUpKidSheet(view)
-        view.findViewById<TextView>(R.id.app_group_name).text = group.name
-        view.findViewById<TextView>(R.id.app_group_line).setText(lineRes(group.status))
+        val name = view.findViewById<TextView>(R.id.app_group_name)
+        val line = view.findViewById<TextView>(R.id.app_group_line)
+        val views = AskViews(
+            view.findViewById(R.id.app_group_ask),
+            view.findViewById(R.id.app_group_ask_line),
+            view.findViewById(R.id.app_group_ask_button),
+            view.findViewById(R.id.app_group_ask_capped),
+        )
+        name.text = group.name
+        line.setText(lineRes(group.status))
+        val main = Handler(Looper.getMainLooper())
+        var shownAsk: LockAsk? = null
+        lateinit var render: () -> Unit
+        val mark = Runnable { render() }
+        render = render@{
+            main.removeCallbacks(mark)
+            val sheet = try {
+                TimeAsk.groupSheetFor(activity, TimeRulesRuntime.snapshot(activity, currentPolicyDecision().policy), group.id)
+            } catch (e: Exception) {
+                Log.w(LOG_TAG, "Couldn't work out the group's sheet: ${e.javaClass.simpleName}")
+                return@render
+            }
+            val now = sheet?.group
+            if (sheet == null || now == null) {
+                dialog.dismiss()
+                return@render
+            }
+            name.text = now.name
+            if (!now.closed) {
+                // Opened: the group's own answer as the line, or nothing to say - the sheet goes.
+                val given = (sheet.note as? AskNote.Given)?.let { AnchorNotice.noteText(activity, it) }
+                if (given == null) {
+                    dialog.dismiss()
+                    return@render
+                }
+                if (line.text.toString() != given) line.text = given
+                shownAsk = null
+                AskBlock.bind(activity, views, null, AskBlock.SHEET)
+                return@render
+            }
+            val state = activity.getString(lineRes(now.status))
+            if (line.text.toString() != state) line.text = state
+            shownAsk = sheet.ask
+            AskBlock.bind(activity, views, sheet.ask, AskBlock.SHEET)
+            // A Pending note turns into "sendes når telefonen er på nett" at its 15-second mark.
+            val sending = ((sheet.ask as? LockAsk.Note)?.note as? AskNote.Sending)?.takeIf { !it.offline }
+            if (sending != null) {
+                val wait = sending.atMs + SENDING_OFFLINE_MS - sheet.nowMs
+                main.postDelayed(mark, wait.coerceIn(0L, SENDING_OFFLINE_MS) + 100L)
+            }
+        }
+        views.pill.setOnClickListener {
+            if (shownAsk.hasButton) {
+                TimeAsk.askGroupNow(activity, group.id)
+                render()
+            }
+        }
+        val onLock: (TimeRulesRuntime.Snapshot) -> Unit = { render() }
+        val onRequest: () -> Unit = { render() }
+        dialog.setOnShowListener {
+            TimeRulesRuntime.addLockListener(onLock)
+            AnchorNotice.addListener(onRequest)
+        }
+        dialog.setOnDismissListener {
+            TimeRulesRuntime.removeLockListener(onLock)
+            AnchorNotice.removeListener(onRequest)
+            main.removeCallbacks(mark)
+        }
         view.findViewById<TextView>(R.id.app_group_close).setOnClickListener { dialog.dismiss() }
         dialog.show()
+        render()
     }
 }

@@ -4731,3 +4731,20 @@ reboot (the platform's, nothing logged by Vibb One), so there the close only dro
 restrictions. On 16 the whole close took 2.5-3.4 s from the PIN's Enter, past the ~2 s hoped for: the image's unlocked
 start is slow (`Unlocked setup took` 0.58-1.2 s) - not the race, the order holds. Emulator shut down (`sync`, `emu kill`)
 at 00:38:02 UTC after the last run, the lock released, the server stopped and both AVD copies deleted.
+
+## 6cx. The kid asks for more time for an app group (design 153, branch `build-153`) - written, not run
+
+The rows are design 153 §9 (`docs/design/153-kid-asks-group-time.md`), G1-G17, on Android 16 (`jelly36`, for the eye)
+and, where its column says so, Android 14 (`compat34`); 17 is unchecked here. The gate runs only on the owner's OK, in
+the evening after 23:00 CET, and the gate agent shuts the emulators at once after its last row. Setup: the debug build
+on the 153 server (`build-153`), a group "Spill" of one allowed F-Droid app with today's limit 1 min (Device › Time
+Rules › Appgrupper), a screen-time limit high enough, "App usage data" on (§6cc), the PWA by script. What the build
+adds for the gate:
+- the request's upload logs as `TimeRequests` ("Request for more time (app group): ACCEPTED (HTTP 200)"; a dropped
+  record of a deleted group: "Dropped 1 group request(s) of another day or a gone group", G10);
+- the PWA's cards: `section#ask` (screen time) and `section#ask-g{gid}` (the group), in that order; a 0-day ask's
+  sub-line "hh:mm · Ikke i dag"; the locked (i) `data-ask-locked` (G7);
+- the group row on Device › Time Rules reads a 0 day opened by a lift as any limited day ("0 av 15 min", "Brukt opp",
+  G16); the anchor's title for the last 5 minutes is design 139's ("Spill: 5 min igjen");
+- the sheet's block is the time-rule screen's (`AskBlock`): the accent pill, the note as a dim line, the ringed "Spør
+  igjen" on no fill (`bg_sheet_ask_outline`, G13 in Lys and Mørk).

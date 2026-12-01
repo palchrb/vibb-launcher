@@ -263,6 +263,21 @@ the trusted time and `trust` how it is known (`server`, `gnss`, `carried`, `none
   Home (`AppGroupUsage.afterApply`).
 - **What the kid sees** (`timerules/AppGroupTiles.kt`): `AppFilter` keeps a group-only app, Home's tile and the list's
   icon dim it, and `AppAction` opens the group's sheet (`sheet_app_group.xml`) instead of launching it.
+- **A 0 day opened (design 153 §3a, Q4 (b)):** a group is open while its time today is under the day's limit plus its
+  extra minutes, a limit of 0 included once a lift gave it minutes (`groupStates`: `NOT_TODAY` only with no extra, or
+  days that don't read); today only (`newDay` clears the extra). `GroupState.askable`: used up, or a 0 day whose days
+  read and whose time can be counted.
+- **The kid asks for a group (design 153):** the sheet's block is the time-rule screen's (`ui/AskBlock.kt`, one binder,
+  `AskBlock.LOCK`/`SHEET` looks; `groupAsk`/`groupAskStep` in `timerules/GroupAsk.kt`, `GroupAskTest` on the contract's
+  `group_states`), shown only for an `askable`, unlifted group on an unlocked, enrolled phone outside the pause. The tap
+  is `TimeAsk.askGroupNow` (the group's one path; `TimeRequests.askGroup`). The records: `group_records_v1` beside
+  `record_v1` (one per group), the shared `count_v1` and the other targets' PENDING asks counted (`pendingElsewhere`,
+  QA L2). Every reader of an answer or a gift takes an `AskSource` (`Screen`: `answer`, `budget` lifts; `Group(id)`: its
+  `group_answers` entry, its `group` lifts). The upload is `uploadRequests` over a `TimeRequestStore`: the group records
+  pruned (another day's, a gone group's; only with a policy), then every PENDING record posted, one POST each, a RETRY
+  stopping none. The open sheet follows the group (`TimeRulesRuntime.addLockListener`) and its request
+  (`AnchorNotice`'s change key holds the groups' states too), and its Pending note's 15-second mark; once the group opens
+  it shows the group's answer, or closes itself.
 - **The setup step** `usage_access` (`SetupStep.USAGE_ACCESS`, `StepWhen.APP_GROUPS`): Vibb One's own page with
   `package:`, then the list. The manifest declares `PACKAGE_USAGE_STATS` (`tools:ignore="ProtectedPermissions"`).
 - **Code QA (2026-11-27):** the tracker's first fold of a process compares the closed set with what the last apply
