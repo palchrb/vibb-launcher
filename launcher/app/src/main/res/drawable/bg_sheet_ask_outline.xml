@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- An app group's sheet "Spør igjen" (design 153 §4.3): the 1.5 dp accent ring on no fill - the lock's ring is filled
-     with its dark pill colour, which doesn't suit the sheet's ground in Lys. -->
+     with its dark pill colour, which doesn't suit the sheet (it opens over Home or All Apps, dark in both themes - design 78 §2). -->
 <ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="@color/kid_divider">
     <item>
         <shape android:shape="rectangle">

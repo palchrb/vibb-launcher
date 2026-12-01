@@ -2104,6 +2104,10 @@ Rows:
 - §6cw 150 G3: Vibb One's process killed inside the window (`am kill`/`am crash` don't end it), then the screen-on
   close alone; the reboot row again after finding 1's fix (14 and 16).
 - §6cw 119b, 149, 150 - Android 17.
+- §6cy G16: the clock past midnight (14 and 16) - the phone's day follows the server's clock (`TrustedClock`); needs a
+  server whose clock is past midnight too, or the real midnight.
+- §6cy G8: no push for a request that reaches the server over 30 min old - not run.
+- §6cy - Android 17.
 
 ## 6s. The plain series cover, skip 15/15, the one "Favoritter" tile (design r12)
 
@@ -4732,7 +4736,7 @@ restrictions. On 16 the whole close took 2.5-3.4 s from the PIN's Enter, past th
 start is slow (`Unlocked setup took` 0.58-1.2 s) - not the race, the order holds. Emulator shut down (`sync`, `emu kill`)
 at 00:38:02 UTC after the last run, the lock released, the server stopped and both AVD copies deleted.
 
-## 6cx. The kid asks for more time for an app group (design 153, branch `build-153`) - written, not run
+## 6cx. The kid asks for more time for an app group (design 153, branch `build-153`) - written; run in §6cy
 
 The rows are design 153 §9 (`docs/design/153-kid-asks-group-time.md`), G1-G17, on Android 16 (`jelly36`, for the eye)
 and, where its column says so, Android 14 (`compat34`); 17 is unchecked here. The gate runs only on the owner's OK, in
@@ -4748,3 +4752,71 @@ adds for the gate:
   G16); the anchor's title for the last 5 minutes is design 139's ("Spill: 5 min igjen");
 - the sheet's block is the time-rule screen's (`AskBlock`): the accent pill, the note as a dim line, the ringed "Spør
   igjen" on no fill (`bg_sheet_ask_outline`, G13 in Lys and Mørk).
+
+## 6cy. Design 153 gate: §6cx's rows G1-G17 - run 2026-12-01
+
+**No High or Medium finding.** Passed on 16: G1-G15 and G17, G16 up to the clock past midnight. Passed on 14: G1, G2,
+G3, G5, G7, G11, G16 up to midnight. **Not finished:** G16's midnight step on both (the phone's day follows the
+server's clock, below). One Low, a doc line (G13).
+
+`main` at `3470fdc78dacb06e45cf2f20582b40685f0f20b6`. With the owner's OK for the day (to 15:00 UTC), 2026-12-01
+09:52-11:45 UTC, one emulator at a time on port 5556 under `/home/palchrb/heavy.lock`: a copy of `jelly36` (Android 16,
+Play image, `-feature -Vulkan`) and a copy of `compat34` (Android 14, google_apis). The build: the debug launcher of that
+commit (`assembleDebug -PwarningsAsErrors=true`) and its debug server (`--features emulator_keys`) on a copy of §6cw's
+data. G1-G4 and G6 ran first on §6cw's enrolled copy of `jelly36`; three requests a day then needed fresh days, so each
+image was wiped (`-wipe-data`), given §4's adb lines (usage access by `appops`), enrolled with a typed code (Telefon 1
+on 16, Telefon 2 on 14), the setup flow skipped, no Child PIN. The phones ran in English (the image's default): the
+words below are the en strings of the nb ones in §6cx. Test app: Fossify Calendar (`org.fossify.calendar`, F-Droid,
+sideloaded and let out with "Allow these apps"), the one app of a group "Spill", Tuesday 1 min, the other days no limit;
+a school rule "Skole" with no days for G7. The PWA by script. **A fresh day per row:** once Spill's minute was used up
+(on 14 also before it was used), the emulator's `snapshot save` with a copy of the server's data; a row then loaded
+both (three requests again on both sides). The first two loads on 16 put the phone back but not the server (its old
+process held the port): G7 on 16 ran on the server's data of G5 (its request the day's third; nothing in the row
+reads the count), and a first G16 was void and run again after a clean load. Scripts, logs and screenshots outside the
+repo. Android 17 not run.
+
+| Row | Android 16 | Android 14 |
+|---|---|---|
+| G1 | **Pass**: `AppGroupUsage: A group closed: Home over org.fossify.calendar`; the dimmed tile -> the sheet "Spill", "Used up today", the accent pill "Ask for more time", Close | **Pass**, the same |
+| G2 | **Pass**: the tap -> "Asked at 9:58 AM · waiting for an answer" in the open sheet (its "· sending…" lasts ~2 s: seen in G7 and G8, and on 14), `TimeRequests: Request for more time (app group): ACCEPTED (HTTP 200)`; the summary's card `section#ask-g1` "… asks for more time for Spill", "10:58" (the PWA's zone, an hour ahead of the image's UTC); the stored `extra_time_request` event's link `/devices/{id}#ask-g1` (the push's target; this server has no push subscription, so no push was seen) | **Pass**: "· sending…", then "· waiting for an answer"; the card `#ask-g3` |
+| G3 | **Pass**: "+15 min" -> within 2 s the open sheet "You got 15 min more", no button; the tile undimmed (`suspended=false`); the app opened and counted ("1 of 16 min"), "Spill: 5 min left" in the shade at 10 min, the cut 15:00 after the open; then the sheet "Used up today", "You got 15 min more", the ringed "Ask again" | **Pass** to "opens and counts" ("2 of 16 min" a minute in); the used-up sheet after a yes is G16's on 14 |
+| G4 | **Pass**: "Ask again" -> a new card; "No" -> the open sheet "The answer was no at 10:16 AM" + "Ask again"; the PWA's flash "You said no. … sees it on the phone." | - |
+| G5 | **Pass**: Spill's request waiting, then the budget saved at the 3 min used -> the time-rule screen "Screen time is used up" with its own "Ask for more time" (no group note); its ask -> two cards, `#ask` ("… asks for more screen time", "11:24 · Screen time used up") first, then `#ask-g2` with the locked (i) "The phone is locked now. The minutes are for today only."; "+15 min" on `#ask` -> Home, the Spill card stays (its (i) gone), the sheet still "· waiting for an answer" | **Pass**, the same |
+| G6 | **Pass**: the third request answered "No" -> the sheet "The answer was no at 10:17 AM", "You've asked three times today.", no button; the budget run out then: the time-rule screen "You've asked three times today.", no button | - |
+| G7 | **Pass**: a request open; Quick actions › Rules › Skole on until now + 5 min -> the time-rule screen "Skole, Until 10:30 AM", no Spill row; the card's (i) "The phone is locked now. …"; "+15 min" -> the time-rule screen stays, the app `suspended=true`; at 10:30 Home, the app opens, the row "1 of 16 min" | **Pass**, the same (4 min) |
+| G8 | **Pass**, with a note: Wi-Fi and data off, ask -> "· sending…", at +15 s "· sends when the phone is online" (`RETRY`). Wi-Fi back on: the first time the command stream didn't notice (no reconnect, no sync in 4 min; the backstop 30 min off); Wi-Fi off and on again -> `Command stream connected`, `Sync for [sse_open]`, `ACCEPTED` 2 s later, "· waiting for an answer", the card. No push for a request over 30 min old: **not run** | - |
+| G9 | **Pass**: a request open; Quick actions' Hva: Spill, +15 -> the card gone, the open sheet "You got 15 min more" | - |
+| G10 | **Pass**: Spill deleted with a request open -> the card gone, the tile a plain app (`suspended=false`, opens), `TimeRequests: Dropped 1 group request(s) of another day or a gone group` | - |
+| G11 | **Pass**: usage access off (`appops set ... GET_USAGE_STATS ignore`), Spill limited: the sheet "Can't count now", Close only; Spill at 0 today: "Not today", Close only (the PWA's row "Not today") | **Pass**, the same |
+| G12 | **Pass**: TalkBack's speech read from its log (TTS turned off, so TalkBack logs each utterance): the sheet "Spill", "Used up today"; a "No" -> "The answer was no at 11:10 AM", then "Ask again, Button"; the tap -> "Asked at … · sending…", then "· waiting for an answer", from the same view (the pill `android.widget.Button`; the waiting note in the pill's view) | - |
+| G13 | **Pass**: kid Settings › Appearance Dark, then Light: the sheet stays night in both looks - Home and All Apps are night pages (design 78 §2; the phone book did turn Lys) - so the pill and the "Ask again" ring read the same in both, from Home and from All Apps (screenshots). Low 1 | - |
+| G14 | **Pass**: the sheet open on "Used up today", a request waiting; Tuesday raised to 5 min -> the sheet closed itself, the tile undimmed, the card stayed | - |
+| G15 | **Pass**: the sheet open on "Used up today", a request waiting; Tuesday set to 0 -> the open sheet "Not today" with "Asked at 11:03 AM · waiting for an answer"; the card stayed (its sub-line without "· Not today": asked on a used-up day) | - |
+| G16 | **Pass to midnight**, Q5 (a)'s case (Spill's 1 min used before the day was set to 0): the sheet "Spill", "Not today", the pill; the card "… for Spill", "11:34 · Not today"; "+15 min" -> "You got 15 min more", the tile undimmed, the app opened; the row "1 of 15 min", later "10 of 15 min"; "Spill: 5 min left"; the cut 14:03 after the open; the sheet "Used up today", "You got 15 min more", "Ask again"; the row "Used up". **Midnight: not finished** | **Pass to midnight**, from a morning with Spill unused: the sheet "Not today" + the pill; the card "12:28 · Not today"; "+15 min" -> "You got 15 min more", `suspended=false`, the app opened; the row "0 of 15 min", "7 of 15 min"; "Spill: 5 min left" (the shade's anchor); the cut 15:04 after the open; "Used up today", "You got 15 min more", "Ask again"; the row "Used up". **Midnight: not finished**, as on 16 |
+| G17 | **Pass**: a 0 day, no request; Quick actions' Hva: Spill, +15 -> `suspended=false`, the app opens (the same lift as G16's yes) | - |
+
+**G16's midnight step, not finished on either image:** `cmd alarm set-time` to 23:59:30 moved Android's clock (`date`:
+Wed Dec 2 00:00:13), but the phone's decisions read `TrustedClock` (`launcher/.../server/TrustedClock.kt:30`), anchored
+on the server's `Date`: `TrustedClock: The wall clock moved: asking for a sync` (`TrustedClock.kt:190`), and past
+"midnight" the sheet still said "Used up today", "You got 15 min more", "Ask again" - right for the trusted day, still
+Dec 1. The step needs a server whose clock is past midnight too (or the real midnight). A new day dropping a group's
+extra minutes is `ScreenTimeTest` (the new day at :252-273). §6ct's `set-time` moved Aurora's clock, which reads the
+wall clock.
+
+**Low 1 (doc, XS):** design 153 §4.3 (`docs/design/153-kid-asks-group-time.md:393`), §9 G13 (:740), §6cx and the
+comment in `launcher/app/src/main/res/drawable/bg_sheet_ask_outline.xml:3` speak of "the sheet's ground in Lys". The
+group sheet is on Home or All Apps, night pages in both looks (design 78 §2), so it never has a Lys ground. The ring on
+no fill reads well on the night sheet; only the reason's words are wrong. Fix: say "the sheet's night ground" there.
+
+Seen, not findings:
+- **The trusted clock after a snapshot load** (G10, G12): some notes said "Asked at 10:24 AM" at 11:10 - a load puts
+  elapsed realtime back to the save while the wall clock runs on, which no phone does; rows without a load showed the
+  real time.
+- **G8's first return online**: the command stream kept a dead connection after Wi-Fi off and on (right after a
+  snapshot load's own Wi-Fi toggle); the second toggle reconnected at once. Design 100's path (the stream's reconnect
+  sends the request), not this design's; design 100's run (archive §6ao row 8) saw it at +34 s.
+- **No parent name on the phone**: the admin login has no display name, so the notes are the unnamed ones ("You got
+  15 min more", "The answer was no at …"), as D11 wants.
+
+Each emulator was shut down (`sync`, `emu kill`) right after its last row (16 at 11:11, 14 at 11:45:21 UTC), the
+lock released, the server stopped, and the AVD copies, their snapshots and the cargo target dir deleted.

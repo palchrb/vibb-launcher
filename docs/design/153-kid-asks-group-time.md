@@ -390,7 +390,7 @@ renders `groupAsk(...)`:
 |---|---|
 | `Button` | The accent pill "Be om mer tid" (`anchor_ask_more_time`): `bg_lock_ask_fill`, 52 dp, `kid_ground` text, `nunito_extrabold` 17 sp, 12 dp under the line |
 | `Note`, `NONE` (Sending, Waiting) | The note as a line, 16 sp, `kid_core_dim`: "Spurt kl. 14:02 · venter på svar" (`ask_note_waiting` / `_sending` / `_offline`). No button |
-| `Note`, `ASK_AGAIN` | The note as a line, 16 sp, `kid_core` ("Pappa svarte nei kl. 14:10", "Mamma ga deg 15 min"), then a 52 dp pill "Spør igjen" (`lock_ask_again`), with a 1.5 dp `kid_accent` ring on no fill (a new `bg_sheet_ask_outline`; the lock's outline is filled with the lock's dark `kid_lock_pill_dim`, which doesn't suit the sheet's ground in Lys) |
+| `Note`, `ASK_AGAIN` | The note as a line, 16 sp, `kid_core` ("Pappa svarte nei kl. 14:10", "Mamma ga deg 15 min"), then a 52 dp pill "Spør igjen" (`lock_ask_again`), with a 1.5 dp `kid_accent` ring on no fill (a new `bg_sheet_ask_outline`; the lock's outline is filled with the lock's dark `kid_lock_pill_dim`, which doesn't suit the sheet - it opens over Home or All Apps, dark in both themes, design 78 §2; emulator.md §6cy L1) |
 | `Note`, `CAPPED` | The note line when there is one, then "Du har spurt tre ganger i dag." (`lock_ask_capped`), `kid_core_dim`. No button |
 | `null` | The block is gone ("Kan ikke telle nå", a lifted group, a 0 day that a yes can't open: the sheet as today) |
 
