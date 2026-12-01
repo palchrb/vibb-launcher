@@ -895,3 +895,11 @@ Where the build chose differently from the note, and why:
   server's version is bumped at release as usual.
 
 Emulator rows G1-G17 (§9) are written up as `docs/testing/emulator.md` §6cx; none has run.
+
+**Code QA (4 L, 3 nits, all fixed):** L1 the phone also prunes a group record whose group has no limit today (the
+server closed it with `superseded`, so no answer would come; a limit set again the same day finds the group askable);
+L2 the upload touches nothing without a policy (no day to judge a record by); L3 the open sheet's listeners and its
+15-second mark stop when Home is finishing or destroyed, and the mark never throws on the main looper; L4 the sheet's
+state line is a polite live region (a yes's "Mamma ga deg 15 min" is read out). Nits: a group lifted by the pause
+closes the sheet (never an earlier gift's line over it); `write_group`'s parameter is `saved`; a source-scan line pins
+`AnchorNotice`'s change key with the groups' states.

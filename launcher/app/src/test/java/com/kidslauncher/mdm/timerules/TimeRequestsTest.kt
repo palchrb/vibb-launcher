@@ -237,7 +237,7 @@ class TimeRequestsTest {
         // The upload's loop writes the verdict only to the record that was sent (a newer one written meanwhile stays).
         val store = FakeStore(screen = sent)
         kotlinx.coroutines.runBlocking {
-            uploadRequests(store, day, null) { store.screen = newer; 200 to """{"accepted":true}""" }
+            uploadRequests(store, day, TimePolicy()) { store.screen = newer; 200 to """{"accepted":true}""" }
         }
         assertEquals(newer, store.screen)
         assertNull("no count for the record that went", store.count)
@@ -305,7 +305,8 @@ class TimeRequestsTest {
     }
 
     /** Design 153 D6, QA L7: a record whose group left the policy is dropped unsent (DROP); the prune drops another
-     * day's or a gone group's records whatever their phase - never with no policy. */
+     * day's or a gone group's records whatever their phase, and (code QA L1) one whose group has no limit today - never
+     * with no policy. Code QA L2: with no policy (the sync's day is then unknown too) the upload touches nothing. */
     @Test
     fun `a gone group's request is dropped and pruned, never off a missing policy`() {
         assertEquals(UploadStep.DROP, uploadStep(groupRecord(gid = 2), null, day, groupPolicy))
@@ -314,13 +315,23 @@ class TimeRequestsTest {
         val records = listOf(groupRecord(), groupRecord(gid = 2, phase = TimeRequestPhase.ASKED, n = 'b'), groupRecord(onDay = "2026-10-25", n = 'c'))
         assertEquals(listOf(groupRecord()), prunedGroupRecords(records, day, groupPolicy))
         assertEquals(records, prunedGroupRecords(records, day, null))
+        // Code QA L1: today saved to no limit - the server closed the request, so the record goes; a 0 day keeps it.
+        val waiting = groupRecord(phase = TimeRequestPhase.ASKED)
+        val noLimit = TimePolicy(groups = listOf(groupPolicy.groups[0].copy(days = List(7) { null })))
+        assertEquals(emptyList<TimeRequestRecord>(), prunedGroupRecords(listOf(waiting), day, noLimit))
+        val zero = TimePolicy(groups = listOf(groupPolicy.groups[0].copy(days = List(7) { 0 })))
+        assertEquals(listOf(waiting), prunedGroupRecords(listOf(waiting), day, zero))
+        val store = FakeStore(groups = listOf(waiting))
+        kotlinx.coroutines.runBlocking { uploadRequests(store, day, noLimit) { 200 to null } }
+        assertEquals(emptyList<TimeRequestRecord>(), store.groups)
+        // Code QA L2: no policy, no day (what the sync has then) - nothing sent, nothing dropped, screen time's kept.
         val sent = mutableListOf<TimeRequestBody>()
-        val store = FakeStore(groups = records)
-        kotlinx.coroutines.runBlocking { uploadRequests(store, day, null) { sent += it; 200 to """{"accepted":true}""" } }
-        // No prune without a policy: the gone group's ASKED record stays; another day's PENDING one still goes unsent by
-        // its own step (DROP).
-        assertEquals(listOf("a".repeat(32), "b".repeat(32)), store.groups.map { it.id }.sorted())
-        assertEquals(listOf("a".repeat(32)), sent.map { it.id })
+        val kept = FakeStore(screen = record(), groups = records)
+        val changed = kotlinx.coroutines.runBlocking { uploadRequests(kept, null, null) { sent += it; 200 to """{"accepted":true}""" } }
+        assertEquals(false, changed)
+        assertEquals(emptyList<TimeRequestBody>(), sent)
+        assertEquals(record(), kept.screen)
+        assertEquals(records, kept.groups)
     }
 
     /** Design 153 D3: a `capped` on a group's request caps screen time's ask too (one count). */

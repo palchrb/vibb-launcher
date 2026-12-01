@@ -120,24 +120,45 @@ object AppGroupTiles {
         val main = Handler(Looper.getMainLooper())
         var shownAsk: LockAsk? = null
         lateinit var render: () -> Unit
-        val mark = Runnable { render() }
+        // The 15-second mark runs from the main looper: never let it throw there.
+        val mark = Runnable {
+            try {
+                render()
+            } catch (e: Exception) {
+                Log.w(LOG_TAG, "The group's sheet didn't re-render: ${e.javaClass.simpleName}")
+            }
+        }
+        val onLock: (TimeRulesRuntime.Snapshot) -> Unit = { render() }
+        val onRequest: () -> Unit = { render() }
+        // Code QA L3: the listeners and the 15-second mark go with the sheet - on its dismiss, and when Home is gone
+        // under it (a destroyed activity never dismisses its dialog).
+        val stop = {
+            TimeRulesRuntime.removeLockListener(onLock)
+            AnchorNotice.removeListener(onRequest)
+            main.removeCallbacks(mark)
+        }
         render = render@{
             main.removeCallbacks(mark)
+            if (activity.isFinishing || activity.isDestroyed) {
+                stop()
+                return@render
+            }
             val sheet = try {
                 TimeAsk.groupSheetFor(activity, TimeRulesRuntime.snapshot(activity, currentPolicyDecision().policy), group.id)
             } catch (e: Exception) {
                 Log.w(LOG_TAG, "Couldn't work out the group's sheet: ${e.javaClass.simpleName}")
                 return@render
             }
-            val now = sheet?.group
-            if (sheet == null || now == null) {
+            if (sheet == null) {
                 dialog.dismiss()
                 return@render
             }
+            val now = sheet.group
             name.text = now.name
             if (!now.closed) {
-                // Opened: the group's own answer as the line, or nothing to say - the sheet goes.
-                val given = (sheet.note as? AskNote.Given)?.let { AnchorNotice.noteText(activity, it) }
+                // Opened by the group's own answer: it as the line. Opened otherwise - the pause or the override lifting
+                // it (code QA nit: never an earlier gift's line over a lifted group), a raised limit -: the sheet goes.
+                val given = (sheet.note as? AskNote.Given)?.takeIf { !now.lifted }?.let { AnchorNotice.noteText(activity, it) }
                 if (given == null) {
                     dialog.dismiss()
                     return@render
@@ -164,17 +185,11 @@ object AppGroupTiles {
                 render()
             }
         }
-        val onLock: (TimeRulesRuntime.Snapshot) -> Unit = { render() }
-        val onRequest: () -> Unit = { render() }
         dialog.setOnShowListener {
             TimeRulesRuntime.addLockListener(onLock)
             AnchorNotice.addListener(onRequest)
         }
-        dialog.setOnDismissListener {
-            TimeRulesRuntime.removeLockListener(onLock)
-            AnchorNotice.removeListener(onRequest)
-            main.removeCallbacks(mark)
-        }
+        dialog.setOnDismissListener { stop() }
         view.findViewById<TextView>(R.id.app_group_close).setOnClickListener { dialog.dismiss() }
         dialog.show()
         render()

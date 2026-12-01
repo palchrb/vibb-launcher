@@ -101,9 +101,17 @@ fun pendingElsewhere(records: List<TimeRequestRecord>, day: String?, source: Ask
     records.count { it.day == day && it.state == TimeRequestPhase.PENDING && it.source != source }
 
 /** Design 153 §4.1: the group records kept - with a policy only (QA L7: never judged off a missing one), today's whose
- * group is still the phone's; another day's or a gone group's go, whatever their phase. */
-fun prunedGroupRecords(records: List<TimeRequestRecord>, day: String?, policy: TimePolicy?): List<TimeRequestRecord> =
-    if (policy == null) records else records.filter { r -> r.day == day && policy.groups.any { it.id == r.groupId } }
+ * group is still the phone's and has a limit today; another day's, a gone group's or one whose today is no limit go,
+ * whatever their phase (code QA L1: the server closed that one, `superseded`, so no answer would ever come - a limit
+ * set again the same day must find the group askable, not "venter på svar"). */
+fun prunedGroupRecords(records: List<TimeRequestRecord>, day: String?, policy: TimePolicy?): List<TimeRequestRecord> {
+    if (policy == null) return records
+    val date = day?.let { runCatching { java.time.LocalDate.parse(it) }.getOrNull() }
+    return records.filter { r ->
+        val group = policy.groups.firstOrNull { it.id == r.groupId }
+        r.day == day && group != null && (date == null || groupLimitFor(group, date) != null)
+    }
+}
 
 /** [answer] as an Answered state: "no", or "yes" with its minutes (the answer's own, else its lift's); `null` for an
  * answer word this launcher doesn't know (the request stays open). */
@@ -241,7 +249,9 @@ interface TimeRequestStore {
 }
 
 /**
- * The upload (design 100 §14.1, design 153 QA M2): the group records pruned ([prunedGroupRecords]), then every
+ * The upload (design 100 §14.1, design 153 QA M2): nothing without a [policy] (code QA L2: without it there is no day
+ * to judge a record by, and every record would read as another day's - each is kept for the next sync); else the group
+ * records pruned ([prunedGroupRecords]), then every
  * PENDING record - screen time's and each group's, one POST each through [send] (`(HTTP code, body)`, `null` code: no
  * answer) - by its [uploadStep], and [timeRequestAnswer]'s verdict written back to its own place, only to the record
  * that was sent ([recordAfterUpload]). Nothing ends the loop early: a RETRY leaves the rest to go. True when anything
@@ -254,6 +264,7 @@ suspend fun uploadRequests(
     log: (String) -> Unit = {},
     send: suspend (TimeRequestBody) -> Pair<Int?, String?>,
 ): Boolean {
+    if (policy == null) return false
     var changed = store.keepGroups { prunedGroupRecords(it, day, policy) }
     for (record in store.records().filter { it.state == TimeRequestPhase.PENDING }) {
         val verdict = when (uploadStep(record, store.count(), day, policy)) {

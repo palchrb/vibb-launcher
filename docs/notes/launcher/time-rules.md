@@ -274,7 +274,7 @@ the trusted time and `trust` how it is known (`server`, `gnss`, `carried`, `none
   `record_v1` (one per group), the shared `count_v1` and the other targets' PENDING asks counted (`pendingElsewhere`,
   QA L2). Every reader of an answer or a gift takes an `AskSource` (`Screen`: `answer`, `budget` lifts; `Group(id)`: its
   `group_answers` entry, its `group` lifts). The upload is `uploadRequests` over a `TimeRequestStore`: the group records
-  pruned (another day's, a gone group's; only with a policy), then every PENDING record posted, one POST each, a RETRY
+  pruned (another day's, a gone group's, one with no limit today; only with a policy - without one the upload touches nothing), then every PENDING record posted, one POST each, a RETRY
   stopping none. The open sheet follows the group (`TimeRulesRuntime.addLockListener`) and its request
   (`AnchorNotice`'s change key holds the groups' states too), and its Pending note's 15-second mark; once the group opens
   it shows the group's answer, or closes itself.

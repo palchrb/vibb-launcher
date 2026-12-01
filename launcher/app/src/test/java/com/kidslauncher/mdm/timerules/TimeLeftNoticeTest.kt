@@ -147,6 +147,10 @@ class TimeLeftNoticeTest {
         assertEquals(1, Regex("""for \(listener in listeners\)""").findAll(notice).count())
         assertTrue(notice.contains("private val main = android.os.Handler(android.os.Looper.getMainLooper())"))
         assertFalse(body(notice, "fun refreshNow(context: Context)").contains("isRunning"))
+        // Design 153 §4.3 (QA M4): the change key holds the groups' request states, so a group record's write tells an
+        // open group sheet.
+        assertTrue(notice.contains("val seen = Triple(time, state, TimeRequests.groupStates(context, day, policy))"))
+        assertTrue(notice.contains("private var lastSeen: Triple<TimePart, RequestState, Map<Long, RequestState>>? = null"))
     }
 
     /** The body of `fun <signature>`: up to the closing brace at the function's indent. */
