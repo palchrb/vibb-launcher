@@ -1,0 +1,26 @@
+{
+  "comment": "Design 154 §3.5 (rev 3): the keyboard dictionaries the server streams through from their pinned URL, never stored. The phone downloads one by its sha256, checks the size and the SHA-256, and hands it to HeliBoard.",
+  "route": "/api/devices/keyboard/dictionaries/{sha256}",
+  "dictionaries": [
+    {
+      "lang": "nb",
+      "sha256": "144907462cf2a4c0d3b7c6e2aa67687a448a3f665ca449072ec433e85ff1b745",
+      "size": 7582271,
+      "url": "https://codeberg.org/Helium314/aosp-dictionaries/raw/commit/5fc377b7d1bd6514f3183d751f0205946a47701d/dictionaries/main_nb__experimental.dict",
+      "licence": "CC-BY-4.0",
+      "source": "Helium314/aosp-dictionaries main_nb__experimental.dict, from word lists of the Leipzig Corpora Collection (wortschatz.uni-leipzig.de)"
+    }
+  ],
+  "answers": [
+    {"name": "listed and fetched", "status": 200, "content_type": "application/octet-stream", "length": "size"},
+    {"name": "not 64 lowercase hex, or not listed", "status": 404, "body": {"error": "unknown_dictionary"}},
+    {"name": "the pinned URL failed before the first byte", "status": 502, "body": null},
+    {"name": "two streams already running", "status": 503, "body": null, "retry_after": 30}
+  ],
+  "unknown": [
+    "144907462CF2A4C0D3B7C6E2AA67687A448A3F665CA449072EC433E85FF1B745",
+    "0000000000000000000000000000000000000000000000000000000000000000",
+    "144907462cf2a4c0d3b7c6e2aa67687a448a3f665ca449072ec433e85ff1b74",
+    "144907462cf2a4c0d3b7c6e2aa67687a448a3f665ca449072ec433e85ff1b745.dict"
+  ]
+}

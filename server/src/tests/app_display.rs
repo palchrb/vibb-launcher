@@ -459,6 +459,45 @@ async fn an_apps_row_shows_the_name_the_kid_sees() {
     assert!(own.contains("<p>Off: the app stays allowed"), "{own}");
 }
 
+/// Design 154 §3.4 (QA L2): HeliBoard is off Home with no row of its own while the phone allows it; the parent's "On
+/// Home" keeps a row, so it goes on Home; Reset puts it off again.
+#[tokio::test]
+async fn heliboard_is_off_home_until_the_parent_puts_it_there() {
+    let app = TestApp::new().await;
+    let cookie = app.admin_cookie().await;
+    let (id, token) = app.enrolled_device("phone").await;
+    let off = serde_json::json!([{"package_name": "helium314.keyboard", "label": null, "icon": null,
+                                  "color": "auto", "on_home": false}]);
+    report_installed(&app, &token, &["no.vipps"]).await;
+    assert_eq!(app_display(&app, &token).await, serde_json::json!([]));
+    report_installed(&app, &token, &["helium314.keyboard"]).await;
+    assert_eq!(app_display(&app, &token).await, off);
+    let page = app_page(&app, &cookie, id, "helium314.keyboard").await;
+    assert_eq!(input_checked(&page, "on_home", "on"), Some(false), "{page}");
+    save(
+        &app,
+        &cookie,
+        id,
+        &[
+            ("package_name", "helium314.keyboard"),
+            ("on_home_shown", "1"),
+            ("on_home", "on"),
+        ],
+    )
+    .await;
+    assert_eq!(app_display(&app, &token).await, serde_json::json!([]));
+    let page = app_page(&app, &cookie, id, "helium314.keyboard").await;
+    assert_eq!(input_checked(&page, "on_home", "on"), Some(true), "{page}");
+    save(
+        &app,
+        &cookie,
+        id,
+        &[("package_name", "helium314.keyboard"), ("action", "reset")],
+    )
+    .await;
+    assert_eq!(app_display(&app, &token).await, off);
+}
+
 /// Design 69 §4.4: "On Home" off sends `on_home: false` (a sync app stays allowed but off Home); on again, or Reset,
 /// and the entry is gone. An older page without the switch never turns it off.
 #[tokio::test]

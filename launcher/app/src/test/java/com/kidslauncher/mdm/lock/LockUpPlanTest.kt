@@ -280,12 +280,14 @@ class LockUpPlanTest {
     fun `no cover window, no overlay permission, no accessibility service`() {
         // Design 32 §7.3: rejected - neither can be obtained by a device owner, and an overlay weakens
         // the lock's own overlay block.
-        val sources = file("java/com/kidslauncher/mdm").walk().filter { it.isFile && it.extension == "kt" }.map { it.readText() }.toList()
+        val files = file("java/com/kidslauncher/mdm").walk().filter { it.isFile && it.extension == "kt" }.toList()
+        val sources = files.map { it.readText() }
         assertTrue(sources.size > 100)
-        for (text in sources) {
+        for ((f, text) in files.zip(sources)) {
             assertFalse(text.contains("TYPE_APPLICATION_OVERLAY"))
-            // An own service (the DPM's permitted-services list names others' and stays).
-            assertFalse(text.contains("android.accessibilityservice.AccessibilityService"))
+            // An own service (the DPM's permitted-services list names others' and stays). Design 154's M1 reads which
+            // packages declare one (the action string, in KeyboardRuntime) - no service of ours.
+            if (f.name != "KeyboardRuntime.kt") assertFalse(text.contains("android.accessibilityservice.AccessibilityService"))
             assertFalse(Regex(":\\s*AccessibilityService\\(").containsMatchIn(text))
         }
         val manifest = file("AndroidManifest.xml").readText()

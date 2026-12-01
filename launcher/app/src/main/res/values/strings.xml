@@ -1027,6 +1027,9 @@
     <string name="setup_step_write_settings">Modify system settings</string>
     <string name="setup_step_usage_access">App usage data</string>
     <string name="setup_step_aurora">Aurora</string>
+    <string name="setup_step_keyboard">Keyboard</string>
+    <string name="setup_step_keyboard_dictionary">Dictionary</string>
+    <string name="setup_step_keyboard_languages">Keyboard languages</string>
     <string name="setup_step_assistant">Digital assistant</string>
     <string name="setup_step_wifi_airplane">Wi-Fi in airplane mode</string>
     <string name="setup_step_call_filter">Call filter</string>
@@ -1058,6 +1061,13 @@
     <string name="setup_how_write_settings">Turn on Allow.</string>
     <string name="setup_how_usage_access">Turn on Vibb One. Greyed switch: tap it, OK, then App info › ⋮ › Allow restricted settings.</string>
     <string name="setup_how_aurora">Install unknown apps: On.</string>
+    <string name="setup_how_keyboard">On-screen keyboard › HeliBoard: on.</string>
+    <string name="setup_how_keyboard_network">Vibb uses the phone\'s own keyboard until HeliBoard is offline again.</string>
+    <string name="setup_how_keyboard_signer">Remove HeliBoard and install it from Apps.</string>
+    <string name="setup_how_keyboard_dictionary">Open, OK, then Back.</string>
+    <string name="setup_how_keyboard_languages">Add English (or Norsk bokmål). Hold the space bar to switch.</string>
+    <string name="setup_keyboard_dictionary_fetching">Getting the dictionary …</string>
+    <string name="setup_keyboard_dictionary_failed">Couldn\'t get the dictionary.</string>
     <string name="setup_how_assistant">Choose Vibb One, then OK.</string>
     <string name="setup_how_wifi_airplane">Turn on Wi-Fi in the panel.</string>
     <string name="setup_how_call_filter">Choose Vibb One both times.</string>

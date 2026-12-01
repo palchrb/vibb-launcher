@@ -36,6 +36,13 @@
   ⓘ; never counted, never orange, nothing on any other page. They ride in the existing `setup.ticked` and the tick
   routes; the contract's `needed` rows list them as missing unless ticked, and one row ticks all four.
 - **`aurora`** (design 150 §2.6): required, `When::UpdateStore` (`update_store_input`: the latest report's `installed_apps` list `com.aurora.store` and the allowlist has it), read from the report's `setup.aurora`. Feature `update_store`: its line at Device › Apps' `#allowed`.
+- **`keyboard`, `keyboard_dictionary`, `keyboard_languages`** (design 154 §3.7): `When::Keyboard` (`keyboard_input`: the
+  latest report lists `helium314.keyboard` and the allowlist has it) and `When::KeyboardReady` (that and the `keyboard`
+  reading true). `keyboard` (required, feature `keyboard` at Device › Apps' `#allowed`) and `keyboard_languages`
+  (optional) are read from the report's `setup`; `clean` keeps `keyboard_why` only as one of `KEYBOARD_WHY` (`off`,
+  `refused`, `network`, `signer`), and the warning line (`setup.warn.keyboard.<why>`, `setup.warn.keyboard` without one,
+  through `Choices::keyboard_why`) and the row's how-line (`.network`, `.signer`, else `setup.how.keyboard`) name it.
+  `keyboard_dictionary` is an optional parent step.
 - **Storage** (migration 0157): `device_status.setup_json`, `setup_hold_until_ms` (`min(hold_until_ms, arrival +
   hold_left_ms)`), `device_setup_ticks` (the parent steps ticked, `by_phone`).
 - **The hold** (`models::DeviceStatus::paused_at`): a report with `setup_hold_until_ms` stays paused until it, never past

@@ -97,7 +97,16 @@ class SetupStepsTest {
         appGroups = row.getValue("app_groups").jsonPrimitive.boolean,
         frontReads = row.getValue("front_reads").jsonPrimitive.boolean,
         updateStore = row.getValue("update_store").jsonPrimitive.boolean,
+        keyboard = row.getValue("keyboard").jsonPrimitive.boolean,
     )
+
+    @Test
+    fun `keyboard - HeliBoard reported and allowlisted, as the server reads it`() {
+        assertTrue(keyboardInput(listOf("helium314.keyboard", "no.vipps"), listOf("helium314.keyboard")))
+        assertFalse(keyboardInput(listOf("helium314.keyboard"), listOf("no.vipps")))
+        assertFalse(keyboardInput(listOf("no.vipps"), listOf("helium314.keyboard")))
+        assertFalse(keyboardInput(listOf("helium314.keyboard"), null))
+    }
 
     @Test
     fun `update_store - Aurora reported and allowlisted, as the server reads it`() {
@@ -127,12 +136,13 @@ class SetupStepsTest {
     fun `the report encodes exactly, held and not`() {
         for (name in listOf("report", "report_no_hold")) {
             val row = contract.getValue(name).jsonObject
-            val readings = row.filterKeys { !it.startsWith("hold_") }
+            val readings = row.filterKeys { !it.startsWith("hold_") && it != "keyboard_why" }
                 .mapValues { (_, v) -> if (v is JsonNull) null else v.jsonPrimitive.booleanOrNull }
             val report = SetupReport(
                 readings,
                 holdUntilMs = row["hold_until_ms"]?.jsonPrimitive?.long,
                 holdLeftMs = row["hold_left_ms"]?.jsonPrimitive?.long,
+                keyboardWhy = row["keyboard_why"]?.jsonPrimitive?.content,
             )
             assertEquals(name, row, report.json())
             // The key order too: the contract's text is the report's.

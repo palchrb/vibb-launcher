@@ -57,6 +57,11 @@ pub fn device_routes(state: AppState) -> Router<AppState> {
             "/api/devices/wallpapers/{hash}",
             get(handlers::device_api::wallpaper_image),
         )
+        // Design 154 §3.5: a keyboard dictionary streamed through from its pinned URL, never stored.
+        .route(
+            "/api/devices/keyboard/dictionaries/{sha256}",
+            get(crate::keyboard_dictionary::dictionary),
+        )
         .route(
             "/api/devices/contact-photos/{hash}",
             get(handlers::device_api::contact_photo),

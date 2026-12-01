@@ -37,7 +37,7 @@ import kotlinx.serialization.json.buildJsonObject
 /** The report's readings, in the contract's key order. */
 private val REPORT_KEYS = listOf(
     "device_owner", "child_pin", "mobile_data", "location", "data_saver", "full_screen_intent", "fingerprint", "location_private",
-    "usage_access", "aurora",
+    "usage_access", "aurora", "keyboard", "keyboard_why", "keyboard_languages",
 )
 
 /**
@@ -50,10 +50,16 @@ data class SetupReport(
     val readings: Map<String, Boolean?>,
     val holdUntilMs: Long? = null,
     val holdLeftMs: Long? = null,
+    /** Design 154 §3.7: why `keyboard` is false (`off`, `refused`, `network`, `signer`); left out otherwise. */
+    val keyboardWhy: String? = null,
 ) {
     fun json(): JsonObject = buildJsonObject {
         for (key in REPORT_KEYS) {
-            if (readings.containsKey(key)) put(key, JsonPrimitive(readings[key]))
+            if (key == "keyboard_why") {
+                keyboardWhy?.let { put(key, JsonPrimitive(it)) }
+            } else if (readings.containsKey(key)) {
+                put(key, JsonPrimitive(readings[key]))
+            }
         }
         if (holdUntilMs != null && holdLeftMs != null) {
             put("hold_until_ms", JsonPrimitive(holdUntilMs))
@@ -111,8 +117,11 @@ object SetupReadings {
         return !lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
     }
 
-    /** The readings only the `setup` report carries (§4.1). */
-    private fun ownReadings(context: Context): Map<String, Boolean?> = buildMap {
+    /** The readings only the `setup` report carries (§4.1); [keyboard] is design 154's, read once by the caller. */
+    private fun ownReadings(
+        context: Context,
+        keyboard: com.kidslauncher.mdm.keyboard.KeyboardRuntime.Report? = com.kidslauncher.mdm.keyboard.KeyboardRuntime.report(context),
+    ): Map<String, Boolean?> = buildMap {
         put("device_owner", deviceOwner(context))
         val cached = policy()
         put("child_pin", childPinDone(read { deviceSecure(context) }, cached?.kidLock?.keyguard, policyKnown = cached != null))
@@ -131,14 +140,23 @@ object SetupReadings {
         if (com.kidslauncher.mdm.play.AuroraStore.installed(context)) {
             put("aurora", com.kidslauncher.mdm.play.AuroraStore.installOpAllowed(context))
         }
+        // Design 154 §3.7: HeliBoard is the keyboard, and the phone's languages - while HeliBoard is installed.
+        if (keyboard != null) {
+            put("keyboard", keyboard.keyboard)
+            put("keyboard_languages", keyboard.languages)
+        }
     }
 
     /** The report's `setup` (§4.1). */
-    fun report(context: Context): SetupReport = SetupReport(
-        ownReadings(context),
-        holdUntilMs = RestrictionsPause.holdUntilMs(),
-        holdLeftMs = RestrictionsPause.holdLeftMs(),
-    )
+    fun report(context: Context): SetupReport {
+        val keyboard = com.kidslauncher.mdm.keyboard.KeyboardRuntime.report(context)
+        return SetupReport(
+            ownReadings(context, keyboard),
+            holdUntilMs = RestrictionsPause.holdUntilMs(),
+            holdLeftMs = RestrictionsPause.holdLeftMs(),
+            keyboardWhy = keyboard?.why?.wire?.takeIf { keyboard.keyboard == false },
+        )
+    }
 
     private fun policy(): PolicyResponse? = (cachedPolicy() as? CachedPolicy.Ok)?.policy
 
@@ -185,6 +203,7 @@ object SetupReadings {
             appGroups = com.kidslauncher.mdm.timerules.groupsLimit(policy.timePolicy),
             frontReads = policy.launcherUi?.lockFrontReads == true,
             updateStore = updateStoreInput(packages, policy.allowlist),
+            keyboard = keyboardInput(packages, policy.allowlist),
         )
     }
 

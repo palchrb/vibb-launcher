@@ -105,6 +105,13 @@ interface MdmApi {
     @GET("api/devices/wallpapers/{hash}")
     suspend fun getWallpaper(@Path("hash") hash: String): Response<ResponseBody>
 
+    /** Design 154 §3.5: a keyboard dictionary by its SHA-256 (`keyboard_dictionary.json`), streamed through by the
+     * server from its pinned URL - 404 for one it doesn't list, 502 when the source failed, 503 (`Retry-After`) when
+     * busy. See [com.kidslauncher.mdm.keyboard.KeyboardDictionary]. */
+    @Streaming
+    @GET("api/devices/keyboard/dictionaries/{sha256}")
+    suspend fun getKeyboardDictionary(@Path("sha256") sha256: String): Response<ResponseBody>
+
     @POST("api/devices/dns-events")
     suspend fun sendDnsEvents(@Body events: List<DnsEventReport>): Response<Unit>
 

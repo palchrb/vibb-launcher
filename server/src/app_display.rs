@@ -360,18 +360,32 @@ pub async fn device_label(
     Ok(sanitized(label.flatten(), None, AUTO.to_string()).label)
 }
 
-/// The packages this phone keeps off Home (design 69 §4.4, `device_app_display.on_home = 0`).
+/// Packages off Home until the parent puts them on Home (design 154 §3.4, QA L2): HeliBoard, a keyboard whose app is
+/// only its settings. A phone row of its own (`on_home` 1 or 0) wins.
+pub const OFF_HOME_BY_DEFAULT: &[&str] = &[crate::setup_status::HELIBOARD];
+
+/// The packages this phone keeps off Home (design 69 §4.4, `device_app_display.on_home = 0`), and each of
+/// [OFF_HOME_BY_DEFAULT] without a phone row - however it got allowed (the parent's tick, the catalog's auto-allow).
 pub async fn off_home(
     db: &SqlitePool,
     device_id: i64,
 ) -> Result<std::collections::BTreeSet<String>, sqlx::Error> {
-    let rows: Vec<String> = sqlx::query_scalar(
-        "SELECT package_name FROM device_app_display WHERE device_id = ? AND on_home = 0",
-    )
-    .bind(device_id)
-    .fetch_all(db)
-    .await?;
-    Ok(rows.into_iter().collect())
+    let rows: Vec<(String, bool)> =
+        sqlx::query_as("SELECT package_name, on_home FROM device_app_display WHERE device_id = ?")
+            .bind(device_id)
+            .fetch_all(db)
+            .await?;
+    let mut off: std::collections::BTreeSet<String> = rows
+        .iter()
+        .filter(|(_, on_home)| !on_home)
+        .map(|(package, _)| package.clone())
+        .collect();
+    for package in OFF_HOME_BY_DEFAULT {
+        if !rows.iter().any(|(p, _)| p == package) {
+            off.insert(package.to_string());
+        }
+    }
+    Ok(off)
 }
 
 /// `launcher_ui.app_display` for a phone: the catalog defaults, each replaced as a whole by the
@@ -384,6 +398,23 @@ pub async fn policy_app_display(
     let mut resolved = catalog_defaults(db).await?;
     resolved.extend(device_rows(db, device_id).await?);
     let off = off_home(db, device_id).await?;
+    // Design 154 §3.4: an app off Home by default is sent off Home with no row of its own - while the phone allows it.
+    let allowlist: Option<Option<String>> =
+        sqlx::query_scalar("SELECT allowlist_json FROM device_policy WHERE device_id = ?")
+            .bind(device_id)
+            .fetch_optional(db)
+            .await?;
+    let allowed: Vec<String> = allowlist
+        .flatten()
+        .and_then(|json| serde_json::from_str(&json).ok())
+        .unwrap_or_default();
+    for package in OFF_HOME_BY_DEFAULT {
+        if off.contains(*package) && allowed.iter().any(|p| p == package) {
+            resolved
+                .entry(package.to_string())
+                .or_insert_with(DisplayValues::empty);
+        }
+    }
     Ok(resolved
         .into_iter()
         .filter(|(package, v)| !v.is_empty() || off.contains(package))
