@@ -4820,3 +4820,85 @@ Seen, not findings:
 
 Each emulator was shut down (`sync`, `emu kill`) right after its last row (16 at 11:11, 14 at 11:45:21 UTC), the
 lock released, the server stopped, and the AVD copies, their snapshots and the cargo target dir deleted.
+
+## 6cz. Design 154 step 0: HeliBoard as the Device Owner's keyboard, probes P1-P6 - run 2026-12-01
+
+With the owner's OK (2026-12-01, daytime), one emulator at a time under `/home/palchrb/heavy.lock`: a wiped copy of
+`jelly36` (Android 16, Play image, `-feature -Vulkan`, port 5556; 14:51-15:04:38 UTC) and a wiped copy of `compat34`
+(Android 14, google_apis, port 5560; 15:05-15:11:10 UTC), both deleted afterwards. Android 17 not run (no API 37 image).
+`show_ime_with_hard_keyboard 1` on both. No Vibb, no server, no product code. Probe and scripts stayed outside the repo.
+
+**What ran.** HeliBoard 4.2 (`helium314.keyboard`, versionCode 4201 = F-Droid's suggested version), the APK from
+f-droid.org (`helium314.keyboard_4201.apk`, SHA-256 `69b2b2fb349934371b1ed2d3569541cc0bda987f8aaf5eb5f5b157961f76de86`;
+v1 + v2 signed, one signer `CN=Helium314, O=HeliBoard`, certificate SHA-256
+`5ec0a5313aa43558ee75b20b58ccd8194cdbf066df94a43ba288d933d60b86ce`), `adb install`. Its permissions (`aapt2 dump
+badging`): `READ_USER_DICTIONARY`, `RECEIVE_BOOT_COMPLETED`, `VIBRATE`, `WRITE_USER_DICTIONARY`, `READ_CONTACTS` and its
+own `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` - **no `INTERNET`**; targetSdk 37. The dictionary
+`main_nb__experimental.dict` from the note's pinned Codeberg commit: 7,582,271 bytes, SHA-256
+`144907462cf2a4c0d3b7c6e2aa67687a448a3f665ca449072ec433e85ff1b745` - **both as in §2.3**.
+
+One probe app (`probe.kbdo`) stood in for Vibb: the Device Owner (`dpm set-device-owner`), a receiver for the calls
+Vibb would make - `setSecureSetting(DEFAULT_INPUT_METHOD, …)`, `setApplicationHidden`, `setPackagesSuspended` - a
+`TextActivity` (one focused `EditText`; logs `imeVisible` from the window insets), and §3.5's hand-off: a
+`ContentProvider` with `grantUriPermissions` serving the dictionary from its files dir, and an activity that starts
+`ACTION_VIEW` `setDataAndType(content://…/keyboard/main_nb.dict, "application/octet-stream")
+.setPackage("helium314.keyboard")` with `FLAG_GRANT_READ_URI_PERMISSION`. So P1's write and P2/P5's hides are the DPM
+calls themselves, not `settings put` / `pm hide`. Each step read `settings get secure` (`default_input_method`,
+`enabled_input_methods`, `selected_spell_checker`), `ime list -s` and `dumpsys input_method` (`mCurId`,
+`mInputShown`), then opened the text field and took a screenshot.
+
+**Both images have a second keyboard the note doesn't list:** `ime list -a -s` = Gboard
+(`com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME`), **Google Voice Typing**
+(`com.google.android.tts/com.google.android.apps.speech.tts.googletts.settings.asr.voiceime.VoiceInputMethodService`,
+a system app - Speech Services by Google, also the TTS engine; `mShowInInputMethodPicker=true`) and HeliBoard; on 16
+later also `com.google.android.gms/.autofill.service.AutofillInputMethodServiceProxy` (not enabled at first). Fresh,
+`enabled_input_methods` = Gboard + Google Voice Typing on both; `selected_spell_checker` = Gboard's.
+
+| Probe | Android 16 | Android 14 |
+|---|---|---|
+| P1 the write | **Pass**: the field (open during the write) switched to HeliBoard at once (`mCurId=helium314.keyboard/.latin.LatinIME`, `mInputShown=true`, HeliBoard on screen). `enabled_input_methods` gained HeliBoard within 5 s in the first run - not reproduced: written again from a switched-off HeliBoard (`ime disable`, `pm clear`) on the home screen, it was default and bound but **not** in the enabled list, and a field showed HeliBoard. Its settings: the main screen when enabled, **"Welcome to HeliBoard"** when not | **Pass**, as §2.1: default, bound, shown at once, **not** in the enabled list (15 s later still not); its settings open on the welcome wizard |
+| P2 the hide | **Pass**: `Input method uninstalled, disabling: …LatinIME` (Gboard), HeliBoard joins `enabled_input_methods`, default kept. `selected_spell_checker` Gboard's -> **empty** (`TextServicesManagerService: no available spell checker services found`; HeliBoard's `AndroidSpellCheckerService` is listed in `dumpsys textservices` but not picked). Unhide: Gboard back installed, **not** enabled; its spell checker selected again at once. **The switcher is not empty**: the nav bar's keyboard button lists "Google Voice Typing" and "HeliBoard" | **Pass**, the same: Gboard disabled, HeliBoard enabled, spell checker empty, back to Gboard's at the unhide; Gboard not enabled. The switcher: "Google Voice Typing", "HeliBoard" |
+| P3 on (after P2) | **Pass**: the hand-off resolves to `SettingsActivity2` alone; HeliBoard reads the provider (`openFile … by uid` HeliBoard's); "Add dictionary from file", `main:nb Norwegian Bokmål v18 7/23/24`, "Select language" **Norwegian Bokmål** preselected; OK -> Dictionaries lists "Norwegian Bokmål: main"; with the nb layout "hvo" suggests **hvor · HVO · hvordan**. After OK HeliBoard's settings main screen stays on top, in the caller's task | **Pass**, the same: the dialog, OK, "hvo" -> hvor · HVO · hvordan; HeliBoard's settings left on top |
+| P3 not on | **One dialog over the wizard** (default but not enabled, fresh data): the dialog drawn over "Welcome to HeliBoard … Get started"; OK -> the wizard stays; the dictionary **was stored** (enabled afterwards: Norwegian suggestions) | the same, one dialog over the wizard (cancelled here, so the "on" row ran on a clean store) |
+| P4 languages | **Pass, with a correction**: Settings › Languages › Add a language › Norsk bokmål › Norge -> "English (United States)" 1, "Norsk bokmål (Norge)" 2 (no prompt). After `pm clear helium314.keyboard`, HeliBoard has **English (US) and Norwegian Bokmål** (å ø æ layout, "Norsk bokmål" on the space bar). The switch is a **long-press on the space bar** -> HeliBoard's "Choose input method" list; a swipe on the space bar doesn't switch | **Pass**, the same (fresh data: English (US) + Norwegian Bokmål; long-press) |
+| P5 order 1 (hide HeliBoard, then unhide Gboard) | **No gap, but the wrong keyboard**: `Current input method removed` -> the default became **Google Voice Typing**, which opened listening ("Tap to pause", the mic indicator on). Gboard unhidden -> enabled, but the default **stayed Voice Typing** (25 s later too). Android does not pick Gboard by itself | the same: Voice Typing the default and listening; Gboard enabled at the unhide, default still Voice Typing 25 s later |
+| P5 order 2 (§3.2: unhide Gboard, write Gboard, hide HeliBoard) | **Pass**: a bound keyboard at every step - HeliBoard, then Gboard from the write on (`mCurId` Gboard's), Gboard in the enabled list right after the write; after the hide only Gboard + Voice Typing; the field shows Gboard | **Pass**: the same; Gboard joined the enabled list at the hide's rebuild (not at the write) |
+| P6 suspend | **Pass - still a keyboard**: `setPackagesSuspended` `refused=[]`, `suspended=true`; HeliBoard stays default and bound, the field shows it and typing works. After an `am force-stop` (which moved the default, below) and a re-write, a new HeliBoard process bound while suspended and showed; **after a reboot while suspended**: default unchanged, bound, shown | **Pass**, the same; after a reboot while suspended HeliBoard shown, "ab" typed |
+
+Seen beside the rows (both versions unless named):
+- **Changing Android's languages re-enables an unhidden Gboard**: after Norsk bokmål was added, `enabled_input_methods`
+  gained Gboard (and on 16 the gms proxy) while the default stayed HeliBoard - IMMS's reset on a locale change.
+  HeliBoard's own language list then also offered Gboard's subtypes.
+- **`pm clear` of the default HeliBoard moved the default to Gboard**; on 16 `am force-stop` of a default HeliBoard
+  (Gboard hidden) moved it to Google Voice Typing. Neither is a kid's path; Vibb's next apply writes it back.
+- On 16, a system-locale change recreated HeliBoard's `SettingsActivity2` still in the caller's task, which ran its
+  intent again: the dialog came back as "Really replace user-added dictionary "main"?" (Cancel kept the stored one).
+- §9's shell form (`am start … -d file:///data/local/tmp/main_nb.dict`) also opened the dialog on 16 - the shell's
+  path only; the phone's is the `content://` hand-off above. Right after an `am force-stop` of HeliBoard the first
+  hand-off died twice (`SystemBroadcastReceiver: Killing my process`); again without the force-stop it worked.
+- The emulator dropped adb for a few seconds now and then (`device offline`); one such drop lost P5's first 16 log, so
+  that run was repeated by script.
+
+**Read for 154:** P1, P2 and P5's second order pass on 14 and 16, so by §9's rule the design doesn't go back. What
+changes:
+- **Google Voice Typing is a second enabled keyboard** on both Google images, outside §3.3's known list. With Q1 (a) as
+  written the switcher still offers it (Q1's "nothing to switch to" and "sends nothing to Google" don't hold), and if
+  HeliBoard goes without the fallback write Android falls to Voice Typing with the mic live - not to "no keyboard",
+  not to Gboard. Hiding `com.google.android.tts` would also take Google's text-to-speech and speech recognition (an
+  owner's choice: TalkBack, Maps' voice). Check the Jelly Star (`ime list -a -s`, `settings get secure
+  enabled_input_methods`) before the build; then either add it to the hidden set or reword Q1.
+- §3.2's order (unhide, write the fallback, then hide or remove HeliBoard) is required, and the fallback write has to
+  name Gboard: Android never picks it while Voice Typing is enabled.
+- §2.6 / K2: with Gboard hidden there is **no** spell checker (Android doesn't pick HeliBoard's, a non-system one);
+  Gboard's comes back with the unhide in a pause.
+- §2.4 / §7: the languages switch is a long-press on the space bar (a list), not "the space bar".
+- §3.5 / §7: after OK the parent is in HeliBoard's settings, in the flow's task, and needs Back to return - the
+  how-line could say so. The dialog over the wizard is one dialog and stores the dictionary, so `keyboard_ready` keeps
+  the wizard out of sight rather than being needed for the store.
+- K4 (a pause): adding a language in `keyboard_languages` switches the unhidden Gboard on; the relock's hide switches
+  it off again (Q1 a); under Q1 (b) it would stay on.
+- H1 stays, smaller: a suspended keyboard keeps working (no outage); a suspended app's settings activity is the cost
+  (not tried here). Its `EnforcementPlanTest` row stays.
+
+Each emulator was shut down (`adb shell sync`, `emu kill`) right after its last row (16 at 15:04:38, 14 at 15:11:10
+UTC), the lock released and the AVD copies deleted.
