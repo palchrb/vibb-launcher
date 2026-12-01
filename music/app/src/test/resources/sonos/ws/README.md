@@ -26,4 +26,11 @@ fake one of `server/testdata/spotify/` (the playlist `0FakePlaylistKveld0001`; t
 `1FakeTrackA...`, `C`, `D` and `E`), so `scripts/fake-sonos.py` and these messages name the same tracks. The raw
 capture stays outside the repo (`~/handy-captures/`). `SonosEventsTest`'s `d54` replays it.
 
+**Design 152 (written by hand in the shapes the owner's speakers showed on 2026-12-01, fake ids).**
+`player_volume.json`: `playerVolume:1 subscribe`'s ack for our player, its events (5 -> 0, as after a SetVolume), a
+member's event (never subscribed: dropped) and the member's refused subscribe (a member's `playerVolume:1` is refused on
+the coordinator's socket). `group_volume.json`: `groupVolume:1 subscribe`'s ack for our group, its value at once and
+after a member's change (5 -> 4), and another group's (dropped). `playback_error.json`: a status naming the current item,
+a `playbackError` of it (codes only), one whose `reason` carries a URL (logged as "other"), another group's (dropped).
+
 Each file is a JSON array of `[header, body]` messages in the order a speaker sends them.

@@ -54,9 +54,9 @@ class OutputRowsTest {
         assertTrue(root.contains("onHeadset = { vm.headsetTapped(it, hub.output.key.takeIf { onRoom }) },"))
         // 2026-11-20 (R2): the view model also moves the web player's sound for "Telefonen"
         assertTrue(root.contains("onPick = { actions.output(it.key); vm.outputPicked(it, hub); vm.sheet = null },"))
-        assertTrue(root.contains("PlayerHub.Message.PHONE_UNPLUG -> R.string.output_phone_unplug"))
-        assertTrue(root.contains("PlayerHub.Message.PHONE_TURN_OFF -> R.string.output_phone_turn_off"))
-        assertTrue(root.contains("PlayerHub.Message.HEADSET_NO_CONTACT -> R.string.headset_no_contact"))
+        assertTrue(root.contains("PlayerHub.Message.PHONE_UNPLUG -> stringResource(R.string.output_phone_unplug)"))
+        assertTrue(root.contains("PlayerHub.Message.PHONE_TURN_OFF -> stringResource(R.string.output_phone_turn_off)"))
+        assertTrue(root.contains("PlayerHub.Message.HEADSET_NO_CONTACT -> stringResource(R.string.headset_no_contact)"))
     }
 
     // -- design 53 §2.7, §2.12: grouping in "Spill av på" (the approved sketch; no hint lines, Q3) --

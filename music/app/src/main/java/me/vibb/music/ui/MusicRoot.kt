@@ -290,18 +290,20 @@ fun MusicRoot(vm: MusicViewModel, actions: Actions, onContent: () -> Unit = {}) 
                     .clip(RoundedCornerShape(16.dp)).background(Palette.selected).padding(horizontal = 14.dp, vertical = 10.dp),
             ) {
                 val text = when (m) {
-                    PlayerHub.Message.CANT_PLAY -> R.string.cant_play
-                    PlayerHub.Message.NOT_DOWNLOADED -> R.string.not_downloaded
-                    PlayerHub.Message.NO_NETWORK -> R.string.no_network
-                    PlayerHub.Message.CANT_PLAY_ON_SONOS -> R.string.cant_play_on_sonos
-                    PlayerHub.Message.SONOS_ASK_ADULT -> R.string.cant_play_on_sonos_ask_adult
-                    PlayerHub.Message.ROOM_NOT_ALLOWED -> R.string.room_not_allowed
-                    PlayerHub.Message.HEADSET_NO_CONTACT -> R.string.headset_no_contact
-                    PlayerHub.Message.PHONE_UNPLUG -> R.string.output_phone_unplug
-                    PlayerHub.Message.PHONE_TURN_OFF -> R.string.output_phone_turn_off
+                    PlayerHub.Message.CANT_PLAY -> stringResource(R.string.cant_play)
+                    PlayerHub.Message.NOT_DOWNLOADED -> stringResource(R.string.not_downloaded)
+                    PlayerHub.Message.NO_NETWORK -> stringResource(R.string.no_network)
+                    PlayerHub.Message.CANT_PLAY_ON_SONOS -> stringResource(R.string.cant_play_on_sonos)
+                    PlayerHub.Message.SONOS_ASK_ADULT -> stringResource(R.string.cant_play_on_sonos_ask_adult)
+                    PlayerHub.Message.ROOM_NOT_ALLOWED -> stringResource(R.string.room_not_allowed)
+                    PlayerHub.Message.HEADSET_NO_CONTACT -> stringResource(R.string.headset_no_contact)
+                    PlayerHub.Message.PHONE_UNPLUG -> stringResource(R.string.output_phone_unplug)
+                    PlayerHub.Message.PHONE_TURN_OFF -> stringResource(R.string.output_phone_turn_off)
+                    // design 152 §6 (AM-122): the room's own word, with its name
+                    is PlayerHub.Message.RoomNoContact -> stringResource(R.string.room_no_contact, m.room)
                     PlayerHub.Message.STAYED -> null // never set (above)
                 }
-                text?.let { Line(stringResource(it), 14, 800, Palette.fg, maxLines = 2, center = true) }
+                text?.let { Line(it, 14, 800, Palette.fg, maxLines = 2, center = true) }
             }
         }
     }

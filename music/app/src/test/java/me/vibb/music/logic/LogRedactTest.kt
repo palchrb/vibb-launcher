@@ -47,4 +47,16 @@ class LogRedactTest {
             }
         }
     }
+
+    @Test
+    fun `d152 AM-124 a socket's code goes in a line only as a code, a word only as a word - else other`() {
+        assertEquals("ERROR_PLAYBACK_FAILED", logCode("ERROR_PLAYBACK_FAILED"))
+        assertEquals("other", logCode("see https://cdn.example.invalid/x?token=FAKE"))
+        assertEquals("other", logCode("Track not available in Navn 3"))
+        assertEquals("other", logCode(""))
+        assertEquals("none", logCode(null))
+        assertEquals("playerVolume:1", logWord("playerVolume:1"))
+        assertEquals("subscribe", logWord("subscribe"))
+        assertEquals("other", logWord("a b"))
+    }
 }

@@ -371,7 +371,7 @@ class GuardsTest {
         assertTrue(command.contains("when (customCommand.customAction) {"))
         val resumption = service.substringAfter("override fun onPlaybackResumption(").substringAfter("rendererReady.await()")
         assertTrue(resumption.trimStart().startsWith("switching.withLock {"))
-        assertTrue(service.contains("private suspend fun lost(askAdult: Boolean) = switching.withLock {"))
+        assertTrue(service.contains("private suspend fun lost(askAdult: Boolean, noContact: String?) = switching.withLock {"))
         // M1: a hand-off that times out still stops the speaker; the release drains the actor
         assertTrue(service.contains("withTimeoutOrNull(HANDOFF_MS) { sonos.handOff() } ?: run {"))
         assertTrue(service.substringAfter("withTimeoutOrNull(HANDOFF_MS) { sonos.handOff() } ?: run {").substringBefore("}").contains("sonos.abandon()"))
@@ -441,7 +441,7 @@ class GuardsTest {
         val leave2 = service.substringAfter("private fun roomLeave(sonos: SonosRenderer, member: String) {").substringBefore("\n    }\n")
         assertTrue(leave2.indexOf("if (!leaveOffered(view, c.uid, c.liveSession(SystemClock.elapsedRealtime()), member)) {") in 0 until leave2.indexOf("home.verbs.leave("))
         // the kid's line, both languages
-        assertTrue(code("src/main/java/me/vibb/music/ui/MusicRoot.kt").contains("PlayerHub.Message.ROOM_NOT_ALLOWED -> R.string.room_not_allowed"))
+        assertTrue(code("src/main/java/me/vibb/music/ui/MusicRoot.kt").contains("PlayerHub.Message.ROOM_NOT_ALLOWED -> stringResource(R.string.room_not_allowed)"))
     }
 
     @Test

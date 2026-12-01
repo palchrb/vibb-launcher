@@ -510,6 +510,15 @@ interface SonosEventLink {
     /** Healthy now: open, our coordinator's playback subscribed, its status read, and live. Any thread. */
     val healthy: Boolean
 
+    /**
+     * Design 152 §5.2-§5.3: the rooms whose `playerVolume:1` push is live - acknowledged on an open connection (our uid
+     * for our own player). Never part of [healthy]. Any thread.
+     */
+    val volumeSubscribed: Set<String> get() = emptySet()
+
+    /** Design 152 §5.4: our group's `groupVolume:1` push is live (acknowledged on an open connection). Any thread. */
+    val groupVolumeSubscribed: Boolean get() = false
+
     /** A verb of ours that must change the state went out at [since] and was answered at [answeredAt]: an event is owed. */
     fun owed(since: Long, answeredAt: Long) {}
 
@@ -548,6 +557,8 @@ class SonosSocket(
     private class Conn(val id: Int, val ws: WebSocket, val uid: String, val ip: String) {
         var opened = false
         var planHealthy = false
+        var volumes: Set<String> = emptySet()
+        var groupVolume = false
     }
 
     private var target: Target? = null
@@ -580,6 +591,16 @@ class SonosSocket(
     private var healthyNow = false
 
     override val healthy: Boolean get() = healthyNow
+
+    @Volatile
+    private var volumesNow: Set<String> = emptySet()
+
+    override val volumeSubscribed: Set<String> get() = volumesNow
+
+    @Volatile
+    private var groupVolumeNow = false
+
+    override val groupVolumeSubscribed: Boolean get() = groupVolumeNow
 
     /** Open, re-target or close (null). A change of the uid or of the Wi-Fi network closes the old one first. */
     fun want(next: Target?) {
@@ -705,6 +726,8 @@ class SonosSocket(
 
     private fun health() {
         val c = conn
+        volumesNow = if (c != null && c.opened) c.volumes else emptySet()
+        groupVolumeNow = c != null && c.opened && c.groupVolume
         val h = c != null && c.opened && c.planHealthy
         if (h == healthyNow) return
         healthyNow = h
@@ -724,6 +747,14 @@ class SonosSocket(
     private fun planHealth(id: Int, healthy: Boolean) {
         val c = conn?.takeIf { it.id == id } ?: return
         c.planHealthy = healthy
+        health()
+    }
+
+    /** Design 152 §5.2: the connection's acknowledged volume pushes changed. */
+    private fun planVolumes(id: Int, rooms: Set<String>, group: Boolean) {
+        val c = conn?.takeIf { it.id == id } ?: return
+        c.volumes = rooms
+        c.groupVolume = group
         health()
     }
 
@@ -772,6 +803,8 @@ class SonosSocket(
     private inner class Listener(private val id: Int, uid: String, ip: String) : WebSocketListener() {
         private val plan = SonosEvents.Plan(uid, ip)
         private var lastHealthy = false
+        private var lastVolumes: Set<String> = emptySet()
+        private var lastGroupVolume = false
 
         override fun onOpen(webSocket: WebSocket, response: Response) {
             main.post { opened(id) }
@@ -788,6 +821,13 @@ class SonosSocket(
             if (h != lastHealthy) {
                 lastHealthy = h
                 main.post { planHealth(id, h) }
+            }
+            val v = plan.volumeSubscribed
+            val g = plan.groupVolumeSubscribed
+            if (v != lastVolumes || g != lastGroupVolume) {
+                lastVolumes = v
+                lastGroupVolume = g
+                main.post { planVolumes(id, v, g) }
             }
         }
 

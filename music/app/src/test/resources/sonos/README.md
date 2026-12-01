@@ -1,6 +1,11 @@
 The canned UPnP replies `SonosFixturesTest` parses and `scripts/fake-sonos.py` answers from (one source of truth), the
 golden DIDLs and the golden share-link requests. `ws/` holds the event socket's messages (its own README).
 
+**Design 152 (dead rows).** `browse_queue_dead.xml`: the shape of `browse_queue_page.xml` with the `flags` the owner's
+speakers showed on 2026-12-01 (8232 a playable track, 8240 a row Sonos can't play - grey in the Sonos app, 4104 a
+podcast episode): `Q:0/1..7` - A dead, C, X dead (a track the listing doesn't name), D dead, A again playable, E, an
+episode. Written by hand; every id is a fake one of `server/testdata/spotify/`'s shape, `UpdateID` 41.
+
 **Design 54 (Spotify on a room, round 54-a1).** From the user's measuring run 54-0 (2026-10-21): `add_uri_to_queue.xml`
 (first 1, 30 added, queue 30 - the run's answer) and `media_info_queue.xml` (`NrTracks` 30); the rest is written by
 hand in SoCo's and the speaker's shapes and is **provisional** until the 54-0 remainder reads the real ones (design 54

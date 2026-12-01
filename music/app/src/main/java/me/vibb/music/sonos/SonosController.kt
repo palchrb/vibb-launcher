@@ -3,9 +3,19 @@ package me.vibb.music.sonos
 import kotlinx.coroutines.CancellationException
 import me.vibb.music.BuildConfig
 import me.vibb.music.logic.Repeat
+import me.vibb.music.logic.RoomVolumeState
 import me.vibb.music.logic.SonosAnchor
 import me.vibb.music.logic.SonosMeasure
+import me.vibb.music.logic.VOLUME_HOLD_MS
+import me.vibb.music.logic.VolumeAt
+import me.vibb.music.logic.VolumeVerdict
 import me.vibb.music.logic.advanceIndex
+import me.vibb.music.logic.contextStep
+import me.vibb.music.logic.groupVolumeDiffers
+import me.vibb.music.logic.holdEnd
+import me.vibb.music.logic.ownVolumeBase
+import me.vibb.music.logic.volumeBase
+import me.vibb.music.logic.volumeFact
 import me.vibb.music.logic.durationByConsumableId
 import me.vibb.music.logic.groupMean
 import me.vibb.music.logic.groupMove
@@ -334,9 +344,18 @@ class SonosController(
 
     /**
      * A play in flight. Design 54 §2.5: a share link's lands on its queue [position] and Spotify [track] (null: a start
-     * item not found in the queue, N4), not on the uri ([share]).
+     * item not found in the queue, N4), not on the uri ([share]). [startS]: where the play starts (design 152 §6, AM-123:
+     * a re-jump goes there again).
      */
-    private class Pending(val itemKey: String, var at: Long, var uri: String?, val share: Boolean = false, var track: String? = null, var position: Int? = null)
+    private class Pending(
+        val itemKey: String,
+        var at: Long,
+        var uri: String?,
+        val share: Boolean = false,
+        var track: String? = null,
+        var position: Int? = null,
+        val startS: Double = 0.0,
+    )
 
     /**
      * The item actually on the speaker (of entry [entryId]): what the bookmark is about. Design 54: a share link's is the
@@ -396,19 +415,31 @@ class SonosController(
         }
 
     /**
-     * Our own last volume set per room (vibb's `_sonos_vol_opt`, per room since design 53 §2.12): the base of the next
-     * press; [volOpt] is our coordinator's.
+     * Design 152 §5.3: our own SetVolumes as they went out, stamped in the actor (and the members' sender) right before
+     * each - the transport's, the process's one ([OwnVolumes]). Only this controller's count: a set of an earlier
+     * renderer, or from before a follow, is older than [ownSince]; a member's dropped base older than its [ownVoid].
      */
-    private val volOpts = mutableMapOf<String, Int>()
+    private val own: OwnVolumes get() = transport.own
+    private var ownSince = transport.own.seq
+    private val ownVoid = mutableMapOf<String, Long>()
 
-    /** Our coordinator's own last set (the lone room's slider and keys, as before design 53). */
-    val volOpt: Int? get() = volOpts[uid]
+    /** A press of ours not yet sent (§5.3 `queued`): its value, the last set's order and the time when it was pressed. */
+    private class Queued(val value: Int, val seq: Long, val at: Long)
 
-    /** The last volume read of our group's other rooms (§2.12: our own last set wins over it). */
-    private val volRead = mutableMapOf<String, Int>()
+    /** Per room: the press still waiting in the actor or the members' sender (today's `volOpts` until it goes out). */
+    private val queued = mutableMapOf<String, Queued>()
 
-    /** Bumped by every volume set of our own on our coordinator: a play's result never overwrites a newer one (L1). */
-    private var volSets = 0
+    /** Per room: what the speaker said of its volume (§5.3: the value taken by time, the hold's last in-between one). */
+    private val volState = mutableMapOf<String, RoomVolumeState>()
+
+    /** The aux read last handed to the verdict (its time: each read once). */
+    private var auxFedAt: Long? = null
+
+    /** A room's `fixed` volume (a line out) logged once. */
+    private var fixedLogged = false
+
+    /** Our coordinator's own last set (the lone room's slider and keys): a press not yet sent, else the last that went out. */
+    val volOpt: Int? get() = queuedOf(uid) ?: sentOf(uid)?.value
 
     /** The "Begge"/"Alle" drag in progress (§2.12): its id and the volumes when it began (a drag back restores the balance). */
     private var dragId: Long? = null
@@ -540,8 +571,17 @@ class SonosController(
     /** Key presses waiting for a GetVolume read (qa-53d-code 2): their summed delta. */
     private var keyDelta: Int? = null
 
-    /** When our own read ([SonosTransport.readVolume]) last answered. */
-    private var volumeReadAt = FAR_PAST
+    /**
+     * Design 152 §6 (AM-123): a share play or jump of ours that landed, watched at +4 s and +8 s for a start that never
+     * starts; [rejumpGen] the generation its one re-jump went out for.
+     */
+    private class Stall(val gen: Long, val uid: String, val position: Int, val landRelS: Double, val startS: Double, val at: Long, val verbAt: Long) {
+        var frozenOnce = false
+        var frozenAt: Long? = null
+    }
+
+    private var stall: Stall? = null
+    private var rejumpGen: Long? = null
 
     /** The last non-forced bookmark from a poll: at most every [BOOKMARK_MIN_MS], unless the transport changed. */
     private var bmAt = FAR_PAST
@@ -712,19 +752,94 @@ class SonosController(
     /** When the last play of ours was answered ([connecting]'s window after the landing; display only). */
     private var playAnsweredAt = FAR_PAST
 
-    /** The volume the slider shows: our last set, else the last read; on a group the mean of its rooms (design 53 §2.12). */
-    fun deviceVolume(): Int = (groupVolume() ?: volOpt ?: snap?.volume ?: 0).coerceIn(0, 100)
+    /** The volume the slider shows: the room's base (design 152 §5.3); on a group the mean of its rooms (design 53 §2.12). */
+    fun deviceVolume(): Int = (groupVolume() ?: volumeOf(uid) ?: 0).coerceIn(0, 100)
 
     /** Our coordinator plays with other rooms (the topology's view). */
     fun grouped(): Boolean = groupMembers.size > 1
 
-    /** What the app knows of each member's volume (§2.12): our own last set, else the last read. */
+    /** What the app knows of each member's volume (§2.12): each room's base (design 152 §5.3). */
     fun roomVolumes(): Map<String, Int> = groupMembers.mapNotNull { u -> volumeOf(u)?.let { u to it } }.toMap()
 
     /** The group's value (§2.12): the mean of its rooms' known volumes, two or more of them; null for a lone room. */
     fun groupVolume(): Int? = roomVolumes().takeIf { grouped() && it.size >= 2 }?.let { groupMean(it.values) }
 
-    private fun volumeOf(u: String): Int? = volOpts[u] ?: (if (u == uid) snap?.volume else null) ?: volRead[u]
+    /**
+     * Design 152 §5.3, the base of room [u] - every reader goes through it (the slider, the keys, the group mean,
+     * "Begge"/"Alle", the cap): a press not yet sent; during a hold our set; else the newest of our set and the
+     * speaker's value by time ([volumeBase]). Our coordinator's last snapshot value when nothing else is known.
+     */
+    private fun volumeOf(u: String): Int? {
+        val now = elapsedMs()
+        return volumeBase(queuedOf(u), sentOf(u), settled(u, now), now) ?: (if (u == uid) snap?.volume else null)
+    }
+
+    /** §5.3: our last set of [u] as it went out during this controller's life (never one before it, a follow or a drop). */
+    private fun sentOf(u: String): VolumeAt? = own.of(u)?.takeIf { it.seq > maxOf(ownSince, ownVoid[u] ?: Long.MIN_VALUE) }?.volumeAt
+
+    /** §5.3 `queued`: a press of [u] until its value went out after it (then [sentOf] is the base). */
+    private fun queuedOf(u: String): Int? {
+        val q = queued[u] ?: return null
+        val s = own.of(u)
+        if (s != null && s.seq > q.seq && s.value == q.value) {
+            queued.remove(u)
+            return null
+        }
+        return q.value
+    }
+
+    /** §5.3: room [u]'s state with a hold that ended taken (an outside change made inside it is never lost). */
+    private fun settled(u: String, now: Long): RoomVolumeState {
+        val st = volState[u] ?: RoomVolumeState()
+        val sent = sentOf(u)
+        val end = holdEnd(st, sent, now) ?: return st
+        volState[u] = end.state
+        if (end.outside) outsideVolume(u, sent?.value, end.state.seen?.value)
+        return end.state
+    }
+
+    /**
+     * Design 152 §5.3: one value the speaker said of room [u] at [at] - an event (its receipt), the aux read or the read
+     * before a key press (the actor's time), a member's read (its start) - through the one verdict ([volumeFact]).
+     */
+    private fun volumeSeen(u: String, value: Int, at: Long) {
+        val now = elapsedMs()
+        val st = settled(u, now)
+        val sent = sentOf(u)
+        val from = volumeBase(null, sent, st, at)
+        val f = volumeFact(st, sent, value, at)
+        volState[u] = f.state
+        if (f.verdict == VolumeVerdict.BETWEEN && sent != null) {
+            // the hold's end (one timer): what it last saw is taken then, unless something confirmed our set
+            work.after((sent.at + VOLUME_HOLD_MS - now).coerceAtLeast(0)) {
+                if (closed) return@after
+                settled(u, elapsedMs())
+                host.changed()
+            }
+        }
+        if (f.outside) outsideVolume(u, from, f.state.seen?.value)
+    }
+
+    /**
+     * Design 152 §5.3: room [u]'s volume was changed outside the app (the Sonos app, the speaker's buttons) - logged as
+     * numbers only. On our coordinator while grouped (QA L5): with the group's volume pushed (`groupVolume:1`) the members
+     * are left alone - the owner measured (2026-12-01) that a change on the coordinator alone leaves them as they were,
+     * and a member's change shows in the group's value ([groupVolumeEvent], code QA L3). Without it, the members'
+     * unconfirmed bases (a press not yet sent, our last set, a read) go unless the push covers them, and they are read now.
+     */
+    private fun outsideVolume(u: String, from: Int?, to: Int?) {
+        host.log("sonos: ${if (u == uid) "the room's" else "a grouped room's"} volume changed outside the app (${from ?: "?"} -> ${to ?: "?"})")
+        if (u != uid || !grouped() || events.groupVolumeSubscribed) return
+        val live = events.volumeSubscribed
+        val stale = groupMembers.filter { it != uid && it !in live }
+        for (m in stale) {
+            queued.remove(m)
+            ownVoid[m] = own.seq
+            volState.remove(m)
+            unread.remove(m)
+        }
+        if (stale.isNotEmpty() && session) readNow(stale) { host.changed() }
+    }
 
     /** Why the player stopped wanting to play: ours or the speaker's own pause is USER (the sleep timer ends). */
     fun pauseCause(now: Long): PauseCause =
@@ -1467,7 +1582,6 @@ class SonosController(
         // design 53 §2.9: a start's rooms are known (capped now, or no cap in force); a room its list missed (the rows
         // not loaded yet) is a joiner when it first shows, and capped then
         group?.let { baseline(it, accept = false) }
-        val volSet = volSets
         val cid = body.mint
         // The job's token (design 26b §5.1, M6; qa-26b-step4b-code L1, L2): a Storytel play is the kid's latest
         // want or nothing (the generation too); every play - an NRK/RSS one queued behind a mint included - only
@@ -1511,7 +1625,6 @@ class SonosController(
                         if (res == null) return@onSuccess // dropped by its token: nothing went out
                         playing = Playing(entryId, if (entry?.id == entryId) items.indexOfFirst { it.key == item.key } else -1, item.key, res.uri)
                         ownsSpeaker = true
-                        tookVolume(res, volSet)
                         if (res.restored) restoredBy(volume)
                     }
                     r.onFailure { host.log("sonos: a superseded play failed (${failureReason(it)})") }
@@ -1521,7 +1634,7 @@ class SonosController(
                             HandOverTiming.step("the play dropped by its token", timeline)
                             dropped(idx, startS, deliberate)
                         } else {
-                            played(idx, item, res, startS, volume, volSet)
+                            played(idx, item, res, startS, volume)
                             HandOverTiming.step("the play's answer on main - it settles until a poll sees our stream (the seed shows)", timeline)
                             if (owes) events.owed(now, elapsedMs())
                         }
@@ -1596,14 +1709,10 @@ class SonosController(
         }
     }
 
-    /**
-     * A play's own volume sets (the start cap, a ramp's leftover put back): the base of the next key
-     * press is what the speaker holds now - unless a press of ours went out after the play was sent
-     * ([volSet] behind [volSets]): its set ran later in the actor and stands.
+    /*
+     * A play's own volume sets (the start cap, a ramp's leftover put back) are the base of the next key press through
+     * [OwnVolumes] (design 152 §5.3): recorded in the play job as they went out, so a press sent after them stands.
      */
-    private fun tookVolume(res: PlayResult, volSet: Int) {
-        if (volSet == volSets) res.volume?.let { volOpts[res.uid] = it }
-    }
 
     private fun played(
         idx: Int,
@@ -1611,19 +1720,16 @@ class SonosController(
         res: PlayResult,
         startS: Double,
         restored: Int?,
-        volSet: Int,
         share: Boolean = false,
         track: String? = null,
         position: Int? = null,
     ) {
         val now = elapsedMs()
         if (res.restored) restoredBy(restored)
-        // brought down to the cap before Play, or the ramp's leftover put back: the base of the next key press
-        tookVolume(res, volSet)
         index = idx // the current generation: nothing newer was pressed
         ownsSpeaker = true
         playing = Playing(entry?.id, idx, item.key, res.uri, track, position)
-        pending = Pending(item.key, now, res.uri, share, track, position)
+        pending = Pending(item.key, now, res.uri, share, track, position, startS)
         playAnsweredAt = now
         // a pause pressed while the play was in flight went out after it: that intent stands
         if (optTr?.state != TransportState.PAUSED_PLAYBACK) optTr = Opt(TransportState.PLAYING, now)
@@ -1701,11 +1807,22 @@ class SonosController(
     fun onPoll(tick: Tick, fields: Fields) {
         if (closed) return
         try {
+            auxVolume(fields)
             pollTick(tick, fields)
         } catch (e: Exception) {
             host.log("sonos poll tick failed: ${logFailure(e, BuildConfig.DEBUG)}")
         }
         host.changed()
+    }
+
+    /** Design 152 §5.3: the poll's aux read (60 s; the read before a key press too) into the verdict, each read once, at its time. */
+    private fun auxVolume(f: Fields) {
+        if (f.uid != uid) return
+        val at = f.volumeAt ?: return
+        val v = f.volumeSeen ?: return
+        if (at == auxFedAt) return
+        auxFedAt = at
+        volumeSeen(uid, v, at)
     }
 
     private fun pollTick(tick: Tick, polled: Fields) {
@@ -1736,6 +1853,7 @@ class SonosController(
                 if (landed && p.share) {
                     pairedItem = wsItem
                     itemChangedAt = null
+                    watchStart(polled, p, now)
                 }
                 // design 53 §2.3: an event parked while our play settled counts once this poll saw the play land
                 parked?.let { e ->
@@ -1785,6 +1903,7 @@ class SonosController(
         wsBlocked = false
         agreement(s, now)
         val shareSession = share && s.kind == Kind.SPOTIFY_SHARELINK
+        if (shareSession) stallCheck(s, now)
         if (shareSession) shareTick(s, before, beforeDurS, now)
         val rel = s.relS
         val dur = s.durS
@@ -1896,6 +2015,8 @@ class SonosController(
                     if (e.itemId != null && before != null && e.itemId != before) itemChangedAt = e.at
                     e.playModes?.let { wsModes = it }
                     if (session && share) e.queueVersion?.let { shareVersion(it) }
+                    // design 152 §6 (AM-123): a position that moved past the landing's ends the watch for a frozen start
+                    stall?.let { st -> if (e.state == WsPlayback.PLAYING && (e.positionMs ?: 0) > (st.landRelS * 1000).toLong() + 1_000) stall = null }
                     // design 53-d: a newer state supersedes a state still being confirmed (ours or not)
                     confirm?.let { c -> if (!c.newItem && e.state != WsPlayback.BUFFERING && e.state.transport != c.state) confirm = null }
                     if (session) {
@@ -1926,6 +2047,9 @@ class SonosController(
                     wake(immediate = false, now)
                     groups(e)
                 }
+                is SocketEvent.Volume -> volumeEvent(e)
+                is SocketEvent.GroupVolume -> groupVolumeEvent(e)
+                is SocketEvent.Error -> socketError(e, now)
                 is SocketEvent.Health -> if (e.healthy) {
                     HandOverTiming.first("ws-healthy", "the event socket healthy")
                 } else {
@@ -1948,6 +2072,84 @@ class SonosController(
             host.log("sonos socket event failed: $x")
         }
         host.changed()
+    }
+
+    /**
+     * Design 152 §5.2-§5.3: the speaker's own volume of our room (or, with the members' push, a member's) - into the one
+     * verdict at its receipt. `muted` is ignored (our hush mutes at every play); `fixed` is logged once.
+     */
+    private fun volumeEvent(e: SocketEvent.Volume) {
+        if (e.room != uid && e.room !in groupMembers) return
+        if (e.fixed && !fixedLogged) {
+            fixedLogged = true
+            host.log("sonos: a room's volume is fixed (a line out)")
+        }
+        volumeSeen(e.room, e.volume, e.at)
+    }
+
+    /**
+     * Design 152 §5.4 (the owner's measurement, 2026-12-01: a member's `playerVolume:1` is refused on our coordinator's
+     * socket, `groupVolume:1` is pushed at every member's change): the group's value off the mean of what we know
+     * ([groupVolumeDiffers]) makes the members' volumes stale - one read of them, debounced over a burst
+     * ([GROUP_READ_DEBOUNCE_MS]); never while a set of ours is still in its hold (our own move's steps on their way) -
+     * the last value seen then is looked at once more when the hold ends (code QA L2: a change made inside it is never
+     * lost); [recheck] is that look, which never waits again.
+     */
+    private fun groupVolumeEvent(e: SocketEvent.GroupVolume, recheck: Boolean = false) {
+        if (!session || !grouped()) return
+        val now = elapsedMs()
+        var holdEnds: Long? = null
+        for (u in groupMembers) {
+            if (queuedOf(u) != null) holdEnds = maxOf(holdEnds ?: now, now + VOLUME_HOLD_MS)
+            sentOf(u)?.takeIf { now - it.at < VOLUME_HOLD_MS }?.let { holdEnds = maxOf(holdEnds ?: now, it.at + VOLUME_HOLD_MS) }
+        }
+        val ends = holdEnds
+        if (ends != null) {
+            if (recheck) return
+            val first = groupHeld == null
+            groupHeld = e
+            if (first) {
+                work.after((ends - now).coerceAtLeast(0)) {
+                    val held = groupHeld ?: return@after
+                    groupHeld = null
+                    if (!closed) groupVolumeEvent(held, recheck = true)
+                }
+            }
+            return
+        }
+        if (!groupVolumeDiffers(e.volume, roomVolumes().values)) return
+        val token = ++groupReadToken
+        work.after(GROUP_READ_DEBOUNCE_MS) {
+            if (closed || token != groupReadToken || !grouped()) return@after
+            val members = groupMembers.filter { it != uid }
+            unread -= members.toSet()
+            host.log("sonos: the group's volume moved outside the app - its rooms read again")
+            readNow(members) { host.changed() }
+        }
+    }
+
+    /** [groupVolumeEvent]'s debounce: only the burst's last event reads. */
+    private var groupReadToken = 0
+
+    /** The last group value that came during our own hold (code QA L2): looked at once when the hold ends. */
+    private var groupHeld: SocketEvent.GroupVolume? = null
+
+    /**
+     * Design 152 §6 (vibb AM-124, QA L3): a `playbackError` of our group - one line and a confirm poll; any other answer
+     * of ours that failed - one line. Codes and numbers only (the event carries nothing else).
+     */
+    private fun socketError(e: SocketEvent.Error, now: Long) {
+        if (e.playback) {
+            val item = when (e.currentItem) {
+                true -> "yes"
+                false -> "no"
+                null -> "none named"
+            }
+            host.log("sonos socket: playbackError ${e.errorCode} (http ${e.httpStatus ?: "none"}, reason ${e.reason ?: "none"}, the current item: $item)")
+            if (session) wake(immediate = true, now)
+        } else {
+            host.log("sonos socket: ${e.namespace} ${e.command} refused (${e.errorCode})")
+        }
     }
 
     /** A confirm poll, at most once per [EVENT_WAKE_MIN_MS] (an IDLE or a `MOVED` at once), never while the last poll failed. */
@@ -2141,10 +2343,12 @@ class SonosController(
             r.onSuccess {
                 uid = mv.uid
                 name = mv.name
-                // new speaker, new volume world
-                volOpts.clear()
-                volumeReadAt = FAR_PAST
-                volRead.clear()
+                // new speaker, new volume world (design 152 §5.3: an old session's value never outranks a fresh read)
+                queued.clear()
+                volState.clear()
+                ownVoid.clear()
+                ownSince = own.seq
+                auxFedAt = null
                 unread.clear()
                 // design 53 §2.9 (qa-53b-code 2, 8): the stream's group moved with it - its rooms stay known and accepted
                 // as they were (also those the topology already showed gone with it); only a room neither known nor
@@ -2179,7 +2383,8 @@ class SonosController(
      */
     private fun advance() {
         val cur = playing?.takeIf { it.index >= 0 && it.entryId == entry?.id } ?: return
-        val next = advanceIndex(cur.index, items.size, repeat)
+        // design 152 §1.3: a share link's next is the next item that has a slot
+        val next = slottedNext(cur.index)
         if (next != null) {
             val again = next <= cur.index
             host.log(if (again) "sonos: episode ended - repeat" else "sonos: episode ended - next")
@@ -2240,6 +2445,37 @@ class SonosController(
         return range.firstOrNull { slotOfItem(m, it) != null }
     }
 
+    /** The list's map of this entry and room, trusted and read whole: its slots say which items the queue holds (design 152 §1). */
+    private fun wholeMap(): QMap? = qmap?.takeIf { share && !shareContext && it.entryId == entry?.id && it.uid == uid && it.trusted && !it.reading }
+
+    /**
+     * Design 152 §1.3: our next item after [cur] that plays, with repeat all the wrap to the first one that does; null
+     * past the end. With a map read whole and trusted: the next that has a slot (a dead row, or an item the queue lacks,
+     * is passed). While the read runs or the map is untrusted (code QA L1): the next whose read rows aren't all dead
+     * ([deadOnly]) - an item not read yet plays. Without a map: [advanceIndex]'s.
+     */
+    private fun slottedNext(cur: Int, rep: Repeat = repeat): Int? {
+        val n = advanceIndex(cur, items.size, rep) ?: return null
+        if (n == cur) return n // repeat one: the same item
+        val m = wholeMap()
+        val plays: (Int) -> Boolean = if (m != null) ({ i -> slotOfItem(m, i) != null }) else ({ i -> !deadOnly(i) })
+        if (n > cur) (n until items.size).firstOrNull(plays)?.let { return it }
+        return if (rep == Repeat.ALL) items.indices.firstOrNull(plays) else null
+    }
+
+    /**
+     * Design 152 (code QA L1): our item [i]'s rows in this entry's and room's read - trusted or not, whole or not - are
+     * all dead rows (at least one read). Sonos plays the row after it: never a target of ours.
+     */
+    private fun deadOnly(i: Int): Boolean {
+        val m = qmap?.takeIf { share && !shareContext && it.entryId == entry?.id && it.uid == uid } ?: return false
+        val li = listedIndexOf(items.map { it.key }, shareKeys.orEmpty(), i) ?: return false
+        val uri = m.listed.getOrNull(li) ?: return false
+        val rows = m.read.tracks.filterValues { it == uri }.keys
+        val dead = m.read.dead
+        return rows.isNotEmpty() && rows.all { it in dead }
+    }
+
     /**
      * `_sonos_play_entry` for a share link (design 54 §2.2-§2.4): with the map trusted for this entry and room - also
      * while its read still runs (N6) - a jump within the speaker's queue (`queuePlay`: hushed, the cap on a START, no
@@ -2264,7 +2500,18 @@ class SonosController(
         val m = qmap?.takeIf {
             !transfer && !shareOne && it.entryId == e.id && it.uid == uid && it.trusted && (!shareContext || (why == PlayWhy.ADVANCE && !it.reading))
         }
-        var position: Int? = if (shareContext && m != null) 1 else null
+        var position: Int? = null
+        if (shareContext && m != null) {
+            // design 152 §2.2: the wrap goes to the first row that isn't dead; every row dead - nothing more, the end
+            position = contextStep(0, forward = true, length = m.read.length, dead = m.read.dead)
+            if (position == null) {
+                host.log("sonos: share - every row of the context's queue is dead: the end")
+                // our list's end on a queue (code QA nit): ended, and our own sleep timer goes with it
+                endPaused()
+                done()
+                return
+            }
+        }
         if (m != null && !m.reading && !shareContext) {
             position = slotOfItem(m, idx)
             if (position == null) {
@@ -2335,7 +2582,6 @@ class SonosController(
         val group = if (why == PlayWhy.START) members(target) else null
         val room = if (startCap != null) group.orEmpty() else emptyList()
         group?.let { baseline(it, accept = false) }
-        val volSet = volSets
         val gate: () -> Boolean = { !closed && mayPlay() }
         val timeline = HandOverTiming.play("the play queued for the room's actor [$why, ${Kind.SPOTIFY_SHARELINK.wire}${if (jump) ", a jump" else ""}]")
         work.submit<PlayResult?>({
@@ -2378,7 +2624,6 @@ class SonosController(
                     if (res != null && start?.played != false) {
                         playing = Playing(e.id, if (entry?.id == e.id) items.indexOfFirst { it.key == landedItem.key } else -1, landedItem.key, res.uri, landedTrack, start?.position)
                         ownsSpeaker = true
-                        tookVolume(res, volSet)
                         if (res.restored) restoredBy(volume)
                     }
                     r.onFailure { host.log("sonos: a superseded play failed (${failureReason(it)})") }
@@ -2388,7 +2633,7 @@ class SonosController(
                             HandOverTiming.step("the play dropped by its token", timeline)
                             dropped(idx, startS, deliberate)
                         } else {
-                            played(landedIdx, landedItem, res, startS, volume, volSet, share = true, track = landedTrack, position = start?.position)
+                            played(landedIdx, landedItem, res, startS, volume, share = true, track = landedTrack, position = start?.position)
                             HandOverTiming.step("the play's answer on main - it settles until a poll sees our stream (the seed shows)", timeline)
                             if (owes && res.sent) events.owed(now, elapsedMs())
                         }
@@ -2545,6 +2790,74 @@ class SonosController(
     }
 
     /**
+     * Design 152 §6 (vibb AM-123, QA L2): a share play or jump of ours landed (list or context) on [polled] - watched by
+     * polls at +[STALL_FIRST_MS] and +[STALL_SECOND_MS] for a start that never starts. Once per generation.
+     */
+    private fun watchStart(polled: Fields, p: Pending, now: Long) {
+        val no = polled.trackNo ?: return
+        if (rejumpGen == gen) return
+        stall = Stall(gen, uid, no, polled.relS ?: p.startS, p.startS, now, verbAt)
+        val g = gen
+        for (ms in listOf(STALL_FIRST_MS, STALL_SECOND_MS)) work.after(ms) { if (!closed && stall?.gen == g) wake(immediate = true, elapsedMs()) }
+    }
+
+    /**
+     * Design 152 §6 (AM-123): frozen is the same `Track`, PLAYING or TRANSITIONING, and `RelTime` not past the landing's
+     * + 1 s (its resolution) - at a poll from +4 s and again at one from +8 s: then one re-jump ([rejump]). Anything else
+     * (it moves, another track, a newer play, the watch's end) ends the watch.
+     */
+    private fun stallCheck(s: Fields, now: Long) {
+        val st = stall ?: return
+        // the give-up counts from the first frozen look (code QA nit: one that came late still gets its second look)
+        if (st.gen != gen || st.uid != uid || pending != null || now - (st.frozenAt ?: st.at) > STALL_GIVE_UP_MS) {
+            stall = null
+            return
+        }
+        val age = now - st.at
+        if (age < STALL_FIRST_MS) return
+        val frozen = s.trackNo == st.position && (s.transport == TransportState.PLAYING || s.transitioning) && (s.relS ?: 0.0) <= st.landRelS + 1.0
+        if (!frozen) {
+            stall = null
+            return
+        }
+        if (!st.frozenOnce || age < STALL_SECOND_MS) {
+            st.frozenOnce = true
+            st.frozenAt = now
+            // the first frozen look came at +8 s or later (the +4 s poll missed): the second one is asked for 4 s on
+            if (age >= STALL_SECOND_MS) {
+                val g = gen
+                work.after(STALL_FIRST_MS) { if (!closed && stall === st && gen == g) wake(immediate = true, elapsedMs()) }
+            }
+            return
+        }
+        // the two looks at least STALL_FIRST_MS apart (a 1 s display poll right after a late first one doesn't decide)
+        if (now - (st.frozenAt ?: st.at) < STALL_FIRST_MS) return
+        stall = null
+        rejump(st)
+    }
+
+    /**
+     * Design 152 §6 (AM-123, QA M4): one `queuePlay` of the frozen position at the play's own start offset (a resume's
+     * place, not 0), hushed as any jump, gated by [mayPlay] - only while the screens still believe PLAYING, no verb of
+     * ours since the landing (a pause doesn't bump the generation), the same room and generation and no play in flight.
+     * The cost: a slow real buffer (over 8 s) gets one restart at the same place.
+     */
+    private fun rejump(st: Stall) {
+        val now = elapsedMs()
+        if (closed || !session || effectiveTransport(now) != TransportState.PLAYING || verbAt != st.verbAt) return
+        if (uid != st.uid || gen != st.gen || pending != null || !mayPlay()) return
+        rejumpGen = gen
+        verbAt = now
+        host.log("sonos: share - the start never started at position ${st.position}: one re-jump at ${st.startS.toInt()}s")
+        val target = uid
+        val g = gen
+        work.submit({ transport.queuePlay(st.position, st.startS, target, gate = { !closed && mayPlay() && generation.get() == g }) }) { r ->
+            r.exceptionOrNull()?.let { host.log("sonos: share - the re-jump failed (${failureReason(it)})") }
+            host.changed()
+        }
+    }
+
+    /**
      * §2.5 step 3, `queueMoved`: `index` and `playing` follow the map's item at `Track` (verified by its uri; trusted and
      * not verified -> untrusted, then the occurrence nearest the expected one); not mapped -> the unmapped look, the
      * index stays. Natural (the anchor) or pressed: natural marks the finished item done and is corrected toward our next
@@ -2572,7 +2885,8 @@ class SonosController(
         itemChangedAt = null
         // a start whose item wasn't in the queue (N4) or an unmapped track: no verdict of ours - followed as pressed
         val b = if (prev.track == null || prev.index < 0) Boundary.PRESSED else boundary(before, beforeDurS?.let { (it * 1000).toLong() }, changeAt, endsNear > 0)
-        val ourNext = prev.index.takeIf { it >= 0 }?.let { advanceIndex(it, items.size, repeat) }
+        // design 152 §1.3 (QA M1): our next is the next item that has a slot - a listed dead row is passed, never corrected to
+        val ourNext = prev.index.takeIf { it >= 0 }?.let { slottedNext(it) }
         endsNear = 0
         if (idx != null) {
             if (b.natural && prev.index >= 0 && idx != prev.index) autoFlag = true
@@ -2677,9 +2991,9 @@ class SonosController(
         if (effectiveTransport(now) != TransportState.PLAYING || !mayPlay()) return host.log("sonos: share - a context step while not playing: nothing")
         if (!forward && ctxBase == null && spec(now).positionAt(now) > CONTEXT_RESTART_MS) return seek(0)
         val from = ctxBase ?: playing?.position ?: snap?.trackNo ?: return
-        val to = if (forward) from + 1 else from - 1
         val length = qmap?.takeIf { it.uid == uid }?.read?.length
-        if (to < 1 || (length != null && to > length)) return host.log("sonos: share - a context step past the queue's end: nothing")
+        // design 152 §2.1: the first position that way that isn't a dead row (from a trusted map only, §2.3; else ±1)
+        val to = contextStep(from, forward, length, contextDead()) ?: return host.log("sonos: share - a context step past the queue's end: nothing")
         // design 151 §4.2: the leading press jumps at once; later ones are held and coalesce, as the list's steps
         val leading = mashLeading(now, pressAt, busy = stepBusy || wantHeld)
         pressAt = now
@@ -2700,6 +3014,12 @@ class SonosController(
         host.changed()
     }
 
+    /**
+     * Design 152 §2.3 (QA L1): the dead rows a context's steps pass - only from a map trusted for this entry and room (an
+     * outside edit untrusts it: ±1 again); a position not read yet counts as playable.
+     */
+    private fun contextDead(): Set<Int> = qmap?.takeIf { it.entryId == entry?.id && it.uid == uid && it.trusted }?.read?.dead.orEmpty()
+
     private fun ctxNext() {
         val want = ctxWant
         if (want == null || closed || !session) {
@@ -2718,7 +3038,7 @@ class SonosController(
                 val res = r.getOrNull()
                 if (!closed && g == gen) {
                     if (res != null) {
-                        pending = Pending(items.firstOrNull()?.key.orEmpty(), elapsedMs(), res.uri, share = true, track = null, position = want)
+                        pending = Pending(items.firstOrNull()?.key.orEmpty(), elapsedMs(), res.uri, share = true, track = null, position = want, startS = startS)
                         ownsSpeaker = true
                     } else {
                         r.exceptionOrNull()?.let { host.log("sonos: share - a context step failed (${failureReason(it)})") }
@@ -2833,7 +3153,8 @@ class SonosController(
         val slot = pl.position ?: return
         // a context's end is the queue's own (STOPPED near the end): only "Til slutten" and repeat one arm here (§2.12)
         val length = if (shareContext) slot else qmap?.takeIf { it.uid == uid }?.read?.length ?: slot
-        val ourLast = advanceIndex(pl.index, items.size, Repeat.OFF) == null
+        // design 152 §1.3: our last item is the last that has a slot - only dead rows of ours after it is our list's end
+        val ourLast = slottedNext(pl.index, Repeat.OFF) == null
         if (atEndAction(holdAtEnd != null, repeat, ourLast, slot < length) == AtEnd.NONE) return
         val durMs = s.durS?.let { (it * 1000).toLong() }?.takeIf { it > 0 } ?: return
         val posMs = ((s.relS ?: return) * 1000).toLong() + (now - (s.measuredAt ?: now)).coerceAtLeast(0)
@@ -2876,7 +3197,8 @@ class SonosController(
             AtEnd.WRAP -> if (mayPlay()) {
                 host.log("sonos: share - the end of our list: repeat all from the first")
                 autoFlag = true
-                playIndex(0, 0.0, deliberate = true, PlayWhy.ADVANCE)
+                // design 152 §1.3: the first item that has a slot (a dead first row is passed)
+                playIndex(wholeMap()?.let { slottedFrom(it, 0, forward = true) } ?: 0, 0.0, deliberate = true, PlayWhy.ADVANCE)
             }
             AtEnd.HOLD, AtEnd.END -> {
                 bookmarkNow(force = true)
@@ -2888,8 +3210,9 @@ class SonosController(
                         it()
                     }
                 } else if (action == AtEnd.HOLD) {
-                    // qa-54a2-code H1: our last item ends paused (the service's queueEnded holds), never held() there
-                    val next = advanceIndex(cur.index, items.size, repeat)
+                    // qa-54a2-code H1: our last item ends paused (the service's queueEnded holds), never held() there;
+                    // design 152 (code QA M1): the next that plays - a listed dead row is never held on
+                    val next = slottedNext(cur.index)
                     if (next == null) {
                         endPaused()
                     } else {
@@ -3181,7 +3504,8 @@ class SonosController(
     private fun capJoiners(rooms: List<String>) {
         val c = cap()?.takeIf { it in 1..99 } ?: return
         work.submit({ transport.capMembers(rooms, c) }) { r ->
-            r.getOrNull()?.let { set -> if (!closed) set.forEach { (u, v) -> ownMemberSet(u, v) } }
+            // design 152 §5.3: each set is recorded as ours as it went out (OwnVolumes); a read started before it says nothing
+            r.getOrNull()?.let { set -> if (!closed) set.keys.forEach { u -> volGen[u] = (volGen[u] ?: 0) + 1 } }
             r.exceptionOrNull()?.let { host.log("sonos: a joiner's cap failed (${failureReason(it)})") }
             host.changed()
         }
@@ -3255,16 +3579,19 @@ class SonosController(
      * force ([volumeTarget]); the base of the next press. A volume set from elsewhere (the Sonos
      * app, the speaker's buttons) during a session is never pulled down: only what we send is clamped
      * (vibb never fights an external change). A session's start is the one exception: a louder
-     * speaker is set to the cap once, before Play ([SonosTransport.capVolume], §5.3).
+     * speaker is set to the cap once, before Play ([SonosTransport.capVolume], §5.3). Design 152 §5.3: the press is
+     * `queued` until the actor sends it, then the set as it went out ([OwnVolumes]) is the base.
      */
     fun setVolume(volume: Int) {
         if (closed) return
         val v = volumeTarget(volume, cap())
-        volOpts[uid] = v
-        volSets++
+        val q = Queued(v, own.seq, elapsedMs())
+        queued[uid] = q
         val target = uid
         work.submit({ transport.volume(v, target) }) { r ->
             r.exceptionOrNull()?.let { host.log("sonos: volume failed (${failureReason(it)})") }
+            // sent (its OwnVolumes entry is the base now), refused or dropped: no longer a press on its way
+            if (queued[target] === q) queued.remove(target)
             host.changed()
         }
         host.changed()
@@ -3302,8 +3629,10 @@ class SonosController(
     /** One read of [rooms] (§2.12), absorbed; the rooms that didn't answer are remembered as unread until the next read. */
     private fun readNow(rooms: List<String>, then: () -> Unit) {
         val gens = rooms.associateWith { volGen[it] ?: 0 }
+        // design 152 §5.3: a read counts from its start - a set of ours sent after it started outranks it
+        val at = elapsedMs()
         memberVolumes.read(rooms) { read ->
-            absorb(read, gens)
+            absorb(read, gens, at)
             unread -= read.keys
             unread += rooms.filter { it !in read }
             then()
@@ -3311,17 +3640,18 @@ class SonosController(
     }
 
     /**
-     * A volume key: our own last set (never the stale poll), else the last read, else 50 (vibb), +-
+     * A volume key: the room's base ([volumeOf], design 152 §5.3: a press on its way, our set, or a newer value the
+     * speaker said - a parent's turn-down in the Sonos app is the base, never stepped back up from), else 50 (vibb), +-
      * [delta]. A press up on a speaker already at or above the cap sends nothing: it would be pulled
      * down by an "up" (and the cap forbids going higher). On a group (design 53 §2.12) every room moves by
-     * [delta] from its own last set ([groupStep]) - the rooms' volumes read first while one is unknown.
+     * [delta] from its own base ([groupStep]) - the rooms' volumes read first while one is unknown.
      */
     fun adjustVolume(delta: Int) {
         if (closed) return
         if (groupLive()) return withRoomVolumes { setRooms(groupStep(roomVolumes(), delta, cap())) }
-        if (volOpt == null && volumeStale()) {
-            // qa-53d-code 2: no set of ours is the base and the last read is old (the slow check reads it every ~12 min) -
-            // read it first, so a parent's own turn-down on the speaker is the base, never stepped back up from
+        if (volumeStale()) {
+            // qa-53d-code 2, design 152 §5.3: the room's newest value is old and no live push covers it (the slow check
+            // reads it every ~12 min) - read it first
             keyDelta?.let {
                 keyDelta = it + delta
                 return
@@ -3331,13 +3661,13 @@ class SonosController(
             work.submit({ transport.readVolume(target) }) { r ->
                 val d = keyDelta ?: return@submit
                 keyDelta = null
-                if (r.getOrNull() != null) volumeReadAt = elapsedMs()
+                r.getOrNull()?.let { volumeSeen(target, it.value, it.at) }
                 r.exceptionOrNull()?.let { host.log("sonos: volume read failed (${failureReason(it)})") }
-                if (!closed) stepVolume(volOpt ?: r.getOrNull() ?: snap?.volume ?: 50, d)
+                if (!closed) stepVolume(volumeOf(uid) ?: 50, d)
             }
             return
         }
-        stepVolume(volOpt ?: snap?.volume ?: 50, delta)
+        stepVolume(volumeOf(uid) ?: 50, delta)
     }
 
     private fun stepVolume(base: Int, delta: Int) {
@@ -3346,10 +3676,15 @@ class SonosController(
         setVolume(base + delta)
     }
 
-    /** Our room's volume was last read more than [SonosSession.AUX_MIN_MS] ago, or never (qa-53d-code 2). */
+    /**
+     * Design 152 §5.3 (qa-53d-code 2): our room's newest value - a press, our set, a value the speaker said, a read - is
+     * older than [SonosSession.AUX_MIN_MS], or there is none, and no live push covers it (acknowledged, socket open).
+     */
     private fun volumeStale(): Boolean {
-        val at = maxOf(snap?.volumeAt ?: FAR_PAST, volumeReadAt)
-        return elapsedMs() - at > SonosSession.AUX_MIN_MS
+        if (uid in events.volumeSubscribed) return false
+        val st = volState[uid]
+        val newest = listOfNotNull(queued[uid]?.at, sentOf(uid)?.at, st?.seen?.at, st?.held?.at, snap?.volumeAt).maxOrNull() ?: return true
+        return elapsedMs() - newest > SonosSession.AUX_MIN_MS
     }
 
     /**
@@ -3399,23 +3734,25 @@ class SonosController(
         host.changed()
     }
 
-    /** Our own set of a member: its base, and a newer generation than any read already under way (§2.12). */
+    /**
+     * Our own set of a member: its base while it waits in the members' sender (design 152 §5.3 `queued`; the sender
+     * records it as it goes out), and a newer generation than any read already under way (§2.12).
+     */
     private fun ownMemberSet(u: String, v: Int) {
-        volOpts[u] = v
+        queued[u] = Queued(v, own.seq, elapsedMs())
         volGen[u] = (volGen[u] ?: 0) + 1
     }
 
     /**
-     * The members' volumes as read (§2.12): a member's read that differs from our own last set replaces it - the Sonos
-     * app changed it since, and that volume is never pulled down by the cap (26a §5.3) - but only a read that started
-     * after that room's last own set ([gens], the generation at its start): an older one says nothing of the set
-     * (qa-53b-code 3). Our coordinator's own set stays the base of its next press (vibb's `_sonos_vol_opt`).
+     * The members' volumes as read (§2.12), each through the one verdict (design 152 §5.3) at the read's start [at] - a
+     * value other than our own last set, past its hold, is the room's (the Sonos app changed it since, and that volume
+     * is never pulled down by the cap, 26a §5.3) - but only a read that started after that room's last own set
+     * ([gens], the generation at its start): an older one says nothing of the set (qa-53b-code 3).
      */
-    private fun absorb(read: Map<String, Int>, gens: Map<String, Int>) {
+    private fun absorb(read: Map<String, Int>, gens: Map<String, Int>, at: Long) {
         for ((u, v) in read) {
             if ((volGen[u] ?: 0) != (gens[u] ?: 0)) continue
-            volRead[u] = v
-            if (u != uid && volOpts[u] != v) volOpts.remove(u)
+            volumeSeen(u, v, at)
         }
     }
 
@@ -3430,12 +3767,16 @@ class SonosController(
      * the cap in force went below our own last set (the override or the pause ended after the keys
      * turned the room up) - one `SetVolume` of the cap. A volume nobody of ours set (the Sonos app's,
      * [volOpt] null) or one at or below the cap is left alone: vibb never fights an external change.
-     * Per room since design 53 §2.12: each room of the group whose own last set by us is above it.
+     * Per room since design 53 §2.12: each room of the group whose own last set by us is above it. Design 152 §5.3: a
+     * room whose base is our own set ([ownVolumeBase]) - a raise the speaker's buttons made since is never pulled down,
+     * our own raise over an override's cap always is when the override ends.
      */
     fun capChanged() {
         if (closed || !session) return
         val c = cap()?.takeIf { it in 1..99 } ?: return
-        val over = volOpts.filter { (u, v) -> v > c && (u == uid || u in groupMembers) }
+        val now = elapsedMs()
+        val over = (listOf(uid) + groupMembers).distinct()
+            .mapNotNull { u -> ownVolumeBase(queuedOf(u), sentOf(u), settled(u, now), now)?.takeIf { it > c }?.let { u to it } }.toMap()
         if (over.isEmpty()) return
         host.log("sonos: the cap went down to $c - our own ${over.size} louder set(s) follow it")
         setRooms(over.mapValues { c })
@@ -3459,30 +3800,30 @@ class SonosController(
         val now = elapsedMs()
         val s = snap
         if (closed || !session || s == null || !s.ours || effectiveTransport(now) != TransportState.PLAYING) return done()
-        if (volOpt == null && volumeStale()) {
-            // qa-53d-code 2: the ramp's base - and what it puts back after the Pause - is read first when no set of ours is
-            // one and the last read is old: a parent's turn-down at bedtime is never undone
+        if (volumeStale()) {
+            // qa-53d-code 2, design 152 §5.3: the ramp's base - and what it puts back after the Pause - is read first when
+            // the room's newest value is old and no push covers it: a parent's turn-down at bedtime is never undone
             fade?.set(true)
             val reading = AtomicBoolean(false)
             fade = reading
             val target = uid
             work.submit({ transport.readVolume(target) }) { r ->
                 if (fade === reading) fade = null
-                if (r.getOrNull() != null) volumeReadAt = elapsedMs()
+                r.getOrNull()?.let { volumeSeen(target, it.value, it.at) }
                 r.exceptionOrNull()?.let { host.log("sonos: volume read failed (${failureReason(it)})") }
                 // a pause or a new timer meanwhile cancelled it: no ramp, no end reported (as a cancelled ramp)
-                if (!reading.get()) fadeFrom(done, r.getOrNull())
+                if (!reading.get()) fadeFrom(done)
             }
             return
         }
-        fadeFrom(done, null)
+        fadeFrom(done)
     }
 
-    private fun fadeFrom(done: () -> Unit, read: Int?) {
+    private fun fadeFrom(done: () -> Unit) {
         val now = elapsedMs()
         val s = snap
         if (closed || !session || s == null || !s.ours || effectiveTransport(now) != TransportState.PLAYING) return done()
-        val base = volOpt ?: read ?: s.volume
+        val base = volumeOf(uid) ?: s.volume
         if (base == null) {
             pause()
             return done()
@@ -3540,6 +3881,16 @@ class SonosController(
 
         /** `pending`/`optTr` hold against stale polls until confirmed or this passes (QA A, 4408-4420). */
         const val SETTLE_MS = 8_000L
+
+        /** Design 152 §5.4: a burst of `groupVolume` events (10-40 ms apart) reads the members once, this long after its last. */
+        const val GROUP_READ_DEBOUNCE_MS = 300L
+
+        /** Design 152 §6 (AM-123): a share start's landing is looked at again by polls at +4 s and +8 s ... */
+        const val STALL_FIRST_MS = 4_000L
+        const val STALL_SECOND_MS = 8_000L
+
+        /** ... and the watch ends unanswered this long after the landing (no poll came to decide it). */
+        const val STALL_GIVE_UP_MS = 30_000L
 
         /** [HandOverTiming]'s once-lines: the first PLAYING poll and socket event of a hand-over. */
         private const val POLL_PLAYING = "poll-playing"

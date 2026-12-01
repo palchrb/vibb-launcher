@@ -1,0 +1,12 @@
+[
+  [{"namespace": "playerVolume:1", "householdId": "Sonos_FAKEhousehold000000000000001", "locationId": "lc_FAKElocation01", "playerId": "RINCON_00000000000001400", "response": "subscribe", "success": true, "type": "none", "cmdId": "vibb-6"},
+   {}],
+  [{"namespace": "playerVolume:1", "householdId": "Sonos_FAKEhousehold000000000000001", "locationId": "lc_FAKElocation01", "playerId": "RINCON_00000000000001400", "type": "playerVolume"},
+   {"_objectType": "playerVolume", "volume": 5, "muted": false, "fixed": false}],
+  [{"namespace": "playerVolume:1", "householdId": "Sonos_FAKEhousehold000000000000001", "locationId": "lc_FAKElocation01", "playerId": "RINCON_00000000000001400", "type": "playerVolume"},
+   {"_objectType": "playerVolume", "volume": 0, "muted": false, "fixed": false}],
+  [{"namespace": "playerVolume:1", "householdId": "Sonos_FAKEhousehold000000000000001", "locationId": "lc_FAKElocation01", "playerId": "RINCON_00000000000001401", "type": "playerVolume"},
+   {"_objectType": "playerVolume", "volume": 9, "muted": true, "fixed": false}],
+  [{"namespace": "playerVolume:1", "householdId": "Sonos_FAKEhousehold000000000000001", "locationId": "lc_FAKElocation01", "playerId": "RINCON_00000000000001401", "response": "subscribe", "success": false, "type": "globalError", "cmdId": "vibb-7"},
+   {"_objectType": "globalError", "errorCode": "ERROR_INVALID_PARAMETER"}]
+]

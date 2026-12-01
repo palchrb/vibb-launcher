@@ -35,7 +35,7 @@ class SonosFixturesTest {
             // design 53 §2.6: the leave's reply
             "become_standalone.xml",
             // design 54 (54-a1): the speaker's own queue - the 54-0 run's add and media info, the rest provisional (README)
-            "add_uri_to_queue.xml", "add_uri_to_queue_empty.xml", "browse_queue_page.xml", "browse_queue_meta.xml",
+            "add_uri_to_queue.xml", "add_uri_to_queue_empty.xml", "browse_queue_page.xml", "browse_queue_dead.xml", "browse_queue_meta.xml",
             "position_spotify_queue.xml", "transport_settings.xml", "media_info_queue.xml", "sleep_timer.xml", "fault_800.xml",
             // ... and not replies: the golden share-link requests ShareLinkTest compares, and the provenance
             "sharelink_playlist.xml", "sharelink_album.xml", "sharelink_track.xml", "sharelink_show.xml", "sharelink_episode.xml",
@@ -353,6 +353,7 @@ class SonosFixturesTest {
                 fail()
             } catch (e: SpeakerUnreachable) {
                 assertEquals("time budget spent", e.message)
+                assertTrue("design 152: a timeout - the room is no contact", me.vibb.music.logic.roomUnreachable(e))
             }
             assertEquals("nothing sent", n, server.requests.size)
         }

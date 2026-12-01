@@ -279,7 +279,8 @@ class SoapSpeaker(
 
     private fun left(): Long? = deadline?.let {
         val ms = (it - System.nanoTime()) / 1_000_000
-        if (ms <= 0) throw SpeakerUnreachable("time budget spent") else ms
+        // design 152 (code QA nit): the budget ran out waiting on the room - a timeout (AM-122's "no contact")
+        if (ms <= 0) throw SpeakerUnreachable("time budget spent", java.net.SocketTimeoutException("time budget spent")) else ms
     }
 
     private fun av(action: String, vararg args: Pair<String, String>) =

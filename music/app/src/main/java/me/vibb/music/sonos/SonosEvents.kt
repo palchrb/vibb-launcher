@@ -11,6 +11,8 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import me.vibb.music.logic.logCode
+import me.vibb.music.logic.logWord
 
 /*
  * The speaker's local event socket, the pure half (design 53 §2.2): the messages, the handshake and
@@ -119,7 +121,45 @@ sealed interface SocketEvent {
 
     /** Healthy (open, our group's playback subscribed and its status read, live) or not. */
     data class Health(val healthy: Boolean) : SocketEvent
+
+    /**
+     * Design 152 §5.2: a `playerVolume` of a player we subscribed - [room] is our uid for our own player, else the
+     * member's player id - stamped at receipt ([at]). [muted] is ignored (our hush mutes at every play); [fixed] logged.
+     */
+    data class Volume(val room: String, val volume: Int, val muted: Boolean, val fixed: Boolean, val at: Long) : SocketEvent
+
+    /**
+     * Design 152 §5.4 (the owner's measurement, 2026-12-01): a `groupVolume` of our group while grouped - the group's value,
+     * pushed at the subscribe and at every member's change (10-40 ms). The members' own values aren't pushed (a member's
+     * `playerVolume:1` is refused on the coordinator's socket): one differing from the mean we know makes them read.
+     */
+    data class GroupVolume(val volume: Int, val at: Long) : SocketEvent
+
+    /**
+     * Design 152 §6 (AM-124): a `playbackError` of our subscribed group ([playback] true), or any answer to a command of
+     * ours with `success: false` - its [namespace] and [command]. Every field is already safe for a release line
+     * (`logCode`, `logWord`): [errorCode] and [reason] a code or "other", [httpStatus] a number, [currentItem] whether the
+     * error's item is the group's current one (null: the error names none). Never an id, a URL or free text.
+     */
+    data class Error(
+        val namespace: String,
+        val command: String,
+        val errorCode: String,
+        val playback: Boolean = false,
+        val httpStatus: Int? = null,
+        val reason: String? = null,
+        val currentItem: Boolean? = null,
+    ) : SocketEvent
 }
+
+/**
+ * Design 152 §5.4: the members' `playerVolume:1` on our coordinator's socket. Measured 2026-12-01 on the owner's speakers
+ * (two grouped): refused for a member's player id, accepted for the coordinator's own. So the refused branch is built -
+ * members keep their reads under §5.3's verdict, no subscription is sent for them, and `groupVolume:1` tells when to read
+ * them ([SocketEvent.GroupVolume]). True subscribes every member of our group at each `groups` (the other branch, should
+ * a firmware accept it); one line to switch.
+ */
+const val MEMBER_VOLUME_PUSH = false
 
 /** One message: `[header, body]`. */
 class WsMessage(val header: JsonObject, val body: JsonObject) {
@@ -130,6 +170,9 @@ class WsMessage(val header: JsonObject, val body: JsonObject) {
 object SonosEvents {
     /** Messages above this are dropped unread (a household's `groups` is a few KB). */
     const val MAX_MESSAGE_CHARS = 64 * 1024
+
+    /** Every `cmdId` we send starts so (design 152 §6: an answer to one of ours is told by it). */
+    private const val CMD_PREFIX = "vibb-"
 
     private val JSON = Json { ignoreUnknownKeys = true }
 
@@ -207,12 +250,14 @@ object SonosEvents {
      * command -> the `householdId` -> `groups:1 getGroups` -> our player (the `players[]` entry whose
      * `id` is [uid], else whose `websocketUrl` host is the [ip] we dialled) -> the group it coordinates
      * -> `playback:1 subscribe` and `getPlaybackStatus` (its reply is an event), `playbackMetadata:1 subscribe`
-     * (design 53-d: our DIDL's id as an early hint), then `groups:1 subscribe`. A later `groups` re-subscribes playback only for a group our player coordinates
+     * (design 53-d: our DIDL's id as an early hint), design 152 §5.2's `playerVolume:1 subscribe` for our player (at every
+     * connection, once the player is known; §5.4: the members' too only with [MEMBER_VOLUME_PUSH]), then `groups:1
+     * subscribe`. A later `groups` re-subscribes playback only for a group our player coordinates
      * whose id changed (grouped away it would only earn a `MOVED`); our player coordinating none, a
      * refused subscribe or a `MOVED` for it leaves the connection open for `groups` but not [healthy].
-     * Not thread-safe: one connection's reader thread owns it.
+     * The volume is extra: never part of [healthy]. Not thread-safe: one connection's reader thread owns it.
      */
-    class Plan(private val uid: String, private val ip: String) {
+    class Plan(private val uid: String, private val ip: String, private val memberVolumes: Boolean = MEMBER_VOLUME_PUSH) {
         private var n = 0
         private var household: String? = null
         private var player: String? = null
@@ -223,24 +268,56 @@ object SonosEvents {
         private var acked = false
         private var status = false
 
+        /** Design 152 §5.2: the players whose `playerVolume:1` we asked for, and those the speaker acknowledged. */
+        private val volumeAsked = mutableSetOf<String>()
+        private val volumeAcked = mutableSetOf<String>()
+
+        /** The last `itemId` of our group (AM-124: whether an error is about the current item). */
+        private var lastItem: String? = null
+
+        /** Design 152 §5.4: the group whose `groupVolume:1` we subscribed (our coordinated group while grouped), and its ack. */
+        private var groupVolumeOf: String? = null
+        private var groupVolumeAcked = false
+
+        /** Design 152 §5.4: our group's volume is pushed - subscribed for the group we coordinate now and acknowledged. */
+        val groupVolumeSubscribed: Boolean get() = groupVolumeOf != null && groupVolumeAcked
+
         /** The player id the speaker gave our uid (null until `getGroups` answered). */
         val playerId: String? get() = player
 
         /** Our coordinator's playback is subscribed, acknowledged and its status read. */
         val healthy: Boolean get() = subscribed != null && acked && status
 
-        private fun next(): String = "vibb-${++n}"
+        /** Design 152 §5.2: the rooms whose volume push is acknowledged on this connection - our [uid] for our own player. */
+        val volumeSubscribed: Set<String> get() = volumeAcked.map(::room).toSet()
+
+        /** A player id as the controller names the room: our uid for our own player. */
+        private fun room(playerId: String): String = if (playerId == player) uid else playerId
+
+        private fun next(): String = "$CMD_PREFIX${++n}"
 
         /** The first command: an empty one, which answers with the household id. */
         fun start(): List<String> = listOf(command(next(), null, null))
 
         fun receive(m: WsMessage, at: Long): Step {
-            val type = m.str("type")
             if (household == null) {
                 val hh = m.str("householdId") ?: return Step()
                 household = hh
                 return Step(commands = listOf(command(next(), "groups:1", "getGroups", "householdId", hh)))
             }
+            val step = route(m, at)
+            // design 152 §6 (AM-124): an answer to a command of ours that failed - one safe line's fields
+            val refused = refusal(m) ?: return step
+            return step.copy(events = step.events + refused)
+        }
+
+        private fun route(m: WsMessage, at: Long): Step {
+            val type = m.str("type")
+            // design 152 §5.2: the volume subscription's answer before the early return below - an ack, or a refusal
+            // (logged through [refusal]); it never touches the playback's health
+            if (m.str("response") == "subscribe" && m.str("namespace") == "playerVolume:1") return volumeAnswer(m, type, at)
+            // design 152 §5.4: the group volume's answer (a refusal is logged through [refusal]); a value it carries counts
+            if (m.str("response") == "subscribe" && m.str("namespace") == "groupVolume:1") return groupVolumeAnswer(m, type, at)
             // a subscribe's answer is told by its `response` first (qa-53a-code 7). Captured 2026-10-21 (design 53 §5
             // check 1): an ack is `type: none` with an empty body, the status follows as its own `playbackStatus`; a MOVED
             // is the subscribe's own reply (`success: false`, `type: groupCoordinatorChanged`). Only the answer about OUR
@@ -263,8 +340,73 @@ object SonosEvents {
                 "playbackStatus" -> playback(m, at)
                 "metadataStatus" -> metadata(m, at)
                 "groupCoordinatorChanged" -> coordinatorChanged(m)
+                "playerVolume" -> volume(m, at)
+                "groupVolume" -> groupVolume(m, at)
+                "playbackError" -> playbackError(m)
                 else -> Step()
             }
+        }
+
+        /** Design 152 §5.4: `groupVolume:1 subscribe`'s answer for the group we asked about: acknowledged or not. */
+        private fun groupVolumeAnswer(m: WsMessage, type: String?, at: Long): Step {
+            if (m.str("groupId") != groupVolumeOf || groupVolumeOf == null) return Step()
+            groupVolumeAcked = (m.header["success"] as? JsonPrimitive)?.booleanOrNull != false
+            return if (groupVolumeAcked && type == "groupVolume") groupVolume(m, at) else Step()
+        }
+
+        /** Design 152 §5.4: a `groupVolume` of the group we subscribed it for - its value (0..100). */
+        private fun groupVolume(m: WsMessage, at: Long): Step {
+            val gid = m.str("groupId") ?: return Step()
+            if (gid != groupVolumeOf) return Step()
+            val v = (m.body["volume"] as? JsonPrimitive)?.longOrNull?.takeIf { it in 0..100 }?.toInt() ?: return Step()
+            return Step(events = listOf(SocketEvent.GroupVolume(v, at)))
+        }
+
+        /** Design 152 §5.2: `playerVolume:1 subscribe`'s answer for a player we asked about: acknowledged or not. */
+        private fun volumeAnswer(m: WsMessage, type: String?, at: Long): Step {
+            val p = m.str("playerId")?.takeIf { it in volumeAsked } ?: return Step()
+            val ok = (m.header["success"] as? JsonPrimitive)?.booleanOrNull != false
+            if (ok) volumeAcked += p else volumeAcked -= p
+            return if (ok && type == "playerVolume") volume(m, at) else Step()
+        }
+
+        /** Design 152 §5.2: a `playerVolume` of a player we subscribed: its volume (0..100), muted and fixed. */
+        private fun volume(m: WsMessage, at: Long): Step {
+            val p = m.str("playerId")?.takeIf { it in volumeAsked } ?: return Step()
+            val v = (m.body["volume"] as? JsonPrimitive)?.longOrNull?.takeIf { it in 0..100 }?.toInt() ?: return Step()
+            fun flag(k: String) = (m.body[k] as? JsonPrimitive)?.booleanOrNull == true
+            return Step(events = listOf(SocketEvent.Volume(room(p), v, flag("muted"), flag("fixed"), at)))
+        }
+
+        /**
+         * Design 152 §6 (AM-124): a `playbackError` of our subscribed group - its `errorCode` and `reason` as codes, its
+         * `httpStatus` as a number, its `itemId` only as "the current item: yes/no".
+         */
+        private fun playbackError(m: WsMessage): Step {
+            if (m.str("groupId") != subscribed || subscribed == null) return Step()
+            val item = m.bodyStr("itemId")
+            val http = (m.body["httpStatus"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
+            return Step(
+                events = listOf(
+                    SocketEvent.Error(
+                        "playback:1", "playbackError", logCode(m.bodyStr("errorCode")), playback = true, httpStatus = http,
+                        reason = logCode(m.bodyStr("reason")), currentItem = item?.let { it == lastItem },
+                    ),
+                ),
+            )
+        }
+
+        /** Design 152 §6 (AM-124): an answer with `success: false` to a command of ours (our `cmdId`s): namespace, command and code. */
+        private fun refusal(m: WsMessage): SocketEvent.Error? {
+            if ((m.header["success"] as? JsonPrimitive)?.booleanOrNull != false) return null
+            if (m.str("cmdId")?.startsWith(CMD_PREFIX) != true) return null
+            return SocketEvent.Error(logWord(m.str("namespace")), logWord(m.str("response")), logCode(m.bodyStr("errorCode")))
+        }
+
+        /** Design 152 §5.2 (§5.4 with [memberVolumes]): `playerVolume:1 subscribe` for each of [players] not asked yet on this connection. */
+        private fun subscribeVolumes(players: List<String>): List<String> = players.filter { it !in volumeAsked }.map { p ->
+            volumeAsked += p
+            command(next(), "playerVolume:1", "subscribe", "playerId", p)
         }
 
         private fun groups(m: WsMessage): Step {
@@ -288,6 +430,18 @@ object SonosEvents {
                 // design 53-d: the metadata only for our DIDL's item id (an early "ours" hint); its answers say nothing of health
                 commands += command(next(), "playbackMetadata:1", "subscribe", "groupId", coordinated.id)
             }
+            // design 152 §5.2: our player's volume, once it is known (§5.4: and every member of our group, when switched on)
+            if (me != null) commands += subscribeVolumes(listOf(me) + if (memberVolumes) mine?.playerIds.orEmpty() else emptyList())
+            // design 152 §5.4 (measured 2026-12-01): the group's volume while our coordinated group has members - once per id
+            val grouped = coordinated?.takeIf { it.playerIds.size > 1 }
+            if (grouped == null) {
+                groupVolumeOf = null
+                groupVolumeAcked = false
+            } else if (grouped.id != groupVolumeOf) {
+                groupVolumeOf = grouped.id
+                groupVolumeAcked = false
+                commands += command(next(), "groupVolume:1", "subscribe", "groupId", grouped.id)
+            }
             val first = !groupsSeen
             if (first) {
                 groupsSeen = true
@@ -302,6 +456,7 @@ object SonosEvents {
             if (gid != subscribed) return Step() // another group's (none subscribed): not ours to read
             val state = WsPlayback.parse(m.bodyStr("playbackState")) ?: return Step()
             status = true
+            m.bodyStr("itemId")?.let { lastItem = it }
             val pos = millis(m.body, "positionMillis")
             val modes = (m.body["playModes"] as? JsonObject)?.let { o ->
                 fun flag(k: String) = (o[k] as? JsonPrimitive)?.booleanOrNull == true

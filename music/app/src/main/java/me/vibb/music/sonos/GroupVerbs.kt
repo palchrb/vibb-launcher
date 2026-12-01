@@ -27,7 +27,12 @@ import java.util.concurrent.ConcurrentHashMap
 /** "+": the rooms of a row in the order they join - its members first, its coordinator last ([row] is coordinator first). */
 fun joinOrder(row: List<String>): List<String> = row.drop(1) + row.take(1)
 
-class GroupVerbs(private val speakers: SpeakerResolver, private val log: (String) -> Unit = {}) {
+class GroupVerbs(
+    private val speakers: SpeakerResolver,
+    private val log: (String) -> Unit = {},
+    /** Design 152 §5.3: a joiner's cap is our own set, recorded right before it goes out. */
+    private val own: OwnVolumes? = null,
+) {
     private val mutex = Mutex()
 
     /** A verb's result: the rooms that answered, those that didn't, and whether its gate ended it with the rest unsent. */
@@ -64,7 +69,7 @@ class GroupVerbs(private val speakers: SpeakerResolver, private val log: (String
             joining(uid)
             try {
                 val spk = speakers.speaker(uid, verify = true, budgetMs = VERB_BUDGET_MS)
-                capJoiner(spk, cap)
+                capJoiner(spk, cap, uid)
                 speakers.speaker(uid, verify = false, budgetMs = VERB_BUDGET_MS).joinGroup(coordinator)
                 log("group: $uid joined $coordinator")
                 done += uid
@@ -98,7 +103,7 @@ class GroupVerbs(private val speakers: SpeakerResolver, private val log: (String
      * that doesn't answer its `GetVolume` is no contact - its join would fail too; a fault on the volume alone is
      * logged and the join goes on.
      */
-    private fun capJoiner(spk: SpeakerControl, cap: Int?) {
+    private fun capJoiner(spk: SpeakerControl, cap: Int?, uid: String) {
         if (cap == null || cap !in 1..99) return
         val was = try {
             spk.volume()
@@ -107,6 +112,7 @@ class GroupVerbs(private val speakers: SpeakerResolver, private val log: (String
             return
         }
         if (was > cap) {
+            own?.sent(uid, cap)
             spk.setVolume(cap)
             log("group: a joining room at $was brought down to the cap $cap")
         }
@@ -146,6 +152,8 @@ class RoomVolumes(
     private val scope: CoroutineScope,
     private val post: (() -> Unit) -> Unit,
     private val log: (String) -> Unit = {},
+    /** Design 152 §5.3: each set recorded as ours right before it goes out (the conflated latest). */
+    private val own: OwnVolumes? = null,
 ) : MemberVolumes {
     private val sets = ConcurrentHashMap<String, Channel<Int>>()
 
@@ -154,6 +162,7 @@ class RoomVolumes(
             Channel<Int>(Channel.CONFLATED).also { c ->
                 scope.launch(Dispatchers.IO) {
                     for (v in c) {
+                        own?.sent(u, v)
                         try {
                             speakers.speaker(u, verify = false, budgetMs = SET_BUDGET_MS).setVolume(v)
                         } catch (e: SonosException) {

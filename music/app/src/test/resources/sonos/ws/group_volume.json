@@ -1,0 +1,10 @@
+[
+  [{"namespace": "groupVolume:1", "householdId": "Sonos_FAKEhousehold000000000000001", "locationId": "lc_FAKElocation01", "groupId": "RINCON_00000000000001400:100", "response": "subscribe", "success": true, "type": "none", "cmdId": "vibb-7"},
+   {}],
+  [{"namespace": "groupVolume:1", "householdId": "Sonos_FAKEhousehold000000000000001", "locationId": "lc_FAKElocation01", "groupId": "RINCON_00000000000001400:100", "name": "Navn 1 + 1", "type": "groupVolume"},
+   {"_objectType": "groupVolume", "volume": 5, "muted": false, "fixed": false}],
+  [{"namespace": "groupVolume:1", "householdId": "Sonos_FAKEhousehold000000000000001", "locationId": "lc_FAKElocation01", "groupId": "RINCON_00000000000001400:100", "name": "Navn 1 + 1", "type": "groupVolume"},
+   {"_objectType": "groupVolume", "volume": 4, "muted": false, "fixed": false}],
+  [{"namespace": "groupVolume:1", "householdId": "Sonos_FAKEhousehold000000000000001", "locationId": "lc_FAKElocation01", "groupId": "RINCON_00000000000001401:7", "name": "Navn 2", "type": "groupVolume"},
+   {"_objectType": "groupVolume", "volume": 30, "muted": false, "fixed": false}]
+]
