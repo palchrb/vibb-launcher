@@ -4,7 +4,8 @@
 //! request, the push and each parent's "Asks for more time" switch. Design 100 §14: the answer card
 //! on the summary until a parent answers or the day ends, each answer, D9's pause under a rule, the
 //! first answer winning, a fitting lift answering, a newer request superseding, the policy's answer
-//! (the contract's `policy_*` rows) and migration 0149's backfill.
+//! (the contract's `policy_*` rows) and migration 0149's backfill. Design 153: a request for an app group - its own
+//! card, its own supersede, the shared cap, a group lift as its only yes, `group_answers` (`policy_group_*`).
 
 use axum::http::{Method, StatusCode};
 use chrono::{Duration, Utc};
@@ -168,12 +169,21 @@ async fn the_contract_answers() {
         post(&app, &token, yesterday).await,
         (StatusCode::OK, answers[2].clone())
     );
+    // Design 153: the contract's group request for a group the phone doesn't have (another phone's fresh one).
+    let (_, other) = app.enrolled_device("Emil").await;
+    let mut request = contract["request_group"].clone();
+    request["asked_at_ms"] = json!((Utc::now() - Duration::minutes(1)).timestamp_millis());
+    assert_eq!(
+        post(&app, &other, request).await,
+        (StatusCode::OK, answers[3].clone())
+    );
     // The handler's own encodings are the rows, byte for byte.
     use crate::handlers::device_api::TimeRequestAnswer;
     let encoded: Vec<Value> = [
         TimeRequestAnswer::ACCEPTED,
         TimeRequestAnswer::CAPPED,
         TimeRequestAnswer::STALE,
+        TimeRequestAnswer::GONE,
     ]
     .iter()
     .map(|a| serde_json::to_value(a).unwrap())
@@ -507,6 +517,19 @@ fn assert_served(contract: &Value, row: &str, served: &Value) {
         let at = answer["at_ms"].as_i64().unwrap();
         assert!((now - at).abs() < 120_000, "{row}: answered at {at}");
         answer["at_ms"] = want["at_ms"].clone();
+    }
+    // Design 153: each group answer's instant too.
+    if let (Some(answers), Some(want)) = (
+        object
+            .get_mut("group_answers")
+            .and_then(Value::as_array_mut),
+        expected["group_answers"].as_array(),
+    ) {
+        for (answer, want) in answers.iter_mut().zip(want) {
+            let at = answer["at_ms"].as_i64().unwrap();
+            assert!((now - at).abs() < 120_000, "{row}: answered at {at}");
+            answer["at_ms"] = want["at_ms"].clone();
+        }
     }
     if let (Some(lifts), Some(want)) = (
         object.get_mut("lifts").and_then(Value::as_array_mut),
@@ -1201,4 +1224,540 @@ async fn the_migration_answers_the_requests_a_lift_answered() {
             ),
         ]
     );
+}
+
+// ---- Design 153: the kid asks for more time for an app group ----
+
+/// The contract's group request id (`time_request.json`'s `request_group.id`).
+const GID_RID: &str = "fedcba9876543210fedcba9876543210";
+
+/// An app group of the phone with these days (Monday first), its id.
+async fn group(app: &TestApp, device: i64, name: &str, days: &str) -> i64 {
+    sqlx::query_scalar(
+        "INSERT INTO app_groups (device_id, name, apps_json, days_json) \
+         VALUES (?, ?, '[\"org.example.game\"]', ?) RETURNING id",
+    )
+    .bind(device)
+    .bind(name)
+    .bind(days)
+    .fetch_one(&app.db)
+    .await
+    .unwrap()
+}
+
+const SIXTY: &str = "[60,60,60,60,60,60,60]";
+const ZERO: &str = "[0,0,0,0,0,0,0]";
+
+/// A request for group `gid` `minutes_ago`, with an id made from `n`.
+fn group_body(n: u32, minutes_ago: i64, gid: i64) -> Value {
+    let mut b = body(n, minutes_ago);
+    b["group_id"] = json!(gid);
+    b
+}
+
+/// The request's stored parameters.
+async fn params_of(app: &TestApp, request: &str) -> Value {
+    let params: String = sqlx::query_scalar("SELECT params FROM parent_events WHERE dedup_key = ?")
+        .bind(request)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    serde_json::from_str(&params).unwrap()
+}
+
+/// The group's card on the summary (`None` without one).
+fn group_card(html: &str, gid: i64) -> Option<&str> {
+    let start = html.find(&format!("<section id=\"ask-g{gid}\""))?;
+    let end = html[start..].find("</section>").map(|e| start + e)?;
+    Some(&html[start..end])
+}
+
+/// The pushes' `(title, body)` sent now.
+async fn pushed_words(app: &TestApp) -> Vec<(String, String)> {
+    crate::push::send_due(&app.state, Utc::now()).await.unwrap();
+    app.pushes
+        .take()
+        .into_iter()
+        .map(|r| {
+            let n = &super::web_push::payload(&r)["notification"];
+            (
+                n["title"].as_str().unwrap_or_default().to_string(),
+                n["body"].as_str().unwrap_or_default().to_string(),
+            )
+        })
+        .collect()
+}
+
+type LiftRow = (i64, String, Option<i64>, Option<String>, i64);
+
+/// The lifts written: `(id, target, group_id, group_name, minutes)`.
+async fn lifts(app: &TestApp) -> Vec<LiftRow> {
+    sqlx::query_as("SELECT id, target, group_id, group_name, minutes FROM time_lifts ORDER BY id")
+        .fetch_all(&app.db)
+        .await
+        .unwrap()
+}
+
+/// §8 test 1: a group request is stored with its group (`group_id`, its name, `state` `group`), pushed with the
+/// group's name and opening its own card; another phone's group, a deleted one or `-1` is `gone` with nothing stored.
+/// Revision 3: a 0-day ask is `group_not_today`, its card's sub-line "14:02 · Not today" / "Ikke i dag", the push the
+/// clock alone.
+#[tokio::test]
+async fn a_group_request_names_its_group_and_a_foreign_one_is_gone() {
+    let app = TestApp::new().await;
+    steady_zone(&app).await;
+    let mamma = two_parents(&app).await;
+    let (id, token) = app.enrolled_device("Anna").await;
+    report(&app, &token, "NONE", 10, 90).await;
+    let gid = group(&app, id, "Spill", SIXTY).await;
+    assert_eq!(
+        post(&app, &token, group_body(1, 0, gid)).await,
+        (StatusCode::OK, json!({"accepted": true}))
+    );
+    let request = format!("{:032x}", 1);
+    let params = params_of(&app, &request).await;
+    assert_eq!(params["group_id"], json!(gid));
+    assert_eq!(params["group"], json!("Spill"));
+    assert_eq!(params["state"], json!("group"));
+    assert!(params.get("left_minutes").is_none() && params.get("rule").is_none());
+    let target: String = sqlx::query_scalar("SELECT target FROM parent_events WHERE dedup_key = ?")
+        .bind(&request)
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    assert_eq!(target, format!("/devices/{id}#ask-g{gid}"));
+    let words = pushed_words(&app).await;
+    assert_eq!(words.len(), 1, "Mamma's switch on, Pappa's off");
+    assert_eq!(words[0].0, "Anna: asks for more time for Spill");
+    assert!(!words[0].1.contains('·'), "the clock alone: {}", words[0].1);
+    let inbox = app.get_page("/notifications", &mamma).await.text();
+    assert!(
+        inbox.contains("Anna asks for more time for Spill"),
+        "{inbox}"
+    );
+
+    // Another phone's group, a deleted one, a negative id: gone, nothing stored.
+    let (other, _) = app.enrolled_device("Emil").await;
+    let theirs = group(&app, other, "Spill", SIXTY).await;
+    let deleted = group(&app, id, "Film", SIXTY).await;
+    sqlx::query("DELETE FROM app_groups WHERE id = ?")
+        .bind(deleted)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    for gone in [theirs, deleted, -1] {
+        assert_eq!(
+            post(&app, &token, group_body(2, 0, gone)).await,
+            (StatusCode::OK, json!({"accepted": false, "reason": "gone"})),
+            "{gone}"
+        );
+    }
+    assert_eq!(count(&app, id).await, 1);
+
+    // Revision 3: a 0 day's ask says so on its card (a quiet value), not in the push.
+    let zero = group(&app, id, "Video", ZERO).await;
+    assert_eq!(
+        post(&app, &token, group_body(3, 0, zero)).await.1,
+        json!({"accepted": true})
+    );
+    assert_eq!(
+        params_of(&app, &format!("{:032x}", 3)).await["state"],
+        json!("group_not_today")
+    );
+    let words = pushed_words(&app).await;
+    assert!(!words[0].1.contains('·'), "{}", words[0].1);
+    let html = app.get_page(&format!("/devices/{id}"), &mamma).await.text();
+    let card = group_card(&html, zero).expect("the 0-day card");
+    assert!(card.contains(" · Not today</span>"), "{card}");
+    assert!(!card.contains("data-ask-locked"), "{card}");
+    let used_up = group_card(&html, gid).expect("Spill's card");
+    let sub = &used_up[used_up.find("class=\"ask-sub\">").unwrap()..];
+    assert!(
+        !sub[..sub.find("</span>").unwrap()].contains('·'),
+        "{used_up}"
+    );
+    let html = app
+        .get_page(&format!("/devices/{id}?lang=nb"), &mamma)
+        .await
+        .text();
+    let card = group_card(&html, zero).unwrap();
+    assert!(card.contains("Anna ber om mer tid til Video"), "{card}");
+    assert!(card.contains(" · Ikke i dag</span>"), "{card}");
+}
+
+/// §8 tests 2-3: the cap is shared (two screen-time requests and one group's, then a fourth of either is `capped`);
+/// the supersede is per target - a group's request leaves screen time's open and the other way round, a second of the
+/// same group supersedes the first, another group's leaves it.
+#[tokio::test]
+async fn the_cap_is_shared_and_the_supersede_is_per_target() {
+    let app = TestApp::new().await;
+    steady_zone(&app).await;
+    let (id, token) = app.enrolled_device("Anna").await;
+    let spill = group(&app, id, "Spill", SIXTY).await;
+    let film = group(&app, id, "Film", SIXTY).await;
+    let accepted = json!({"accepted": true});
+    assert_eq!(post(&app, &token, body(1, 0)).await.1, accepted);
+    assert_eq!(
+        post(&app, &token, group_body(2, 0, spill)).await.1,
+        accepted
+    );
+    assert_eq!(answer_row(&app, id, &format!("{:032x}", 1)).await, None);
+    assert_eq!(post(&app, &token, body(3, 0)).await.1, accepted);
+    assert_eq!(
+        answer_row(&app, id, &format!("{:032x}", 1)).await,
+        Some(("superseded".to_string(), None))
+    );
+    assert_eq!(
+        answer_row(&app, id, &format!("{:032x}", 2)).await,
+        None,
+        "screen time's ask leaves the group's open"
+    );
+    let capped = json!({"accepted": false, "reason": "capped"});
+    assert_eq!(post(&app, &token, group_body(4, 0, film)).await.1, capped);
+    assert_eq!(post(&app, &token, body(5, 0)).await.1, capped);
+    assert_eq!(count(&app, id).await, 3);
+
+    let app = TestApp::new().await;
+    steady_zone(&app).await;
+    let (id, token) = app.enrolled_device("Anna").await;
+    let spill = group(&app, id, "Spill", SIXTY).await;
+    let film = group(&app, id, "Film", SIXTY).await;
+    assert_eq!(
+        post(&app, &token, group_body(1, 0, spill)).await.1,
+        accepted
+    );
+    assert_eq!(
+        post(&app, &token, group_body(2, 0, spill)).await.1,
+        accepted
+    );
+    assert_eq!(
+        answer_row(&app, id, &format!("{:032x}", 1)).await,
+        Some(("superseded".to_string(), None))
+    );
+    assert_eq!(post(&app, &token, group_body(3, 0, film)).await.1, accepted);
+    assert_eq!(answer_row(&app, id, &format!("{:032x}", 2)).await, None);
+    // The superseded one's card says she asked again (a newer request of its own group).
+    let cookie = app.admin_cookie().await;
+    let res = answer(&app, &cookie, id, &format!("{:032x}", 1), "15").await;
+    assert_redirect(
+        &res,
+        &format!("/devices/{id}?done=asked_again"),
+        Some("quick"),
+    );
+    assert!(lifts(&app).await.is_empty());
+}
+
+/// §8 tests 4, 5, 5b: screen time's card and a group's show together, in that order (a later group request never hides
+/// screen time's); the group's card has its title and the clock, no (i) while the phone is open. "+15 min" on the
+/// lower card writes one `group` lift for that group and the yes with its id, lands on #quick with the flash, logs a
+/// group lift and nudges; screen time's card stays, its request open. The policy's `answer` stays screen time's.
+#[tokio::test]
+async fn the_group_card_beside_screen_times_and_its_yes() {
+    let app = TestApp::new().await;
+    steady_zone(&app).await;
+    let cookie = app.admin_cookie_as("mamma", "Mamma").await;
+    let (id, token) = app.enrolled_device("Anna").await;
+    report(&app, &token, "NONE", 10, 90).await;
+    let gid = group(&app, id, "Spill", SIXTY).await;
+    let accepted = json!({"accepted": true});
+    assert_eq!(post(&app, &token, body(1, 0)).await.1, accepted);
+    assert_eq!(post(&app, &token, group_body(2, 0, gid)).await.1, accepted);
+    let page = format!("/devices/{id}");
+    let html = app.get_page(&page, &cookie).await.text();
+    let screen = html
+        .find("<section id=\"ask\"")
+        .expect("screen time's card");
+    let grouped = html
+        .find(&format!("<section id=\"ask-g{gid}\""))
+        .expect("the group's card");
+    assert!(screen < grouped, "screen time's first");
+    assert!(
+        grouped < html.find("<section id=\"quick\"").unwrap(),
+        "above Quick actions"
+    );
+    let card = group_card(&html, gid).unwrap();
+    assert!(
+        card.contains("aria-label=\"Request for more time for Spill\""),
+        "{card}"
+    );
+    assert!(card.contains("Anna asks for more time for Spill"), "{card}");
+    assert!(
+        card.contains(&format!(
+            "action=\"/devices/{id}/time-request/answer#ask-g{gid}\""
+        )),
+        "{card}"
+    );
+    let request = format!("{:032x}", 2);
+    assert!(card.contains(&format!("name=\"request\" value=\"{request}\"")));
+    assert!(!card.contains("<details"), "no (i) while the phone is open");
+    super::settings_pages::check_forms(&page, &html);
+
+    let mut nudges = app.state.command_notify.subscribe();
+    let res = answer(&app, &cookie, id, &request, "15").await;
+    assert_redirect(&res, &format!("{page}?done=extra"), Some("quick"));
+    app.assert_lands(&res, &cookie).await;
+    assert_eq!(nudges.try_recv().ok(), Some(id));
+    let written = lifts(&app).await;
+    assert_eq!(written.len(), 1);
+    assert_eq!(
+        (
+            written[0].1.as_str(),
+            written[0].2,
+            written[0].3.as_deref(),
+            written[0].4
+        ),
+        ("group", Some(gid), Some("Spill"), 15)
+    );
+    assert_eq!(
+        answer_row(&app, id, &request).await,
+        Some(("yes".to_string(), Some(written[0].0)))
+    );
+    let lines = super::security_words(&app, "time_lift", crate::i18n::Lang::En).await;
+    assert!(
+        lines.iter().any(|l| l.contains("+15 min for Spill")),
+        "{lines:?}"
+    );
+    let html = app.get_page(&page, &cookie).await.text();
+    assert!(group_card(&html, gid).is_none(), "answered");
+    assert!(self::card(&html).is_some(), "screen time's card stays");
+    assert_eq!(answer_row(&app, id, &format!("{:032x}", 1)).await, None);
+    let time = &app.policy(&token).await["time_policy"];
+    assert!(time.get("answer").is_none(), "{time}");
+    assert_eq!(time["group_answers"][0]["group_id"], json!(gid));
+    assert_eq!(time["group_answers"][0]["minutes"], json!(15));
+    let inbox = app.get_page("/notifications", &cookie).await.text();
+    assert!(
+        inbox.contains("Anna asks for more time for Spill"),
+        "{inbox}"
+    );
+}
+
+/// §8 tests 5 (D4's "never", QA L3), 5c (QA M3) and 6: under a fresh report of bedtime, and one of used-up screen
+/// time, a group's yes is a `group` lift and nothing else, and its card has the quiet (i) "The phone is locked now";
+/// the second parent's answer writes nothing; "Nei" on a group writes no lift. A report that isn't fresh gives no (i).
+#[tokio::test]
+async fn a_group_yes_is_a_group_lift_whatever_locks() {
+    for locked in ["BEDTIME", "SCREEN_TIME"] {
+        let app = TestApp::new().await;
+        steady_zone(&app).await;
+        let mamma = app.admin_cookie_as("mamma", "Mamma").await;
+        let pappa = app.admin_cookie_as("pappa", "Pappa").await;
+        let (id, token) = app.enrolled_device("Anna").await;
+        let gid = group(&app, id, "Spill", SIXTY).await;
+        assert_eq!(
+            post(&app, &token, group_body(1, 0, gid)).await.1,
+            json!({"accepted": true})
+        );
+        report(&app, &token, locked, 90, 90).await;
+        let html = app.get_page(&format!("/devices/{id}"), &mamma).await.text();
+        let card = group_card(&html, gid).unwrap();
+        assert!(
+            card.contains(
+                "data-ask-locked>The phone is locked now. The minutes are for today only.<"
+            ),
+            "{locked}: {card}"
+        );
+        assert!(!card.contains("data-ask-pauses"), "{locked}: {card}");
+        let request = format!("{:032x}", 1);
+        let res = answer(&app, &mamma, id, &request, "30").await;
+        assert_redirect(&res, &format!("/devices/{id}?done=extra"), Some("quick"));
+        let res = answer(&app, &pappa, id, &request, "60").await;
+        assert_redirect(
+            &res,
+            &format!("/devices/{id}?done=answered_already&request={request}"),
+            Some("quick"),
+        );
+        let written = lifts(&app).await;
+        assert_eq!(written.len(), 1, "{locked}");
+        assert_eq!(
+            (written[0].1.as_str(), written[0].2, written[0].4),
+            ("group", Some(gid), 30),
+            "{locked}"
+        );
+        // "Nei" on the next ask: no lift, the no.
+        assert_eq!(
+            post(&app, &token, group_body(2, 0, gid)).await.1,
+            json!({"accepted": true})
+        );
+        let res = answer(&app, &pappa, id, &format!("{:032x}", 2), "no").await;
+        assert_redirect(
+            &res,
+            &format!("/devices/{id}?done=answer_no_seen"),
+            Some("quick"),
+        );
+        assert_eq!(lifts(&app).await.len(), 1);
+        assert_eq!(
+            answer_row(&app, id, &format!("{:032x}", 2)).await,
+            Some(("no".to_string(), None))
+        );
+        // A report of another day no longer says what is true now: no (i).
+        assert_eq!(
+            post(&app, &token, group_body(3, 0, gid)).await.1,
+            json!({"accepted": true})
+        );
+        sqlx::query(
+            "UPDATE device_status SET time_state_json = json_set(time_state_json, '$.day', '2001-01-01')",
+        )
+        .execute(&app.db)
+        .await
+        .unwrap();
+        let html = app.get_page(&format!("/devices/{id}"), &mamma).await.text();
+        let card = group_card(&html, gid).unwrap();
+        assert!(!card.contains("data-ask-locked"), "{locked}: {card}");
+    }
+}
+
+/// §8 test 7 (D5): Quick actions' group lift for G answers G's open request, not H's and not screen time's; a budget
+/// lift answers screen time's and no group's. 8b: a group lift on a 0 day is written as on any day.
+#[tokio::test]
+async fn quick_actions_group_lift_answers_its_own_group() {
+    let app = TestApp::new().await;
+    steady_zone(&app).await;
+    let cookie = app.admin_cookie_as("mamma", "Mamma").await;
+    let (id, token) = app.enrolled_device("Anna").await;
+    report(&app, &token, "SCREEN_TIME", 90, 90).await;
+    let spill = group(&app, id, "Spill", ZERO).await;
+    let film = group(&app, id, "Film", SIXTY).await;
+    let accepted = json!({"accepted": true});
+    assert_eq!(post(&app, &token, body(1, 0)).await.1, accepted);
+    assert_eq!(
+        post(&app, &token, group_body(2, 0, spill)).await.1,
+        accepted
+    );
+    assert_eq!(post(&app, &token, group_body(3, 0, film)).await.1, accepted);
+    let what = format!("group-{spill}");
+    let res = app
+        .request_form(
+            Method::POST,
+            &format!("/devices/{id}/lifts"),
+            Some(&cookie),
+            &[("what", what.as_str()), ("minutes", "15")],
+        )
+        .await;
+    assert_redirect(&res, &format!("/devices/{id}?done=extra"), Some("quick"));
+    let written = lifts(&app).await;
+    assert_eq!(
+        (written[0].1.as_str(), written[0].2),
+        ("group", Some(spill))
+    );
+    assert_eq!(
+        answer_row(&app, id, &format!("{:032x}", 2)).await,
+        Some(("yes".to_string(), Some(written[0].0)))
+    );
+    assert_eq!(answer_row(&app, id, &format!("{:032x}", 3)).await, None);
+    assert_eq!(answer_row(&app, id, &format!("{:032x}", 1)).await, None);
+    let lines = super::security_words(&app, "time_lift", crate::i18n::Lang::En).await;
+    assert!(
+        lines.iter().any(|l| l.contains("+15 min for Spill")),
+        "{lines:?}"
+    );
+    // Screen time's lift answers screen time's request, never a group's.
+    let res = app
+        .request_form(
+            Method::POST,
+            &format!("/devices/{id}/lifts"),
+            Some(&cookie),
+            &[("target", "budget"), ("minutes", "15")],
+        )
+        .await;
+    assert_redirect(&res, &format!("/devices/{id}?done=extra"), Some("quick"));
+    assert_eq!(
+        answer_row(&app, id, &format!("{:032x}", 1))
+            .await
+            .map(|r| r.0),
+        Some("yes".to_string())
+    );
+    assert_eq!(answer_row(&app, id, &format!("{:032x}", 3)).await, None);
+    let html = app
+        .get_page(&format!("/devices/{id}"), &cookie)
+        .await
+        .text();
+    assert!(group_card(&html, spill).is_none());
+    assert!(group_card(&html, film).is_some());
+}
+
+/// §5.6, §6, §8 test 9: the contract's `policy_group_*` rows are what this server serves - Mamma's "+15 min" and
+/// Pappa's "Nei" on the contract's `request_group` - with no `answer` (screen time's only).
+#[tokio::test]
+async fn the_contract_group_policies() {
+    let contract = contract();
+    assert_eq!(contract["request_group"]["id"], GID_RID);
+    for (row, (username, name), value) in [
+        ("policy_group_yes", ("mamma", "Mamma"), "15"),
+        ("policy_group_no", ("pappa", "Pappa"), "no"),
+    ] {
+        let app = TestApp::new().await;
+        steady_zone(&app).await;
+        let cookie = app.admin_cookie_as(username, name).await;
+        let (id, token) = app.enrolled_device("Emma").await;
+        let gid = group(&app, id, "Spill", SIXTY).await;
+        assert_eq!(contract["request_group"]["group_id"], json!(gid));
+        let mut request = contract["request_group"].clone();
+        request["asked_at_ms"] = json!((Utc::now() - Duration::minutes(1)).timestamp_millis());
+        assert_eq!(
+            post(&app, &token, request).await.1,
+            json!({"accepted": true})
+        );
+        let res = answer(&app, &cookie, id, GID_RID, value).await;
+        assert!(res.status.is_redirection(), "{row}: {}", res.text());
+        assert_served(&contract, row, &app.policy(&token).await["time_policy"]);
+    }
+}
+
+/// §5.6, §8 test 9: `group_answers` holds the newest answer of each group asked in the phone's day; yesterday's is
+/// left out; `answer` ignores group requests.
+#[tokio::test]
+async fn group_answers_are_the_newest_of_each_group_today() {
+    let app = TestApp::new().await;
+    steady_zone(&app).await;
+    let cookie = app.admin_cookie_as("mamma", "Mamma").await;
+    let (id, token) = app.enrolled_device("Anna").await;
+    let spill = group(&app, id, "Spill", SIXTY).await;
+    let film = group(&app, id, "Film", SIXTY).await;
+    for (n, gid, value) in [(1, spill, "no"), (2, spill, "30"), (3, film, "no")] {
+        assert_eq!(
+            post(&app, &token, group_body(n, 0, gid)).await.1,
+            json!({"accepted": true})
+        );
+        let res = answer(&app, &cookie, id, &format!("{n:032x}"), value).await;
+        assert!(res.status.is_redirection(), "{}", res.text());
+    }
+    let time = app.policy(&token).await["time_policy"].clone();
+    assert!(time.get("answer").is_none(), "{time}");
+    let answers = time["group_answers"].as_array().unwrap();
+    assert_eq!(answers.len(), 2, "{time}");
+    assert_eq!(answers[0]["group_id"], json!(spill));
+    assert_eq!(answers[0]["request_id"], json!(format!("{:032x}", 2)));
+    assert_eq!(answers[0]["answer"], json!("yes"));
+    assert_eq!(answers[0]["minutes"], json!(30));
+    assert_eq!(answers[1]["group_id"], json!(film));
+    assert_eq!(answers[1]["answer"], json!("no"));
+    // Film's request was yesterday's: left out.
+    sqlx::query(
+        "UPDATE parent_events SET happened_at = datetime('now', '-30 hours') WHERE dedup_key = ?",
+    )
+    .bind(format!("{:032x}", 3))
+    .execute(&app.db)
+    .await
+    .unwrap();
+    let time = app.policy(&token).await["time_policy"].clone();
+    assert_eq!(time["group_answers"].as_array().unwrap().len(), 1, "{time}");
+}
+
+/// §8 test 11: the summary's form scan passes with two cards, each posting to its own card.
+#[tokio::test]
+async fn two_cards_keep_the_pages_rules() {
+    let app = TestApp::new().await;
+    steady_zone(&app).await;
+    let cookie = app.admin_cookie().await;
+    let (id, token) = app.enrolled_device("Anna").await;
+    let gid = group(&app, id, "Spill", SIXTY).await;
+    post(&app, &token, body(1, 0)).await;
+    post(&app, &token, group_body(2, 0, gid)).await;
+    let page = format!("/devices/{id}");
+    let html = app.get_page(&page, &cookie).await.text();
+    assert_eq!(html.matches("class=\"ask-card\"").count(), 2);
+    assert!(html.contains("/time-request/answer#ask\""));
+    assert!(html.contains(&format!("/time-request/answer#ask-g{gid}\"")));
+    super::settings_pages::check_forms(&page, &html);
 }

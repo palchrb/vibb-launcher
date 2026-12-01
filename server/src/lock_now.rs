@@ -976,6 +976,7 @@ mod tests {
                 lifts: served.with_twins(vec![pause.clone()]),
                 request_answers: true,
                 answer: None,
+                group_answers: Vec::new(),
                 groups: Vec::new(),
             })
             .unwrap()
@@ -1075,6 +1076,7 @@ mod tests {
                 lifts: served.with_twins(Vec::new()),
                 request_answers: true,
                 answer: None,
+                group_answers: Vec::new(),
                 groups: Vec::new(),
             })
             .unwrap()

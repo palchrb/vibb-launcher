@@ -1191,12 +1191,17 @@ pub(crate) const DEFAULT_QUICK_CONTROLS: i64 = QUICK_CONTROL_WIFI
 /// The answer card (design 100 §14.4): the request's id (the form's `request`), its sub-line - the
 /// event's own words, "14:02 · Skjermtiden er brukt opp" -, and what its minute buttons do when that
 /// isn't what the words suggest (D9, QA R2-M2: decided now): `pauses` - they pause the rules in force;
-/// `adds` - asked under a rule that no longer locks, they add screen time (code QA L9).
+/// `adds` - asked under a rule that no longer locks, they add screen time (code QA L9). Design 153 §5.5: a group's
+/// request has its own card - `anchor` `ask-g{gid}` (screen time's `ask`), the group's current name, and `locked`: the
+/// phone's fresh report says a rule or used-up screen time locks it, so the minutes may go unused (the quiet (i)).
 struct AskCard {
+    anchor: String,
+    group: Option<String>,
     request: String,
     sub: String,
     pauses: bool,
     adds: bool,
+    locked: bool,
 }
 
 #[derive(Template)]
@@ -1231,8 +1236,9 @@ struct DeviceDetailTemplate {
     /// Design 93: Quick Actions' three tiles, their sheets and the row while the phone is open for setup.
     qa: crate::handlers::quick_actions::QuickActions,
     /// Design 100 §14.4: the kid's open request for more time - the answer card right after the
-    /// header, until a parent answers it or the phone's day ends; a request's push opens `#ask`.
-    ask: Option<AskCard>,
+    /// header, until a parent answers it or the phone's day ends; a request's push opens `#ask`. Design 153 §5.5: one
+    /// card per open request - screen time's first, then each group's (`#ask-g{gid}`), the oldest ask first.
+    asks: Vec<AskCard>,
     /// A lift form's or the Regler sheet's flash (`?done=`): the summary group ("quick"), its words
     /// (a rule turned on now's name and end filled in, design 93), refused.
     done: Option<(&'static str, String, bool)>,
@@ -2375,51 +2381,83 @@ pub(crate) async fn app_rows(
     })
 }
 
-/// The answer card for the phone's open request (design 100 §14.4), `None` without one: its
-/// sub-line is the event's own words (`told_as`), and its buttons pause the rules when a rule locks
-/// now (the fresh report's word, else the ask's: `time_answers::need`).
-async fn ask_card(
+/// The answer cards for the phone's open requests (design 100 §14.4, design 153 §5.5), none without one: screen time's
+/// first, its buttons pausing the rules when a rule locks now (the fresh report's word, else the ask's:
+/// `time_answers::need`); then one per group's open request (`time_answers::open_group_requests`, the group's current
+/// name), `locked` while the fresh report says the phone is locked. Each sub-line is the event's own words (`told_as`).
+async fn ask_cards(
     state: &AppState,
     device: &Device,
     zone: &crate::display_time::Zone,
     now: chrono::DateTime<chrono::Utc>,
-) -> Result<Option<AskCard>, sqlx::Error> {
+) -> Result<Vec<AskCard>, sqlx::Error> {
+    use crate::time_answers::Target;
     if device.enrolled_at.is_none() {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let day_start = crate::time_answers::phone_day_start(&state.db, device.id, now).await?;
     let mut conn = state.db.acquire().await?;
-    let Some(open) = crate::time_answers::open_request(&mut conn, device.id, day_start).await?
-    else {
-        return Ok(None);
-    };
+    let screen =
+        crate::time_answers::open_request(&mut conn, device.id, day_start, Target::Screen).await?;
+    let groups = crate::time_answers::open_group_requests(&mut conn, device.id, day_start).await?;
     drop(conn);
+    if screen.is_none() && groups.is_empty() {
+        return Ok(Vec::new());
+    }
     let fresh = crate::time_answers::fresh_report(state, device, zone, now).await?;
-    let asked = open.params.as_ref().map(|p| p.state.as_str());
-    let pauses = matches!(
-        crate::time_answers::need(fresh.as_ref(), asked, zone, now),
-        crate::time_answers::Need::Rules { .. }
-    );
-    let adds = !pauses && asked == Some("rule");
-    let params = open
-        .params
-        .as_ref()
-        .and_then(|p| serde_json::to_string(p).ok());
-    let (_, sub) = crate::parent_events::told_as(
-        crate::parent_events::Form::Inbox,
-        crate::parent_events::Kind::ExtraTimeRequest.wire(),
-        String::new(),
-        zone.clock(open.at),
-        params.as_deref(),
-        zone,
-        now,
-    );
-    Ok(Some(AskCard {
-        request: open.id,
-        sub,
-        pauses,
-        adds,
-    }))
+    let sub = |open: &crate::time_answers::OpenRequest| {
+        let params = open
+            .params
+            .as_ref()
+            .and_then(|p| serde_json::to_string(p).ok());
+        crate::parent_events::told_as(
+            crate::parent_events::Form::Inbox,
+            crate::parent_events::Kind::ExtraTimeRequest.wire(),
+            String::new(),
+            zone.clock(open.at),
+            params.as_deref(),
+            zone,
+            now,
+        )
+        .1
+    };
+    let mut cards = Vec::new();
+    if let Some(open) = screen {
+        let asked = open.params.as_ref().map(|p| p.state.as_str());
+        let pauses = matches!(
+            crate::time_answers::need(fresh.as_ref(), asked, zone, now),
+            crate::time_answers::Need::Rules { .. }
+        );
+        let adds = !pauses && asked == Some("rule");
+        cards.push(AskCard {
+            anchor: "ask".to_string(),
+            group: None,
+            sub: sub(&open),
+            request: open.id,
+            pauses,
+            adds,
+            locked: false,
+        });
+    }
+    // QA M3: a yes while the phone is locked adds minutes that count only if it opens again today.
+    let locked = fresh.as_ref().is_some_and(|report| {
+        matches!(
+            crate::parent_events::TimeAsk::of(report, zone, now),
+            crate::parent_events::TimeAsk::Rule(_) | crate::parent_events::TimeAsk::UsedUp
+        )
+    });
+    for (gid, name, open) in groups {
+        cards.push(AskCard {
+            anchor: format!("ask-g{gid}"),
+            group: Some(name),
+            sub: sub(&open),
+            request: open.id,
+            pauses: false,
+            adds: false,
+            locked,
+        });
+    }
+    Ok(cards)
 }
 
 /// The phone's summary (design 31 §3.2, step 10). The phone, its settings and its last report are a
@@ -2777,8 +2815,8 @@ async fn render_device(
             return crate::i18n::error(lang, StatusCode::INTERNAL_SERVER_ERROR, "error.read_phone");
         }
     };
-    let ask = match ask_card(state, &device, &zone, now).await {
-        Ok(ask) => ask,
+    let asks = match ask_cards(state, &device, &zone, now).await {
+        Ok(asks) => asks,
         Err(err) => {
             tracing::error!(device_id = id, %err, "can't read the request for more time");
             return crate::i18n::error(lang, StatusCode::INTERNAL_SERVER_ERROR, "error.read_phone");
@@ -2909,7 +2947,7 @@ async fn render_device(
             status,
             attention,
             qa,
-            ask,
+            asks,
             done,
             lifts,
             // Design 114 §5.8: an un-enrolled phone says so whenever its PIN is unset (it gets no setup code).

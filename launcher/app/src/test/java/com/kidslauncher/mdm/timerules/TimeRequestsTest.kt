@@ -36,13 +36,24 @@ class TimeRequestsTest {
         assertEquals(parsed.getValue("request").toString(), encoded)
     }
 
+    /** Design 153 §6: a group's request adds `group_id`; screen time's stays byte-identical (no default encoded). */
+    @Test
+    fun `the group request encodes to exactly the contract's`() {
+        val body = TimeRequestBody(id = "fedcba9876543210fedcba9876543210", askedAtMs = 1_793_034_120_000, groupId = 1)
+        val encoded = ServerJson.encodeToString(TimeRequestBody.serializer(), body)
+        assertEquals(parsed.getValue("request_group").toString(), encoded)
+    }
+
     @Test
     fun `every answer decodes`() {
         val answers = parsed.getValue("answers").jsonArray.map {
             ServerJson.decodeFromString(TimeRequestAnswer.serializer(), it.toString())
         }
         assertEquals(
-            listOf(TimeRequestAnswer(true), TimeRequestAnswer(false, "capped"), TimeRequestAnswer(false, "stale")),
+            listOf(
+                TimeRequestAnswer(true), TimeRequestAnswer(false, "capped"), TimeRequestAnswer(false, "stale"),
+                TimeRequestAnswer(false, "gone"),
+            ),
             answers,
         )
         // Each row encodes back to itself (no null sent).
@@ -93,6 +104,17 @@ class TimeRequestsTest {
         val liftOnly = policy("policy_lift_only")
         assertNull(liftOnly.answer)
         assertEquals("Mamma", liftOnly.lifts.single().by)
+        // Design 153 §5.6: the groups' answers, never in `answer`.
+        val groupYes = policy("policy_group_yes")
+        assertNull(groupYes.answer)
+        assertEquals(
+            TimeAnswer("fedcba9876543210fedcba9876543210", "yes", "Mamma", 1_793_034_600_000, liftId = 1, minutes = 15, groupId = 1),
+            groupYes.groupAnswers.single(),
+        )
+        assertEquals(Lift(1, TARGET_GROUP, null, 15, 1_793_077_800_000, by = "Mamma", atMs = 1_793_034_600_000, groupId = 1), groupYes.lifts.single())
+        val groupNo = policy("policy_group_no")
+        assertEquals(TimeAnswer("fedcba9876543210fedcba9876543210", "no", "Pappa", 1_793_034_600_000, groupId = 1), groupNo.groupAnswers.single())
+        assertEquals(emptyList<TimeAnswer>(), policy("policy_yes").groupAnswers)
     }
 
     /** Design 100 §14.1, §14.3: every `states` row through [requestState], [timePart] for the shade and the screen, and
@@ -162,6 +184,7 @@ class TimeRequestsTest {
         assertEquals(TimeRequestVerdict.ACCEPTED, timeRequestAnswer(200, rows[0]))
         assertEquals(TimeRequestVerdict.CAPPED, timeRequestAnswer(200, rows[1]))
         assertEquals(TimeRequestVerdict.DROPPED, timeRequestAnswer(200, rows[2]))
+        assertEquals("design 153: the group is gone", TimeRequestVerdict.DROPPED, timeRequestAnswer(200, rows[3]))
         assertEquals("a 200 that doesn't parse", TimeRequestVerdict.DROPPED, timeRequestAnswer(200, "<html>"))
         assertEquals(TimeRequestVerdict.DROPPED, timeRequestAnswer(200, null))
         assertEquals("an unknown reason", TimeRequestVerdict.DROPPED, timeRequestAnswer(200, """{"accepted":false,"reason":"later"}"""))

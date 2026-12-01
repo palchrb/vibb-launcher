@@ -87,8 +87,12 @@ data class TimePolicy(
     val rules: List<TimeRule> = emptyList(),
     val dailyBudgetMinutes: List<Int?> = emptyList(),
     val lifts: List<Lift> = emptyList(),
-    /** Design 100 §14.2: the newest answered request asked on the phone's day, or `null`. */
+    /** Design 100 §14.2: the newest answered screen-time request asked on the phone's day, or `null` (design 153 D8:
+     * never a group's). */
     val answer: TimeAnswer? = null,
+    /** Design 153 §5.6: per app group, the newest answered request of the phone's day ([TimeAnswer.groupId] set).
+     * Absent reads as none. */
+    val groupAnswers: List<TimeAnswer> = emptyList(),
     /** Design 139: the phone's app groups, each with one daily limit for its apps together. Absent reads as none. */
     val groups: List<AppGroup> = emptyList(),
 )
@@ -105,7 +109,8 @@ data class AppGroup(
 
 /** `time_policy.answer` (design 100 §14.2, `time_request.json`): a parent's [answer] ("yes" or "no") to the request
  * [requestId] (the phone's own id) at [atMs], by [by] (the display name, `null` without one - D11); a "yes" names the
- * lift it made ([liftId]) and its [minutes] (QA R2-L1: the note never depends on the lift's delivery). */
+ * lift it made ([liftId]) and its [minutes] (QA R2-L1: the note never depends on the lift's delivery). In
+ * `time_policy.group_answers` (design 153) [groupId] names the app group whose request it answered. */
 @Serializable
 data class TimeAnswer(
     val requestId: String = "",
@@ -114,6 +119,7 @@ data class TimeAnswer(
     val atMs: Long = 0,
     val liftId: Long? = null,
     val minutes: Int? = null,
+    val groupId: Long? = null,
 )
 
 /** Design 93 §9.1: the policy without the rules whose `untilMs` is at or before [nowMs] - a rule the parent turned on

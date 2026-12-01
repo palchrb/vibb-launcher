@@ -277,6 +277,15 @@ pub async fn seed(app: &TestApp, lang: crate::i18n::Lang) -> Family {
         level: Some(1),
         clock_off: false,
     };
+    // Design 153: an app group with a 0 day today, and the kid's request for it beside screen time's - its own card.
+    let spill: i64 = sqlx::query_scalar(
+        "INSERT INTO app_groups (device_id, name, apps_json, days_json) VALUES (?, 'Spill', \
+         '[\"no.eksempel.spill\"]', '[0,0,0,0,0,0,0]') RETURNING id",
+    )
+    .bind(anna)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
     let battery: crate::models::BatteryReport =
         serde_json::from_value(json!({ "level": 14, "charging": false, "low": true })).unwrap();
     let events = [
@@ -308,6 +317,15 @@ pub async fn seed(app: &TestApp, lang: crate::i18n::Lang) -> Family {
         parent_events::zone_crossing(anna, "Anna", zone, "Hjemme", true, ago(20), Push::No),
         parent_events::zone_crossing(anna, "Anna", zone, "Hjemme", false, ago(10), Push::No),
         parent_events::extra_time_request(anna, "Anna", "ab12", ago(5), &TimeAsk::UsedUp, Push::No),
+        parent_events::extra_time_request_group(
+            anna,
+            "Anna",
+            "cd34",
+            ago(4),
+            (spill, "Spill"),
+            true,
+            Push::No,
+        ),
         parent_events::app_update_available(
             tracked,
             "Spillet",

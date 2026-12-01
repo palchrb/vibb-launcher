@@ -441,15 +441,19 @@ enum Written {
 }
 
 /// QA L3: the overlap check (D2), the cap and the write in one `BEGIN IMMEDIATE` transaction, so two saves at once
-/// can't put one app in two groups. [this]: the group saved, `None` for an add.
+/// can't put one app in two groups. [this]: the group saved, `None` for an add. Design 153 D6: a save that makes the
+/// phone's [today] no limit closes the group's open request for more time in the same transaction (a day with no
+/// limit needs no minutes); a save to 0 leaves it open (a yes opens a 0 day, §3a).
 async fn write_group(
     state: &AppState,
     lang: Lang,
     id: i64,
-    this: Option<i64>,
+    this: Option<(i64, chrono::NaiveDate)>,
     fields: &[(String, String)],
     labels: &BTreeMap<String, String>,
 ) -> Result<(Written, Option<String>), sqlx::Error> {
+    let this_today = this;
+    let this = this.map(|(gid, _)| gid);
     let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
     let rows: Vec<AppGroupRow> = sqlx::query_as(
         "SELECT id, name, apps_json, days_json FROM app_groups WHERE device_id = ? ORDER BY id",
@@ -494,6 +498,16 @@ async fn write_group(
             .bind(id)
             .execute(&mut *tx)
             .await?;
+            if let Some((_, today)) = this_today {
+                use chrono::Datelike;
+                let no_limit = crate::time_rules::parse_budget(&input.days_json)
+                    .ok()
+                    .and_then(|days| days.get(today.weekday().num_days_from_monday() as usize).copied())
+                    .is_some_and(|limit| limit.is_none());
+                if no_limit {
+                    crate::time_answers::close_group_request(&mut tx, id, gid).await?;
+                }
+            }
             Written::Saved
         }
     };
@@ -570,7 +584,12 @@ pub async fn save_group(
         Ok(labels) => labels,
         Err(answer) => return *answer,
     };
-    match write_group(&state, lang, id, Some(gid), &fields, &labels).await {
+    // Design 153 D6: the phone's today, for the request a save to no limit closes.
+    let today = match crate::time_answers::phone_today(&state.db, id, chrono::Utc::now()).await {
+        Ok(today) => today,
+        Err(err) => return server_error_in(lang, err, "failed to read the phone's day"),
+    };
+    match write_group(&state, lang, id, Some((gid, today)), &fields, &labels).await {
         Ok((Written::Saved, Some(name))) => {
             log(&state, &admin, "app_group_saved", id, &name).await;
             nudge(&state, Some(id)).await;
@@ -585,7 +604,8 @@ pub async fn save_group(
     }
 }
 
-/// POST `/devices/{id}/time/groups/{gid}/delete`: then Device › Time Rules' Appgrupper.
+/// POST `/devices/{id}/time/groups/{gid}/delete`: then Device › Time Rules' Appgrupper. Design 153 D6: the group's open
+/// request for more time is closed (`superseded`) in the delete's own transaction.
 pub async fn delete_group(
     State(state): State<AppState>,
     lang: Lang,
@@ -599,12 +619,18 @@ pub async fn delete_group(
         Ok(row) => row,
         Err(answer) => return *answer,
     };
-    match sqlx::query("DELETE FROM app_groups WHERE id = ? AND device_id = ?")
-        .bind(gid)
-        .bind(id)
-        .execute(&state.db)
-        .await
-    {
+    let deleted = async {
+        let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+        crate::time_answers::close_group_request(&mut tx, id, gid).await?;
+        let done = sqlx::query("DELETE FROM app_groups WHERE id = ? AND device_id = ?")
+            .bind(gid)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok::<_, sqlx::Error>(done)
+    };
+    match deleted.await {
         Ok(done) if done.rows_affected() == 0 => return to_groups(id, "group_gone"),
         Ok(_) => {}
         Err(err) => return server_error_in(lang, err, "failed to delete an app group"),

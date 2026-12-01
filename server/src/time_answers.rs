@@ -4,6 +4,10 @@
 //! / "+30 min" / "+1 t" or a fitting lift from Quick actions answers it `yes`, "Nei" `no`, a newer request of the same
 //! day `superseded`. The phone learns the answer from its policy (`time_policy.answer`, `lifts[].by`/`at_ms`,
 //! `time_policy.request_answers`; the shared contract `contracts/core/time_request.json`).
+//!
+//! Design 153: a request names its target - screen time (no `group_id` in its params) or one app group (`group_id`).
+//! Each target has its own open request ([Target]); the cap of three a day stays shared (the intake's count). A group's
+//! yes is always a `group` lift; the policy carries the groups' answers in `time_policy.group_answers`.
 
 use chrono::{DateTime, Utc};
 use sqlx::{SqliteConnection, SqlitePool};
@@ -55,68 +59,133 @@ pub struct OpenRequest {
     pub params: Option<ExtraTimeParams>,
 }
 
-/// The open request: the newest request asked in the phone's day (from `day_start`) - the newest stored, so the one a
-/// supersede left - while it has no answer row. One rule for every row (the migration answered the old ones, QA
-/// R2-M4).
+/// A request's target (design 153 D1): screen time (`group_id` absent from the event's params; design 100's rule pause
+/// under D9 too) or one app group. Each target has at most one open request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Screen,
+    Group(i64),
+}
+
+impl Target {
+    /// The bind for a `{group_of} IS ?` match: `NULL` for screen time, else the group's id.
+    fn bind(self) -> Option<i64> {
+        match self {
+            Target::Screen => None,
+            Target::Group(gid) => Some(gid),
+        }
+    }
+}
+
+/// The SQL that reads a request's group from `{alias}.params` (`NULL` for screen time, and for params that aren't JSON,
+/// so a malformed row never fails the query); compared with `IS ?` and [Target::bind] it matches one target.
+fn group_of(alias: &str) -> String {
+    format!(
+        "(CASE WHEN json_valid({alias}.params) THEN json_extract({alias}.params, '$.group_id') END)"
+    )
+}
+
+/// The open request of `target` (design 153 D1): the newest request of that target asked in the phone's day (from
+/// `day_start`) - the newest stored, so the one a supersede left - while it has no answer row. One rule for every row
+/// (the migration answered the old ones, QA R2-M4).
 pub async fn open_request(
     conn: &mut SqliteConnection,
     device_id: i64,
     day_start: DateTime<Utc>,
+    target: Target,
 ) -> Result<Option<OpenRequest>, sqlx::Error> {
-    let row: Option<(String, String, Option<String>)> = sqlx::query_as(
+    let row: Option<(String, String, Option<String>)> = sqlx::query_as(&format!(
         "SELECT e.dedup_key, e.happened_at, e.params FROM parent_events e \
          WHERE e.id = (SELECT MAX(n.id) FROM parent_events n WHERE n.device_id = ?1 AND n.kind = ?2 \
-                       AND datetime(n.happened_at) >= datetime(?3)) \
+                       AND datetime(n.happened_at) >= datetime(?3) AND {} IS ?4) \
          AND NOT EXISTS (SELECT 1 FROM time_request_answers a \
                          WHERE a.device_id = e.device_id AND a.request_id = e.dedup_key)",
-    )
+        group_of("n")
+    ))
     .bind(device_id)
     .bind(Kind::ExtraTimeRequest.wire())
     .bind(crate::push::db_time(day_start))
+    .bind(target.bind())
     .fetch_optional(&mut *conn)
     .await?;
-    Ok(row.and_then(|(id, at, params)| {
-        Some(OpenRequest {
-            id,
-            at: crate::display_time::parse_db_utc(&at)?,
-            params: params.and_then(|p| serde_json::from_str(&p).ok()),
-        })
-    }))
+    Ok(row.and_then(|(id, at, params)| open_of(id, &at, params)))
+}
+
+fn open_of(id: String, at: &str, params: Option<String>) -> Option<OpenRequest> {
+    Some(OpenRequest {
+        id,
+        at: crate::display_time::parse_db_utc(at)?,
+        params: params.and_then(|p| serde_json::from_str(&p).ok()),
+    })
+}
+
+/// The open group requests of the phone's day (design 153 §5.2): one per group, each the newest of its group with no
+/// answer row, joined to `app_groups` (QA L6: a request whose group is gone is never a card) - `(group id, the group's
+/// current name (QA L5), the request)`, the oldest ask first.
+pub async fn open_group_requests(
+    conn: &mut SqliteConnection,
+    device_id: i64,
+    day_start: DateTime<Utc>,
+) -> Result<Vec<(i64, String, OpenRequest)>, sqlx::Error> {
+    let rows: Vec<(i64, String, String, String, Option<String>)> = sqlx::query_as(&format!(
+        "SELECT g.id, g.name, e.dedup_key, e.happened_at, e.params FROM app_groups g \
+         JOIN parent_events e ON e.id = (SELECT MAX(n.id) FROM parent_events n WHERE n.device_id = g.device_id \
+              AND n.kind = ?2 AND datetime(n.happened_at) >= datetime(?3) AND {} = g.id) \
+         WHERE g.device_id = ?1 \
+         AND NOT EXISTS (SELECT 1 FROM time_request_answers a \
+                         WHERE a.device_id = e.device_id AND a.request_id = e.dedup_key) \
+         ORDER BY datetime(e.happened_at), e.id",
+        group_of("n")
+    ))
+    .bind(device_id)
+    .bind(Kind::ExtraTimeRequest.wire())
+    .bind(crate::push::db_time(day_start))
+    .fetch_all(&mut *conn)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(gid, name, id, at, params)| Some((gid, name, open_of(id, &at, params)?)))
+        .collect())
 }
 
 /// Where a card's request stands when a parent answers it (§14.4, QA R2-L6).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Standing {
-    /// The phone's open request: answer it.
-    Open(Box<OpenRequest>),
+    /// The phone's open request of its target (the one the SQL matched, design 153 QA L3): answer it.
+    Open(Box<OpenRequest>, Target),
     /// A parent answered it already (yes or no).
     Answered,
-    /// A newer request of the day took its place (`superseded`, or no longer the newest).
+    /// A newer request of the day of its own target took its place (`superseded`, or no longer the newest).
     AskedAgain,
-    /// Asked before the phone's today: no longer open.
+    /// Asked before the phone's today, or closed with no newer request of its target (design 153 D6: its group deleted,
+    /// or today saved to no limit): no longer open.
     Gone,
     /// The phone never asked it.
     Unknown,
 }
 
-/// [Standing] of `request_id`, inside the caller's transaction.
+/// [Standing] of `request_id`, inside the caller's transaction. Design 153 §5.2: a `superseded` request is
+/// [Standing::AskedAgain] while a newer request of its own target was asked after it (the intake's supersede), else
+/// [Standing::Gone] (closed by its group's delete or a save to no limit, D6).
 pub async fn standing(
     conn: &mut SqliteConnection,
     device_id: i64,
     request_id: &str,
     day_start: DateTime<Utc>,
 ) -> Result<Standing, sqlx::Error> {
-    let asked: Option<String> = sqlx::query_scalar(
-        "SELECT happened_at FROM parent_events WHERE device_id = ? AND kind = ? AND dedup_key = ?",
-    )
+    let asked: Option<(i64, String, Option<i64>)> = sqlx::query_as(&format!(
+        "SELECT e.id, e.happened_at, {} FROM parent_events e WHERE e.device_id = ? AND e.kind = ? AND e.dedup_key = ?",
+        group_of("e")
+    ))
     .bind(device_id)
     .bind(Kind::ExtraTimeRequest.wire())
     .bind(request_id)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some(asked) = asked else {
+    let Some((event_id, asked, group)) = asked else {
         return Ok(Standing::Unknown);
     };
+    let target = group.map_or(Target::Screen, Target::Group);
     let answer: Option<String> = sqlx::query_scalar(
         "SELECT answer FROM time_request_answers WHERE device_id = ? AND request_id = ?",
     )
@@ -126,16 +195,35 @@ pub async fn standing(
     .await?;
     match answer.as_deref() {
         Some("yes" | "no") => return Ok(Standing::Answered),
-        Some(_) => return Ok(Standing::AskedAgain),
+        Some(_) => {
+            let newer: bool = sqlx::query_scalar(&format!(
+                "SELECT EXISTS (SELECT 1 FROM parent_events n WHERE n.device_id = ? AND n.kind = ? AND n.id > ? \
+                 AND {} IS ?)",
+                group_of("n")
+            ))
+            .bind(device_id)
+            .bind(Kind::ExtraTimeRequest.wire())
+            .bind(event_id)
+            .bind(target.bind())
+            .fetch_one(&mut *conn)
+            .await?;
+            return Ok(if newer {
+                Standing::AskedAgain
+            } else {
+                Standing::Gone
+            });
+        }
         None => {}
     }
     if crate::display_time::parse_db_utc(&asked).is_none_or(|at| at < day_start) {
         return Ok(Standing::Gone);
     }
-    Ok(match open_request(conn, device_id, day_start).await? {
-        Some(open) if open.id == request_id => Standing::Open(Box::new(open)),
-        _ => Standing::AskedAgain,
-    })
+    Ok(
+        match open_request(conn, device_id, day_start, target).await? {
+            Some(open) if open.id == request_id => Standing::Open(Box::new(open), target),
+            _ => Standing::AskedAgain,
+        },
+    )
 }
 
 /// What can unlock the phone now (QA R2-M2, D9): more screen time, or a pause of the rules in force.
@@ -283,7 +371,8 @@ pub async fn answer_with_lift(
     admin: &crate::models::AdminUser,
 ) -> Result<bool, sqlx::Error> {
     let (lift_id, target, rule_id, minutes) = lift;
-    let Some(open) = open_request(conn, device_id, day_start).await? else {
+    // Design 153 D5: a `budget` or `rule` lift answers only the screen-time request.
+    let Some(open) = open_request(conn, device_id, day_start, Target::Screen).await? else {
         return Ok(false);
     };
     let asked = open.params.as_ref().map(|p| p.state.as_str());
@@ -312,6 +401,31 @@ pub async fn answer_with_lift(
     .await
 }
 
+/// Design 153 D5: a group lift for `group_id` written in the caller's transaction (Quick actions' "Hva: Spill") answers
+/// that group's open request `yes` - never another group's, never the screen-time one. `true` when it answered one.
+pub async fn answer_group_with_lift(
+    conn: &mut SqliteConnection,
+    device_id: i64,
+    day_start: DateTime<Utc>,
+    group_id: i64,
+    lift: (i64, i64),
+    admin: &crate::models::AdminUser,
+) -> Result<bool, sqlx::Error> {
+    let (lift_id, minutes) = lift;
+    let Some(open) = open_request(conn, device_id, day_start, Target::Group(group_id)).await?
+    else {
+        return Ok(false);
+    };
+    write_answer(
+        conn,
+        device_id,
+        &open.id,
+        Given::Yes { lift_id, minutes },
+        admin,
+    )
+    .await
+}
+
 /// The rule a turned-on rule's copy (`copy_id`, the negative id the phone runs it as: `-(time_lock_now.id)`) copies;
 /// `None` for a copy of a rule deleted since, or one this phone never had.
 pub async fn copied_rule(
@@ -328,26 +442,53 @@ pub async fn copied_rule(
     Ok(rule.flatten())
 }
 
-/// A request taken at intake closes the phone's other unanswered requests of the day (`superseded`, §14.4, QA R2-L6):
-/// called only after the new one was stored, in the intake's transaction; the card then shows the newest.
+/// A request taken at intake closes the phone's other unanswered requests of the day **of its own target**
+/// (`superseded`, §14.4, QA R2-L6, design 153 D1): called only after the new one was stored, in the intake's
+/// transaction; the card then shows the newest.
 pub async fn supersede(
     conn: &mut SqliteConnection,
     device_id: i64,
     request_id: &str,
     day_start: DateTime<Utc>,
+    target: Target,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query(
+    sqlx::query(&format!(
         "INSERT OR IGNORE INTO time_request_answers (device_id, request_id, answer) \
          SELECT e.device_id, e.dedup_key, 'superseded' FROM parent_events e \
          WHERE e.device_id = ? AND e.kind = ? AND e.dedup_key != ? \
-         AND datetime(e.happened_at) >= datetime(?) \
+         AND datetime(e.happened_at) >= datetime(?) AND {} IS ? \
          AND NOT EXISTS (SELECT 1 FROM time_request_answers a \
                          WHERE a.device_id = e.device_id AND a.request_id = e.dedup_key)",
-    )
+        group_of("e")
+    ))
     .bind(device_id)
     .bind(Kind::ExtraTimeRequest.wire())
     .bind(request_id)
     .bind(crate::push::db_time(day_start))
+    .bind(target.bind())
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// Design 153 D6: the group's unanswered requests are closed (`superseded`) - by its delete, or a save that makes its
+/// today no limit -, in the caller's transaction. No day: an older day's request is closed already by the day rule.
+pub async fn close_group_request(
+    conn: &mut SqliteConnection,
+    device_id: i64,
+    group_id: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(&format!(
+        "INSERT OR IGNORE INTO time_request_answers (device_id, request_id, answer) \
+         SELECT e.device_id, e.dedup_key, 'superseded' FROM parent_events e \
+         WHERE e.device_id = ? AND e.kind = ? AND {} = ? \
+         AND NOT EXISTS (SELECT 1 FROM time_request_answers a \
+                         WHERE a.device_id = e.device_id AND a.request_id = e.dedup_key)",
+        group_of("e")
+    ))
+    .bind(device_id)
+    .bind(Kind::ExtraTimeRequest.wire())
+    .bind(group_id)
     .execute(&mut *conn)
     .await?;
     Ok(())
@@ -358,6 +499,7 @@ pub async fn supersede(
 /// for a yes (QA R2-L1: the note never depends on the lift's delivery). Code QA L8: a yes whose lift a parent ended
 /// early ("End now" on D9's pause) names no lift and no minutes - the phone then says nothing of time given (no
 /// "Mamma ga deg 30 min" for time taken back) and the kid may ask again; so does a backfilled rule pause (0149).
+/// Design 153 D8: screen time's requests only - the groups' are [policy_group_answers].
 pub async fn policy_answer(
     db: &SqlitePool,
     device_id: i64,
@@ -371,7 +513,7 @@ pub async fn policy_answer(
         Option<i64>,
         Option<i64>,
     );
-    let row: Option<Row> = sqlx::query_as(
+    let row: Option<Row> = sqlx::query_as(&format!(
         "SELECT a.request_id, a.answer, a.by_name, \
                 CAST(strftime('%s', a.answered_at) AS INTEGER) * 1000, \
                 CASE WHEN l.ended_early_at IS NULL THEN a.lift_id END, \
@@ -380,8 +522,10 @@ pub async fn policy_answer(
          JOIN parent_events e ON e.device_id = a.device_id AND e.kind = ? AND e.dedup_key = a.request_id \
          LEFT JOIN time_lifts l ON l.id = a.lift_id \
          WHERE a.device_id = ? AND a.answer IN ('yes', 'no') AND datetime(e.happened_at) >= datetime(?) \
+         AND {} IS NULL \
          ORDER BY datetime(a.answered_at) DESC, e.id DESC LIMIT 1",
-    )
+        group_of("e")
+    ))
     .bind(Kind::ExtraTimeRequest.wire())
     .bind(device_id)
     .bind(crate::push::db_time(day_start))
@@ -399,6 +543,74 @@ pub async fn policy_answer(
             }
         }),
     )
+}
+
+/// The policy's `time_policy.group_answers` (design 153 §5.6): per group, the newest answered request (yes or no) asked
+/// in the phone's day, worded as [policy_answer] words screen time's (the same "ended early" rule), with its
+/// `group_id`; by group id, `[]` when none.
+pub async fn policy_group_answers(
+    db: &SqlitePool,
+    device_id: i64,
+    day_start: DateTime<Utc>,
+) -> Result<Vec<crate::time_rules::PolicyGroupAnswer>, sqlx::Error> {
+    type Row = (
+        i64,
+        String,
+        String,
+        Option<String>,
+        i64,
+        Option<i64>,
+        Option<i64>,
+    );
+    let rows: Vec<Row> = sqlx::query_as(&format!(
+        "SELECT gid, request_id, answer, by_name, at_ms, lift_id, minutes FROM ( \
+           SELECT {group} AS gid, a.request_id, a.answer, a.by_name, \
+                  CAST(strftime('%s', a.answered_at) AS INTEGER) * 1000 AS at_ms, \
+                  CASE WHEN l.ended_early_at IS NULL THEN a.lift_id END AS lift_id, \
+                  CASE WHEN l.ended_early_at IS NULL THEN l.minutes END AS minutes, \
+                  ROW_NUMBER() OVER (PARTITION BY {group} \
+                                     ORDER BY datetime(a.answered_at) DESC, e.id DESC) AS newest \
+           FROM time_request_answers a \
+           JOIN parent_events e ON e.device_id = a.device_id AND e.kind = ? AND e.dedup_key = a.request_id \
+           LEFT JOIN time_lifts l ON l.id = a.lift_id \
+           WHERE a.device_id = ? AND a.answer IN ('yes', 'no') AND datetime(e.happened_at) >= datetime(?) \
+           AND {group} IS NOT NULL) \
+         WHERE newest = 1 ORDER BY gid",
+        group = group_of("e")
+    ))
+    .bind(Kind::ExtraTimeRequest.wire())
+    .bind(device_id)
+    .bind(crate::push::db_time(day_start))
+    .fetch_all(db)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(group_id, request_id, answer, by, at_ms, lift_id, minutes)| {
+                crate::time_rules::PolicyGroupAnswer {
+                    group_id,
+                    request_id,
+                    by: by.filter(|b| !b.trim().is_empty()),
+                    at_ms,
+                    lift_id: lift_id.filter(|_| answer == "yes"),
+                    minutes: minutes.filter(|_| answer == "yes"),
+                    answer,
+                }
+            },
+        )
+        .collect())
+}
+
+/// The phone's today (design 153 D6): the date in the zone its report names, else Phone Setup's - the day the intake
+/// counts.
+pub async fn phone_today(
+    db: &SqlitePool,
+    device_id: i64,
+    now: DateTime<Utc>,
+) -> Result<chrono::NaiveDate, sqlx::Error> {
+    let setup = Zone::load(db, crate::i18n::Lang::default()).await;
+    let report = latest_report(db, device_id).await?;
+    Ok(crate::handlers::device_api::phone_zone(report.as_ref().map(|(_, r)| r), &setup).today(now))
 }
 
 /// Who answered `request` (the stale card's own, code QA L6), else the phone's newest answered request (a link

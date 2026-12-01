@@ -138,6 +138,7 @@
       }
     ],
     "request_answers": true,
+    "group_answers": [],
     "groups": []
   },
   "policy_end_locked": {
@@ -302,6 +303,7 @@
       }
     ],
     "request_answers": true,
+    "group_answers": [],
     "groups": []
   },
   "policy_on_demand": {
@@ -440,6 +442,7 @@
     ],
     "lifts": [],
     "request_answers": true,
+    "group_answers": [],
     "groups": []
   },
   "policy_off_rule": {
@@ -578,6 +581,7 @@
     ],
     "lifts": [],
     "request_answers": true,
+    "group_answers": [],
     "groups": []
   },
   "cases": [

@@ -437,6 +437,24 @@ Notifications on it). `docs/design/45-notifications-inbox-first.md`, `docs/desig
   pause lifts the copy through its twin, code QA L7), the open request's `yes` with that lift (`answer_with_lift`); the security line and the nudge after the commit.
   A rule pause leaves a used-up request open, and the card stays. Design 98's phone-key pause never answers (it has no
   parent and doesn't go through `record_lift`).
+- **A group's request (design 153, `docs/design/153-kid-asks-group-time.md`).** The body's `group_id` names one of the
+  phone's app groups, read in the intake's transaction (another phone's or a deleted one: `gone`, nothing stored); the
+  event keeps `group_id` and the group's name at the ask in its params (`ExtraTimeParams`), `state` `group`, or
+  `group_not_today` when the group's limit on the phone's today is 0 (a yes opens a day the parent closed: the card's
+  sub-line "14:02 · Ikke i dag", `events.extra_time_request.group_not_today`; the push stays the clock), target
+  `#ask-g{gid}`, titles "{name} ber om mer tid til {group}" (`titled_group`: the phone's name keeps 16 characters, the
+  group the rest of `TITLE_MAX`). **Per target** (`time_answers::Target`, read from `json_extract(params, '$.group_id')`;
+  no migration): the open request, the intake's supersede and `standing` (a `superseded` request with no newer one of
+  its target - its group deleted, or today saved to no limit - is `Gone`); the cap of three stays shared. **The cards**
+  (`devices::ask_cards`): screen time's `#ask` first, then one per open group request (`open_group_requests`, joined to
+  `app_groups`: the current name, never a card for a gone group), oldest first, each its own form to `…/answer#ask-g{gid}`;
+  a quiet (i) `data-ask-locked` "Telefonen er låst nå. Minuttene gjelder bare i dag." while the fresh report says a rule or
+  used-up screen time locks. **A group's yes is a `group` lift** (`lifts::insert_group_lift`, the lift id and the
+  group's name; the target the SQL matched, never a re-parse of the params), whatever locks; Quick actions' group lift
+  answers that group's open request (`answer_group_with_lift`), a `budget`/`rule` lift only screen time's. `delete_group`
+  closes its group's request in the delete's transaction, `save_group` when the saved days give the phone's today no
+  limit (a save to 0 leaves it open). The policy's `answer` is screen time's only; `time_policy.group_answers` (always
+  sent) is the newest yes/no of the phone's day per group (`policy_group_answers`, `policy_group_*` rows).
 - **The policy** (`device_api::build_time_policy`; the shared contract `time_request.json`'s `policy_*` rows): inside
   `time_policy` (QA R2-L4) `request_answers: true` (always: this server closes requests only by an answer), `answer`
   (`time_answers::policy_answer`: the newest yes/no - never `superseded` - of a request **asked** in the phone's day, QA

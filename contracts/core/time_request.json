@@ -3,6 +3,11 @@
     "id": "0123456789abcdef0123456789abcdef",
     "asked_at_ms": 1793034120000
   },
+  "request_group": {
+    "id": "fedcba9876543210fedcba9876543210",
+    "asked_at_ms": 1793034120000,
+    "group_id": 1
+  },
   "answers": [
     {
       "accepted": true
@@ -14,6 +19,10 @@
     {
       "accepted": false,
       "reason": "stale"
+    },
+    {
+      "accepted": false,
+      "reason": "gone"
     }
   ],
   "policy_no": {
@@ -100,6 +109,49 @@
         "by": "Mamma",
         "at_ms": 1793034600000
       }
+    }
+  },
+  "policy_group_yes": {
+    "time_policy": {
+      "request_answers": true,
+      "lifts": [
+        {
+          "id": 1,
+          "target": "group",
+          "rule_id": null,
+          "minutes": 15,
+          "expires_at_ms": 1793077800000,
+          "by": "Mamma",
+          "at_ms": 1793034600000,
+          "group_id": 1
+        }
+      ],
+      "group_answers": [
+        {
+          "group_id": 1,
+          "request_id": "fedcba9876543210fedcba9876543210",
+          "answer": "yes",
+          "by": "Mamma",
+          "at_ms": 1793034600000,
+          "lift_id": 1,
+          "minutes": 15
+        }
+      ]
+    }
+  },
+  "policy_group_no": {
+    "time_policy": {
+      "request_answers": true,
+      "lifts": [],
+      "group_answers": [
+        {
+          "group_id": 1,
+          "request_id": "fedcba9876543210fedcba9876543210",
+          "answer": "no",
+          "by": "Pappa",
+          "at_ms": 1793034600000
+        }
+      ]
     }
   },
   "states": [
@@ -384,6 +436,495 @@
       "shade_note": "none",
       "screen_note": "given:Mamma:30",
       "can_ask": true
+    }
+  ],
+  "group_states": [
+    {
+      "name": "used up, nothing asked: the button",
+      "group": {
+        "id": 1,
+        "name": "Spill",
+        "limit_minutes": 60,
+        "used_ms": 3600000,
+        "extra_minutes": 0,
+        "status": "USED_UP",
+        "askable": true,
+        "lifted": false
+      },
+      "phone_locked": false,
+      "record": null,
+      "others": [],
+      "count": null,
+      "policy": null,
+      "day": "2026-10-26",
+      "now_ms": 1793034660000,
+      "state": "idle",
+      "note": "none",
+      "ask": "button"
+    },
+    {
+      "name": "not today, nothing asked: the button (Q4 (b))",
+      "group": {
+        "id": 1,
+        "name": "Spill",
+        "limit_minutes": 0,
+        "used_ms": 0,
+        "extra_minutes": 0,
+        "status": "NOT_TODAY",
+        "askable": true,
+        "lifted": false
+      },
+      "phone_locked": false,
+      "record": null,
+      "others": [],
+      "count": null,
+      "policy": null,
+      "day": "2026-10-26",
+      "now_ms": 1793034660000,
+      "state": "idle",
+      "note": "none",
+      "ask": "button"
+    },
+    {
+      "name": "just tapped: sending",
+      "group": {
+        "id": 1,
+        "name": "Spill",
+        "limit_minutes": 60,
+        "used_ms": 3600000,
+        "extra_minutes": 0,
+        "status": "USED_UP",
+        "askable": true,
+        "lifted": false
+      },
+      "phone_locked": false,
+      "record": {
+        "id": "fedcba9876543210fedcba9876543210",
+        "asked_at_ms": 1793034120000,
+        "day": "2026-10-26",
+        "state": "PENDING",
+        "group_id": 1
+      },
+      "others": [],
+      "count": null,
+      "policy": null,
+      "day": "2026-10-26",
+      "now_ms": 1793034125000,
+      "state": "pending",
+      "note": "sending",
+      "ask": "note"
+    },
+    {
+      "name": "taken, no answer yet",
+      "group": {
+        "id": 1,
+        "name": "Spill",
+        "limit_minutes": 60,
+        "used_ms": 3600000,
+        "extra_minutes": 0,
+        "status": "USED_UP",
+        "askable": true,
+        "lifted": false
+      },
+      "phone_locked": false,
+      "record": {
+        "id": "fedcba9876543210fedcba9876543210",
+        "asked_at_ms": 1793034120000,
+        "day": "2026-10-26",
+        "state": "ASKED",
+        "group_id": 1
+      },
+      "others": [],
+      "count": {
+        "day": "2026-10-26",
+        "accepted": 1
+      },
+      "policy": null,
+      "day": "2026-10-26",
+      "now_ms": 1793034660000,
+      "state": "waiting",
+      "note": "waiting",
+      "ask": "note"
+    },
+    {
+      "name": "a yes, used up again: the note and ask again",
+      "group": {
+        "id": 1,
+        "name": "Spill",
+        "limit_minutes": 60,
+        "used_ms": 3600000,
+        "extra_minutes": 0,
+        "status": "USED_UP",
+        "askable": true,
+        "lifted": false
+      },
+      "phone_locked": false,
+      "record": {
+        "id": "fedcba9876543210fedcba9876543210",
+        "asked_at_ms": 1793034120000,
+        "day": "2026-10-26",
+        "state": "ASKED",
+        "group_id": 1
+      },
+      "others": [],
+      "count": {
+        "day": "2026-10-26",
+        "accepted": 1
+      },
+      "policy": "policy_group_yes",
+      "day": "2026-10-26",
+      "now_ms": 1793034660000,
+      "state": "answered_yes",
+      "note": "given:Mamma:15",
+      "ask": "ask_again"
+    },
+    {
+      "name": "a yes on a not-today group, its 15 minutes used: ask again",
+      "group": {
+        "id": 1,
+        "name": "Spill",
+        "limit_minutes": 0,
+        "used_ms": 900000,
+        "extra_minutes": 15,
+        "status": "USED_UP",
+        "askable": true,
+        "lifted": false
+      },
+      "phone_locked": false,
+      "record": {
+        "id": "fedcba9876543210fedcba9876543210",
+        "asked_at_ms": 1793034120000,
+        "day": "2026-10-26",
+        "state": "ASKED",
+        "group_id": 1
+      },
+      "others": [],
+      "count": {
+        "day": "2026-10-26",
+        "accepted": 1
+      },
+      "policy": "policy_group_yes",
+      "day": "2026-10-26",
+      "now_ms": 1793034660000,
+      "state": "answered_yes",
+      "note": "given:Mamma:15",
+      "ask": "ask_again"
+    },
+    {
+      "name": "a no",
+      "group": {
+        "id": 1,
+        "name": "Spill",
+        "limit_minutes": 60,
+        "used_ms": 3600000,
+        "extra_minutes": 0,
+        "status": "USED_UP",
+        "askable": true,
+        "lifted": false
+      },
+      "phone_locked": false,
+      "record": {
+        "id": "fedcba9876543210fedcba9876543210",
+        "asked_at_ms": 1793034120000,
+        "day": "2026-10-26",
+        "state": "ASKED",
+        "group_id": 1
+      },
+      "others": [],
+      "count": {
+        "day": "2026-10-26",
+        "accepted": 1
+      },
+      "policy": "policy_group_no",
+      "day": "2026-10-26",
+      "now_ms": 1793034660000,
+      "state": "answered_no",
+      "note": "no:Pappa",
+      "ask": "ask_again"
+    },
+    {
+      "name": "the shared cap: two for screen time, this group's no the third",
+      "group": {
+        "id": 1,
+        "name": "Spill",
+        "limit_minutes": 60,
+        "used_ms": 3600000,
+        "extra_minutes": 0,
+        "status": "USED_UP",
+        "askable": true,
+        "lifted": false
+      },
+      "phone_locked": false,
+      "record": {
+        "id": "fedcba9876543210fedcba9876543210",
+        "asked_at_ms": 1793034120000,
+        "day": "2026-10-26",
+        "state": "ASKED",
+        "group_id": 1
+      },
+      "others": [],
+      "count": {
+        "day": "2026-10-26",
+        "accepted": 3
+      },
+      "policy": "policy_group_no",
+      "day": "2026-10-26",
+      "now_ms": 1793034660000,
+      "state": "answered_no",
+      "note": "no:Pappa",
+      "ask": "capped"
+    },
+    {
+      "name": "the shared cap reached by screen time alone: no note of screen time's on the group",
+      "group": {
+        "id": 1,
+        "name": "Spill",
+        "limit_minutes": 60,
+        "used_ms": 3600000,
+        "extra_minutes": 0,
+        "status": "USED_UP",
+        "askable": true,
+        "lifted": false
+      },
+      "phone_locked": false,
+      "record": null,
+      "others": [],
+      "count": {
+        "day": "2026-10-26",
+        "accepted": 3
+      },
+      "policy": "policy_yes",
+      "day": "2026-10-26",
+      "now_ms": 1793034660000,
+      "state": "capped",
+      "note": "none",
+      "ask": "capped"
+    },
+    {
+      "name": "two other groups' asks on their way and one taken: the cap counts them",
+      "group": {
+        "id": 1,
+        "name": "Spill",
+        "limit_minutes": 60,
+        "used_ms": 3600000,
+        "extra_minutes": 0,
+        "status": "USED_UP",
+        "askable": true,
+        "lifted": false
+      },
+      "phone_locked": false,
+      "record": null,
+      "others": [
+        {
+          "id": "22222222222222222222222222222222",
+          "asked_at_ms": 1793034120000,
+          "day": "2026-10-26",
+          "state": "PENDING",
+          "group_id": 2
+        },
+        {
+          "id": "33333333333333333333333333333333",
+          "asked_at_ms": 1793034120000,
+          "day": "2026-10-26",
+          "state": "PENDING",
+          "group_id": 3
+        }
+      ],
+      "count": {
+        "day": "2026-10-26",
+        "accepted": 1
+      },
+      "policy": null,
+      "day": "2026-10-26",
+      "now_ms": 1793034660000,
+      "state": "capped",
+      "note": "none",
+      "ask": "capped",
+      "screen_can_ask": false
+    },
+    {
+      "name": "time given with no request of its own (Quick actions)",
+      "group": {
+        "id": 1,
+        "name": "Spill",
+        "limit_minutes": 60,
+        "used_ms": 3600000,
+        "extra_minutes": 0,
+        "status": "USED_UP",
+        "askable": true,
+        "lifted": false
+      },
+      "phone_locked": false,
+      "record": null,
+      "others": [],
+      "count": null,
+      "policy": "policy_group_yes",
+      "day": "2026-10-26",
+      "now_ms": 1793034660000,
+      "state": "idle",
+      "note": "given:Mamma:15",
+      "ask": "ask_again"
+    },
+    {
+      "name": "a screen-time answer closes no group record",
+      "group": {
+        "id": 1,
+        "name": "Spill",
+        "limit_minutes": 60,
+        "used_ms": 3600000,
+        "extra_minutes": 0,
+        "status": "USED_UP",
+        "askable": true,
+        "lifted": false
+      },
+      "phone_locked": false,
+      "record": {
+        "id": "fedcba9876543210fedcba9876543210",
+        "asked_at_ms": 1793034120000,
+        "day": "2026-10-26",
+        "state": "ASKED",
+        "group_id": 1
+      },
+      "others": [],
+      "count": {
+        "day": "2026-10-26",
+        "accepted": 1
+      },
+      "policy": "policy_yes",
+      "day": "2026-10-26",
+      "now_ms": 1793034660000,
+      "state": "waiting",
+      "note": "waiting",
+      "ask": "note"
+    },
+    {
+      "name": "can't count: no ask",
+      "group": {
+        "id": 1,
+        "name": "Spill",
+        "limit_minutes": 60,
+        "used_ms": 0,
+        "extra_minutes": 0,
+        "status": "CANT_COUNT",
+        "askable": false,
+        "lifted": false
+      },
+      "phone_locked": false,
+      "record": null,
+      "others": [],
+      "count": null,
+      "policy": null,
+      "day": "2026-10-26",
+      "now_ms": 1793034660000,
+      "state": "idle",
+      "note": "none",
+      "ask": "none"
+    },
+    {
+      "name": "not today without the usage access: no ask",
+      "group": {
+        "id": 1,
+        "name": "Spill",
+        "limit_minutes": 0,
+        "used_ms": 0,
+        "extra_minutes": 0,
+        "status": "NOT_TODAY",
+        "askable": false,
+        "lifted": false
+      },
+      "phone_locked": false,
+      "record": null,
+      "others": [],
+      "count": null,
+      "policy": null,
+      "day": "2026-10-26",
+      "now_ms": 1793034660000,
+      "state": "idle",
+      "note": "none",
+      "ask": "none"
+    },
+    {
+      "name": "not today from a day list that doesn't read: no ask",
+      "group": {
+        "id": 1,
+        "name": "Spill",
+        "limit_minutes": 0,
+        "used_ms": 0,
+        "extra_minutes": 15,
+        "status": "NOT_TODAY",
+        "askable": false,
+        "lifted": false
+      },
+      "phone_locked": false,
+      "record": null,
+      "others": [],
+      "count": null,
+      "policy": null,
+      "day": "2026-10-26",
+      "now_ms": 1793034660000,
+      "state": "idle",
+      "note": "none",
+      "ask": "none"
+    },
+    {
+      "name": "lifted by the pause: no ask",
+      "group": {
+        "id": 1,
+        "name": "Spill",
+        "limit_minutes": 60,
+        "used_ms": 3600000,
+        "extra_minutes": 0,
+        "status": "USED_UP",
+        "askable": true,
+        "lifted": true
+      },
+      "phone_locked": false,
+      "record": null,
+      "others": [],
+      "count": null,
+      "policy": null,
+      "day": "2026-10-26",
+      "now_ms": 1793034660000,
+      "state": "idle",
+      "note": "none",
+      "ask": "none"
+    },
+    {
+      "name": "the phone locked: no ask",
+      "group": {
+        "id": 1,
+        "name": "Spill",
+        "limit_minutes": 60,
+        "used_ms": 3600000,
+        "extra_minutes": 0,
+        "status": "USED_UP",
+        "askable": true,
+        "lifted": false
+      },
+      "phone_locked": true,
+      "record": null,
+      "others": [],
+      "count": null,
+      "policy": null,
+      "day": "2026-10-26",
+      "now_ms": 1793034660000,
+      "state": "idle",
+      "note": "none",
+      "ask": "none"
+    },
+    {
+      "name": "the group gone: no sheet, no ask",
+      "group": null,
+      "phone_locked": false,
+      "record": null,
+      "others": [],
+      "count": null,
+      "policy": null,
+      "day": "2026-10-26",
+      "now_ms": 1793034660000,
+      "state": "idle",
+      "note": "none",
+      "ask": "none"
     }
   ]
 }

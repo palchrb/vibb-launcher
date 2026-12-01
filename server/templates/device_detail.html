@@ -56,17 +56,22 @@
     {#- Design 100 §14.4: the kid's open request for more time, right after the header (never the sheet's first child)
         and above Access, Oppsett and Attention, until a parent answers it or the phone's day ends. One form, four
         answers; its action names the card (#ask) for the staying post, and the answer lands on #quick with its flash.
-        The request's push opens #ask. -#}
-    {% if let Some(ask) = ask %}
-    <section id="ask" class="ask-card" aria-label="{{ self.t("device.summary.ask.label") }}" data-ask>
+        The request's push opens #ask. Design 153 §5.5: one card per open request - screen time's (#ask) first, then
+        each app group's (#ask-g{gid}, "… asks for more time for Spill"), its quiet (i) only while the phone is locked. -#}
+    {% for ask in asks %}
+    {% if let Some(group) = ask.group %}
+    <section id="{{ ask.anchor }}" class="ask-card" aria-label="{{ self.tp("device.summary.ask.group_label", [("group", group.as_str())]) }}" data-ask data-ask-group>
+    {% else %}
+    <section id="{{ ask.anchor }}" class="ask-card" aria-label="{{ self.t("device.summary.ask.label") }}" data-ask>
+    {% endif %}
         <div class="ask-head">
             <span class="ask-tile" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" focusable="false"><path d="M7 3h10M7 21h10M8 3c0 5 8 5 8 9s-8 4-8 9M16 3c0 5-8 5-8 9s8 4 8 9" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-            <div class="ask-text"><strong class="ask-title">{{ self.tp("device.summary.ask.title", [("name", device.name.as_str())]) }}</strong><span class="ask-sub">{{ ask.sub }}</span>{% if ask.pauses || ask.adds %}<details class="info">
+            <div class="ask-text"><strong class="ask-title">{% if let Some(group) = ask.group %}{{ self.tp("device.summary.ask.group_title", [("name", device.name.as_str()), ("group", group.as_str())]) }}{% else %}{{ self.tp("device.summary.ask.title", [("name", device.name.as_str())]) }}{% endif %}</strong><span class="ask-sub">{{ ask.sub }}</span>{% if ask.pauses || ask.adds || ask.locked %}<details class="info">
                 <summary aria-label="{{ self.t("common.more_info") }}"><svg class="info-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="8.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 9v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="10" cy="6.2" r="1.1" fill="currentColor"/></svg></summary>
-                <div class="info-panel">{% if ask.pauses %}<p data-ask-pauses>{{ self.t("device.summary.ask.pauses") }}</p>{% endif %}{% if ask.adds %}<p data-ask-adds>{{ self.t("device.summary.ask.adds") }}</p>{% endif %}</div>
+                <div class="info-panel">{% if ask.pauses %}<p data-ask-pauses>{{ self.t("device.summary.ask.pauses") }}</p>{% endif %}{% if ask.adds %}<p data-ask-adds>{{ self.t("device.summary.ask.adds") }}</p>{% endif %}{% if ask.locked %}<p data-ask-locked>{{ self.t("device.summary.ask.group_locked") }}</p>{% endif %}</div>
             </details>{% endif %}</div>
         </div>
-        <form method="post" action="/devices/{{ device.id }}/time-request/answer#ask" class="ask-form">
+        <form method="post" action="/devices/{{ device.id }}/time-request/answer#{{ ask.anchor }}" class="ask-form">
             <input type="hidden" name="request" value="{{ ask.request }}">
             <button type="submit" name="answer" value="15" class="ask-button">{{ self.tp("device.summary.ask.add_min", [("n", "15")]) }}</button>
             <button type="submit" name="answer" value="30" class="ask-button">{{ self.tp("device.summary.ask.add_min", [("n", "30")]) }}</button>
@@ -74,7 +79,7 @@
             <button type="submit" name="answer" value="no" class="ask-button ask-no">{{ self.t("device.summary.ask.no") }}</button>
         </form>
     </section>
-    {% endif %}
+    {% endfor %}
 
     {% include "partials/key_wait.html" %}
 

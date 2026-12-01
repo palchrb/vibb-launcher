@@ -235,8 +235,10 @@ pub(crate) async fn record_lift(
 }
 
 /// Design 139 D9: extra time for one of the phone's app groups - a `group` lift, delivered for
-/// [BUDGET_LIFT_DELIVERY_HOURS] like screen time's and added once to the day the phone first sees it. It never answers
-/// a request for more time (`time_answers::fits`). A group of another phone, or one gone, is a 404.
+/// [BUDGET_LIFT_DELIVERY_HOURS] like screen time's and added once to the day the phone first sees it (a day set to 0
+/// too, design 153 §3a). Design 153 D5: in the lift's transaction it answers that group's open request for more time
+/// `yes` - never another group's or screen time's (`time_answers::answer_group_with_lift`). A group of another phone,
+/// or one gone, is a 404.
 #[allow(clippy::result_large_err)]
 async fn record_group_lift(
     state: &AppState,
@@ -253,30 +255,34 @@ async fn record_group_lift(
             "error.unknown_lift",
         ));
     }
+    let day_start =
+        match crate::time_answers::phone_day_start(&state.db, id, chrono::Utc::now()).await {
+            Ok(day_start) => day_start,
+            Err(err) => {
+                return Err(server_error(
+                    lang,
+                    err,
+                    "failed to read the phone's request",
+                ));
+            }
+        };
     // Code QA L4: the group's read and the lift's row in one transaction - a group deleted in between is the 404 below,
     // never a lift of a group that is gone.
     let written = async {
         let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
-        let name: Option<String> =
-            sqlx::query_scalar("SELECT name FROM app_groups WHERE id = ? AND device_id = ?")
-                .bind(group_id)
-                .bind(id)
-                .fetch_optional(&mut *tx)
-                .await?;
-        let Some(name) = name else {
+        let Some((lift_id, name)) =
+            insert_group_lift(&mut tx, id, group_id, minutes, &admin.username).await?
+        else {
             return Ok(None);
         };
-        sqlx::query(
-            "INSERT INTO time_lifts (device_id, target, minutes, expires_at, created_by, group_id, group_name) \
-             VALUES (?, 'group', ?, datetime('now', ?), ?, ?, ?)",
+        crate::time_answers::answer_group_with_lift(
+            &mut tx,
+            id,
+            day_start,
+            group_id,
+            (lift_id, minutes),
+            admin,
         )
-        .bind(id)
-        .bind(minutes)
-        .bind(format!("+{BUDGET_LIFT_DELIVERY_HOURS} hours"))
-        .bind(&admin.username)
-        .bind(group_id)
-        .bind(&name)
-        .execute(&mut *tx)
         .await?;
         tx.commit().await?;
         Ok::<_, sqlx::Error>(Some(name))
@@ -292,25 +298,43 @@ async fn record_group_lift(
         }
         Err(err) => return Err(server_error(lang, err, "failed to record a group lift")),
     };
-    let detail = security::Detail::words(
-        "security.detail.lift.group",
-        &[
-            ("device", &id.to_string()),
-            ("minutes", &minutes.to_string()),
-            ("group", &group_name),
-        ],
-    )
-    .with_facts(format!("device {id}"));
-    security::record_security_event(
-        &state.db,
-        "time_lift",
-        Some(&admin.username),
-        None,
-        Some(detail),
-    )
-    .await;
+    lift_line(state, admin, id, "group", Some(&group_name), minutes).await;
     let _ = state.command_notify.send(id);
     Ok("extra")
+}
+
+/// Design 153 §5.3: a `group` lift's row for the phone's group `group_id`, in the caller's transaction - the group's
+/// read and the insert together: `(the lift's id, the group's name)`, `None` (nothing written) for a group of another
+/// phone or one gone. Quick actions' group lift and the answer card's yes to a group request both write it.
+pub(crate) async fn insert_group_lift(
+    conn: &mut sqlx::SqliteConnection,
+    id: i64,
+    group_id: i64,
+    minutes: i64,
+    created_by: &str,
+) -> Result<Option<(i64, String)>, sqlx::Error> {
+    let name: Option<String> =
+        sqlx::query_scalar("SELECT name FROM app_groups WHERE id = ? AND device_id = ?")
+            .bind(group_id)
+            .bind(id)
+            .fetch_optional(&mut *conn)
+            .await?;
+    let Some(name) = name else {
+        return Ok(None);
+    };
+    let lift_id: i64 = sqlx::query_scalar(
+        "INSERT INTO time_lifts (device_id, target, minutes, expires_at, created_by, group_id, group_name) \
+         VALUES (?, 'group', ?, datetime('now', ?), ?, ?, ?) RETURNING id",
+    )
+    .bind(id)
+    .bind(minutes)
+    .bind(format!("+{BUDGET_LIFT_DELIVERY_HOURS} hours"))
+    .bind(created_by)
+    .bind(group_id)
+    .bind(&name)
+    .fetch_one(&mut *conn)
+    .await?;
+    Ok(Some((lift_id, name)))
 }
 
 /// A parent's lift row (`target` "rule" with `rule_id` - `None`: every rule - or "budget"), in the
@@ -345,8 +369,8 @@ pub(crate) async fn insert_lift(
     .await
 }
 
-/// The security log's line for a parent's lift (after its commit): the rule paused, every rule, or
-/// the screen time added.
+/// The security log's line for a parent's lift (after its commit): the rule paused, every rule, the
+/// screen time added, or an app group's extra time (`target` "group", `rule_name` the group's name; design 153 §5.3).
 pub(crate) async fn lift_line(
     state: &AppState,
     admin: &crate::models::AdminUser,
@@ -365,6 +389,14 @@ pub(crate) async fn lift_line(
         ("rule", None) => security::Detail::words(
             "security.detail.lift.all_rules",
             &[("device", &device), ("minutes", &minutes.to_string())],
+        ),
+        ("group", Some(group)) => security::Detail::words(
+            "security.detail.lift.group",
+            &[
+                ("device", &device),
+                ("minutes", &minutes.to_string()),
+                ("group", group),
+            ],
         ),
         _ => security::Detail::words(
             "security.detail.lift.budget",

@@ -1332,6 +1332,8 @@ class PolicyResponseCompatTest {
         assertNull(time.lifts[1].by)
         assertEquals(0L, time.lifts[1].atMs)
         assertNull(time.answer)
+        // Design 153 §5.6: an older server's policy without `group_answers` has none.
+        assertEquals(emptyList<com.kidslauncher.mdm.timerules.TimeAnswer>(), time.groupAnswers)
         // Design 139 §5.2: an older server's policy without `groups` has none, and a lift without `group_id` none.
         assertEquals(emptyList<com.kidslauncher.mdm.timerules.AppGroup>(), time.groups)
         assertNull(time.lifts[1].groupId)
@@ -1340,7 +1342,9 @@ class PolicyResponseCompatTest {
                 "\"minutes\": 15, \"expires_at_ms\": 1759690000000}]",
                 "\"minutes\": 15, \"expires_at_ms\": 1759690000000, \"by\": \"Mamma\", \"at_ms\": 1759646400000}],\n" +
                     "\"request_answers\": true, \"answer\": {\"request_id\": \"0123456789abcdef0123456789abcdef\", \"answer\": \"yes\", " +
-                    "\"by\": \"Mamma\", \"at_ms\": 1759646400000, \"lift_id\": 10, \"minutes\": 15}",
+                    "\"by\": \"Mamma\", \"at_ms\": 1759646400000, \"lift_id\": 10, \"minutes\": 15},\n" +
+                    "\"group_answers\": [{\"group_id\": 3, \"request_id\": \"fedcba9876543210fedcba9876543210\", " +
+                    "\"answer\": \"no\", \"by\": \"Pappa\", \"at_ms\": 1759646500000}]",
             ),
         ) as CachedPolicy.Ok).policy.timePolicy!!
         assertEquals("Mamma", answered.lifts[1].by)
@@ -1348,6 +1352,10 @@ class PolicyResponseCompatTest {
         assertEquals(
             com.kidslauncher.mdm.timerules.TimeAnswer("0123456789abcdef0123456789abcdef", "yes", "Mamma", 1759646400000L, 10L, 15),
             answered.answer,
+        )
+        assertEquals(
+            listOf(com.kidslauncher.mdm.timerules.TimeAnswer("fedcba9876543210fedcba9876543210", "no", "Pappa", 1759646500000L, groupId = 3L)),
+            answered.groupAnswers,
         )
         assertEquals(com.kidslauncher.mdm.server.dto.LocationPolicy("interval", 15), policy.locationPolicy)
         val reencoded = ServerJson.encodeToString(PolicyResponse.serializer(), policy)
