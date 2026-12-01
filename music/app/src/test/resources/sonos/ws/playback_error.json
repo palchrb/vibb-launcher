@@ -4,7 +4,7 @@
   [{"namespace": "playback:1", "householdId": "Sonos_FAKEhousehold000000000000001", "locationId": "lc_FAKElocation01", "groupId": "RINCON_00000000000001400:100", "type": "playbackError"},
    {"_objectType": "playbackError", "errorCode": "ERROR_PLAYBACK_FAILED", "reason": "ERROR_HTTP_403", "itemId": "item-3", "httpStatus": 403}],
   [{"namespace": "playback:1", "householdId": "Sonos_FAKEhousehold000000000000001", "locationId": "lc_FAKElocation01", "groupId": "RINCON_00000000000001400:100", "type": "playbackError"},
-   {"_objectType": "playbackError", "errorCode": "ERROR_PLAYBACK_FAILED", "reason": "fetch https://cdn.example.invalid/a.mp3?token=FAKE-SIG-1 failed", "itemId": "item-1"}],
+   {"_objectType": "playbackError", "errorCode": "ERROR_PLAYBACK_FAILED", "reason": "fetch https://cdn.example.invalid/a.mp3?token=FAKE failed", "itemId": "item-1"}],
   [{"namespace": "playback:1", "householdId": "Sonos_FAKEhousehold000000000000001", "locationId": "lc_FAKElocation01", "groupId": "RINCON_00000000000001401:7", "type": "playbackError"},
    {"_objectType": "playbackError", "errorCode": "ERROR_PLAYBACK_FAILED"}]
 ]
