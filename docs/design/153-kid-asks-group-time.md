@@ -1,6 +1,7 @@
 # 153 - The kid asks for more time for a used-up app group
 
-Status: design, revision 1, 2026-12-01 (branch `design-153`), read against `main` 028f128ed. Not built.
+Status: design, **revision 2**, 2026-12-01 (branch `design-153`), read against `main` 028f128ed. Not built.
+Revision 2 takes the design QA of revision 1 (dcead55c6; 0 High, 4 Medium, 8 Low, nits); §13 maps each finding.
 PLAN's queue item 7b (the owner, 2026-11-30: "legg det med at barnet kan be om mer tid på listen"). It is design 139's
 Q3 (a), left for later in v1 (Q3 (b): extra time for a group from the parent only). Both directories and the contract
 `contracts/core/time_request.json` change in one commit. **No migration.**
@@ -32,7 +33,8 @@ disc, the time-rule screen, `record_v1`, the policy's `answer`) stays exactly as
 - their own `group_answers` in the policy;
 - their own cards.
 
-The cost: up to one card per group, plus one for screen time, on the summary at once.
+The cost: more than one card on the summary at once. With Q2 (a), at most three requests a day are taken in all, so
+at most three cards are ever open at once (one for screen time, the rest for groups).
 
 **Q2 - How many requests a day? (a visible cost)**
 - (a) **Three a day in all**, screen time and groups together. This is today's cap (`TIME_REQUESTS_A_DAY` /
@@ -47,8 +49,12 @@ Recommended: **(a)**. No count changes anywhere, and the parent gets no more pus
 - (a) **No.** The group's sheet is the only place to ask for a group. It is reachable only from Home and the app
   list, and those are behind the time-rule screen while the phone is locked. The time-rule screen keeps its one ask,
   for screen time (design 100 D4: the used-up budget's screen only). A group request that is already open stays open
-  and can still be answered. A yes adds the group's minutes, which count once the phone is open again (design 139 D8:
-  a used-up group stays closed under a rule, and a rule stays a rule).
+  and can still be answered, but **a yes given while the phone is locked may open nothing**. A group lift is added to
+  the day the phone first sees it (design 139 D9, `applyGroupLifts`), and the group stays closed under the lock
+  (design 139 D8). The minutes count only if the phone opens again the same day: after a school rule or a rule turned
+  on now, yes; under bedtime or used-up screen time, which usually last until midnight, they are lost. So the group
+  card says so behind a quiet (i) while the phone's fresh report says it is locked (§5.5), as the screen-time card's
+  `pauses` (i) does today.
 - (b) The time-rule screen also offers each used-up group. This adds more buttons to the kid's most crowded screen, and
   more minutes don't open a locked phone.
 
@@ -144,9 +150,11 @@ The design below builds (a) for all four.
 - **D4 - A group yes is a group lift, nothing else.**
   - The card's minute buttons on a group request write `time_lifts` with `target='group'`, `group_id` and
     `group_name`. This is `record_group_lift`'s row, delivered `BUDGET_LIFT_DELIVERY_HOURS` and added once to the day
-    the phone first sees it (design 139 D9).
+    the phone first sees it (design 139 D9). A yes while the phone is locked therefore counts only if the phone opens
+    again that day (Q3); the card's (i) says so (§5.5).
   - It is never `budget` and never `rule`, whatever the phone's report says. `need()` isn't consulted for a group
-    request.
+    request. The target is the one the SQL matched (`Standing::Open` carries it, §5.2), never a re-parse of the params,
+    so a request whose params don't decode can't fall through to a screen-time lift.
   - Design 139 D8 stands: a rule or bedtime still locks and the group's apps stay closed under it.
   - A screen-time answer never touches a group.
 - **D5 - Every fitting lift answers its target's request** (design 100 §14.4's rule, per target). In the lift's
@@ -157,14 +165,21 @@ The design below builds (a) for all four.
 - **D6 - A deleted group closes its request.** `delete_group` writes `superseded` for the group's open request in
   the delete's own transaction (one `BEGIN IMMEDIATE`). The card goes, and a stale card's post finds it gone
   (§5.4). On the phone, the group leaves the policy, so the tile undims, and the record is dropped at the next
-  sync (§4.4).
+  sync (§4.1).
+  **A save that makes today's limit 0 or none closes it too** (QA L8): `save_group`'s write and `close_group_request`
+  in one transaction, when the saved `days` give the phone's today (its `phone_zone`) `0` or `null`. A 0 day can't be
+  opened by a yes (Q4) and a day with no limit needs none, so the card would only offer buttons that do nothing. A
+  raised limit leaves the request open: the parent may still answer, and a yes still adds.
 - **D7 - No migration.** The target lives in the event's params (`group_id`, `group`). The answer row
-  (`time_request_answers`) and the lift row (`time_lifts.group_id`/`group_name`, migration 0185's rebuild) already
+  (`time_request_answers`) and the lift row (`time_lifts.group_id`/`group_name`, migration 0186's rebuild) already
   hold the rest. The queries read `json_extract(e.params, '$.group_id')`. A day holds at most three request rows per
   phone (the cap), so no index is needed.
 - **D8 - No compatibility code** (root CLAUDE.md: only emulators run Vibb). The server ships first. A launcher
   without this change never sends `group_id` and ignores `group_answers`. The server keeps `answer` for screen time
-  only, so an older launcher on this server still works.
+  only, so an older launcher on this server still works. The other way round is not safe: an older server ignores
+  `group_id` and stores a group ask as a screen-time request, whose yes would be screen time. So **the launcher RC
+  requires the 153 server** (design 140: `assets/vibb/min_server` through `scripts/min-server.sh`, the server's Cargo
+  version bumped in the same build so the app tag names it; §11).
 
 ## 4. The phone
 
@@ -174,25 +189,45 @@ The design below builds (a) for all four.
 - The screen-time record stays at `record_v1`, untouched.
 - The group records go in a new key, `group_records_v1`: a JSON list with at most one record per `groupId`. By D3
   there are at most three a day. It is read and written under the same lock and `commit()` as today.
-- `requestState(record, count, day, policy, answer: TimeAnswer? = policy?.answer)`. Only the answer source becomes a
-  parameter. A group's state passes `policy?.groupAnswers?.firstOrNull { it.groupId == g }`. `answerState(answer,
-  policy, canAskAgain)` finds the yes's minutes from `answer.minutes`, else from the lift by id, as today.
+- `requestState(record, count, day, policy, answer: TimeAnswer? = policy?.answer, pendingElsewhere: Int = 0)`. The
+  answer source becomes a parameter: a group's state passes `policy?.groupAnswers?.firstOrNull { it.groupId == g }`.
+  `answerState(answer, policy, canAskAgain)` finds the yes's minutes from `answer.minutes`, else from the lift by id,
+  as today.
+- **The cap counts what is on its way** (QA L2). `canAskAgain = accepted + pendingElsewhere < TIME_REQUESTS_A_DAY`,
+  where `pendingElsewhere` is today's PENDING records of the **other** targets (not yet taken by the server, so not in
+  `accepted`). Without it, two groups' asks made offline plus a screen-time ask could make four, and the fourth would
+  come back `capped` only after the kid saw a button. The screen-time call passes the PENDING group records; a group's
+  call passes the screen-time record and the other groups' PENDING records. This is the one change to the screen-time
+  path's inputs; with no group records it is 0 and every screen-time row is as today.
 - `TimeRequests.groupState(context, groupId, day, policy): RequestState`, and `groupStates(...)`, a map for the
   listener key (§4.3).
+- `AskSource` (QA M1): `Screen`, or `Group(id)`. It names the answer (`policy.answer`, or the group's
+  `group_answers` entry) and the lifts a note may read (`TARGET_BUDGET`, or `TARGET_GROUP` with that `groupId`). Every
+  reader of the answer or the gift takes it: `requestState` (above), `askNote`, `givenLift`, `liftBy` and
+  `noteChangeMs` (§4.2).
 - `TimeRequests.askGroup(context, groupId, enrolled, windowOpen, snap): Boolean`. It checks `groupAskStep` (§4.2),
   then writes a PENDING record for the group, replacing that group's old (answered, or another day's) record. Like
   `ask`, it is `@Synchronized`.
-- **The upload** (`upload()`, with the sync, after the status report): first the screen-time record, as today. Then
-  each PENDING group record, one POST each, by the same `uploadStep` / `timeRequestAnswer` / `recordAfterUpload`, with
-  that group's answer. Two more rules:
-  - `uploadStep` gives `DROP` for a group record whose `groupId` isn't in `policy.groups` (deleted, D6). Nothing is
-    sent.
-  - Each sync prunes the group list. It drops records of another day and records whose group is gone, whatever their
-    phase. A pruned record is never shown.
+- **The upload** (QA M2). Today's `upload()` returns at once when there is no PENDING screen-time record
+  (`record(context) ?: return`, the `PENDING` check, and the `NONE`/`DROP`/`COUNT`/`RETRY` returns), so a group record
+  would never be sent. It becomes a loop over one function:
+  - `uploadOne(context, api, record, source, store)` holds today's body for one record: the step, the POST, the
+    verdict, and `recordAfterUpload` written back through `store` (the screen-time key, or the group list's entry for
+    `record.groupId`). It returns; it never ends the loop.
+  - `upload()` reads the policy once, prunes (below), then calls `uploadOne` for the screen-time record (if PENDING)
+    and for each PENDING group record, one POST each. No early return skips a record: a `RETRY` on one leaves the rest
+    to go.
+  - `uploadStep(record, count, day, policy, source)` is **not** reused unchanged: it calls `requestState` with the
+    source's answer (today it reads `policy.answer`), and gives `DROP` for a group record whose `groupId` isn't in
+    `policy.groups` (deleted, D6), with nothing sent.
+  - **The prune** runs only with a non-null policy (QA L7: `timePolicyOf(currentPolicyDecision().policy)` can be
+    `null`, and "not in `policy.groups`" must never be read off a missing policy). It drops group records of another
+    day and records whose group is gone, whatever their phase. A pruned record is never shown.
 - `TimeRequestBody(id, askedAtMs, groupId: Long? = null)`. `ServerJson` doesn't encode defaults, so a screen-time body
   is byte-identical to today's.
 - A `capped` verdict on any request sets the shared count to three (D3). The screen-time record and the group records
   read the same count.
+- `changed()` (the notice refresh and the boundary alarm) runs once after the loop when any record changed.
 
 ### 4.2 When the sheet offers the ask (pure, `timerules/GroupAsk.kt`, `GroupAskTest`)
 
@@ -212,14 +247,24 @@ fun groupAskStep(group: GroupState, phoneLocked: Boolean, windowOpen: Boolean, e
 
 - `phoneLocked` is `snap.lock.locked` (a rule, bedtime, or the used-up budget). The sheet can't be reached
   then, so this is a guard for a stale sheet, not a path (Q3 (a)).
-- `note` is `askNote(state, policy, nowMs, NoteSurface.SCREEN, dayStartMs)`, with a group's `givenLift`.
-  `givenLift(policy, target = TARGET_GROUP, groupId = g)` widens today's filter: the target and, for a group, its
-  `groupId`. Today's call stays `TARGET_BUDGET`. `liftBy` reads the answer's snapshot from `answer` or the group's
-  `group_answers` entry. So a group lift given from Quick actions with no request also says "Mamma ga deg 15 min" the
-  next time the group is used up (design 100 D10, per target).
+- `note` is `askNote(state, policy, nowMs, NoteSurface.SCREEN, dayStartMs, AskSource.Group(g))` (QA M1). Today
+  `askNote`'s `Capped` branch reads `policy?.answer` and its `Idle` branch calls `givenLift(policy)`, and
+  `noteChangeMs` does the same; without the source, the group's sheet could say "Mamma ga deg 15 min" for screen time
+  given, or show the screen-time answer under the cap. With it:
+  - `Capped` reads the source's answer, so a cap reached by screen-time asks gives the group's sheet no note unless
+    the group has its own answer;
+  - `Idle` calls `givenLift(policy, source)`: `TARGET_BUDGET` for `Screen` (today's filter), `TARGET_GROUP` with
+    `groupId == g` for a group. So a group lift given from Quick actions with no request also says "Mamma ga deg 15
+    min" the next time the group is used up (design 100 D10, per target);
+  - `liftBy(lift, policy, source)` reads the snapshot name from the source's answer;
+  - `noteChangeMs(state, policy, nowMs, source)` likewise. The shade's and the time-rule screen's calls pass
+    `AskSource.Screen` and are unchanged in effect. The sheet has no time-limited note (`NoteSurface.SCREEN`), so the
+    group path never calls `noteChangeMs`; it takes the source so no reader of an answer is left reading
+    `policy.answer` by default.
 - `TimeAsk.askGroupNow(context, groupId)` is the group's one request path, beside `askNow`. It takes a fresh snapshot,
-  calls `TimeRequests.askGroup`, does `AnchorNotice.refresh`, and on a new request `TimeRuleAlarm.schedule` (the
-  15-second mark) and `SyncRunner.request(app, "time_request")`. It runs on any thread and never throws.
+  calls `TimeRequests.askGroup`, does `AnchorNotice.refresh`, and on a new request `SyncRunner.request(app,
+  "time_request")`. No `TimeRuleAlarm.schedule`: the boundary alarm's note instants are the shade's (screen time), and
+  the sheet re-renders at its own 15-second mark (§4.3). It runs on any thread and never throws.
 
 ### 4.3 The sheet (`AppGroupTiles.showSheet`, `layout/sheet_app_group.xml`)
 
@@ -240,11 +285,19 @@ renders `groupAsk(...)`:
   sheet's line. The time-rule screen's look is unchanged.
 - **The tap** calls `TimeAsk.askGroupNow(context, group.id)`. The block re-renders at once, from the record: "Spurt
   kl. 14:02 · sender …".
-- **It follows the request.** `AnchorNotice.refresh`'s change key widens from `time to state` to `Triple(time, state,
-  groupStates)`, so a group record's change or a group answer in a new policy tells the listeners. The sheet adds its
-  listener when shown and removes it on dismiss. The listener re-reads the snapshot and the group's state, as
-  `LockActivity.render` does, and never trusts a value passed in. While a Pending note shows, one `Handler` callback
-  at the 15-second mark re-renders it ("sendes når telefonen er på nett"); it is removed on dismiss.
+- **It follows the request and the group** (QA M4). Two listeners, both added when the sheet shows and removed on
+  dismiss; each only calls the sheet's `render()`, which re-reads the snapshot, the group's `GroupState` and its
+  request state itself and never trusts a value passed in:
+  - **the group's own state**: `TimeRulesRuntime.addLockListener`. It is handed every re-check's snapshot, which
+    carries `groups`, and `recheck` runs at every accepted policy, the pause's start and end, boundaries, screen-on
+    and the group timer. So a raised limit, a pause, a lift or a new day re-renders the sheet, never leaving "Brukt opp
+    i dag" and a dead pill over an open group;
+  - **the request**: `AnchorNotice.addListener`. Its change key widens from `time to state` to `Triple(time, state,
+    groupStates)`, so a group record's write (the tap, the upload's verdict, which run outside `recheck`) tells the
+    listeners too.
+
+  While a Pending note shows, one `Handler` callback at the 15-second mark re-renders it ("sendes når telefonen er på
+  nett"); it is removed on dismiss.
 - **A yes while the sheet is open.** The policy brings the answer and the lift together. The group opens, the tile
   undims, and the sheet's line becomes the note ("Mamma ga deg 15 min") with no block. If the group opens with no
   answer of its own (the parent raised the limit, a pause started), the sheet closes itself. Either way the kid never
@@ -255,9 +308,11 @@ renders `groupAsk(...)`:
 
 ### 4.4 Nothing else on the phone
 
-- The shade, the Mer tid disc, `LockActivity`'s `lockAsk` and `askStep` read `record_v1` and `answer` as today.
+- The shade, the Mer tid disc, `LockActivity`'s `lockAsk` and `askStep` read `record_v1` and `answer` as today, through
+  `AskSource.Screen`. Their only new input is `pendingElsewhere` (§4.1).
 - The screen-time `Capped` comes from the shared count, which is right by D3.
-- `uploadStep`, `timeRequestAnswer` and `afterTimeRequestAnswer` are reused unchanged per record.
+- `timeRequestAnswer` and `afterTimeRequestAnswer` are reused unchanged per record; `uploadStep` takes the source and
+  the gone-group `DROP` (§4.1).
 - `reason: "gone"` already falls under `DROPPED`.
 - The status report is unchanged: `time_state.groups[].closed` already tells the parent the group is used up.
 - `STATUS_CAPABILITIES` is unchanged (C1 emptied it; D8).
@@ -280,6 +335,9 @@ renders `groupAsk(...)`:
     - `target` is `/devices/{id}#ask-g{gid}`;
     - the push is `Push::Now` while news (`EXTRA_TIME_NEWS_MINUTES`), as today.
   - The supersede is per target (D1). See §5.2.
+  - Its title fits both names: `titled` (`parent_events.rs`) fills only `{name}` and fits it under `TITLE_MAX`. A new
+    `titled_group(lang, key, name, group)` clips the group to `app_groups`' name limit (40) first, then fits the
+    phone's name into what is left, so the whole stays under `TITLE_MAX`.
 - `TIME_REQUEST_BODY_LIMIT` (1024) holds the extra key.
 
 ### 5.2 `time_answers.rs`, per target
@@ -291,12 +349,16 @@ A small `Target` enum: `Screen` (`json_extract(e.params, '$.group_id') IS NULL`)
   answer row. Today's call sites pass `Target::Screen`: the screen-time card, `answer_with_lift` and `standing`'s
   final check. Without this a group request asked after a screen-time one would read as "the open request", and the
   screen-time card would vanish.
-- `open_group_requests(conn, device_id, day_start) -> Vec<(i64, OpenRequest)>`: one per group, each the newest of its
-  group with no answer row. This is for the cards.
+- `open_group_requests(conn, device_id, day_start) -> Vec<(i64, String, OpenRequest)>`: one per group, each the newest
+  of its group with no answer row, **joined to `app_groups`** (QA L6) on the group id and the device. A request whose
+  group is gone is never a card, and the card's name is the group's current one (QA L5, §5.5).
 - `supersede(conn, device_id, request_id, day_start, target)` closes only that target's other open requests.
-- `standing(conn, device_id, request_id, day_start)`: the request's own target comes from its params, and the final
-  check asks `open_request` of that target. A `superseded` request whose group no longer exists (D6) is `Gone`
-  ("Forespørselen er ikke åpen lenger."), not `AskedAgain`.
+- `standing(conn, device_id, request_id, day_start)`: its first query also selects `json_extract(params,
+  '$.group_id')`, and the final check asks `open_request` of that target. `Standing::Open` carries the `Target` the SQL
+  matched (QA L3), and the answer branches on it (§5.3), never on `serde_json::from_str(params).ok()` (today's
+  `OpenRequest.params` is `None` for params that don't decode, which would read as screen time). A `superseded`
+  request is `AskedAgain` only while a newer request of **its own target** is open; otherwise it is `Gone`
+  ("Forespørselen er ikke åpen lenger."): a deleted group (D6), or a save that set today to 0 or none.
 - `answer_group_with_lift(conn, device_id, day_start, group_id, lift, admin)`: G's open request answered `yes` with
   the lift (D5). It is called inside `record_group_lift`'s transaction.
 - `policy_answer` gains the `Target::Screen` filter, so `answer` stays screen time only (D8). The new
@@ -304,23 +366,27 @@ A small `Target` enum: `Screen` (`json_extract(e.params, '$.group_id') IS NULL`)
   the day, with today's columns plus `group_id` and the same "ended early" `CASE` (harmless for a group lift).
 - `fits` is unchanged. A group lift still never answers the screen-time request (the existing unit test stands), and
   D5's group match lives in `answer_group_with_lift`.
-- `close_group_request(conn, device_id, group_id, day_start)` (D6): `INSERT OR IGNORE … 'superseded'` for G's open
-  requests of the day.
+- `close_group_request(conn, device_id, group_id)` (D6, QA L6): `INSERT OR IGNORE … 'superseded'` for every request of
+  group G with no answer row. No `day_start`: an unanswered request of an older day is closed already by the day rule,
+  and answering it `superseded` changes nothing anyone reads.
 
 ### 5.3 The answer (`handlers::time_answer::answer`)
 
 In the same transaction, after `Standing::Open(open)`:
-- `open.params.group_id = Some(gid)`:
-  - minutes: `lifts::insert_group_lift(&mut tx, id, gid, minutes, &admin.username) -> Option<String>`.
-    `record_group_lift`'s read and insert move into it, and Quick actions calls it too. `None` (the group is gone)
-    rolls back to `Outcome::Stale(Standing::Gone)`.
+- `Standing::Open(open, Target::Group(gid))` (the SQL's target, QA L3):
+  - minutes: `lifts::insert_group_lift(&mut tx, id, gid, minutes, &admin.username) -> Option<(i64, String)>`, the lift's
+    id (`INSERT … RETURNING id`, as `insert_lift` does; today's `record_group_lift` insert has none, QA L1) and the
+    group's name. `write_answer` needs the id for `Given::Yes { lift_id, minutes }`. `record_group_lift`'s read and
+    insert move into it, and Quick actions calls it too. `None` (the group is gone) rolls back to
+    `Outcome::Stale(Standing::Gone)`.
   - "Nei": `Given::No`, as today.
   - Then `write_answer`, as today: the answer row and the params' `answer`/`by`/`minutes`.
 - Otherwise: today's code, untouched.
 
 After the commit:
-- a yes: the group lift's security line (`security.detail.lift.group`, as `record_group_lift` writes it) and the
-  `extra` flash;
+- a yes: the group lift's security line and the `extra` flash. `lift_line` (`lifts.rs`) gets a `group` branch
+  (`security.detail.lift.group` with the group's name: the words `record_group_lift` writes inline today, which then
+  calls `lift_line` too). Today its `_` arm would log a group yes as screen time added;
 - "Nei": `time_request_no` and `answer_no_seen`;
 - `command_notify` in both cases.
 
@@ -333,24 +399,31 @@ The redirect is to `#quick` as today (`assert_lands`). No save jumps to the top.
   15 min".
 - `delete_group`: one `BEGIN IMMEDIATE` with `close_group_request` then the `DELETE` (D6). The return and the flash are
   as today (`#groups`, `group_deleted`).
+- `save_group` (QA L8, D6): `write_group`'s `UPDATE` and, when the saved `days` give the phone's today `0` or `null`,
+  `close_group_request`, in one `BEGIN IMMEDIATE`. The return and the flash are as today (`?saved=1#group`).
 
 ### 5.5 The cards (`handlers::devices::ask_card` -> `ask_cards`, `device_detail.html`)
 
 - `ask: Option<AskCard>` becomes `asks: Vec<AskCard>`, in this order:
   - the screen-time card first (if any), as today: `section#ask` with its `pauses`/`adds` (i);
   - then one card per open group request, oldest ask first.
-- `AskCard` gains `anchor` (`ask` or `ask-g{gid}`) and `group: Option<String>` (the params' name at the ask).
+- `AskCard` gains `anchor` (`ask` or `ask-g{gid}`), `group: Option<String>` and `locked: bool`.
 - A group card:
   - `section id="ask-g{gid}" class="ask-card"`;
-  - the title "{phone} ber om mer tid til {group}";
+  - the title "{phone} ber om mer tid til {group}", with the group's **current** name from `open_group_requests`'
+    join (QA L5: a rename after the ask shows the new name). The params' saved name is the fallback where no group row
+    is read: Activity, the inbox and the push word an event from its params alone;
   - the sub-line: the event's own words, which for `state` `group` is the clock alone ("14:02"), since the sheet only
     asks while used up and "Brukt opp" would say it twice;
-  - no (i);
+  - **a quiet (i) only while the phone is locked** (QA M3): `locked` is true when the phone's fresh report
+    (`time_answers::fresh_report`) reads as a rule or used-up screen time (`TimeAsk::of` gives `Rule(_)` or `UsedUp`;
+    its `lock_reason` is `SCHOOL`, `BEDTIME`, `RULE` or `SCREEN_TIME`). The (i) is the screen-time card's own
+    `<details class="info">` with one line, `data-ask-locked`: "Telefonen er låst nå. Minuttene gjelder bare i dag."
+    It is a note at a choice, not a warning: no orange, and nothing when the phone is open or the report isn't fresh;
   - the same form and four buttons, `action="/devices/{id}/time-request/answer#ask-g{gid}"`, so the post stays in
     place (`scroll-restore.js`).
-- The look is design 100's card, unchanged. Two cards stack with the sheet's usual 12 px gap. No CSS change unless
-  the build finds no gap between two `.ask-card`s. Then add `.ask-card + .ask-card { margin-top: … }` and bump
-  `style.css?v=`.
+- The look is design 100's card, unchanged. **No CSS change**: two `.ask-card` siblings are spaced by their own
+  margins (`margin: 22px 0 20px`, `style.css`; the vertical margins collapse to 22 px).
 - `ExtraTimeParams`' readers (Activity, the inbox, the push) word a group request with the new title keys (§7). The
   answer suffix ("· Mamma ga 15 min", "· Pappa svarte nei") is today's.
 
@@ -379,9 +452,12 @@ The redirect is to `#quick` as today (`assert_lands`). No save jumps to the top.
 
 New rows:
 - `request_group`: `{"id": "fedcba…", "asked_at_ms": …, "group_id": 3}`;
-- `answers` gains `{"accepted": false, "reason": "gone"}`;
-- `policy_group_yes`, `policy_group_no`: `time_policy` with `group_answers` and the group lift, produced by
-  `time_request::the_contract_answers` from seeded rows (`TIME_REQUEST_CONTRACT_WRITE=1`);
+- `answers` gains `{"accepted": false, "reason": "gone"}`, and `the_contract_answers` adds
+  `TimeRequestAnswer::GONE` to the handler's encodings it compares byte for byte;
+- `policy_group_yes`, `policy_group_no`: `time_policy` with `group_answers` and the group lift. They are written by
+  hand and compared with what the server serves from seeded rows by `the_contract_policies` (`assert_served`), as the
+  existing `policy_*` rows are. (Design 100 §14.5 named a `TIME_REQUEST_CONTRACT_WRITE` switch; it was never built,
+  and this design doesn't add one.)
 - `group_states`: rows `{group, phone_locked, record, count, policy, day, now_ms} -> {state, note, ask}`, run by the
   launcher's new `GroupAskTest` through `groupState`, `askNote` and `groupAsk`. They cover:
   - Idle used up -> Button;
@@ -389,6 +465,10 @@ New rows:
   - a yes -> "Given" + ASK_AGAIN once used up again;
   - a no;
   - the shared cap (two screen-time requests + one group -> CAPPED);
+  - a cap reached by screen-time asks, with a screen-time answer and a screen-time gift in the policy -> the group's
+    note is `none` (QA M1);
+  - two PENDING group records of today and one accepted screen-time request -> the screen time's `can_ask` is false
+    (`pendingElsewhere`, QA L2);
   - not today / can't count / lifted / phone locked -> none;
   - a group gone -> none;
   - a screen-time answer that never closes a group record, and the other way round.
@@ -408,6 +488,7 @@ The existing rows are unchanged: a screen-time body has no `group_id`, and `answ
 | PWA card title | {name} ber om mer tid til {group} | {name} asks for more time for {group} | `device.summary.ask.group_title` (new) |
 | PWA card label (aria) | Forespørsel om mer tid til {group} | Request for more time for {group} | `device.summary.ask.group_label` (new) |
 | PWA card sub-line | 14:02 | 14:02 | the event's clock (exists) |
+| PWA card (i), phone locked | Telefonen er låst nå. Minuttene gjelder bare i dag. | The phone is locked now. The minutes are for today only. | `device.summary.ask.group_locked` (new) |
 | PWA buttons | +15 min · +30 min · +1 t · Nei | +15 min · +30 min · +1 h · No | `device.summary.ask.*` (exist) |
 | Inbox / Activity title | {name} ber om mer tid til {group} | {name} asks for more time for {group} | `events.extra_time_request.group.inbox.title` (new) |
 | Push title | {name}: ber om mer tid til {group} | {name}: asks for more time for {group} | `events.extra_time_request.group.push.title` (new) |
@@ -418,9 +499,10 @@ Checked against the rule:
 - The kid's phone gets **no new words**. The sheet's ask is the time-rule screen's own block, so the kid learns
   one way to ask. "Be om mer tid" needs no group name on a sheet whose heading is the group's name.
 - The card's title says the group once and its sub-line is the clock alone ("Brukt opp" would repeat what the ask
-  means). The card has no (i): with a group, nothing is surprising about what the buttons do.
+  means). Its (i) shows only when what the buttons do differs from what they suggest: the phone is locked, so the
+  minutes may go unused (QA M3). It sits behind the (i) with no label, as the screen-time card's `pauses` line does.
 - No state line, footer or orange line is added. A request is not a warning.
-- Four new server keys, in `en.json` and `nb.json` alike. The `i18n::tests` (keys and parameters equal) and
+- Five new server keys, in `en.json` and `nb.json` alike. The `i18n::tests` (keys and parameters equal) and
   `nb_pages_have_no_english` (with a group request seeded in `seeded_family`) cover them.
 
 ## 8. Tests (lean)
@@ -433,14 +515,21 @@ Checked against the rule:
    second request of the same group supersedes the first.
 4. Cards: the screen-time card `#ask` and a group card `#ask-g{gid}` show together, in that order. The group card has
    the group's title and the clock alone, and no (i). A screen-time card is never hidden by a later group request.
-5. A group answer "+15 min" writes one `group` lift (group id and name) and the answer row in one transaction, then
-   the flash `extra` (`assert_lands` on `#quick`) and `command_notify`. "Nei" writes `no`, `time_request_no` and the
-   flash.
+5. A group answer "+15 min" writes one `group` lift (group id and name) and the answer row with that lift's id in one
+   transaction, then the flash `extra` (`assert_lands` on `#quick`), the security line worded as a group lift, and
+   `command_notify`. "Nei" writes `no`, `time_request_no` and the flash. **D4's "never"** (QA L3): with a fresh report
+   saying bedtime, and again with one saying `SCREEN_TIME`, the group answer's only lift is `target='group'`.
+5b. Answering the **lower** card: with the screen-time card `#ask` above a group card, the group card's post lands on
+   `#quick` (`assert_lands`, as `time_answer.rs` redirects), and the screen-time card is still there after the
+   reload, with its request open.
+5c. The locked (i) (QA M3): a fresh report with `BEDTIME`, and one with `SCREEN_TIME`, gives the group card its
+   `data-ask-locked` line; an open phone's report, or a stale one, gives none.
 6. Two parents answer a group card at once: one lift, and the other gets "already answered".
 7. Quick actions' group lift for G answers G's open request, but not H's and not the screen-time one. A budget lift
    doesn't answer a group request.
 8. `delete_group` supersedes the group's open request (`app_groups` tests). A stale card's post then gives
-   `request_gone` with nothing written.
+   `request_gone` with nothing written. A save that sets today to `0`, and one to no limit, closes it the same way; a
+   save that raises today's limit leaves it open. A renamed group's card shows the new name.
 9. The policy: `answer` ignores group requests, and `group_answers` holds the newest per group of the phone's day,
    with yesterday's left out. Plus the contract rows (§6) and `policy_json_keys_snapshot`.
 10. Activity, the inbox and the push word a group request ("… ber om mer tid til Spill · Mamma ga 15 min") in nb and
@@ -452,8 +541,12 @@ Checked against the rule:
 - `GroupAskTest` runs the contract's `group_states` rows and `groupAskStep`'s gates.
 - `TimeRequestsTest`:
   - decodes `request_group`, `policy_group_*` and `group_answers`;
-  - checks `uploadStep` `DROP` for a gone group and the prune of another day's or a gone group's records;
-  - checks that a `capped` on a group request caps the screen-time ask.
+  - checks `uploadStep` `DROP` for a gone group, the prune of another day's or a gone group's records, and no prune
+    with a `null` policy (QA L7);
+  - checks that a `capped` on a group request caps the screen-time ask;
+  - **the upload loop** (QA M2): no screen-time record and one PENDING group record -> one POST with its `group_id`;
+    a screen-time record that answers `RETRY` -> the PENDING group record is still sent. It runs over a fake `MdmApi`
+    (`sendTimeRequest`), as a JVM test.
 - `PolicyResponseCompatTest` gets the new keys.
 - The `AskBlock` binder is pure enough for one Robolectric-free test of its text choice per `LockAsk`.
 
@@ -462,8 +555,8 @@ Checked against the rule:
 Android 16 is `jelly36`, for the eye (screenshots at 36 px bar). Android 14 is the 14 image. The 17 images don't run
 here, so 17 is unchecked, as for design 139.
 
-The owner allowed emulators today until 16:00 CET. A gate after that waits for a new OK and runs after 23:00 CET
-(quiet-before-23). The gate agent shuts the emulators at once after its last row.
+The gate runs on the owner's explicit OK for that round, and in the evening only after 23:00 CET. The gate agent
+shuts the emulators at once after its last row.
 
 Setup: a group "Spill" (one test app), limit 1 min today, a screen-time limit high enough, usage access on, the
 phone enrolled to the dev server, the PWA by script.
@@ -476,13 +569,15 @@ phone enrolled to the dev server, the PWA by script.
 | G4 | Ask again, parent "Nei" | "{name} svarte nei kl. …" + "Spør igjen"; the PWA flash "Du svarte nei. …" | x | |
 | G5 | Group request waiting; then screen time runs out | The time-rule screen shows "Be om mer tid" (not the group's note). Asking gives two cards. Answering screen time leaves the Spill card | x | x |
 | G6 | Third request of the day (any mix), then the sheet | "Du har spurt tre ganger i dag.", no button; the time-rule screen is capped too | x | |
-| G7 | Bedtime starts while a Spill request is open; the parent gives +15 on its card | The phone stays on the time-rule screen; no Spill row; Spill opens only after bedtime, with 15 min | x | x |
+| G7 | A same-day rule locks while a Spill request is open (Quick actions › Regler, a rule turned on now for 10 min, design 93); the parent gives +15 on its card | The card's (i) says "Telefonen er låst nå. …"; the phone stays on the time-rule screen with no Spill row; when the rule ends, Spill opens with 15 min. (Not bedtime: its minutes would be lost at midnight, Q3.) | x | x |
 | G8 | Data and Wi-Fi off, ask | After 15 s "· sendes når telefonen er på nett"; back online it is sent, the card shows, and there is no push if over 30 min old | x | |
 | G9 | Quick actions › Skjermtid › Hva: Spill › +15 with a Spill request open | The card is gone; the sheet says "{name} ga deg 15 min" | x | |
 | G10 | Delete Spill with a request open | The card is gone; the tile is a plain app again; the next sync drops the record (logcat `TimeRequests`) | x | |
 | G11 | Spill set to 0 today ("Ikke i dag"); usage access off ("Kan ikke telle nå") | The sheet has no ask block | x | x |
 | G12 | TalkBack on the sheet | "Be om mer tid, knapp"; the note read out after the tap without moving focus | x | |
 | G13 | Lys and Mørk on the kid's phone | The pill and the "Spør igjen" ring read on both sheet grounds (screenshots) | x | |
+| G14 | Sheet open on "Brukt opp i dag"; the parent raises today's limit in the group editor | The open sheet closes itself (no answer of its own) and the tile undims; the card stays (the request is open) | x | |
+| G15 | Sheet open; the parent sets today to 0 | The sheet re-renders to "Ikke i dag" with no block; the card is gone | x | |
 
 ## 10. Android 14-17
 
@@ -497,10 +592,11 @@ behaviour already gated in design 100 (§11) and design 139 (§6cd-§6cg).
    - the intake;
    - `time_answers` per target;
    - the answer branch;
-   - `insert_group_lift`, Quick actions' answer, `delete_group`'s close;
+   - `insert_group_lift` (with the lift id), `lift_line`'s group branch, Quick actions' answer;
+   - `delete_group`'s and `save_group`'s close;
    - the cards;
    - `group_answers`;
-   - the four strings;
+   - the five strings;
    - the server tests;
    - `time_request.json`'s rows;
    - the launcher's `TimeRequestBody.groupId`, `TimePolicy.groupAnswers`, `PolicyGroupAnswer`/`TimeAnswer.groupId`
@@ -517,7 +613,9 @@ behaviour already gated in design 100 (§11) and design 139 (§6cd-§6cg).
    - `GroupAskTest`.
 
    Launcher S+.
-3. Code QA, fixes, then the gate (§9) and a server release before the launcher RC (the server ships first). Docs:
+3. Code QA, fixes, then the gate (§9). The server is released first, and **the launcher RC names it**: the server's
+   Cargo version is bumped in step 1, so `scripts/min-server.sh` writes it into `assets/vibb/min_server` for the
+   launcher build, and the server tag goes on the same commit as, or after, the launcher tag (design 140; D8). Docs:
    - `docs/notes/server/notifications.md` "Requests for more time" and `device-api.md` (the body's `group_id`, `gone`);
    - `docs/notes/launcher/time-rules.md`;
    - the contracts README row.
@@ -533,3 +631,23 @@ behaviour already gated in design 100 (§11) and design 139 (§6cd-§6cg).
   beside it.
 - **A migration with a `target`/`group_id` column on the answers:** the params already carry the target, a day has at
   most three rows, and no query needs an index.
+
+## 13. Revision 2 (the design QA of dcead55c6)
+
+Each finding was checked against `main` 028f128ed before it was taken. All are taken.
+
+| QA | What changed |
+|---|---|
+| M1 | Confirmed: `askNote`'s `Capped` branch reads `policy?.answer` and its `Idle` branch calls `givenLift(policy)`; `noteChangeMs` does the same. §4.1/§4.2: `AskSource` (`Screen` or `Group(id)`) names the answer and the lift filter for `requestState`, `askNote`, `givenLift`, `liftBy` and `noteChangeMs`. §6 has the contract row (a cap reached by screen-time asks gives the group's note `none`). |
+| M2 | Confirmed: `upload()` returns at once without a PENDING screen-time record, and on each step. §4.1: `uploadOne` per record and a loop with no early return; `uploadStep` takes the source and the gone-group `DROP` (§4.4 no longer says it is reused unchanged). §8: the upload test (no screen-time record + one PENDING group record -> sent; a `RETRY` doesn't stop the loop). |
+| M3 | Confirmed: `applyGroupLifts` adds a lift to the ledger's day when first seen. Q3's sentence is corrected (the minutes count only if the phone opens again the same day), D4 says so, §5.5 gives the group card a quiet (i) while the fresh report says locked (`TimeAsk::of` -> `Rule`/`UsedUp`), §7 has its words, §8 test 5c, and G7 uses a rule turned on now instead of bedtime. |
+| M4 | Confirmed: `AnchorNotice`'s key holds request states only. §4.3: the sheet also listens to `TimeRulesRuntime.addLockListener`, whose snapshot carries `groups` and which fires at every `recheck` (every accepted policy, the pause, boundaries). Rows G14, G15. |
+| L1 | Confirmed: `record_group_lift`'s insert has no `RETURNING`. §5.3: `insert_group_lift` returns `(lift id, name)`. |
+| L2 | §4.1: `canAskAgain` counts today's PENDING records of the other targets (`pendingElsewhere`); §6 row. |
+| L3 | §5.2, §5.3, D4: `Standing::Open` carries the SQL's `Target`; the answer branches on it. §8 test 5 asserts the only lift is `group` under a bedtime and a `SCREEN_TIME` report. |
+| L4 | D8 and §11: the launcher RC requires the 153 server through `min_server` (design 140). |
+| L5 | §5.5: the card's title uses the group's current name; the params' name is for Activity, the inbox and the push. |
+| L6 | §5.2: `open_group_requests` joins `app_groups`; `close_group_request` takes no `day_start`. |
+| L7 | §4.1: the prune runs only with a non-null policy; §8 test. |
+| L8 | Picked: the save closes the request (D6, §5.4) when today becomes 0 or no limit; the (i) stays for the lock only. `standing` gives `Gone` for a `superseded` request with no newer open one of its target, so the stale card's flash is "Forespørselen er ikke åpen lenger.", not "har spurt på nytt". |
+| Nits | 0186, not 0185. No CSS change (the cards' margins collapse to 22 px). No `TIME_REQUEST_CONTRACT_WRITE` (never built): the rows are compared by `the_contract_policies`, and `TimeRequestAnswer::GONE` joins `the_contract_answers`. `titled_group` fits both names under `TITLE_MAX`. `lift_line` gets a `group` branch. §9 no longer names today's emulator window. `askGroupNow` doesn't call `TimeRuleAlarm.schedule`. Q1 says at most three cards are open at once. |
