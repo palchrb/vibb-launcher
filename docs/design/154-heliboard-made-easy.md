@@ -207,7 +207,7 @@ permitted list can never shut out Gboard (a system app): Q1 (a) has to hide it.
 - **not verified** when a read gives a definite other answer: not in the allowlist, not installed (the
   `NameNotFoundException` of a package that is not mid-update), another signer, INTERNET requested;
 - **unknown** when a read throws or the package is mid-update (between `PACKAGE_REMOVED` with `EXTRA_REPLACING` and
-  its `PACKAGE_REPLACED`): **the last decision stands** (`keyboard_last_state`, CE prefs, with the install time it was
+  its `PACKAGE_REPLACED`): **the last decision stands** (the `keyboard` prefs in device-protected storage - an apply may run before unlock - with the install time it was
   made for) - no hide or unhide flap during an update (QA L6). `enforceOnNewPackage` after the update reads again.
 
 **3.2 What Vibb does, and when.** One keyboard pass at the top of `apply()` (after the fence, before the
@@ -667,3 +667,31 @@ Each finding was checked against the code or the sources first.
   unknown read or a package with no IME `null` (§3.7); `setup.warn.keyboard` is the line when no reason was reported;
   the contract gains only the `keyboard` input (`keyboard_ready` reads the `keyboard` reading, as `airplane_role`);
   HeliBoard's on-Home row is kept by the app page's save (§5); K2, K2b, K3-K8 updated (§9).
+
+## 15. Code QA of 2911f5a24 (1 High, 1 Medium, 6 Low, 6 nits - all fixed)
+
+Each was checked against the code first; all held.
+- **H1** HeliBoard unticked: the sync started the catalog's silent uninstall before the apply, so Android could move
+  the default (Voice Typing listening, Play services' autofill keyboard, nothing) before the pass saw HeliBoard as the
+  default, and the observer wrote the gone HeliBoard back. Now (a) `MdmSyncWorker` holds HeliBoard's uninstall until
+  after `AppEnforcer.apply` (`uninstallAfterApply`); (b) the pass also writes the fallback when not verified and Android
+  already moved the default (`defaultMovedByAndroid`: unset, Voice Typing, Play services' keyboard, or an uninstalled
+  package) after a HeliBoard Vibb had made the keyboard (the last decision verified, or a keyboard still hidden); the
+  last decision is forgotten once that fallback is written for a HeliBoard that is gone; (c) the observer writes only
+  while HeliBoard is installed.
+- **M1** the hide set is built only when HeliBoard reads back as the default after the pass's write; otherwise nothing
+  is hidden and the log says so.
+- **L1** a throwing IME read is unknown (`imeReadFailed`), never "declares no IME".
+- **L2** the signer is checked before the allowlist, so a HeliBoard under another key, relock-blocked out of the
+  effective allowlist, reads `signer` (K3).
+- **L3** `wanted` is cleared at the pass's start and in its catch; the id is set only at its end.
+- **L4** the server's sends to the phone wait at most the stall timeout (and never past the deadline): a phone that
+  stops reading frees its slot.
+- **L5** the fallback the pass wrote is in `KeyboardPlan.fallback`, kept by the plan (a controllable Gboard isn't
+  hidden right after it was made the default).
+- **L6** before the fallback's write the pass waits (at most 2 s) for Android's IME list to have it, and logs the
+  current keyboard after the write (`InputMethodManager.getCurrentInputMethodInfo`, API 34) for K3.
+- Nits: `writeRefused` dropped (the reading reads the default); §3.1's prefs are device-protected; the busy test holds
+  the real semaphore; the pass's order runs through `runKeyboardPass` over `KeyboardOps`, with a recording fake in
+  `KeyboardTest`; `LockUpPlanTest`'s exemption is the one constant line; NOTICE.md (and the phone's licences page) name
+  aosp-dictionaries' GPL-3.0 beside the word lists' CC BY 4.0.

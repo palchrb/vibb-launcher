@@ -141,7 +141,8 @@ shapes they shade; each file says so. The forecast the lock screen shows is MET 
 place names are shown: Kartverket's lookup went on 2026-11-04.)
 
 The Norwegian keyboard dictionary the setup hands to HeliBoard (design 154) is `main_nb__experimental.dict` from
-[Helium314/aosp-dictionaries](https://codeberg.org/Helium314/aosp-dictionaries) (commit `5fc377b7d1bd`), built from
+[Helium314/aosp-dictionaries](https://codeberg.org/Helium314/aosp-dictionaries) (commit `5fc377b7d1bd`; the
+repository is licensed under the GNU General Public License v3.0, its `LICENSE`), built from
 word lists of the [Leipzig Corpora Collection](https://wortschatz.uni-leipzig.de) (Universität Leipzig), whose
 downloadable corpora are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) - see
 [`launcher/app/src/main/assets/licenses/CC-BY-4.0.txt`](launcher/app/src/main/assets/licenses/CC-BY-4.0.txt). The

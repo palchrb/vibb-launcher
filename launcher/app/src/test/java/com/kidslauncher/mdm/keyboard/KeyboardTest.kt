@@ -107,6 +107,70 @@ class KeyboardTest {
         assertEquals(GBOARD, KNOWN_KEYBOARDS.first())
     }
 
+    /** Code QA H1: HeliBoard gone before the pass saw it as the default (unticked and uninstalled, cleared, killed) -
+     * Android moved the default; the fallback is written by name when Vibb had made HeliBoard the keyboard. */
+    @Test
+    fun `a default Android moved after HeliBoard went gets the fallback`() {
+        val gone = KeyboardState.NotVerifiedState(NotVerified.NOT_INSTALLED)
+        val voiceId = "$VOICE_TYPING/.VoiceInputMethodService"
+        val fallback = KeyboardPass(unhide = setOf(GBOARD), writeFallback = true)
+        assertEquals(fallback, keyboardPass(gone, true, false, voiceId, VOICE_TYPING, setOf(GBOARD), null, null, wasVerified = true))
+        assertEquals(fallback, keyboardPass(gone, true, false, voiceId, VOICE_TYPING, setOf(GBOARD), null, null, wasVerified = false))
+        assertEquals(
+            KeyboardPass(writeFallback = true),
+            keyboardPass(gone, true, false, null, null, emptySet(), null, null, wasVerified = true),
+        )
+        assertEquals(
+            KeyboardPass(writeFallback = true),
+            keyboardPass(gone, true, false, id, HELIBOARD, emptySet(), null, null, defaultInstalled = false, wasVerified = true),
+        )
+        // Never Vibb's doing: a phone that never had HeliBoard as its keyboard keeps whatever it has.
+        assertEquals(KeyboardPass(), keyboardPass(gone, true, false, voiceId, VOICE_TYPING, emptySet(), null, null, wasVerified = false))
+        // Gboard is the default already: nothing.
+        assertEquals(KeyboardPass(), keyboardPass(gone, true, false, gboardId, GBOARD, setOf(VOICE_TYPING), null, null, wasVerified = true))
+        assertTrue(uninstallAfterApply(HELIBOARD))
+        assertFalse(uninstallAfterApply("no.vipps"))
+    }
+
+    /** Code QA L1, L2: a throwing IME read is unknown, not "no IME"; another signer reads `signer` even when the relock
+     * blocked it out of the effective allowlist. */
+    @Test
+    fun `a throwing IME read is unknown, and the signer comes before the allowlist`() {
+        assertEquals(KeyboardState.Unknown, keyboardState(good.copy(imeId = null, imeReadFailed = true), pin, allowed))
+        assertEquals(
+            KeyboardState.NotVerifiedState(NotVerified.SIGNER),
+            keyboardState(good, "bb".repeat(32), listOf("no.vipps")),
+        )
+    }
+
+    /** M4 inside the pass (code QA nit): every unhide, then the fallback's id read, Android's list awaited, the write. */
+    @Test
+    fun `the pass unhides before it writes`() {
+        val calls = mutableListOf<String>()
+        val ops = object : KeyboardOps {
+            override fun unhide(pkg: String) {
+                calls += "unhide $pkg"
+            }
+
+            override fun fallbackId(): String = gboardId.also { calls += "fallback" }
+
+            override fun awaitIme(id: String) {
+                calls += "await $id"
+            }
+
+            override fun write(id: String, why: String): Boolean {
+                calls += "write $id"
+                return true
+            }
+        }
+        val written = runKeyboardPass(KeyboardPass(unhide = setOf(GBOARD, VOICE_TYPING), writeFallback = true), ops, windowOpen = false)
+        assertEquals(gboardId, written)
+        assertEquals(listOf("unhide $GBOARD", "unhide $VOICE_TYPING", "fallback", "await $gboardId", "write $gboardId"), calls)
+        calls.clear()
+        assertNull(runKeyboardPass(KeyboardPass(writeHeliBoard = id), ops, windowOpen = false))
+        assertEquals(listOf("write $id"), calls)
+    }
+
     /** §3.7: the reading. */
     @Test
     fun `the keyboard reading`() {
@@ -184,6 +248,35 @@ class KeyboardTest {
         val unverified = plan(keyboard.copy(heliBoard = null))
         assertFalse(GBOARD in unverified.hide)
         assertTrue(GBOARD in unverified.neverRestrict)
+    }
+
+    /** Code QA L5: the fallback the pass just wrote is kept, though Android's enabled list read before it lacks it. */
+    @Test
+    fun `the fallback just written is never hidden by the plan`() {
+        val withGboard = controllable + GBOARD
+        val p = computeEnforcementPlan(
+            listOf("org.example.game"), true, 0, false, withGboard, OWN, "com.android.dialer",
+            inputMethods = emptySet(), keyboard = KeyboardPlan(null, emptySet(), setOf(GBOARD), fallback = GBOARD),
+        )
+        assertFalse(GBOARD in p.hide)
+        assertFalse(GBOARD in p.suspend)
+        val without = computeEnforcementPlan(
+            listOf("org.example.game"), true, 0, false, withGboard, OWN, "com.android.dialer",
+            inputMethods = emptySet(), keyboard = KeyboardPlan(null, emptySet(), setOf(GBOARD)),
+        )
+        assertTrue(GBOARD in without.hide)
+    }
+
+    /** Code QA H1: the sync starts HeliBoard's uninstall only after the apply (whose pass writes the fallback). */
+    @Test
+    fun `HeliBoard's uninstall comes after the apply`() {
+        val main = listOf("src/main", "app/src/main").map(::File).first { it.isDirectory }
+        val sync = File(main, "java/com/kidslauncher/mdm/server/MdmSyncWorker.kt").readText()
+        val apply = sync.indexOf("AppEnforcer.apply(context, decision, fromSync = true)")
+        val later = sync.indexOf("uninstallsAfterApply.forEach { AppInstaller.uninstallSilently(context, it) }")
+        assertTrue(apply > 0 && later > apply)
+        assertTrue("partition { com.kidslauncher.mdm.keyboard.uninstallAfterApply(it) }" in sync)
+        assertEquals(1, Regex("""packagesToUninstall""").findAll(sync).count())
     }
 
     /** The pass runs before the plan and its loop in `apply()`, and only KeyboardRuntime writes a secure setting. */

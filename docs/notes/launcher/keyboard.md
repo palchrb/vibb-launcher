@@ -17,7 +17,11 @@ three setup steps (`setup/`). Tests: `KeyboardTest`, `KeyboardDictionaryContract
   `refused`); verified in a window -> written once per HeliBoard install (`written_install`), so a parent's own pick in a
   pause stands; **not verified while HeliBoard is the default -> the hidden keyboards unhidden, then Gboard (else AOSP's)
   written by name** - never Voice Typing, never left to Android (step 0's P5: it picked Voice Typing with the mic on).
-  Only `KeyboardRuntime` writes a secure setting (`KeyboardTest`'s scan).
+  The same when Android already moved the default (unset, Voice Typing, Play services' keyboard, an uninstalled
+  package) after a HeliBoard Vibb had made the keyboard; the sync holds HeliBoard's catalog uninstall until after the
+  apply, so an untick writes the fallback first (code QA H1). The fallback's write waits up to 2 s for Android's IME
+  list, and the plan keeps it (`KeyboardPlan.fallback`). The others are hidden only once HeliBoard reads back as the
+  default. Only `KeyboardRuntime` writes a secure setting (`KeyboardTest`'s scan).
 - **The plan** (`KeyboardPlan`): a verified HeliBoard is in `neverRestrict` whatever Android's state (H1: a time lock
   never suspends it in the pass that makes it the keyboard). While it is verified, apps are managed and no window is
   open, the hide set is hidden (and suspended): Gboard and AOSP's keyboard unless one declares an accessibility service

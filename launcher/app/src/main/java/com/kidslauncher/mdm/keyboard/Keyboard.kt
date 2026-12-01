@@ -37,7 +37,8 @@ sealed interface KeyboardState {
     data object Unknown : KeyboardState
 }
 
-/** The last decision (`keyboard_last_state`): verified or not, for the install it was made for (`firstInstallTime`). */
+/** The last decision (the device-protected `keyboard` prefs): verified or not, for the install it was made for
+ * (`firstInstallTime`). */
 data class LastDecision(val verified: Boolean, val imeId: String?, val installTime: Long)
 
 /** What one read of the package found; `null` where the read threw. [installed] `false`: not installed for this user
@@ -49,25 +50,29 @@ data class HeliBoardFacts(
     val requested: Collection<String>?,
     val imeId: String?,
     val installTime: Long?,
+    /** The IME read threw (code QA L1): unknown, never "declares no IME". */
+    val imeReadFailed: Boolean = false,
 )
 
 /**
  * §3.1: verified when apps are managed ([allowlist] - the effective one, less the relock's blocks - not `null`), HeliBoard
- * is installed for this user, in the allowlist, signed with the catalog's [pin], requests no INTERNET and declares an IME.
+ * is installed for this user, signed with the catalog's [pin], in the allowlist, requests no INTERNET and declares an IME.
  * A definite other answer is not verified (a missing pin reads as another signer: HeliBoard not from the catalog); a throw
- * or an update in flight is unknown.
+ * or an update in flight is unknown. The signer comes before the allowlist (code QA L2): a HeliBoard under another key is
+ * relock-blocked out of the effective allowlist, and must still read `signer`, not "not allowed".
  */
 fun keyboardState(facts: HeliBoardFacts, pin: String?, allowlist: Collection<String>?): KeyboardState {
     if (allowlist == null) return KeyboardState.NotVerifiedState(NotVerified.UNMANAGED)
     if (facts.midUpdate) return KeyboardState.Unknown
     val installed = facts.installed ?: return KeyboardState.Unknown
     if (!installed) return KeyboardState.NotVerifiedState(NotVerified.NOT_INSTALLED)
-    if (HELIBOARD !in allowlist) return KeyboardState.NotVerifiedState(NotVerified.NOT_ALLOWED)
     if (pin == null) return KeyboardState.NotVerifiedState(NotVerified.SIGNER)
     val signers = facts.signers ?: return KeyboardState.Unknown
     if (!sameSigner(setOf(pin), signers)) return KeyboardState.NotVerifiedState(NotVerified.SIGNER)
+    if (HELIBOARD !in allowlist) return KeyboardState.NotVerifiedState(NotVerified.NOT_ALLOWED)
     val requested = facts.requested ?: return KeyboardState.Unknown
     if (INTERNET_PERMISSION in requested) return KeyboardState.NotVerifiedState(NotVerified.NETWORK)
+    if (facts.imeId == null && facts.imeReadFailed) return KeyboardState.Unknown
     val id = facts.imeId ?: return KeyboardState.NotVerifiedState(NotVerified.NOT_IME)
     return KeyboardState.Verified(id)
 }
@@ -114,15 +119,29 @@ data class KeyboardPass(
     val rememberInstall: Long? = null,
 )
 
+/** Play services, whose autofill keyboard Android may make the default when HeliBoard goes (step 0, the Jelly). */
+const val PLAY_SERVICES_IME_PACKAGE = "com.google.android.gms"
+
 /**
- * §3.2: the pass. [defaultPackage] is `DEFAULT_INPUT_METHOD`'s package now; [hidden] the hide-set candidates hidden now;
- * [writtenInstall] the install a window's write was made for; [installTime] HeliBoard's now.
+ * Code QA H1: the default is where Android put it after HeliBoard went (uninstalled, cleared, killed): unset, Voice
+ * Typing (listening), Play services' autofill keyboard, or a package no longer installed ([defaultInstalled] `false`).
+ */
+fun defaultMovedByAndroid(defaultPackage: String?, defaultInstalled: Boolean?): Boolean =
+    defaultPackage == null || defaultPackage == VOICE_TYPING || defaultPackage == PLAY_SERVICES_IME_PACKAGE ||
+        defaultInstalled == false
+
+/**
+ * §3.2: the pass. [defaultPackage] is `DEFAULT_INPUT_METHOD`'s package now ([defaultInstalled]: whether it is installed);
+ * [hidden] the hide-set candidates hidden now; [writtenInstall] the install a window's write was made for; [installTime]
+ * HeliBoard's now; [wasVerified] the last decision before this read was verified.
  * - Unmanaged: nothing.
  * - Verified outside a window: HeliBoard written when the default differs.
  * - Verified in a window: written once per install (so a first install in the setup hold switches, and a parent who
  *   picks another keyboard in a pause keeps it).
  * - Not verified while HeliBoard is the default: the hidden keyboards unhidden, then the phone's own keyboard written
- *   by name (step 0's P5: Android would make Voice Typing the default and keep it). Unknown (no last decision): nothing.
+ *   by name (step 0's P5: Android would make Voice Typing the default and keep it). Likewise (code QA H1) when Android
+ *   already moved the default away ([defaultMovedByAndroid]) after a HeliBoard Vibb had made the keyboard
+ *   ([wasVerified], or a keyboard still hidden for it). Unknown (no last decision): nothing.
  */
 fun keyboardPass(
     state: KeyboardState,
@@ -133,6 +152,8 @@ fun keyboardPass(
     hidden: Set<String>,
     writtenInstall: Long?,
     installTime: Long?,
+    defaultInstalled: Boolean? = true,
+    wasVerified: Boolean = false,
 ): KeyboardPass {
     if (!managed) return KeyboardPass()
     return when (state) {
@@ -141,12 +162,47 @@ fun keyboardPass(
             installTime != null && writtenInstall == installTime -> KeyboardPass()
             else -> KeyboardPass(writeHeliBoard = state.imeId.takeIf { defaultId != it }, rememberInstall = installTime)
         }
-        is KeyboardState.NotVerifiedState ->
-            if (defaultPackage == HELIBOARD) KeyboardPass(unhide = hidden, writeFallback = true) else KeyboardPass()
+        is KeyboardState.NotVerifiedState -> {
+            val ours = defaultPackage == HELIBOARD ||
+                (defaultMovedByAndroid(defaultPackage, defaultInstalled) && (wasVerified || hidden.isNotEmpty()))
+            if (ours) KeyboardPass(unhide = hidden, writeFallback = true) else KeyboardPass()
+        }
         // L6: an unknown read with no last decision for this install acts on nothing - no flap.
         KeyboardState.Unknown -> KeyboardPass()
     }
 }
+
+/** What [runKeyboardPass] does on the phone - Android in `KeyboardRuntime`, a recording fake in `KeyboardTest`. */
+interface KeyboardOps {
+    /** Unhide and unsuspend [pkg]. */
+    fun unhide(pkg: String)
+
+    /** The first installed of [KNOWN_KEYBOARDS]' IME id, read after the unhide; `null` without one. */
+    fun fallbackId(): String?
+
+    /** Wait (bounded) until Android's IME list has [id] - right after an unhide it may not yet (code QA L6). */
+    fun awaitIme(id: String)
+
+    /** Write [id] as the default; whether it reads back. */
+    fun write(id: String, why: String): Boolean
+}
+
+/**
+ * §3.2 (M4): [pass] in its order - every unhide, then HeliBoard's write, or the fallback's (its id read after the
+ * unhide, Android's list awaited). Returns the fallback written, if one was (the plan keeps it, code QA L5).
+ */
+fun runKeyboardPass(pass: KeyboardPass, ops: KeyboardOps, windowOpen: Boolean): String? {
+    for (pkg in pass.unhide) ops.unhide(pkg)
+    pass.writeHeliBoard?.let { ops.write(it, if (windowOpen) "first install in a window" else "verified") }
+    if (!pass.writeFallback) return null
+    val fallback = ops.fallbackId() ?: return null
+    ops.awaitIme(fallback)
+    return fallback.takeIf { ops.write(it, "HeliBoard not verified") }
+}
+
+/** Code QA H1: the catalog's uninstall of HeliBoard waits until after the apply, so the pass writes the fallback while
+ * HeliBoard is still the default (and Android never picks Voice Typing first). */
+fun uninstallAfterApply(pkg: String): Boolean = pkg == HELIBOARD
 
 /**
  * §3.7: the report's `keyboard` and `keyboard_why` (`null`, `null` when unreadable or not to be read).

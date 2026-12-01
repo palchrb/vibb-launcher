@@ -138,6 +138,9 @@ async fn stream_from(
         let mut written: u64 = 0;
         let mut held: Option<Bytes> = None;
         let failed = |why: &str| std::io::Error::other(why.to_string());
+        // Code QA L4: a phone that stops reading holds its slot no longer than a stall (and never past the deadline).
+        let send_wait =
+            || STALL_TIMEOUT.min(deadline.saturating_duration_since(tokio::time::Instant::now()));
         let outcome: Result<Bytes, std::io::Error> = loop {
             let wait =
                 STALL_TIMEOUT.min(deadline.saturating_duration_since(tokio::time::Instant::now()));
@@ -163,15 +166,19 @@ async fn stream_from(
             digest.update(&chunk);
             // The chunk before goes out now; this one waits for the next (the last one for the checks).
             if let Some(previous) = held.replace(chunk)
-                && tx.send(Ok(previous)).await.is_err()
+                && !matches!(
+                    tokio::time::timeout(send_wait(), tx.send(Ok(previous))).await,
+                    Ok(Ok(()))
+                )
             {
-                return; // the phone went away
+                tracing::warn!(written, "the phone stopped reading the keyboard dictionary");
+                return; // the phone went away or stalled: the slot goes
             }
         };
         if let Err(err) = &outcome {
             tracing::warn!(%err, written, "the keyboard dictionary was cut short");
         }
-        let _ = tx.send(outcome).await;
+        let _ = tokio::time::timeout(send_wait(), tx.send(outcome)).await;
     });
     (
         StatusCode::OK,
@@ -360,9 +367,16 @@ mod tests {
 
     #[tokio::test]
     async fn a_third_stream_is_busy() {
-        let response = busy();
+        // The handler takes its slot from the server-wide semaphore: with every slot held, a listed hash is a 503 before
+        // any fetch (code QA nit: the wiring, not only the answer). No other test reaches the semaphore.
+        let held: Vec<_> = (0..MAX_STREAMS)
+            .map(|_| STREAMS.clone().try_acquire_owned().unwrap())
+            .collect();
+        let response = dictionary(Path(DICTIONARIES[0].sha256.to_string())).await;
+        drop(held);
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(response.headers()[header::RETRY_AFTER], RETRY_AFTER_SECS);
+        assert_eq!(busy().status(), StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(
             contract()["answers"][3]["retry_after"],
             RETRY_AFTER_SECS.parse::<u64>().unwrap()

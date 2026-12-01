@@ -61,11 +61,6 @@ object KeyboardRuntime {
     var wanted: String? = null
         private set
 
-    /** A write refused or not taking (logged; the reading's `refused`). */
-    @Volatile
-    var writeRefused = false
-        private set
-
     @Volatile
     private var midUpdateSince: Long? = null
 
@@ -80,19 +75,23 @@ object KeyboardRuntime {
         null
     }
 
-    /** [pkg]'s IME id (its `android.view.InputMethod` service, never hard-coded), hidden or not; `null` without one. */
-    fun imeIdOf(context: Context, pkg: String): String? = try {
+    /** [pkg]'s IME id (its `android.view.InputMethod` service, never hard-coded), hidden or not, and whether the read
+     * threw (code QA L1: a throw is unknown, never "no IME"). */
+    private fun imeRead(context: Context, pkg: String): Pair<String?, Boolean> = try {
         context.packageManager.queryIntentServices(
             Intent(IME_SERVICE).setPackage(pkg),
             PackageManager.ResolveInfoFlags.of(
-                (PackageManager.MATCH_UNINSTALLED_PACKAGES or PackageManager.MATCH_DISABLED_COMPONENTS or PackageManager.GET_META_DATA).toLong(),
+                (PackageManager.MATCH_UNINSTALLED_PACKAGES or PackageManager.MATCH_DISABLED_COMPONENTS).toLong(),
             ),
         ).mapNotNull { it.serviceInfo }.firstOrNull { it.packageName == pkg }
-            ?.let { ComponentName(it.packageName, it.name).flattenToShortString() }
+            ?.let { ComponentName(it.packageName, it.name).flattenToShortString() } to false
     } catch (e: Exception) {
         Log.w(LOG_TAG, "Couldn't read $pkg's keyboard: ${e.javaClass.simpleName}")
-        null
+        null to true
     }
+
+    /** [pkg]'s IME id; `null` without one or unreadable. */
+    fun imeIdOf(context: Context, pkg: String): String? = imeRead(context, pkg).first
 
     /** §3.1: what one read of HeliBoard finds. */
     fun facts(context: Context): HeliBoardFacts {
@@ -107,13 +106,15 @@ object KeyboardRuntime {
                 ),
             )
             val installed = (info.applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_INSTALLED != 0
+            val (imeId, imeFailed) = if (installed) imeRead(context, HELIBOARD) else null to false
             HeliBoardFacts(
                 installed = installed,
                 midUpdate = midUpdate,
                 signers = SelfUpdate.signers(info.signingInfo),
                 requested = info.requestedPermissions?.toList().orEmpty(),
-                imeId = if (installed) imeIdOf(context, HELIBOARD) else null,
+                imeId = imeId,
                 installTime = info.firstInstallTime,
+                imeReadFailed = imeFailed,
             )
         } catch (e: PackageManager.NameNotFoundException) {
             HeliBoardFacts(installed = if (midUpdate) null else false, midUpdate = midUpdate, signers = null, requested = null, imeId = null, installTime = null)
@@ -176,8 +177,12 @@ object KeyboardRuntime {
         null
     }
 
+    /** One read: the state, its facts, and the last decision before it ([previous], code QA H1). */
+    private data class Read(val state: KeyboardState, val facts: HeliBoardFacts, val previous: LastDecision?)
+
     /** §3.1: the state now - a definite read is remembered; an unknown one keeps the last decision for this install. */
-    private fun state(context: Context, allowlist: List<String>?, remember: Boolean): Pair<KeyboardState, HeliBoardFacts> {
+    private fun state(context: Context, allowlist: List<String>?, remember: Boolean): Read {
+        val previous = lastDecision(context)
         val facts = facts(context)
         val raw = keyboardState(facts, WindowRelock.store(context).catalogPins()[HELIBOARD], allowlist)
         if (remember && raw != KeyboardState.Unknown && facts.installTime != null) {
@@ -191,7 +196,16 @@ object KeyboardRuntime {
                 Log.w(LOG_TAG, "Couldn't store the decision: ${e.javaClass.simpleName}")
             }
         }
-        return resolveUnknown(raw, lastDecision(context), facts.installTime) to facts
+        return Read(resolveUnknown(raw, lastDecision(context), facts.installTime), facts, previous)
+    }
+
+    /** The last decision forgotten (code QA H1: once the fallback is written for a HeliBoard that is gone). */
+    private fun forgetDecision(context: Context) {
+        try {
+            prefs(context).edit().remove(LAST_VERIFIED).remove(LAST_IME).remove(LAST_INSTALL).apply()
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "Couldn't forget the decision: ${e.javaClass.simpleName}")
+        }
     }
 
     // ---- the writes -------------------------------------------------------------------------------------------
@@ -206,19 +220,75 @@ object KeyboardRuntime {
             Log.w(LOG_TAG, "The default keyboard's write was refused: ${e.javaClass.simpleName}")
             false
         }
-        writeRefused = !ok
         if (ok) Log.i(LOG_TAG, "Default keyboard $before -> $id ($why)") else Log.w(LOG_TAG, "Default keyboard stays $before, not $id ($why)")
         return ok
     }
 
+    /** How long the fallback's write waits for Android's IME list to have it after the unhide (code QA L6). */
+    private const val AWAIT_IME_MS = 2_000L
+
+    /** [runKeyboardPass]'s Android side. */
+    private class AndroidOps(val context: Context, val dpm: DevicePolicyManager, val admin: ComponentName) : KeyboardOps {
+        override fun unhide(pkg: String) {
+            try {
+                dpm.setApplicationHidden(admin, pkg, false)
+                dpm.setPackagesSuspended(admin, arrayOf(pkg), false)
+            } catch (e: Exception) {
+                Log.w(LOG_TAG, "Couldn't unhide $pkg: ${e.javaClass.simpleName}")
+            }
+        }
+
+        // After the unhide: the phone's own keyboard by name, never Voice Typing and never left to Android (P5).
+        override fun fallbackId(): String? = KNOWN_KEYBOARDS.firstNotNullOfOrNull { pkg ->
+            if (KeyboardRuntime.installedFlag(context.packageManager, pkg) == true) KeyboardRuntime.imeIdOf(context, pkg) else null
+        }.also { if (it == null) Log.w(LOG_TAG, "HeliBoard not verified, and no keyboard of the phone's own to write") }
+
+        override fun awaitIme(id: String) {
+            val start = SystemClock.elapsedRealtime()
+            while (true) {
+                val known = try {
+                    context.getSystemService(InputMethodManager::class.java)?.inputMethodList?.any {
+                        (ComponentName.unflattenFromString(it.id)?.flattenToShortString() ?: it.id) == id
+                    } == true
+                } catch (e: Exception) {
+                    false
+                }
+                val waited = SystemClock.elapsedRealtime() - start
+                if (known) {
+                    Log.i(LOG_TAG, "$id is in Android's keyboard list after $waited ms")
+                    return
+                }
+                if (waited >= AWAIT_IME_MS) {
+                    Log.w(LOG_TAG, "$id not in Android's keyboard list after $waited ms; written anyway")
+                    return
+                }
+                SystemClock.sleep(100)
+            }
+        }
+
+        override fun write(id: String, why: String): Boolean {
+            val ok = KeyboardRuntime.write(context, dpm, admin, id, why)
+            // K3: the keyboard Android binds now (InputMethodManager's current one, API 34).
+            val current = try {
+                context.getSystemService(InputMethodManager::class.java)?.currentInputMethodInfo?.id
+            } catch (e: Exception) {
+                null
+            }
+            Log.i(LOG_TAG, "Current keyboard after the write: $current")
+            return ok
+        }
+    }
+
     /**
-     * §3.2: the pass at the top of `apply()`, before the plan - in its order (M4): the hidden keyboards unhidden, then
-     * the write. [allowlist] is the effective one; [windowOpen] the pause or the override. Returns the plan's part
-     * (HeliBoard kept while verified, the hide set, the candidates), `null` when the pass failed (then the plan touches
-     * no keyboard). Never throws.
+     * §3.2: the pass at the top of `apply()`, before the plan - in its order (M4, [runKeyboardPass]): the hidden keyboards
+     * unhidden, then the write. [allowlist] is the effective one; [windowOpen] the pause or the override. Returns the
+     * plan's part (HeliBoard kept while verified, the hide set while it is the default, the candidates, a fallback just
+     * written), `null` when the pass failed (then the plan touches no keyboard). Never throws.
      */
     fun beforePlan(context: Context, dpm: DevicePolicyManager, admin: ComponentName, allowlist: List<String>?, windowOpen: Boolean): KeyboardPlan? = try {
-        val (state, facts) = state(context, allowlist, remember = true)
+        // Code QA L3: no write-back target until this pass has decided.
+        wanted = null
+        val (state, facts, previous) = state(context, allowlist, remember = true)
         val managed = allowlist != null
         val candidates = candidates(context)
         val hidden = candidates.filterTo(mutableSetOf()) {
@@ -229,31 +299,24 @@ object KeyboardRuntime {
             }
         }
         val defaultId = defaultId(context)
+        val defaultPackage = defaultId?.let { ComponentName.unflattenFromString(it)?.packageName }
         val written = prefs(context).let { if (it.contains(WRITTEN_INSTALL)) it.getLong(WRITTEN_INSTALL, 0L) else null }
         val pass = keyboardPass(
-            state, managed, windowOpen, defaultId, defaultId?.let { ComponentName.unflattenFromString(it)?.packageName },
-            hidden, written, facts.installTime,
+            state, managed, windowOpen, defaultId, defaultPackage, hidden, written, facts.installTime,
+            defaultInstalled = defaultPackage?.let { installedFlag(context.packageManager, it) },
+            wasVerified = previous?.verified == true,
         )
-        for (pkg in pass.unhide) {
-            try {
-                dpm.setApplicationHidden(admin, pkg, false)
-                dpm.setPackagesSuspended(admin, arrayOf(pkg), false)
-            } catch (e: Exception) {
-                Log.w(LOG_TAG, "Couldn't unhide $pkg: ${e.javaClass.simpleName}")
-            }
-        }
-        pass.writeHeliBoard?.let { write(context, dpm, admin, it, if (windowOpen) "first install in a window" else "verified") }
-        if (pass.writeFallback) {
-            // After the unhide: the phone's own keyboard by name, never Voice Typing and never left to Android (P5).
-            val fallback = KNOWN_KEYBOARDS.firstNotNullOfOrNull { pkg ->
-                if (installedFlag(context.packageManager, pkg) == true) imeIdOf(context, pkg) else null
-            }
-            if (fallback != null) write(context, dpm, admin, fallback, "HeliBoard not verified") else Log.w(LOG_TAG, "HeliBoard not verified, and no keyboard of the phone's own to write")
-        }
+        val fallback = runKeyboardPass(pass, AndroidOps(context, dpm, admin), windowOpen)
+        // H1: written for a HeliBoard that is gone - its decision goes too, so a later pick of the parent's stands.
+        if (fallback != null && facts.installed == false) forgetDecision(context)
         pass.rememberInstall?.let { prefs(context).edit().putLong(WRITTEN_INSTALL, it).apply() }
         val verified = state as? KeyboardState.Verified
-        wanted = verified?.imeId?.takeIf { managed && !windowOpen }
-        val hide = if (verified != null && allowlist != null) {
+        // Code QA M1: the others are hidden only while HeliBoard is the default - a failed write leaves them.
+        val isDefault = verified != null && defaultId(context) == verified.imeId
+        if (verified != null && managed && !windowOpen && !isDefault) {
+            Log.w(LOG_TAG, "HeliBoard isn't the default after the write: the other keyboards stay")
+        }
+        val hide = if (verified != null && allowlist != null && isDefault) {
             keyboardHideSet(
                 candidates, declaresAccessibility(context, candidates intersect KNOWN_KEYBOARDS.toSet()), allowlist,
                 context.packageName, accessibilityEnabled(context),
@@ -261,8 +324,13 @@ object KeyboardRuntime {
         } else {
             emptySet()
         }
-        KeyboardPlan(heliBoard = HELIBOARD.takeIf { verified != null }, hide = hide, candidates = candidates)
+        wanted = verified?.imeId?.takeIf { managed && !windowOpen }
+        KeyboardPlan(
+            heliBoard = HELIBOARD.takeIf { verified != null }, hide = hide, candidates = candidates,
+            fallback = fallback?.let { ComponentName.unflattenFromString(it)?.packageName },
+        )
     } catch (e: Exception) {
+        wanted = null
         Log.w(LOG_TAG, "The keyboard pass failed: ${e.javaClass.simpleName}")
         null
     }
@@ -346,6 +414,8 @@ object KeyboardRuntime {
         try {
             val target = wanted ?: return
             if (OfflineOverride.isActive() || RestrictionsPause.isActive()) return
+            // Code QA H1: never the id of a HeliBoard that is gone (the next apply writes the fallback).
+            if (installedFlag(app.packageManager, HELIBOARD) != true) return
             val dpm = app.getSystemService(DevicePolicyManager::class.java) ?: return
             if (!dpm.isDeviceOwnerApp(app.packageName)) return
             val now = defaultId(app)
@@ -378,7 +448,7 @@ object KeyboardRuntime {
             null
         } else {
             val allowlist = effectiveAllowlist(currentPolicyDecision().policy?.allowlist, WindowRelock.blockedPackages(context))
-            val (state, _) = state(context, allowlist, remember = false)
+            val state = state(context, allowlist, remember = false).state
             val windowOpen = OfflineOverride.isActive() || RestrictionsPause.isActive()
             val (done, why) = keyboardReading(state, windowOpen, defaultId(context), enabledIds(context))
             Report(done, why, languages(context))

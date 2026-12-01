@@ -286,8 +286,11 @@ class LockUpPlanTest {
         for ((f, text) in files.zip(sources)) {
             assertFalse(text.contains("TYPE_APPLICATION_OVERLAY"))
             // An own service (the DPM's permitted-services list names others' and stays). Design 154's M1 reads which
-            // packages declare one (the action string, in KeyboardRuntime) - no service of ours.
-            if (f.name != "KeyboardRuntime.kt") assertFalse(text.contains("android.accessibilityservice.AccessibilityService"))
+            // packages declare one - its one action-string constant in KeyboardRuntime is all that may name it.
+            val m1Line = "private const val ACCESSIBILITY_SERVICE = \"android.accessibilityservice.AccessibilityService\""
+            if (f.name == "KeyboardRuntime.kt") assertTrue(m1Line in text)
+            val checked = if (f.name == "KeyboardRuntime.kt") text.replaceFirst(m1Line, "") else text
+            assertFalse(f.name, checked.contains("android.accessibilityservice.AccessibilityService"))
             assertFalse(Regex(":\\s*AccessibilityService\\(").containsMatchIn(text))
         }
         val manifest = file("AndroidManifest.xml").readText()
