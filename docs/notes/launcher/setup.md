@@ -54,6 +54,14 @@
   "Hold posisjon på" off in the PWA first, the switch off, Wi-Fi scanning left on (Bluetooth scanning may go off),
   "Hold posisjon på" on again. Why it is offered: `docs/setup/google-account.md` §2.
 - `aurora` (design 150 §2.6): required, `when` `update_store` (`updateStoreInput`: Aurora among the reported packages and in the allowlist). Done when Aurora's "Install unknown apps" op is `MODE_ALLOWED` (`AuroraStore.installOpAllowed`, `unsafeCheckOpRawNoThrow`); in the report's `setup` only while Aurora is installed. "Åpne" opens Aurora's App info (`package:com.aurora.store`), in a window.
+- Design 154 §3.7 (`keyboard.md`): `keyboard` (required, `when` `keyboard`: HeliBoard among the reported packages and
+  in the allowlist, `keyboardInput`) reads `KeyboardRuntime.report` - the report's `keyboard` and, when false,
+  `keyboard_why` (`SetupReport.keyboardWhy`); "Åpne" opens Android's on-screen keyboard page, and for `network` or
+  `signer` the screen has the how-line and "Senere" only. `keyboard_dictionary` (optional parent step, `when`
+  `keyboard_ready`: the `keyboard` reading true, as `airplane_role`): "Åpne" downloads and hands the dictionary over
+  (`SetupFlowActivity.openDictionary`, `KeyboardDictionary`), "Gjort" ticks it. `keyboard_languages` (optional, `when`
+  `keyboard`): the system locales have nb/no and en; "Åpne" opens Languages. All three readings only while HeliBoard is
+  installed.
 
 ## The setup hold
 

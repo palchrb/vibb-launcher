@@ -616,6 +616,9 @@ class Application : android.app.Application() {
                 com.kidslauncher.mdm.notify.NotificationChannelsWatch.init(this)
                 // Design 114 §4.1: Data Saver's switch asks for a report, so the PWA's setup step follows within seconds.
                 com.kidslauncher.mdm.setup.SetupReadings.watch(this)
+                // Design 154 §3.2b, §3.3: HeliBoard written back the moment the default moves (while the last apply wants
+                // it), and an apply when an accessibility service goes on or off (Voice Typing is TalkBack's voice).
+                com.kidslauncher.mdm.keyboard.KeyboardRuntime.watch(this)
                 // The lock's glance page (design 25): the parent's choice from the cached policy (off the
                 // main thread), and our missed-call notification known again if it is still on screen.
                 com.kidslauncher.mdm.badges.GlanceStore.loadAtStart()
