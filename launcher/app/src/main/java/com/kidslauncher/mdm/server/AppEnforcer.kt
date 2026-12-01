@@ -648,6 +648,10 @@ object AppEnforcer {
         val loginWindowOpen = com.kidslauncher.mdm.logins.LoginWindow.isOpen(context)
         // The role's Chrome (the plan's `roleApp`): its hide step re-reads the window under the window's lock (M3).
         val roleChrome = browser.ready && allowlist != null && !overrideActive && com.kidslauncher.mdm.logins.CHROME_PACKAGE !in allowlist
+        // Design 154 §3.2: the keyboard pass, before the plan and its suspend/hide loop - HeliBoard written the default
+        // while verified; not verified while it is the default, the phone's own keyboards unhidden and one written first
+        // (M4). Its result keeps a verified HeliBoard whatever Android's state (H1) and hides the others outside windows.
+        val keyboardPlan = com.kidslauncher.mdm.keyboard.KeyboardRuntime.beforePlan(context, dpm, admin, allowlist, overrideActive)
         val plan = computeEnforcementPlan(
             allowlist = allowlist,
             kioskDesired = policy?.kioskDesired == true,
@@ -688,6 +692,7 @@ object AppEnforcer {
             // date/time lock and the overlay block while the policy has a group.
             groupClosedApps = lock.groupClosed,
             groupsSet = timePolicy?.groups?.isNotEmpty() == true,
+            keyboard = keyboardPlan,
         )
 
         // Set before the loop below can release the dialer, so its keypad is never usable for
@@ -1934,7 +1939,11 @@ object AppEnforcer {
         val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as DevicePolicyManager
         if (!dpm.isDeviceOwnerApp(context.packageName)) return false
         // The Play Store or Aurora (design 150 §2.2) (re)installed or updated: the full plan decides its suspension.
-        if (packageName == PLAY_STORE || packageName == com.kidslauncher.mdm.play.AURORA_STORE) {
+        // Design 154 §3.2: HeliBoard (a catalog install switches at once) and the keyboards its pass hides, likewise.
+        if (packageName == PLAY_STORE || packageName == com.kidslauncher.mdm.play.AURORA_STORE ||
+            packageName == com.kidslauncher.mdm.keyboard.HELIBOARD || packageName in com.kidslauncher.mdm.keyboard.KNOWN_KEYBOARDS ||
+            packageName == com.kidslauncher.mdm.keyboard.VOICE_TYPING
+        ) {
             applyCurrent(context)
             return false
         }

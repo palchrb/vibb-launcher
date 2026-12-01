@@ -140,6 +140,16 @@ shapes they shade; each file says so. The forecast the lock screen shows is MET 
 ([CC BY 4.0](https://api.met.no/doc/License)): the server fetches it, the launcher shows it; it is not bundled. (No
 place names are shown: Kartverket's lookup went on 2026-11-04.)
 
+The Norwegian keyboard dictionary the setup hands to HeliBoard (design 154) is `main_nb__experimental.dict` from
+[Helium314/aosp-dictionaries](https://codeberg.org/Helium314/aosp-dictionaries) (commit `5fc377b7d1bd`; the
+repository is licensed under the GNU General Public License v3.0, its `LICENSE`), built from
+word lists of the [Leipzig Corpora Collection](https://wortschatz.uni-leipzig.de) (Universität Leipzig), whose
+downloadable corpora are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) - see
+[`launcher/app/src/main/assets/licenses/CC-BY-4.0.txt`](launcher/app/src/main/assets/licenses/CC-BY-4.0.txt). The
+repository's word lists were passed through a hunspell spellcheck there. The server streams the file through from its
+pinned URL to the phone (`server/src/keyboard_dictionary.rs`); it is not bundled, stored or changed here, and the
+phone's Open Source Licenses page names it beside the weather.
+
 The server's table of Windows time zone names (`server/src/windows_zones.txt`, read by `server/src/ics.rs` for a
 calendar link's Outlook/Exchange TZIDs, design 72) is the territory "001" rows of the Unicode CLDR's
 `common/supplemental/windowsZones.xml`, CLDR release 49, Copyright © 1991-2025 Unicode, Inc., under the Unicode

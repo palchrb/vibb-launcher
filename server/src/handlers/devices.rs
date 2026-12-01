@@ -1647,8 +1647,10 @@ pub async fn save_app_display(
     // Design 69 §4.4: "On Home" - only a page that shows the switch says so (`on_home_shown`); an older page keeps
     // the app on Home. Reset puts it back.
     let on_home = reset || !form.contains_key("on_home_shown") || form.contains_key("on_home");
+    // Design 154 §3.4: an app off Home by default keeps its row when the parent puts it on Home (no row = off).
     let keep_row = !reset
         && (!on_home
+            || crate::app_display::OFF_HOME_BY_DEFAULT.contains(&package.as_str())
             || match &default {
                 Some(default) => *default != values,
                 None => !values.is_empty(),

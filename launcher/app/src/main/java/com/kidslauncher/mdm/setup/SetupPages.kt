@@ -70,6 +70,14 @@ object SetupPages {
             SetupStep.AURORA -> listOfNotNull(
                 page(context, Intent(actions[0], Uri.parse("package:${com.kidslauncher.mdm.play.AURORA_STORE}"))),
             )
+            // Design 154 §3.7, §3.6: Android's on-screen keyboard page and its Languages page.
+            SetupStep.KEYBOARD, SetupStep.KEYBOARD_LANGUAGES -> listOfNotNull(page(context, Intent(actions[0])))
+            // Design 154 §3.5: not an Android page - HeliBoard's own view of a dictionary, once the flow has downloaded
+            // it ([com.kidslauncher.mdm.keyboard.KeyboardDictionary]); here only so the screen can open (HeliBoard there
+            // and not suspended).
+            SetupStep.KEYBOARD_DICTIONARY -> listOfNotNull(
+                com.kidslauncher.mdm.keyboard.KeyboardDictionary.handOffProbe(context),
+            )
             // Design 139 §5.3: Vibb One's own page (14 and 16 open it with `package:`), then Android's list.
             SetupStep.USAGE_ACCESS -> listOfNotNull(
                 page(context, Intent(actions[0], ours(context))),

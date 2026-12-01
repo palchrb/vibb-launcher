@@ -63,7 +63,9 @@ pub fn route_class(path: &str) -> RouteClass {
         | "/api/devices/command-receipt" => RouteClass::Always,
         "/api/devices/commands/stream" => RouteClass::Stream,
         _ if (path.starts_with("/api/devices/apps/") && path.ends_with("/download"))
-            || path.starts_with("/api/devices/music/files/") =>
+            || path.starts_with("/api/devices/music/files/")
+            // Design 154 §3.5: a keyboard dictionary, streamed through.
+            || path.starts_with("/api/devices/keyboard/dictionaries/") =>
         {
             RouteClass::Long
         }

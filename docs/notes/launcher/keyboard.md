@@ -1,0 +1,60 @@
+# HeliBoard as the phone's keyboard (design 154)
+
+Design: `docs/design/154-heliboard-made-easy.md` (rev 3). Code: `keyboard/` (`Keyboard.kt` pure, `KeyboardRuntime.kt`,
+`KeyboardDictionary.kt`), `server/EnforcementPlan.kt`'s `keyboard` input, the pass in `AppEnforcer.applyHeld`, the
+three setup steps (`setup/`). Tests: `KeyboardTest`, `KeyboardDictionaryContractTest`, `SetupStepsTest`.
+
+## The rule
+
+- **Verified** (`keyboardState`): apps managed (an allowlist), HeliBoard (`helium314.keyboard`) installed for this
+  user, in the effective allowlist, signed with the catalog's pin (`catalogPins()`; no pin = another signer), no
+  `INTERNET` requested, an IME declared (its id read from its `android.view.InputMethod` service). A throw or an
+  update in flight (`PACKAGE_REMOVED` with `EXTRA_REPLACING`, no `PACKAGE_REPLACED` yet, at most 2 min) is unknown and
+  keeps the last decision made for this install (`keyboard` prefs, device-protected: an apply may run before unlock);
+  unknown with none acts on nothing.
+- **The pass** (`KeyboardRuntime.beforePlan`, before `computeEnforcementPlan` and its loop): verified outside a window
+  -> `setSecureSetting(DEFAULT_INPUT_METHOD, HeliBoard)` when it differs (read back; a refusal is logged and read as
+  `refused`); verified in a window -> written once per HeliBoard install (`written_install`), so a parent's own pick in a
+  pause stands; **not verified while HeliBoard is the default -> the hidden keyboards unhidden, then Gboard (else AOSP's)
+  written by name** - never Voice Typing, never left to Android (step 0's P5: it picked Voice Typing with the mic on).
+  The same when Android already moved the default (unset, Voice Typing, Play services' keyboard, an uninstalled
+  package) after a HeliBoard Vibb had made the keyboard; the sync holds HeliBoard's catalog uninstall until after the
+  apply, so an untick writes the fallback first (code QA H1). The fallback's write waits up to 2 s for Android's IME
+  list, and the plan keeps it (`KeyboardPlan.fallback`). The others are hidden only once HeliBoard reads back as the
+  default. Only `KeyboardRuntime` writes a secure setting (`KeyboardTest`'s scan).
+- **The plan** (`KeyboardPlan`): a verified HeliBoard is in `neverRestrict` whatever Android's state (H1: a time lock
+  never suspends it in the pass that makes it the keyboard). While it is verified, apps are managed and no window is
+  open, the hide set is hidden (and suspended): Gboard and AOSP's keyboard unless one declares an accessibility service
+  itself (M1, literal, per package) or the parent allowed it; **Speech Services by Google** (`com.google.android.tts`,
+  Voice Typing and the TTS engine) unless any accessibility service is enabled (unreadable = kept) - its own rule, not
+  M1. Every installed candidate is in `extraPackages`, so a pause unhides them (the standing rule: they come back
+  switched off) and the relock hides them again. TalkBack's package is never on the list. Play services' autofill
+  keyboard can't be hidden (Play services).
+- **The observers** (`KeyboardRuntime.watch`, from `Application`'s unlocked tail): `DEFAULT_INPUT_METHOD` moved while the
+  last apply wanted HeliBoard (verified, managed, no window) -> written back at once after 500 ms, at most 5 writes in
+  any 60 s (`observerWriteAllowed`), each logged, the sixth logged once and left to the next apply. In a window it does
+  nothing. `ENABLED_ACCESSIBILITY_SERVICES` changed -> an apply (TalkBack on by the volume keys gets its voice back);
+  HeliBoard's `PACKAGE_REPLACED` -> an apply. `enforceOnNewPackage` sends HeliBoard and the candidates to the full apply.
+
+## What step 0 showed (emulator.md §6cz, 14 and 16)
+
+- The write binds HeliBoard at once; Android adds it to the enabled list only at the next IME rebuild (a hide, an
+  unlock) - so a first install in a window reads `off` until the parent switches it on (the `keyboard` step's page).
+- With Gboard hidden there is no spell checker at all (Android doesn't pick HeliBoard's, a non-system one).
+- Adding a language re-enables an unhidden Gboard; the relock's hide undoes it.
+- `pm clear` or `am force-stop` of HeliBoard moves the default; the observer writes it back.
+- A suspended HeliBoard still types (P6).
+
+## The readings (the report's `setup`)
+
+Present only while HeliBoard is installed: `keyboard` (true when verified, the default and enabled; true in a window with
+another default; false with `keyboard_why` `off`, `refused`, `network` or `signer`; `null` unknown or not an IME),
+`keyboard_languages` (`LocaleManager.getSystemLocales()` has nb/no and en). The dictionary is the parent's tick.
+
+## The dictionary (§3.5)
+
+The flow's Ordbok › Åpne downloads `GET /api/devices/keyboard/dictionaries/{sha256}` (the server streams it through from
+Codeberg, stores nothing) to `cacheDir/keyboard/` on any network, checks size and SHA-256 against
+`KEYBOARD_DICTIONARY_NB` (pinned to `contracts/core/keyboard_dictionary.json`), retries after 5/15/45 s (a 503's
+`Retry-After` when longer), then hands it to HeliBoard's `ACTION_VIEW` through the `.share` FileProvider's `keyboard`
+path. The copy goes when the flow resumes and before every download. The parent: OK, Back, Gjort.

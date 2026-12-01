@@ -2,8 +2,10 @@
 <!-- Design 77 §6.7, "Del": the picture copies in cacheDir/share/, each deleted after an hour (ui.messages.PictureShare).
      D11, "Ta bilde": the camera's output files in cacheDir/capture/, granted for writing to the one camera app the parent
      allows, read once and deleted (ui.pictures.PicturePick: the compose bar and the kid's contact pictures). Nothing
-     else is served. -->
+     else is served. Design 154 §3.5: the keyboard dictionary in cacheDir/keyboard/, granted for reading to HeliBoard
+     alone in the setup flow's hand-off and deleted when the flow resumes (keyboard.KeyboardDictionary). -->
 <paths>
     <cache-path name="share" path="share/" />
     <cache-path name="capture" path="capture/" />
+    <cache-path name="keyboard" path="keyboard/" />
 </paths>

@@ -935,6 +935,9 @@
     <string name="setup_step_write_settings">Endre systeminnstillinger</string>
     <string name="setup_step_usage_access">Data om appbruk</string>
     <string name="setup_step_aurora">Aurora</string>
+    <string name="setup_step_keyboard">Tastatur</string>
+    <string name="setup_step_keyboard_dictionary">Ordbok</string>
+    <string name="setup_step_keyboard_languages">Tastaturspråk</string>
     <string name="setup_step_assistant">Digital assistent</string>
     <string name="setup_step_wifi_airplane">Wi-Fi i flymodus</string>
     <string name="setup_step_call_filter">Samtalefilter</string>
@@ -966,6 +969,13 @@
     <string name="setup_how_write_settings">Slå på Tillat.</string>
     <string name="setup_how_usage_access">Slå på Vibb One. Grå bryter: trykk på den, OK, så Appinfo › ⋮ › Tillat begrensede innstillinger.</string>
     <string name="setup_how_aurora">Installer ukjente apper: På.</string>
+    <string name="setup_how_keyboard">Skjermtastatur › HeliBoard: på.</string>
+    <string name="setup_how_keyboard_network">Vibb bruker telefonens eget tastatur til HeliBoard er uten nett igjen.</string>
+    <string name="setup_how_keyboard_signer">Fjern HeliBoard og installer den fra Apper.</string>
+    <string name="setup_how_keyboard_dictionary">Åpne, OK, så Tilbake.</string>
+    <string name="setup_how_keyboard_languages">Legg til English (eller Norsk bokmål). Hold inne mellomromstasten for å bytte.</string>
+    <string name="setup_keyboard_dictionary_fetching">Henter ordboka …</string>
+    <string name="setup_keyboard_dictionary_failed">Fikk ikke hentet ordboka.</string>
     <string name="setup_how_assistant">Velg Vibb One, og trykk OK.</string>
     <string name="setup_how_wifi_airplane">Slå på Wi-Fi i panelet.</string>
     <string name="setup_how_call_filter">Velg Vibb One begge gangene.</string>

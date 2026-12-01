@@ -234,6 +234,10 @@ Moved verbatim from server/CLAUDE.md on 2026-10-19; the core file's 'Where the r
 
 ## F-Droid source (2026-10-24, PLAN "An F-Droid repo as a release source; Etar first", migration `0094_tracked_app_fdroid.sql`)
 
+HeliBoard (design 154) is an ordinary F-Droid row (`helium314.keyboard`, f-droid.org's reproducible build under the
+developer's key); its keyboard dictionary is not a catalog file - `keyboard_dictionary.rs` streams it through
+(`device-api.md`).
+
 - **What**: a catalog app of `source_type` `fdroid` takes its releases from an F-Droid repo: `fdroid_repo` (https only,
   stored without a trailing slash, default `https://f-droid.org/repo`; `fdroid::normalize_repo`) and `fdroid_package`
   (an Android package name; `fdroid::parse_package`). A host that is a private, loopback, link-local or tailnet IP

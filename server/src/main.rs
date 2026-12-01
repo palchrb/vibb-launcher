@@ -42,6 +42,7 @@ mod install_now;
 mod integration_health;
 mod integrations;
 mod jar_signature;
+mod keyboard_dictionary;
 mod keys;
 mod kid_lock;
 mod kid_pin;

@@ -385,6 +385,11 @@ family's one backup row (`backups::backup_state`, `#backup-warning`, to `/backup
 Since design 127 step 1 (below, "An app's own page") an allowed app's Name and icon and Permissions are on its own
 page, not under its row; what this section says of them is history.
 
+Design 154 §3.4: HeliBoard (`helium314.keyboard`) is off Home by default - `app_display::OFF_HOME_BY_DEFAULT`, read in
+`off_home` (no phone row = off) and sent in the policy's `app_display` without a row; a parent's own row wins, and the
+app page's save keeps an on-Home row for it (otherwise an on-Home row with no name or icon is deleted). It is in
+`app_groups::NEVER_GROUPED`.
+
 - **The page** (`GET /devices/{id}/apps`, `device_pages::view_apps`/`render_apps`, `device_apps.html` with
   `partials/device_app_row.html`; the device page's row "Apps · 14 allowed", the count the Apps tab shows, "List
   unreadable" for a corrupt allowlist): **Allowed** (Vibb first, "Always on", no switch; then every app switched on)

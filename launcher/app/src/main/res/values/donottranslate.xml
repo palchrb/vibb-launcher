@@ -115,6 +115,9 @@
         The weather symbols on the lock screen: Yr weather symbols © 2015 by Yr/NRK, converted to Android vectors (the soft blurred cloud shading removed, the blend layers merged; see res/drawable/weather_*.xml).
         <p><a href=\"https://github.com/nrkno/yr-weather-symbols\">github.com/nrkno/yr-weather-symbols</a></p>
         <p>Weather data: MET Norway (<a href=\"https://api.met.no/doc/License\">api.met.no</a>). Fetched by the server, never by the phone.</p>
+        <h2>Keyboard dictionary</h2>
+        The Norwegian dictionary the setup hands to HeliBoard: main_nb__experimental.dict from Helium314/aosp-dictionaries, built from word lists of the Leipzig Corpora Collection (Universität Leipzig); the repository is GPL-3.0, the word lists CC BY 4.0. Streamed through by the server; not part of this app.
+        <p><a href=\"https://codeberg.org/Helium314/aosp-dictionaries\">codeberg.org/Helium314/aosp-dictionaries</a>, <a href=\"https://wortschatz.uni-leipzig.de\">wortschatz.uni-leipzig.de</a></p>
         <p>Creative Commons Attribution 4.0 International (CC BY 4.0)</p>
     ]]></string>
     <!-- Followed by assets/licenses/BSD-3-Clause-tsnet.txt (LegalInfoActivity). -->

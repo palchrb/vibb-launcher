@@ -226,6 +226,8 @@ class SealedPrefsTest {
                 "map/MapLinkActivity.kt" to 1,
                 // Design 125 step 2: the Apple Wi-Fi lookup's ask.
                 "places/WifiPlaces.kt" to 1,
+                // Design 154 §3.5: the keyboard dictionary's download.
+                "keyboard/KeyboardDictionary.kt" to 1,
             ),
             sites,
         )

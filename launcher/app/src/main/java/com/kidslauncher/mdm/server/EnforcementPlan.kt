@@ -17,6 +17,15 @@ import com.kidslauncher.mdm.play.playStoreSuspended
  * AppEnforcer only diffs this plan against the live PackageManager/DevicePolicyManager state.
  */
 
+/**
+ * Design 154 §3.2-§3.3: the keyboard's part of the plan. [heliBoard] is HeliBoard's package while it is verified (kept
+ * whatever Android's state, H1), `null` otherwise; [hide] the phone's own keyboards and Voice Typing to hide while it is
+ * verified, apps are managed and no window is open (`keyboardHideSet`); [candidates] every installed one of them, visited
+ * every pass so a hide the plan drops is undone; [fallback] the phone's own keyboard the pass just wrote as the default
+ * (code QA L5: kept, though Android's enabled list read before the pass doesn't have it yet).
+ */
+data class KeyboardPlan(val heliBoard: String?, val hide: Set<String>, val candidates: Set<String>, val fallback: String? = null)
+
 /** `DevicePolicyManager.LOCK_TASK_FEATURE_KEYGUARD`, duplicated so this file stays Android-free. */
 const val LOCK_TASK_FEATURE_KEYGUARD = 32
 
@@ -237,8 +246,14 @@ fun computeEnforcementPlan(
     groupClosedApps: Set<String> = emptySet(),
     /** Design 139 §4.2: the policy has an app group - the date/time lock and `DISALLOW_CREATE_WINDOWS`, as a budget. */
     groupsSet: Boolean = false,
+    /** Design 154: HeliBoard and the keyboards hidden while it is the phone's ([KeyboardPlan]); `null` without one. */
+    keyboard: KeyboardPlan? = null,
 ): EnforcementPlan {
-    val neverRestrict = setOfNotNull(ownPackage, systemDialer, recentsPackage, emergencySos, webViewProvider) + inputMethods + PLAY_NEVER_RESTRICT
+    // Design 154 §3.2 (H1): a verified HeliBoard is kept whatever Android's state (not yet enabled or the default in the
+    // pass that makes it so); §3.3: the keyboards hidden for it leave the kept set, outside windows only.
+    val keyboardHide = if (keyboard?.heliBoard != null && allowlist != null && !overrideActive) keyboard.hide else emptySet()
+    val keptKeyboards = inputMethods + setOfNotNull(keyboard?.heliBoard, keyboard?.fallback) - keyboardHide
+    val neverRestrict = setOfNotNull(ownPackage, systemDialer, recentsPackage, emergencySos, webViewProvider) + keptKeyboards + PLAY_NEVER_RESTRICT
     // Design 139 D8: what a closed group may suspend - never what is spared from every restriction, an alarm app or ours.
     val groupClosed = if (overrideActive) {
         emptySet()
@@ -272,6 +287,8 @@ fun computeEnforcementPlan(
     if (auto != null && appsManaged) {
         if (allowAndroidAuto) hide.remove(auto) else hide += auto
     }
+    // Design 154 §3.3: the phone's own keyboards and Voice Typing, while HeliBoard is the keyboard (lifted by a window).
+    hide += keyboardHide - neverRestrict
     val suspend = hide.toMutableSet()
     // Design 119 §4.2: the role's Chrome is hidden outside a login window - not suspended, so a window's unhide alone
     // brings it out; and out in Play's update window too (code QA M1), so Play keeps it updated.
@@ -364,7 +381,7 @@ fun computeEnforcementPlan(
         restrictTethering = appsManaged,
         permittedAccessibility = allowed.sorted().takeIf { allowlist != null },
         permittedInputMethods = allowed.sorted().takeIf { appsManaged },
-        extraPackages = (homes + setOfNotNull(auto)) - controllable.toSet(),
+        extraPackages = (homes + setOfNotNull(auto) + keyboard?.candidates.orEmpty()) - controllable.toSet(),
         groupOnly = suspend.filterTo(mutableSetOf()) { it in groupClosed && it !in withoutGroups && it !in hide },
     )
 }

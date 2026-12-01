@@ -17,7 +17,7 @@ enum class StepReadBy { PHONE, SERVER, PARENT }
 /** §2.3: when a step applies. */
 enum class StepWhen {
     ALWAYS, CALLS_MANAGED, CALLS_UNMANAGED, WRITE_SETTINGS_USED, AIRPLANE, AIRPLANE_ROLE, ANDROID_LOCK, MAP_LINKS, LINK_GATE,
-    LOCATION_INTERVAL, GROUPS_OR_FRONT_READS, UPDATE_STORE,
+    LOCATION_INTERVAL, GROUPS_OR_FRONT_READS, UPDATE_STORE, KEYBOARD, KEYBOARD_READY,
 }
 
 enum class StepSummary { COUNT, OWN_ROW }
@@ -156,6 +156,26 @@ enum class SetupStep(
         listOf("update_store"), listOf("android.settings.APPLICATION_DETAILS_SETTINGS"),
         R.string.setup_step_aurora, R.string.setup_how_aurora,
     ),
+    // Design 154 §3.7: HeliBoard is the keyboard (verified, the default, switched on). "Åpne": Android's on-screen
+    // keyboard page, where the parent switches it on after a first install in a window.
+    KEYBOARD(
+        "keyboard", StepNeed.REQUIRED, StepReadBy.PHONE, StepWhen.KEYBOARD, StepSummary.COUNT, StepLevel.ACTION,
+        listOf("keyboard"), listOf("android.settings.INPUT_METHOD_SETTINGS"),
+        R.string.setup_step_keyboard, R.string.setup_how_keyboard,
+    ),
+    // Design 154 §3.5: the Norwegian dictionary - "Åpne" downloads it and hands it to HeliBoard (not an Android page);
+    // HeliBoard's own storage can't be read, so the parent ticks it.
+    KEYBOARD_DICTIONARY(
+        "keyboard_dictionary", StepNeed.OPTIONAL, StepReadBy.PARENT, StepWhen.KEYBOARD_READY, StepSummary.COUNT, StepLevel.ACTION,
+        emptyList(), listOf("android.intent.action.VIEW"),
+        R.string.setup_step_keyboard_dictionary, R.string.setup_how_keyboard_dictionary,
+    ),
+    // Design 154 §3.6: the phone's languages have Norwegian and English - HeliBoard follows them.
+    KEYBOARD_LANGUAGES(
+        "keyboard_languages", StepNeed.OPTIONAL, StepReadBy.PHONE, StepWhen.KEYBOARD, StepSummary.COUNT, StepLevel.ACTION,
+        emptyList(), listOf("android.settings.LOCALE_SETTINGS"),
+        R.string.setup_step_keyboard_languages, R.string.setup_how_keyboard_languages,
+    ),
     FINGERPRINT(
         "fingerprint", StepNeed.OPTIONAL, StepReadBy.PHONE, StepWhen.ANDROID_LOCK, StepSummary.COUNT, StepLevel.ACTION,
         emptyList(), listOf("android.settings.BIOMETRIC_ENROLL", "android.settings.FINGERPRINT_ENROLL"),
@@ -260,6 +280,8 @@ data class SetupInputs(
     val frontReads: Boolean = false,
     /** Design 150 §2.6: Aurora is among the reported installed packages and in the allowlist ([updateStoreInput]). */
     val updateStore: Boolean = false,
+    /** Design 154 §3.7: HeliBoard is among the reported installed packages and in the allowlist ([keyboardInput]). */
+    val keyboard: Boolean = false,
 ) {
     companion object {
         val NONE = SetupInputs(0, "system", callsManaged = false, androidLock = false, mapLinksOn = false, mapAppInstalled = false)
@@ -299,7 +321,16 @@ fun setupApplies(step: SetupStep, inputs: SetupInputs, readings: Map<String, Boo
     // glance: no line for it; the reads off are the parent's choice: no line either).
     StepWhen.GROUPS_OR_FRONT_READS -> inputs.appGroups || (inputs.frontReads && inputs.androidLock)
     StepWhen.UPDATE_STORE -> inputs.updateStore
+    StepWhen.KEYBOARD -> inputs.keyboard
+    // Design 154 §3.7 (QA M3): the dictionary's dialog waits for a switched-on HeliBoard - as `airplane_role`, it reads
+    // another step's reading.
+    StepWhen.KEYBOARD_READY -> inputs.keyboard && readings[SetupStep.KEYBOARD.key] == true
 }
+
+/** Design 154 §3.7: `keyboard` - HeliBoard among [packages] (the report's installed packages, a hidden app counts) and
+ * in [allowlist], as the server reads the latest report and the policy. */
+fun keyboardInput(packages: Collection<String>, allowlist: List<String>?): Boolean =
+    com.kidslauncher.mdm.keyboard.HELIBOARD in packages && allowlist?.contains(com.kidslauncher.mdm.keyboard.HELIBOARD) == true
 
 /** Design 150 §2.6: `update_store` - Aurora among [packages] (the report's installed packages, a hidden app counts) and
  * in [allowlist], as the server reads the latest report and the policy. */

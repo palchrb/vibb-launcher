@@ -112,4 +112,5 @@ or grep the heading in `docs/notes/launcher/`.
 - `unified-push.md` - Vibb One as the UnifiedPush distributor
 - `map-links.md` - map links
 - `setup.md` - the phone's setup flow, "Koble til"
+- `keyboard.md` - HeliBoard as the phone's keyboard: the verified rule, the pass, the hide set, the observers, the dictionary
 - `gotchas-and-history.md` - Non-obvious gotchas; Retention; Crash reports; MY_PACKAGE_REPLACED

@@ -63,6 +63,11 @@ pub enum When {
     GroupsOrFrontReads,
     /// Design 150 §2.6: Aurora Store (the update store) is installed and allowlisted.
     UpdateStore,
+    /// Design 154 §3.7: HeliBoard is installed and allowlisted ([keyboard_input]).
+    Keyboard,
+    /// Design 154 §3.7 (QA M3): [When::Keyboard] and the `keyboard` reading done - the dictionary's dialog waits for a
+    /// switched-on HeliBoard. Reads another step's reading, as [When::AirplaneRole].
+    KeyboardReady,
 }
 
 /// In the summary's N, or its own Attention row (§2.1).
@@ -379,6 +384,47 @@ pub const STEPS: &[Step] = &[
         "setup.how.aurora",
         Some("setup.warn.aurora")
     ),
+    // Design 154 §3.7: HeliBoard is the keyboard - verified, the default and switched on (a window with another default
+    // reads done). Its warning line and how-line name the reason the report gives (`keyboard_why`).
+    step!(
+        "keyboard",
+        Required,
+        Phone,
+        Keyboard,
+        Count,
+        Action,
+        ["keyboard"],
+        "setup.step.keyboard",
+        "setup.how.keyboard",
+        Some("setup.warn.keyboard")
+    ),
+    // Design 154 §3.5: the Norwegian dictionary handed to HeliBoard - HeliBoard's own storage can't be read, so the
+    // parent ticks it.
+    step!(
+        "keyboard_dictionary",
+        Optional,
+        Parent,
+        KeyboardReady,
+        Count,
+        Action,
+        [],
+        "setup.step.keyboard_dictionary",
+        "setup.how.keyboard_dictionary",
+        None
+    ),
+    // Design 154 §3.6: the phone's languages have Norwegian and English - HeliBoard follows them.
+    step!(
+        "keyboard_languages",
+        Optional,
+        Phone,
+        Keyboard,
+        Count,
+        Action,
+        [],
+        "setup.step.keyboard_languages",
+        "setup.how.keyboard_languages",
+        None
+    ),
     step!(
         "fingerprint",
         Optional,
@@ -621,6 +667,12 @@ pub const FEATURES: &[Feature] = &[
         page: "apps",
         anchor: "allowed",
     },
+    // Design 154 §3.7: the same group, where HeliBoard is ticked.
+    Feature {
+        key: "keyboard",
+        page: "apps",
+        anchor: "allowed",
+    },
 ];
 
 /// The need rule's inputs (§2.3), from the policy and, for `map_links`, the installed apps.
@@ -642,6 +694,8 @@ pub struct Inputs {
     pub front_reads: bool,
     /// Design 150 §2.6: the latest report lists Aurora Store and the allowlist has it ([update_store_input]).
     pub update_store: bool,
+    /// Design 154 §3.7: the latest report lists HeliBoard and the allowlist has it ([keyboard_input]).
+    pub keyboard: bool,
 }
 
 /// The readings: step key to `Some(true)`/`Some(false)`, `None` unreadable; a key left out is absent (not on this
@@ -690,6 +744,10 @@ pub fn applies(step: &Step, inputs: &Inputs, readings: &Readings) -> bool {
             inputs.app_groups || (inputs.front_reads && inputs.android_lock)
         }
         When::UpdateStore => inputs.update_store,
+        When::Keyboard => inputs.keyboard,
+        When::KeyboardReady => {
+            inputs.keyboard && readings.get("keyboard").copied().flatten() == Some(true)
+        }
     }
 }
 
@@ -744,7 +802,13 @@ const REPORT_READINGS: &[&str] = &[
     "usage_access",
     // Design 150 §2.6: Aurora's "Install unknown apps" switch, while Aurora is installed.
     "aurora",
+    // Design 154 §3.7: HeliBoard is the keyboard, and the phone's languages have nb and en - while it is installed.
+    "keyboard",
+    "keyboard_languages",
 ];
+
+/// Design 154 §3.7: why the `keyboard` step is missing - the report's `keyboard_why`, one of these or dropped.
+pub const KEYBOARD_WHY: &[&str] = &["off", "refused", "network", "signer"];
 
 /// The report's `setup`, cleaned field by field (the contract's `clean`): the readings kept as booleans or `null`,
 /// `hold_until_ms` and `hold_left_ms` only as non-negative integers, every other key and type dropped. `None` when it
@@ -766,6 +830,13 @@ fn clean_value(value: &Value) -> Option<Value> {
             }
             _ => {}
         }
+    }
+    if let Some(why) = object
+        .get("keyboard_why")
+        .and_then(Value::as_str)
+        .filter(|why| KEYBOARD_WHY.contains(why))
+    {
+        kept.insert("keyboard_why".to_string(), json!(why));
     }
     for key in ["hold_until_ms", "hold_left_ms"] {
         if let Some(n) = object.get(key).and_then(Value::as_i64).filter(|n| *n >= 0)
@@ -837,6 +908,7 @@ pub fn inputs_of(policy: &DevicePolicy, latest: Option<&DeviceStatus>, part: &Se
         app_groups: part.inputs.contains(&APP_GROUPS_INPUT),
         front_reads: policy.lock_front_reads,
         update_store: update_store_input(policy, latest),
+        keyboard: keyboard_input(policy, latest),
     }
 }
 
@@ -857,6 +929,53 @@ fn update_store_input(policy: &DevicePolicy, latest: Option<&DeviceStatus>) -> b
             .as_deref()
             .and_then(|json| serde_json::from_str::<Vec<String>>(json).ok())
             .is_some_and(|list| list.iter().any(|p| p == AURORA_STORE))
+}
+
+/// HeliBoard, the keyboard Vibb makes the phone's (design 154).
+pub const HELIBOARD: &str = "helium314.keyboard";
+
+/// Design 154 §3.7: the latest report's installed apps list HeliBoard (a hidden app counts) and the allowlist has it -
+/// the launcher's `keyboardInput` over the same two.
+fn keyboard_input(policy: &DevicePolicy, latest: Option<&DeviceStatus>) -> bool {
+    let installed = latest.is_some_and(|st| {
+        st.installed_apps()
+            .iter()
+            .any(|app| app.package_name == HELIBOARD)
+    });
+    installed
+        && policy
+            .allowlist_json
+            .as_deref()
+            .and_then(|json| serde_json::from_str::<Vec<String>>(json).ok())
+            .is_some_and(|list| list.iter().any(|p| p == HELIBOARD))
+}
+
+/// Design 154 §3.7: the latest report's `keyboard_why` (stored cleaned, so one of [KEYBOARD_WHY]); `None` without one.
+pub fn keyboard_why(latest: Option<&DeviceStatus>) -> Option<&'static str> {
+    let setup: Map<String, Value> = serde_json::from_str(latest?.setup_json.as_deref()?).ok()?;
+    let why = setup.get("keyboard_why")?.as_str()?;
+    KEYBOARD_WHY.iter().copied().find(|w| *w == why)
+}
+
+/// Design 154 §7: the `keyboard` step's warning line by its reason (`setup.warn.keyboard` without one).
+fn keyboard_warn(why: Option<&str>) -> &'static str {
+    match why {
+        Some("off") => "setup.warn.keyboard.off",
+        Some("refused") => "setup.warn.keyboard.refused",
+        Some("network") => "setup.warn.keyboard.network",
+        Some("signer") => "setup.warn.keyboard.signer",
+        _ => "setup.warn.keyboard",
+    }
+}
+
+/// Design 154 §7: the `keyboard` step's how-line by its reason - nothing tells the parent to switch on an unverified
+/// keyboard by hand (QA M2).
+fn keyboard_how(why: Option<&str>) -> &'static str {
+    match why {
+        Some("network") => "setup.how.keyboard.network",
+        Some("signer") => "setup.how.keyboard.signer",
+        _ => "setup.how.keyboard",
+    }
 }
 
 /// The setup part's input that says an app group limits some day (design 139, `Integrations::setup`).
@@ -1189,6 +1308,8 @@ fn row(input: &PageInput, step: &'static Step) -> Row {
         "diagnostics" => Some(t(lang, "setup.why.diagnostics").to_string()),
         "play_protect_upload" => Some(t(lang, "setup.why.play_protect_upload").to_string()),
         "assistant" => Some(t(lang, "setup.why.assistant").to_string()),
+        "keyboard_dictionary" => Some(t(lang, "setup.why.keyboard_dictionary").to_string()),
+        "keyboard_languages" => Some(t(lang, "setup.why.keyboard_languages").to_string()),
         _ => None,
     };
     let mut value = None;
@@ -1226,7 +1347,11 @@ fn row(input: &PageInput, step: &'static Step) -> Row {
         name: t(lang, step.name).to_string(),
         value,
         why,
-        how: t(lang, step.how).to_string(),
+        how: if step.key == "keyboard" {
+            t(lang, keyboard_how(keyboard_why(input.latest))).to_string()
+        } else {
+            t(lang, step.how).to_string()
+        },
         link: match step.key {
             "parent_pin" => Some(format!("/devices/{}/lock#parent-pin", input.device_id)),
             "child_pin" => Some(format!("/devices/{}/lock#child-pin", input.device_id)),
@@ -1346,6 +1471,8 @@ pub struct Choices {
     pub app_push: bool,
     /// Design 119: Chrome only for logins is on (the role on, Chrome not ticked).
     pub login_browser: bool,
+    /// Design 154 §7: the latest report's `keyboard_why`, for the `keyboard` step's line.
+    pub keyboard_why: Option<&'static str>,
 }
 
 impl Choices {
@@ -1362,6 +1489,7 @@ impl Choices {
                     policy,
                     &latest.map(DeviceStatus::installed_apps).unwrap_or_default(),
                 ),
+            keyboard_why: keyboard_why(latest),
         }
     }
 }
@@ -1388,6 +1516,11 @@ pub fn warnings(
             .find(|f| feature_on(f.key, choices))
         else {
             continue;
+        };
+        let warn = if step.key == "keyboard" {
+            keyboard_warn(choices.keyboard_why)
+        } else {
+            warn
         };
         let line = Warning {
             key: step.key,
@@ -1457,6 +1590,7 @@ fn feature_on(feature: &str, choices: &Choices) -> bool {
         "app_groups" => inputs.app_groups,
         "lock_front" => inputs.front_reads,
         "update_store" => inputs.update_store,
+        "keyboard" => inputs.keyboard,
         _ => true,
     }
 }
@@ -1500,6 +1634,8 @@ mod tests {
             When::LocationInterval => "location_interval",
             When::GroupsOrFrontReads => "groups_or_front_reads",
             When::UpdateStore => "update_store",
+            When::Keyboard => "keyboard",
+            When::KeyboardReady => "keyboard_ready",
         }
     }
 
@@ -1583,6 +1719,7 @@ mod tests {
             app_groups: row["app_groups"].as_bool().unwrap(),
             front_reads: row["front_reads"].as_bool().unwrap(),
             update_store: row["update_store"].as_bool().unwrap(),
+            keyboard: row["keyboard"].as_bool().unwrap(),
         }
     }
 
@@ -1735,6 +1872,66 @@ mod tests {
             ..latest.clone()
         };
         assert!(!keys(&allowed, &gone).contains(&"aurora"));
+    }
+
+    /// Design 154 §3.7: `keyboard` applies while the report lists HeliBoard and the allowlist has it; its line at
+    /// Device › Apps' `#allowed` and its how-line name the report's reason, an unknown reason is dropped by [clean];
+    /// the dictionary waits for the `keyboard` reading.
+    #[test]
+    fn the_keyboard_step_names_its_reason() {
+        let installed = r#"[{"package_name":"helium314.keyboard","label":"HeliBoard"}]"#;
+        let report = |setup: Value| DeviceStatus {
+            setup_json: clean(&setup),
+            installed_apps_json: Some(installed.to_string()),
+            ..Default::default()
+        };
+        let allowed = DevicePolicy {
+            allowlist_json: Some(r#"["helium314.keyboard"]"#.to_string()),
+            ..Default::default()
+        };
+        let part = SetupPart::default();
+        let keys = |policy: &DevicePolicy, latest: &DeviceStatus| -> Vec<&'static str> {
+            state_of(policy, Some(latest), &part, &[])
+                .0
+                .iter()
+                .map(|step| step.key)
+                .filter(|key| key.starts_with("keyboard"))
+                .collect()
+        };
+        let lang = crate::i18n::Lang::En;
+        let line = |latest: &DeviceStatus| {
+            page_warnings(lang, &allowed, Some(latest), &part, "apps")
+                .at("allowed")
+                .iter()
+                .map(|w| w.title.clone())
+                .collect::<Vec<_>>()
+        };
+        let signer = report(
+            json!({"keyboard": false, "keyboard_why": "signer", "keyboard_languages": true}),
+        );
+        assert_eq!(keys(&allowed, &signer), vec!["keyboard"]);
+        assert_eq!(line(&signer), vec!["HeliBoard has the wrong key"]);
+        let rows = page(&PageInput {
+            lang,
+            device_id: 1,
+            policy: &allowed,
+            latest: Some(&signer),
+            part: &part,
+            ticked: &[],
+        });
+        let row = rows.phone.iter().find(|row| row.key == "keyboard").unwrap();
+        assert_eq!(row.how, crate::i18n::t(lang, "setup.how.keyboard.signer"));
+        let unknown = report(json!({"keyboard": false, "keyboard_why": "because"}));
+        assert_eq!(keyboard_why(Some(&unknown)), None);
+        assert_eq!(line(&unknown), vec!["HeliBoard isn't the keyboard"]);
+        let done = report(json!({"keyboard": true, "keyboard_languages": false}));
+        assert_eq!(
+            keys(&allowed, &done),
+            vec!["keyboard_dictionary", "keyboard_languages"]
+        );
+        assert!(line(&done).is_empty());
+        // Not allowed: no step at all.
+        assert!(keys(&DevicePolicy::default(), &signer).is_empty());
     }
 
     /// Design 114b (code QA M2): the server's `child_pin` from the phone's reading and whether a Child PIN is stored

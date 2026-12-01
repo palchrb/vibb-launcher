@@ -72,6 +72,10 @@ class SetupFlowActivity : UIObjectActivity() {
     /** The run was shown in the setup hold: when the hold ends, the flow closes and Home is the child's. */
     private var heldRun = false
 
+    /** Design 154 §3.5: the dictionary's download and its retries are running; its line ([dictionaryLine]). */
+    private var dictionaryFetching = false
+    private var dictionaryLine: Int? = null
+
     private val pageLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { pageReturned() }
 
     private val windowListener: () -> Unit = {
@@ -135,6 +139,11 @@ class SetupFlowActivity : UIObjectActivity() {
         WindowRelock.addListener(windowListener)
         AppEnforcer.addAppliedListener(appliedListener)
         if (wifiPanelShown && wifiPanelPaused) endWifiStepNow("resume")
+        // Design 154 §3.5: HeliBoard copied the dictionary in its onCreate - the flow's copy goes.
+        if (!dictionaryFetching) {
+            val app = applicationContext
+            lifecycleScope.launch(Dispatchers.IO) { com.kidslauncher.mdm.keyboard.KeyboardDictionary.deleteCopy(app) }
+        }
         refresh()
     }
 
@@ -181,6 +190,8 @@ class SetupFlowActivity : UIObjectActivity() {
         val windowOpen: Boolean,
         val hold: Boolean,
         val dialerRole: Boolean = false,
+        /** Design 154 §3.7: why the `keyboard` step is missing, on its screen. */
+        val keyboardWhy: com.kidslauncher.mdm.keyboard.KeyboardWhy? = null,
     )
 
     private fun compute(app: Context): State {
@@ -211,7 +222,12 @@ class SetupFlowActivity : UIObjectActivity() {
         AssistantSetup.refreshNotice(app)
         val dialerRole = first is FlowScreen.Step && first.step == SetupStep.VIBB_NOTIFICATIONS &&
             com.kidslauncher.mdm.calls.CallSystem.dialerRoleHeld(app)
-        return State(first, access, pages, progress, windowOpen, RestrictionsPause.holdActive(), dialerRole)
+        val keyboardWhy = if (first is FlowScreen.Step && first.step == SetupStep.KEYBOARD) {
+            com.kidslauncher.mdm.keyboard.KeyboardRuntime.report(app)?.why
+        } else {
+            null
+        }
+        return State(first, access, pages, progress, windowOpen, RestrictionsPause.holdActive(), dialerRole, keyboardWhy)
     }
 
     private fun refresh() {
@@ -296,22 +312,32 @@ class SetupFlowActivity : UIObjectActivity() {
     private fun renderStep(step: SetupStep, state: State) {
         binding.setupTitle.setText(step.nameRes)
         val access = state.access
-        binding.setupLine.text = when (access) {
-            SystemPageAccess.WAIT -> getString(R.string.setup_flow_wait)
-            SystemPageAccess.NO_PAGE -> getString(R.string.setup_flow_no_page)
+        // Design 154 §7: HeliBoard asking for the network or under another key - nothing to do on the phone.
+        val keyboardNothingHere = when (state.keyboardWhy) {
+            com.kidslauncher.mdm.keyboard.KeyboardWhy.NETWORK -> R.string.setup_how_keyboard_network
+            com.kidslauncher.mdm.keyboard.KeyboardWhy.SIGNER -> R.string.setup_how_keyboard_signer
+            else -> null
+        }.takeIf { step == SetupStep.KEYBOARD }
+        binding.setupLine.text = when {
+            keyboardNothingHere != null -> getString(keyboardNothingHere)
+            access == SystemPageAccess.WAIT -> getString(R.string.setup_flow_wait)
+            access == SystemPageAccess.NO_PAGE -> getString(R.string.setup_flow_no_page)
             else -> listOfNotNull(
                 setupHowRes(step, android.os.Build.VERSION.SDK_INT)?.let { getString(it) },
                 // Design 107's gate §6ax: while Vibb is the dialer Android greys an off channel's switch.
                 getString(R.string.setup_how_vibb_notifications_role).takeIf { step == SetupStep.VIBB_NOTIFICATIONS && state.dialerRole },
+                // Design 154 §3.5: the dictionary's download, or its failure.
+                dictionaryLine?.let { getString(it) }.takeIf { step == SetupStep.KEYBOARD_DICTIONARY },
             ).joinToString("\n")
         }
-        val buttons = flowButtons(step, pageMissing = access == SystemPageAccess.NO_PAGE)
+        val buttons = flowButtons(step, pageMissing = access == SystemPageAccess.NO_PAGE || keyboardNothingHere != null)
+        val fetching = step == SetupStep.KEYBOARD_DICTIONARY && dictionaryFetching
         val views = listOf(binding.setupPrimary, binding.setupSecondary, binding.setupTertiary)
         for ((i, view) in views.withIndex()) {
             val which = buttons.getOrNull(i)
             when (which) {
                 null -> button(view, null, null)
-                FlowButton.OPEN -> button(view, R.string.setup_flow_open, if (access == SystemPageAccess.CAN_OPEN) ({ open(step, state.pages) }) else null)
+                FlowButton.OPEN -> button(view, R.string.setup_flow_open, if (access == SystemPageAccess.CAN_OPEN && !fetching) ({ open(step, state.pages) }) else null)
                 FlowButton.LATER -> button(view, R.string.setup_flow_later) { skip(step) }
                 FlowButton.SKIP -> button(view, R.string.setup_flow_skip) { skip(step) }
                 FlowButton.DID_IT -> button(view, R.string.setup_flow_did_it) { tick(step) }
@@ -420,8 +446,51 @@ class SetupFlowActivity : UIObjectActivity() {
                     }
                 }
             }
+            SetupStep.KEYBOARD_DICTIONARY -> openDictionary(step)
             else -> launchPages(step, pages)
         }
+    }
+
+    /**
+     * Design 154 §3.5: "Åpne" on Ordbok - the dictionary downloaded from the server (any network: the parent's tap),
+     * checked by size and SHA-256, and handed to HeliBoard, whose "Add dictionary?" the parent answers (OK, then Back).
+     * A failure is tried again after 5, 15 and 45 s while the screen is there (a 503's `Retry-After` when longer), then
+     * "Fikk ikke hentet ordboka." and "Åpne" starts again; a 404 (an older server) is not retried.
+     */
+    private fun openDictionary(step: SetupStep) {
+        if (dictionaryFetching) return
+        val app = applicationContext
+        dictionaryLine = R.string.setup_keyboard_dictionary_fetching
+        dictionaryFetching = true
+        lifecycleScope.launch {
+            var attempt = 0
+            var file: java.io.File? = null
+            while (file == null) {
+                when (val done = withContext(Dispatchers.IO) { com.kidslauncher.mdm.keyboard.KeyboardDictionary.download(app) }) {
+                    is com.kidslauncher.mdm.keyboard.KeyboardDictionary.Download.Ok -> file = done.file
+                    com.kidslauncher.mdm.keyboard.KeyboardDictionary.Download.NotFound -> break
+                    is com.kidslauncher.mdm.keyboard.KeyboardDictionary.Download.Failed -> {
+                        attempt++
+                        val wait = com.kidslauncher.mdm.keyboard.dictionaryRetryDelayMs(attempt, done.retryAfterSec) ?: break
+                        kotlinx.coroutines.delay(wait)
+                    }
+                }
+            }
+            dictionaryLine = if (file == null) R.string.setup_keyboard_dictionary_failed else null
+            dictionaryFetching = false
+            if (file != null) {
+                try {
+                    if (!launch(step, com.kidslauncher.mdm.keyboard.KeyboardDictionary.handOff(app, file))) {
+                        dictionaryLine = R.string.setup_keyboard_dictionary_failed
+                    }
+                } catch (e: Exception) {
+                    Log.w(LOG_TAG, "Couldn't hand the dictionary over: ${e.javaClass.simpleName}")
+                    dictionaryLine = R.string.setup_keyboard_dictionary_failed
+                }
+            }
+            refresh()
+        }
+        refresh()
     }
 
     private fun launch(step: SetupStep, intent: Intent): Boolean = try {

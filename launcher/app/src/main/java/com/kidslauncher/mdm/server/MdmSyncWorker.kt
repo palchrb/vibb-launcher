@@ -187,6 +187,8 @@ suspend fun performMdmSync(context: Context): Boolean = syncMutex.withLock {
         }
     }
 
+    // Design 154 code QA H1: HeliBoard's uninstall waits until after the apply below.
+    var uninstallsAfterApply: List<String> = emptyList()
     if (freshPolicy != null) {
         storeAcceptedPolicy(context, freshPolicy)
         // Gate rc.4 finding 2: a policy the witnessed server gave the adopted key is the enrolment, back.
@@ -282,7 +284,11 @@ suspend fun performMdmSync(context: Context): Boolean = syncMutex.withLock {
         // the server clears an entry once a status report confirms the package is gone, so acting
         // on a stale cached list while offline would just be redundant, not actively harmful, but
         // there's no reason to.
-        freshPolicy.packagesToUninstall.forEach { AppInstaller.uninstallSilently(context, it) }
+        // Design 154 code QA H1: HeliBoard only after the apply, whose keyboard pass writes the phone's own keyboard while
+        // HeliBoard is still the default (else Android picks one first - Voice Typing, listening).
+        val (afterApply, now) = freshPolicy.packagesToUninstall.partition { com.kidslauncher.mdm.keyboard.uninstallAfterApply(it) }
+        now.forEach { AppInstaller.uninstallSilently(context, it) }
+        uninstallsAfterApply = afterApply
     }
 
     val overrideActive = OfflineOverride.isActive() || RestrictionsPause.isActive()
@@ -297,6 +303,7 @@ suspend fun performMdmSync(context: Context): Boolean = syncMutex.withLock {
     mdm.lockKey(lock.key())
     // Derives the same lock from the same policy and suspends apps while it's on.
     AppEnforcer.apply(context, decision, fromSync = true)
+    uninstallsAfterApply.forEach { AppInstaller.uninstallSilently(context, it) }
     // Design 64 step 2: the zone watch follows the enforced policy - the fences at the first sync of
     // every process and on every change of the zones, the passive feed and the motion sensor while
     // Regularly. The pause changes nothing (decision 12). Never throws.

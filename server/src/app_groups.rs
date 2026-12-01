@@ -53,6 +53,8 @@ pub const NEVER_GROUPED: &[&str] = &[
     "com.google.android.deskclock",
     "com.android.inputmethod.latin",
     "com.google.android.inputmethod.latin",
+    // Design 154 §3.4: HeliBoard, the keyboard Vibb makes the phone's - the phone spares it as a verified keyboard.
+    "helium314.keyboard",
 ];
 
 /// A package Vibb never puts in a group (D8): Vibb One, Vibb music and our other packages, and [NEVER_GROUPED]. The phone
