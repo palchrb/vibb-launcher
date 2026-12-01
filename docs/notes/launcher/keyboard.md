@@ -27,8 +27,8 @@ three setup steps (`setup/`). Tests: `KeyboardTest`, `KeyboardDictionaryContract
   open, the hide set is hidden (and suspended): Gboard and AOSP's keyboard unless one declares an accessibility service
   itself (M1, literal, per package) or the parent allowed it; **Speech Services by Google** (`com.google.android.tts`,
   Voice Typing and the TTS engine) unless any accessibility service is enabled (unreadable = kept) - its own rule, not
-  M1. Every installed candidate is in `extraPackages`, so a pause unhides them (the standing rule: they come back
-  switched off) and the relock hides them again. TalkBack's package is never on the list. Play services' autofill
+  M1. Every installed candidate is in `extraPackages`, so a pause unhides them (the standing rule; they come back
+  switched off or still on - hiding doesn't always disable an IME, §6da L2) and the relock hides them again. TalkBack's package is never on the list. Play services' autofill
   keyboard can't be hidden (Play services).
 - **The observers** (`KeyboardRuntime.watch`, from `Application`'s unlocked tail): `DEFAULT_INPUT_METHOD` moved while the
   last apply wanted HeliBoard (verified, managed, no window) -> written back at once after 500 ms, at most 5 writes in

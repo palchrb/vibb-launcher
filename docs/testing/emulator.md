@@ -4902,3 +4902,79 @@ changes:
 
 Each emulator was shut down (`adb shell sync`, `emu kill`) right after its last row (16 at 15:04:38, 14 at 15:11:10
 UTC), the lock released and the AVD copies deleted.
+
+## 6da. Design 154 gate: HeliBoard as the phone's keyboard, rows K1-K9 and K2b - run 2026-12-01
+
+**One Medium (K6, below), two Lows (docs). The rest pass; K9 not run.** K3 holds on both images: the fallback is
+written before HeliBoard goes, a keyboard at every ~230 ms sample.
+
+`main` at `ca1c10e0d6497988c6c2ce19712ca108c2f47246` (= origin/main then). With the owner's OK (2026-12-01 evening), one
+emulator at a time on port 5556 under `/home/palchrb/heavy.lock`: a copy of `jelly36` (Android 16, Play image,
+`-feature -Vulkan`; 18:09:37-18:33:58 UTC) and a copy of `compat34` (Android 14, google_apis; 18:34:03-18:41:27), both
+carrying §6cw's enrolment (Telefon 1 on 16, Telefon 2 on 14; Child PIN 2580; kiosk on, `mLockTaskModeState=LOCKED`).
+`show_ime_with_hard_keyboard 1` on both. The build: the debug launcher of that commit (`assembleDebug
+-PwarningsAsErrors=true`, `install -r`) and its debug server (`--features emulator_keys`) on a copy of §6cw's data. The
+PWA by script. HeliBoard added to the catalog from F-Droid (`/apps/tracked/new`, wait 0 h): the server fetched 4.2
+(4201, 22,431,797 bytes - §6cz's APK) and pinned its key. Logs, samples, screenshots and scripts outside the repo.
+Android 17 not run (no API 37 image). Each step read `settings get secure` (`default_input_method`,
+`enabled_input_methods`, `selected_spell_checker`), `ime list -s`, `dumpsys input_method` (`mCurId`, `mInputShown`)
+and `dumpsys package` (`hidden`, `suspended`); the text field was Phone book › Ask for a contact › Name.
+
+| Row | Android 16 | Android 14 |
+|---|---|---|
+| K1 tick | **Pass**: `Installing HeliBoard v4.2@4201` 18:13:01.4, `Default keyboard …LatinIME -> helium314.keyboard/.latin.LatinIME (verified)` 18:13:02.7 in the same apply, then `Input method uninstalled, disabling: …latin.LatinIME` (Gboard); HeliBoard enabled, `ime list -s` HeliBoard alone, the field shows it (`mInputShown=true`). PWA Setup: `keyboard` done (no row), the dictionary row under Optional, the languages row done after K6. The report with `"keyboard":true` came at the next sync (Low 1) | **Pass**: installed 18:35:28.96, written 18:35:29.85 (`verified`); HeliBoard enabled, the only one in `ime list -s`; the field shows it. Setup: `keyboard` done, the dictionary ticked, `keyboard_languages` under Optional |
+| K1 bedtime | **Pass**: Bedtime on (LockActivity up, `com.android.camera2` `suspended=true`), then the install: `Installing HeliBoard` 18:28:48.8, written 18:28:50.3 (`verified`), `helium314.keyboard … suspended=false` | not run |
+| K2 hidden | **Pass**: Gboard and Speech Services `hidden=true suspended=true`; Android Accessibility Suite (`com.google.android.marvin.talkback`) `hidden=false`; `selected_spell_checker` empty; `ime list -a -s` = HeliBoard + `com.google.android.gms/.autofill.service.AutofillInputMethodServiceProxy`. `dumpsys package com.google.android.tts` declares **no** accessibility service. Held space bar: nothing with one language; with nb + en (K6) HeliBoard's "Choose input method" lists only its two languages. Android's switcher (the nav bar's globe, shown once there were two languages): "Autofill with Google" and HeliBoard - no Gboard, no Voice Typing | **Pass**: the same hidden states, spell checker empty, no a11y service in `com.google.android.tts`; the nav bar's keyboard button lists HeliBoard alone |
+| K2 TalkBack | **Pass** (on by `settings put enabled_accessibility_services`, not the volume keys): `Keyboard: Apply (accessibility)` 0.5 s later, Speech Services `hidden=false`; off -> hidden again at that apply (18:15:34). TalkBack's first "TalkBack on" was logged `TTS is not ready` (spoken before the engine was back); its speech wasn't checked by ear | **Pass**, the same (on 18:36:23, off 18:36:29) |
+| K2b observer | **Pass**: `settings put` of Play services' autofill keyboard -> `Default keyboard …AutofillInputMethodServiceProxy -> helium314… (moved to …)` 0.53 s later; of Gboard's id (hidden, after a pause and the relock) -> back 0.52 s later. Six writes in a minute: written back at :44.6, :50.9, :52.5, :54.0, :55.6, then once `The default keyboard keeps moving (…): left to the next apply` (:57.1), the next not logged. In a pause: Gboard picked (`ime enable` + `ime set`) -> nothing written back | not run |
+| K3 untick | **Pass**, twice: `…latin.LatinIME is in Android's keyboard list after 103 ms` (3 ms the second time), `Default keyboard helium314… -> com.google.android.inputmethod.latin/… (HeliBoard not verified)` 18:24:56.917, `Current keyboard after the write: …latin.LatinIME`, then HeliBoard hidden 18:24:56.993 and removed 18:24:57.014 (the second: written 18:29:35.511, removed 18:29:36.198). Sampled every ~230 ms on the phone (305 and 109 samples): HeliBoard, then Gboard - never empty, never Voice Typing, no mic. The `keyboard` readings gone with HeliBoard | **Pass**: written 18:36:40.507, removed 18:36:40.637; the 108 samples HeliBoard, then Gboard |
+| K3 signer | **Pass**: in a pause, HeliBoard re-signed with the Android debug key installed by `adb install`, then ticked: no `Keyboard` write, Gboard stays the default; the report `"keyboard":false,"keyboard_why":"signer"`; the Apps page's orange "HeliBoard has the wrong key" (to `/setup#step-keyboard`); Setup's Keyboard (i) "Remove HeliBoard and install it from Apps."; the phone's flow: Keyboard, the same line, no Open | not run |
+| K4 pause | **Pass**: the pause unhides Gboard (not enabled) and Speech Services, the default stays HeliBoard; Gboard picked -> kept, no write-back, `keyboard` quiet (`true` in the window); the relock -> `Default keyboard …latin.LatinIME -> helium314… (verified)` 0.6 s after `end-windows`, Gboard and Speech Services hidden again. **But the relock didn't switch Gboard off** (Low 2). Adding Norsk bokmål switched on the gms proxy; Gboard had been switched on by hand first, so the language's own effect on it isn't separable here | **Pass** for the pause and the relock (Gboard hidden, HeliBoard back); Gboard stayed in `enabled_input_methods` after every hide on 14, the first too (Low 2) |
+| K4 first install in a window | HeliBoard came back **already enabled** (Android kept its id in `enabled_input_methods` after the untick), so `off` wasn't reached: `Default keyboard … (first install in a window)` | **Pass**, with HeliBoard taken out of `enabled_input_methods` by hand first: `(first install in a window)`, the default but not enabled -> the flow's Keyboard "On-screen keyboard › HeliBoard: on.", Open -> `AvailableVirtualKeyboardActivity`, HeliBoard's switch, Android's "Attention" OK -> back in the flow the step gone, **then** Dictionary (the count 16 -> 17). A tap on HeliBoard's name instead of its switch opened HeliBoard's "Welcome to HeliBoard" |
+| K5 dictionary | **Pass**: Ordbok › Open -> the copy `cache/keyboard/main_nb.dict` (7,582,271 bytes) and HeliBoard's `SettingsActivity2` 3.6 s after the tap (streamed by the server from Codeberg; the server has internet); "Add dictionary from file", `main:nb Norwegian Bokmål v18`, Norsk bokmål preselected; OK, Back, Done -> `SetupTicks: Tick keyboard_dictionary posted: 204 -> DONE`; the copy gone when the flow resumed; nothing new under the server's `data/`. With the nb layout "hvo" -> **Hvor · HVO · Hvordan**. Server stopped: "Getting the dictionary …", `ConnectException` at +2, +7, +22, +67 s (5/15/45 s apart), then "Couldn't get the dictionary."; the server back -> Open, the dialog, OK, Done. Mobile data only: **not run** | **Pass**: Open -> the dialog 3 s later, OK -> HeliBoard's settings main screen (enabled and the default), Back, Done -> the tick; the copy gone. Norwegian suggestions not checked (no nb language: Medium 1) |
+| K6 languages | **Fail as shipped (Medium 1)**: Keyboard languages › Open -> Settings' `LocalePickerActivity` "Blocked by work policy". With Advanced › "Block language changes" off: Add a language › Norsk bokmål › Norge -> English 1, Norsk 2; back in the flow the step done (`"keyboard_languages":true`); the long press switches (K2) | the same "Blocked by work policy" (`no_config_locale` set in the pause) |
+| K7 kid's side | **Pass**: Android's switcher › Settings -> HeliBoard's settings inside the kiosk (lock task `LOCKED`, Home's task); About › "Go to Wiki" -> Vibb's link gate "This link can't be opened here."; HeliBoard not on Home | not run |
+| K8 reboot | **Pass**: after `adb reboot` the default HeliBoard before and after the unlock, bound before it; Gboard `hidden=true`; the first field after the unlock shows HeliBoard. `am force-stop helium314.keyboard`: the default **didn't move** (Voice Typing hidden; §6cz's move was to it), so no write-back was needed | not run |
+| K9 internet | **Not run**: needs a HeliBoard asking for `INTERNET` under the pinned key; no such build, and no apktool here to make one. The rule is `KeyboardTest`'s | not run |
+
+**Medium 1 (fix S) - the `keyboard_languages` step can't be done on a phone with the default hardening.** Its Open is
+Android's `LOCALE_SETTINGS` (`launcher/app/src/main/java/com/kidslauncher/mdm/setup/SetupSteps.kt:174-177`), but
+`DISALLOW_CONFIG_LOCALE` is on by default (`server/src/models.rs:433`, `launcher/.../server/Hardening.kt:42`) and no
+hardening restriction is lifted in a pause (`Hardening.kt:37`): the page says "Blocked by work policy" on 14 and 16. The
+how-lines ("Add English (or Norsk bokmål). …", `launcher/app/src/main/res/values/strings.xml:1068`; the PWA's
+`setup.how.keyboard_languages`, `server/src/i18n/en.json:5001`) don't say so; only Advanced › Restrictions › "Block
+language changes" off (then on again) lets the parent through. Without it there is no Norwegian layout, so the
+dictionary's suggestions don't show either. Fix: lift `CONFIG_LOCALE` in the pause and the setup hold (beside their
+other lifts), or name the switch in the how-lines - the owner's choice. The setup hold wasn't tried; it keeps the same
+hardening.
+
+**Low 1 (doc, XS) - the first `keyboard` reading waits for the next report.** The sync that installs HeliBoard sends
+its report before the install (16: the report at 18:13:00, the install 18:13:02), so the PWA has no `keyboard` reading
+until the next sync (18:17:54 here, made by a pause; else the backstop). Worth a line in `docs/setup/heliboard.md` if
+the owner sees it on the Jelly; a report after the keyboard pass would close it.
+
+**Low 2 (doc, XS) - the hide doesn't always switch Gboard off.** On 16 the first hide logged `Input method uninstalled,
+disabling: …latin.LatinIME`; after a pause in which Gboard was switched on, the relock hid it but
+`enabled_input_methods` kept it (`ime list -s` leaves it out while hidden); on 14 no hide removed it, the first neither.
+So in the next pause Gboard comes back **switched on**, and `docs/setup/heliboard.md:20` ("Gboard is back but switched
+off") and `docs/notes/launcher/keyboard.md:30` ("they come back switched off") hold only on 16 before any pause. A
+Device Owner can't write `ENABLED_INPUT_METHODS`; the fix is the two lines' words.
+
+Seen, not findings:
+- **The sixth observer write** leaves Play services' autofill proxy as the default until the next apply: a field shows
+  "Autofill with Google" (Passwords, Payment methods), no keys; its ← went back to HeliBoard. 55 s later it was still
+  the default; the next apply comes with the next sync.
+- **The dictionary in a pause where the parent picked Gboard** (16): HeliBoard's dialog over its wizard, and after OK
+  "Setting up HeliBoard › Switch to HeliBoard"; the dictionary stored. With HeliBoard the default (14) OK leads to its
+  settings' main screen, as §6cz.
+- **Bedtime's exceptions list HeliBoard**: a verified HeliBoard is never suspended, so that switch changes nothing.
+- On 14 `ime list -a -s` before the install listed Gboard alone (Voice Typing was in `enabled_input_methods`).
+
+Jelly Star checks left for the owner: K1 (tick -> the default within the apply, a field shows HeliBoard), K2 (Gboard
+and Speech Services hidden, the switcher and the held space bar, `selected_spell_checker`), K2b (`settings put secure
+default_input_method <Gboard's id>` and the autofill keyboard -> HeliBoard back in about half a second), K5 (Ordbok ›
+Open, OK, Back, Done, Norwegian suggestions - after Medium 1's switch), `adb shell ime list -a -s` for its OEM
+keyboards, and whether Android 16 greys HeliBoard's switch on the keyboard page (restricted settings).
+
+Each emulator was shut down (`sync`, `emu kill`) right after its last row (16 at 18:33:58, 14 at 18:41:27 UTC), the lock
+released, the server stopped, and the AVD copies and the cargo target dir deleted.

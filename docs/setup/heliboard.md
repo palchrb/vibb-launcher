@@ -17,7 +17,7 @@ as TalkBack is on), and puts HeliBoard back at once if the default moves. No swi
 ## Good to know
 
 - With Gboard hidden the phone has no spell checker; HeliBoard still suggests and corrects.
-- In a pause Gboard is back but switched off; switching to it in Android's Settings lasts until the pause ends.
+- In a pause Gboard is back - switched off, or still on if it was on before (hiding doesn't always switch it off: never on 14, and not on 16 after a pause where it was on; a Device Owner can't write that setting, emulator.md §6da); Vibb keeps HeliBoard the default either way, and switching to Gboard lasts until the pause ends.
 - "HeliBoard ber om nett": a release asking for the internet - Vibb uses the phone's own keyboard until a release
   without it. "HeliBoard har feil nøkkel": remove it and install it from Apps.
 - The kid may open HeliBoard's own settings (theme, layout, languages); a removed language or dictionary is put back
