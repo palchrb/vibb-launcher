@@ -12,7 +12,9 @@ as TalkBack is on), and puts HeliBoard back at once if the default moves. No swi
    - Tastatur, if listed (a first install inside a pause): Åpne › HeliBoard on.
    - Ordbok: Åpne. Vibb fetches the Norwegian dictionary through the server; HeliBoard asks "Add dictionary" - OK,
      then Back, then Gjort.
-   - Tastaturspråk, if listed: Åpne › add English (or Norsk bokmål). A long press on the space bar switches.
+   - Tastaturspråk, if listed (only when the phone's language isn't the one you want): first turn off "Lås telefonens
+     språk" (Device › Advanced › Restrictions), then Åpne › add English (or Norsk bokmål), then turn it back on. A long
+     press on the space bar switches.
 
 ## Good to know
 
