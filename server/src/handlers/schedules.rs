@@ -1913,7 +1913,11 @@ pub(crate) fn group_rows(
                 let (value, alarm) = match (limit, mine) {
                     _ if group.days.iter().all(Option::is_none) => (None, false),
                     (None, _) => (words("device.time.no_limit"), false),
-                    (Some(0), _) => (words("device.groups.not_today"), false),
+                    // Design 153 §3a: a 0 day is "Not today" until a lift gives it extra minutes; then it reads as
+                    // any limited day (0 + the extra).
+                    (Some(0), r) if r.is_none_or(|r| r.extra_minutes == 0) => {
+                        (words("device.groups.not_today"), false)
+                    }
                     (Some(limit), Some(r)) if r.used_minutes >= limit + r.extra_minutes => {
                         (words("device.groups.used_up"), false)
                     }

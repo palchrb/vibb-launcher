@@ -579,10 +579,13 @@ async fn policy_json_keys_snapshot() {
     // rows (`time_request::the_contract_policies`), which the launcher decodes.
     // Design 139 §5.2: `groups` always (`[]` when none); a group's keys and a group lift's `group_id` are pinned by
     // `app_groups.json` (`tests::app_groups`), which the launcher decodes.
+    // Design 153 §5.6: `group_answers` always (`[]` when none); an entry's keys are pinned by `time_request.json`'s
+    // `policy_group_*` rows (`time_request::the_contract_group_policies`), which the launcher decodes.
     assert_eq!(
         time_keys,
         [
             "daily_budget_minutes",
+            "group_answers",
             "groups",
             "lifts",
             "request_answers",
@@ -590,6 +593,7 @@ async fn policy_json_keys_snapshot() {
         ]
     );
     assert_eq!(time_policy["groups"], serde_json::json!([]));
+    assert_eq!(time_policy["group_answers"], serde_json::json!([]));
     assert_eq!(time_policy["request_answers"], serde_json::json!(true));
     // The launcher's TimeRule DTO: a rule's keys (`calendar_allowed` since 0119, Kalender usable
     // during the rule - the launcher's default is false;

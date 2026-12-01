@@ -55,6 +55,29 @@ sealed interface AskNote {
     data object None : AskNote
 }
 
+/**
+ * Design 153 (QA M1): whose request a note speaks of - screen time ([Screen]: `time_policy.answer`, the `budget` lifts)
+ * or one app group ([Group]: its `group_answers` entry, its own `group` lifts). Every reader of an answer or a gift
+ * takes it, so a group's sheet never shows screen time's answer and the shade never shows a group's.
+ */
+sealed interface AskSource {
+    data object Screen : AskSource
+
+    data class Group(val id: Long) : AskSource
+
+    /** The answer this source reads from [policy]. */
+    fun answer(policy: TimePolicy?): TimeAnswer? = when (this) {
+        Screen -> policy?.answer
+        is Group -> policy?.groupAnswers?.firstOrNull { it.groupId == id }
+    }
+
+    /** A lift of this source's own: a `budget` lift for screen time, a `group` lift of this group. */
+    fun owns(lift: Lift): Boolean = when (this) {
+        Screen -> lift.target == TARGET_BUDGET
+        is Group -> lift.target == TARGET_GROUP && lift.groupId == id
+    }
+}
+
 /** Where a note shows (D12): the shade (the panel's note line, the plain notice's text) only for
  * [ANSWER_NOTE_SHADE_MS] after the answer; the time-rule screen for as long as it is today's newest. */
 enum class NoteSurface { SHADE, SCREEN }
@@ -115,19 +138,26 @@ fun askPart(state: RequestState): AskPart = when (state) {
  * The note (§14.3's table): Pending "sender …" ("sendes når …" from [SENDING_OFFLINE_MS]); Waiting "venter på svar";
  * Answered its answer; Capped the policy's answer of today, if any; Idle time a parent gave without a request
  * ([givenLift], D10). An answer or a gift shows in the shade for [ANSWER_NOTE_SHADE_MS] after it (D12), on the screen
- * as long as it is today's (a gift from [dayStartMs] on).
+ * as long as it is today's (a gift from [dayStartMs] on). [source] (design 153) names whose answer and gifts count.
  */
-fun askNote(state: RequestState, policy: TimePolicy?, nowMs: Long, surface: NoteSurface, dayStartMs: Long? = null): AskNote {
+fun askNote(
+    state: RequestState,
+    policy: TimePolicy?,
+    nowMs: Long,
+    surface: NoteSurface,
+    dayStartMs: Long? = null,
+    source: AskSource = AskSource.Screen,
+): AskNote {
     fun shown(atMs: Long) = surface == NoteSurface.SCREEN || (atMs > 0 && nowMs < atMs + ANSWER_NOTE_SHADE_MS)
     val answered = when (state) {
         is RequestState.Pending -> return AskNote.Sending(state.atMs, offline = nowMs - state.atMs >= SENDING_OFFLINE_MS)
         is RequestState.Waiting -> return AskNote.Waiting(state.atMs)
         is RequestState.Answered -> state
-        RequestState.Capped -> policy?.answer?.let { answerState(it, policy, canAskAgain = false) }
+        RequestState.Capped -> source.answer(policy)?.let { answerState(it, policy, canAskAgain = false) }
         RequestState.Idle -> {
-            val lift = givenLift(policy) ?: return AskNote.None
+            val lift = givenLift(policy, source) ?: return AskNote.None
             val today = if (surface == NoteSurface.SCREEN) dayStartMs != null && lift.atMs >= dayStartMs else shown(lift.atMs)
-            return if (today) AskNote.Given(liftBy(lift, policy), lift.minutes) else AskNote.None
+            return if (today) AskNote.Given(liftBy(lift, policy, source), lift.minutes) else AskNote.None
         }
     } ?: return AskNote.None
     if (!shown(answered.atMs)) return AskNote.None
@@ -139,18 +169,19 @@ fun askNote(state: RequestState, policy: TimePolicy?, nowMs: Long, surface: Note
 }
 
 /**
- * Time a parent gave without a request (D10, QA R2-L2): the newest screen-time lift of the PWA - `budget`, a positive
- * id (never design 93's twins), no `phone_key` (never design 98's parent-code pause) - that says when it was given (a
- * server from design 100 on).
+ * Time a parent gave without a request (D10, QA R2-L2): the newest lift of the PWA for [source] (design 153: `budget`
+ * for screen time, the group's own `group` lifts for a group) - a positive id (never design 93's twins), no
+ * `phone_key` (never design 98's parent-code pause) - that says when it was given (a server from design 100 on).
  */
-fun givenLift(policy: TimePolicy?): Lift? =
+fun givenLift(policy: TimePolicy?, source: AskSource = AskSource.Screen): Lift? =
     policy?.lifts.orEmpty()
-        .filter { it.target == TARGET_BUDGET && it.id > 0 && it.phoneKey == null && it.atMs > 0 && it.minutes > 0 }
+        .filter { source.owns(it) && it.id > 0 && it.phoneKey == null && it.atMs > 0 && it.minutes > 0 }
         .maxWithOrNull(compareBy<Lift>({ it.atMs }, { it.id }))
 
-/** Who gave [lift]: the answer's name when the lift answered a request (its snapshot, QA R2-L10), else the lift's. */
-fun liftBy(lift: Lift, policy: TimePolicy?): String? =
-    policy?.answer?.takeIf { it.liftId == lift.id }?.let { cleanBy(it.by) } ?: cleanBy(lift.by)
+/** Who gave [lift]: the [source]'s answer's name when the lift answered its request (its snapshot, QA R2-L10), else
+ * the lift's. */
+fun liftBy(lift: Lift, policy: TimePolicy?, source: AskSource = AskSource.Screen): String? =
+    source.answer(policy)?.takeIf { it.liftId == lift.id }?.let { cleanBy(it.by) } ?: cleanBy(lift.by)
 
 /** A display name as shown: trimmed, blank = none (D11). */
 fun cleanBy(by: String?): String? = by?.trim()?.takeIf { it.isNotEmpty() }
@@ -160,13 +191,13 @@ fun cleanBy(by: String?): String? = by?.trim()?.takeIf { it.isNotEmpty() }
  * was): a Pending request's [SENDING_OFFLINE_MS] mark, the end of an answer's or a gift's [ANSWER_NOTE_SHADE_MS].
  * `null`: none ahead. The boundary alarm re-posts the shade and re-renders the time-rule screen then.
  */
-fun noteChangeMs(state: RequestState, policy: TimePolicy?, nowMs: Long): Long? {
+fun noteChangeMs(state: RequestState, policy: TimePolicy?, nowMs: Long, source: AskSource = AskSource.Screen): Long? {
     val at = when (state) {
         is RequestState.Pending -> state.atMs + SENDING_OFFLINE_MS
         is RequestState.Waiting -> null
         is RequestState.Answered -> state.atMs.takeIf { it > 0 }?.plus(ANSWER_NOTE_SHADE_MS)
-        RequestState.Capped -> policy?.answer?.atMs?.takeIf { it > 0 }?.plus(ANSWER_NOTE_SHADE_MS)
-        RequestState.Idle -> givenLift(policy)?.atMs?.plus(ANSWER_NOTE_SHADE_MS)
+        RequestState.Capped -> source.answer(policy)?.atMs?.takeIf { it > 0 }?.plus(ANSWER_NOTE_SHADE_MS)
+        RequestState.Idle -> givenLift(policy, source)?.atMs?.plus(ANSWER_NOTE_SHADE_MS)
     }
     return at?.takeIf { it > nowMs }
 }

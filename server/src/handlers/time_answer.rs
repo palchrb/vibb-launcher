@@ -2,7 +2,8 @@
 //! "+15 min", "+30 min", "+1 t" or "Nei". One form posts to `/devices/{id}/time-request/answer#ask` (the card's own
 //! group, so `scroll-restore.js` makes it a staying post); the answer lands on `#quick` with its flash, where the card
 //! was. The first parent's answer wins for every parent (`time_answers::write_answer`); the phone learns it from its
-//! policy (`time_policy.answer`).
+//! policy (`time_policy.answer`). Design 153: a group's request has its own card (`#ask-g{gid}`) posting here too; its
+//! yes is always a `group` lift for that group (`time_policy.group_answers`).
 
 use std::collections::HashMap;
 
@@ -16,7 +17,7 @@ use crate::display_time::Zone;
 use crate::i18n::Lang;
 use crate::models::AdminUser;
 use crate::security::{self, CurrentAdmin};
-use crate::time_answers::{self, Given, Need, Standing};
+use crate::time_answers::{self, Given, Need, Standing, Target};
 
 /// The security log's line for a parent's "Nei" (after its commit); a yes is the lift's own line.
 async fn no_line(state: &AppState, admin: &AdminUser, id: i64) {
@@ -38,8 +39,8 @@ async fn no_line(state: &AppState, admin: &AdminUser, id: i64) {
 
 /// What the answer did.
 enum Outcome {
-    /// Written: the lift's target for a yes.
-    Done(Given, &'static str),
+    /// Written: the lift's target for a yes, and the group's name for a group's (design 153).
+    Done(Given, &'static str, Option<String>),
     /// Nothing written: why.
     Stale(Standing),
 }
@@ -49,7 +50,9 @@ enum Outcome {
 /// written - screen time, or a pause of every rule when a rule locks (D9, decided now from the phone's fresh report,
 /// else the request's own state: QA R2-M2) -; the answer row (a second parent's conflicts and rolls back); the answer
 /// in the event's params. After the commit the security line and the nudge. A stale card writes nothing and says
-/// why; an unknown request is a 404.
+/// why; an unknown request is a 404. Design 153 D4: a group's request (the target the SQL matched, QA L3) is answered
+/// with a `group` lift for its group whatever locks the phone - never screen time, never a rule pause; its group gone
+/// meanwhile is "no longer open".
 pub async fn answer(
     State(state): State<AppState>,
     Path(id): Path<i64>,
@@ -85,15 +88,33 @@ pub async fn answer(
     };
     let written = async {
         let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
-        let open = match time_answers::standing(&mut tx, id, request, day_start).await? {
-            Standing::Open(open) => open,
-            other => {
-                tx.rollback().await?;
-                return Ok::<_, sqlx::Error>(Outcome::Stale(other));
+        let (open, asked_for) =
+            match time_answers::standing(&mut tx, id, request, day_start).await? {
+                Standing::Open(open, target) => (open, target),
+                other => {
+                    tx.rollback().await?;
+                    return Ok::<_, sqlx::Error>(Outcome::Stale(other));
+                }
+            };
+        let mut group_name = None;
+        let (given, target) = match (minutes, asked_for) {
+            (Some(minutes), Target::Group(gid)) => {
+                let Some((lift_id, name)) = crate::handlers::lifts::insert_group_lift(
+                    &mut tx,
+                    id,
+                    gid,
+                    minutes,
+                    &admin.username,
+                )
+                .await?
+                else {
+                    tx.rollback().await?;
+                    return Ok(Outcome::Stale(Standing::Gone));
+                };
+                group_name = Some(name);
+                (Given::Yes { lift_id, minutes }, "group")
             }
-        };
-        let (given, target) = match minutes {
-            Some(minutes) => {
+            (Some(minutes), Target::Screen) => {
                 let asked = open.params.as_ref().map(|p| p.state.as_str());
                 let target = match time_answers::need(fresh.as_ref(), asked, &zone, now) {
                     Need::Rules { .. } => "rule",
@@ -111,26 +132,34 @@ pub async fn answer(
                 .await?;
                 (Given::Yes { lift_id, minutes }, target)
             }
-            None => (Given::No, ""),
+            (None, _) => (Given::No, ""),
         };
         if !time_answers::write_answer(&mut tx, id, request, given, &admin).await? {
             tx.rollback().await?;
             return Ok(Outcome::Stale(Standing::Answered));
         }
         tx.commit().await?;
-        Ok(Outcome::Done(given, target))
+        Ok(Outcome::Done(given, target, group_name))
     };
     let outcome = match written.await {
         Ok(outcome) => outcome,
         Err(err) => return server_error(lang, err),
     };
     let done = match outcome {
-        Outcome::Done(Given::Yes { minutes, .. }, target) => {
-            crate::handlers::lifts::lift_line(&state, &admin, id, target, None, minutes).await;
+        Outcome::Done(Given::Yes { minutes, .. }, target, group) => {
+            crate::handlers::lifts::lift_line(
+                &state,
+                &admin,
+                id,
+                target,
+                group.as_deref(),
+                minutes,
+            )
+            .await;
             let _ = state.command_notify.send(id);
             if target == "rule" { "pause" } else { "extra" }
         }
-        Outcome::Done(Given::No, _) => {
+        Outcome::Done(Given::No, _, _) => {
             no_line(&state, &admin, id).await;
             let _ = state.command_notify.send(id);
             // §14.7: the launcher shows "Nei" and the name.
@@ -141,7 +170,7 @@ pub async fn answer(
         }
         Outcome::Stale(Standing::Answered) => "answered_already",
         Outcome::Stale(Standing::Gone) => "request_gone",
-        Outcome::Stale(Standing::AskedAgain | Standing::Open(_)) => "asked_again",
+        Outcome::Stale(Standing::AskedAgain | Standing::Open(..)) => "asked_again",
     };
     // Code QA L6: "… har allerede svart." names who answered this very card's request.
     let request = if done == "answered_already" {

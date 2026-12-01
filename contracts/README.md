@@ -67,7 +67,7 @@ Prose written before 2026-11-25 names `server/testdata/<file>` (and the apps' co
 | `core/shortcuts.json` | 99 | by hand | server `tests::shortcuts`; launcher `ShortcutsTest` |
 | `core/sms_contract.json` | 77 §7, 80, 82, 83 | by hand | server `sms::tests`, `tests::sms`; launcher `SmsContractTest` |
 | `core/status_heartbeat.json` | 95 §3.5 | by hand | server `tests::status_heartbeat`; launcher `StatusReportsTest` |
-| `core/time_request.json` | r13 §2.5, 100 §14.5 | by hand | server `tests::time_request`; launcher `TimeRequestsTest` |
+| `core/time_request.json` | r13 §2.5, 100 §14.5, 153 §6 | by hand | server `tests::time_request`; launcher `TimeRequestsTest`, `GroupAskTest` |
 | `core/time_status_report.json` | 34 P13, 139 | by hand | server `tests::devices_list`; launcher `TimeStateZoneTest` |
 | `core/unified_push.json` | 108, 108b, 115 | by hand | server `tests::unified_push`; launcher `UnifiedPushContractTest` |
 | `core/weather.json` | 75 §7.1 | `WEATHER_CONTRACT_WRITE=1` (`weather::tests`) | server `weather::tests`; launcher `WeatherContractTest` |

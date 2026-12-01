@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Design 139 §4.3: a used-up app group's sheet, from a dimmed tile - the group's name, one line ("Brukt opp i dag",
-     "Ikke i dag", "Kan ikke telle nå"), Lukk. Swipe down closes it. No ask in v1 (Q3 (b)). -->
+     "Ikke i dag", "Kan ikke telle nå"), Lukk. Swipe down closes it. Design 153 §4.3: between the line and Lukk the
+     time-rule screen's ask block (`AskBlock`, the sheet's look): "Be om mer tid", the request's note, "Spør igjen" or
+     the day's cap; gone where a yes couldn't open the group. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
@@ -34,8 +36,57 @@
         android:layout_height="wrap_content"
         android:layout_marginStart="2dp"
         android:layout_marginTop="4dp"
+        android:accessibilityLiveRegion="polite"
         android:textColor="@color/kid_core"
         android:textSize="17sp" />
+
+    <LinearLayout
+        android:id="@+id/app_group_ask"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/app_group_ask_line"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="2dp"
+            android:layout_marginBottom="12dp"
+            android:accessibilityLiveRegion="polite"
+            android:fontFamily="@font/nunito_bold"
+            android:textColor="@color/kid_core"
+            android:textSize="16sp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/app_group_ask_button"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:accessibilityLiveRegion="polite"
+            android:fontFamily="@font/nunito_extrabold"
+            android:gravity="center"
+            android:minHeight="52dp"
+            android:paddingStart="20dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="20dp"
+            android:paddingBottom="10dp"
+            android:textSize="17sp"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/app_group_ask_capped"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="2dp"
+            android:accessibilityLiveRegion="polite"
+            android:fontFamily="@font/nunito_bold"
+            android:text="@string/lock_ask_capped"
+            android:textColor="@color/kid_core_dim"
+            android:textSize="16sp"
+            android:visibility="gone" />
+    </LinearLayout>
 
     <TextView
         android:id="@+id/app_group_close"

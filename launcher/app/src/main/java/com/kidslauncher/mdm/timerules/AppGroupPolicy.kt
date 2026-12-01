@@ -15,14 +15,17 @@ enum class GroupStatus(val closes: Boolean) {
     NO_LIMIT(false),
     /** The limit and its extra minutes are used up. */
     USED_UP(true),
-    /** Today's limit is 0 (D3): closed all day. */
+    /** Today's limit is 0 (D3) and no extra minutes (design 153 §3a): closed all day. A 0 day with a lift's extra
+     * minutes is counted as any limited day (`0 + extra`). */
     NOT_TODAY(true),
     /** D6: no usage access, an unreadable ledger or a read that failed - the time can't be counted, so it closes. */
     CANT_COUNT(true),
 }
 
 /** One group today: its [limitMinutes] (`null`: none), [usedMs] and [extraMinutes] from the ledger, its [status], and
- * whether a pause or the override [lifted] it (D9: they lift groups; the time still counts, D10). */
+ * whether a pause or the override [lifted] it (D9: they lift groups; the time still counts, D10). Design 153 §3a:
+ * [askable] - a yes's minutes would open it (used up, or a 0 day whose days read and whose time can be counted), set
+ * by [groupStates]; the sheet's ask reads it (`groupAsk`). */
 data class GroupState(
     val id: Long,
     val name: String,
@@ -32,6 +35,7 @@ data class GroupState(
     val extraMinutes: Int,
     val status: GroupStatus,
     val lifted: Boolean = false,
+    val askable: Boolean = false,
 ) {
     /** The group's apps are suspended now. */
     val closed: Boolean get() = status.closes && !lifted
@@ -86,14 +90,18 @@ fun groupStates(
         val limit = groupLimitFor(g, date)
         val used = ledger.groupUsedMs[g.id] ?: 0L
         val extra = ledger.groupExtraMinutes[g.id] ?: 0
+        // Design 153 §3a: a 0 day opens with extra minutes (a parent's yes, Quick actions' group lift), today only; a
+        // day list that doesn't read stays closed whatever the extra (D6, fail closed).
+        val readDays = g.days.size == 7
         val status = when {
             limit == null -> GroupStatus.NO_LIMIT
-            limit == 0 -> GroupStatus.NOT_TODAY
+            limit == 0 && (extra == 0 || !readDays) -> GroupStatus.NOT_TODAY
             cantCount -> GroupStatus.CANT_COUNT
             used >= (limit + extra) * 60_000L -> GroupStatus.USED_UP
             else -> GroupStatus.OPEN
         }
-        GroupState(g.id, g.name, g.apps.filterNot { neverGrouped(it, music) }.toSet(), limit, used, extra, status, lifted)
+        val askable = status == GroupStatus.USED_UP || (status == GroupStatus.NOT_TODAY && readDays && !cantCount)
+        GroupState(g.id, g.name, g.apps.filterNot { neverGrouped(it, music) }.toSet(), limit, used, extra, status, lifted, askable)
     }
 }
 

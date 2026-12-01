@@ -1152,6 +1152,9 @@ async fn build_time_policy(
         crate::time_answers::phone_day_start(&state.db, policy.device_id, chrono::Utc::now())
             .await?;
     let answer = crate::time_answers::policy_answer(&state.db, policy.device_id, day_start).await?;
+    // Design 153 §5.6: the groups' answers of the same day.
+    let group_answers =
+        crate::time_answers::policy_group_answers(&state.db, policy.device_id, day_start).await?;
     // Design 139 §5.2: a stored group that doesn't read is a 500, never fewer groups.
     let groups = crate::app_groups::policy_groups(
         &crate::app_groups::of_device(&state.db, policy.device_id).await?,
@@ -1163,6 +1166,7 @@ async fn build_time_policy(
         lifts,
         request_answers: true,
         answer,
+        group_answers,
         groups,
     })
 }
@@ -3559,16 +3563,19 @@ pub async fn power(
 pub const TIME_REQUEST_BODY_LIMIT: usize = 1024;
 
 /// The phone's request for more screen time (design r13 §2.5, `contracts/core/time_request.json`'s
-/// `request`): its own `id` (16-64 lowercase hex, the event's key) and when the kid asked.
+/// `request`): its own `id` (16-64 lowercase hex, the event's key) and when the kid asked. Design 153: with
+/// `group_id` (`request_group`) it asks for more time for one of the phone's app groups.
 #[derive(Debug, serde::Deserialize)]
 pub struct TimeRequestBody {
     pub id: String,
     pub asked_at_ms: i64,
+    #[serde(default)]
+    pub group_id: Option<i64>,
 }
 
 /// The answer (`time_request.json`'s `answers`): taken, or not with why - `capped` (the day's
-/// [crate::parent_events::EXTRA_TIME_REQUESTS_A_DAY] were asked already) or `stale` (asked before
-/// the server zone's today).
+/// [crate::parent_events::EXTRA_TIME_REQUESTS_A_DAY] were asked already), `stale` (asked before
+/// the server zone's today) or `gone` (design 153: a `group_id` that isn't one of the phone's groups).
 #[derive(Debug, PartialEq, Eq, serde::Serialize)]
 pub struct TimeRequestAnswer {
     pub accepted: bool,
@@ -3589,6 +3596,17 @@ impl TimeRequestAnswer {
         accepted: false,
         reason: Some("stale"),
     };
+    pub const GONE: TimeRequestAnswer = TimeRequestAnswer {
+        accepted: false,
+        reason: Some("gone"),
+    };
+}
+
+/// What the intake did with a request (design 153 adds [Intake::Gone]).
+enum Intake {
+    Capped,
+    Gone,
+    Taken { raised: bool },
 }
 
 /// The phone's own zone (qa-r13-rule-card-code Q-2; design 75 D12): its IANA zone from its report
@@ -3603,6 +3621,19 @@ pub fn phone_zone(
         .map(crate::display_time::Zone::from_setting)
         .filter(|zone| !zone.is_fallback())
         .unwrap_or(*setup)
+}
+
+/// Design 153 §5.1 (revision 3): the group's limit on `today` (the phone's) is 0 - "Ikke i dag", so a yes opens a day
+/// the parent closed. Days that don't read are not (`state` `group`).
+pub fn group_closed_today(days_json: &str, today: chrono::NaiveDate) -> bool {
+    use chrono::Datelike;
+    crate::time_rules::parse_budget(days_json)
+        .ok()
+        .and_then(|days| {
+            days.get(today.weekday().num_days_from_monday() as usize)
+                .copied()
+        })
+        == Some(Some(0))
 }
 
 /// A request id: 16-64 lowercase hex characters (the phone's 32 from `SecureRandom`).
@@ -3624,7 +3655,10 @@ pub fn time_request_id_ok(id: &str) -> bool {
 /// request is no fourth), pushed only while it is news (asked under 30 min ago at intake), to every
 /// parent with "Asks for more time" on; a stored one closes the day's other open requests
 /// (`superseded`, design 100 §14.4). Where the phone stood comes from its own latest report, when
-/// that is at most 15 minutes old.
+/// that is at most 15 minutes old. Design 153: a request with `group_id` names one of the phone's app groups, read in
+/// the same transaction (another phone's, a deleted one: `gone`, nothing stored); it is stored with the group's id and
+/// name and `state` `group` (`group_not_today` when the group's limit on the phone's today is 0), and supersedes only
+/// its own group's open request; the cap counts every target and goes first.
 pub async fn time_request(
     State(state): State<AppState>,
     Extension(AuthedDevice(device)): Extension<AuthedDevice>,
@@ -3690,39 +3724,82 @@ pub async fn time_request(
         .await?;
         if earlier >= EXTRA_TIME_REQUESTS_A_DAY {
             tx.rollback().await?;
-            return Ok::<Option<bool>, sqlx::Error>(None);
+            return Ok::<Intake, sqlx::Error>(Intake::Capped);
         }
+        // Design 153 §5.1: the group, read in this transaction - one of this phone's, or `gone`.
+        let group = match request.group_id {
+            None => None,
+            Some(gid) => {
+                let row: Option<(String, String)> = sqlx::query_as(
+                    "SELECT name, days_json FROM app_groups WHERE id = ? AND device_id = ?",
+                )
+                .bind(gid)
+                .bind(device.id)
+                .fetch_optional(&mut *tx)
+                .await?;
+                let Some((name, days_json)) = row else {
+                    tx.rollback().await?;
+                    return Ok(Intake::Gone);
+                };
+                Some((gid, name, group_closed_today(&days_json, day.today(now))))
+            }
+        };
         let push = if now - asked < chrono::Duration::minutes(EXTRA_TIME_NEWS_MINUTES) {
             Push::Now
         } else {
             Push::No
         };
-        let event = parent_events::extra_time_request(
-            device.id,
-            &phone.name,
-            &request.id,
-            asked,
-            &ask,
-            push,
-        );
+        let (event, target) = match &group {
+            None => (
+                parent_events::extra_time_request(
+                    device.id,
+                    &phone.name,
+                    &request.id,
+                    asked,
+                    &ask,
+                    push,
+                ),
+                crate::time_answers::Target::Screen,
+            ),
+            Some((gid, name, not_today)) => (
+                parent_events::extra_time_request_group(
+                    device.id,
+                    &phone.name,
+                    &request.id,
+                    asked,
+                    (*gid, name),
+                    *not_today,
+                    push,
+                ),
+                crate::time_answers::Target::Group(*gid),
+            ),
+        };
         let raised = parent_events::raise(&mut tx, &event).await?.is_some();
         // Design 100 §14.4 (QA R2-L6): only a request stored now closes the day's older open ones - not a retry of
-        // the same id, a capped or stale one, or one `raise` dropped.
+        // the same id, a capped or stale one, or one `raise` dropped. Design 153 D1: only those of its own target.
         if raised {
-            crate::time_answers::supersede(&mut tx, device.id, &request.id, start_of_day).await?;
+            crate::time_answers::supersede(&mut tx, device.id, &request.id, start_of_day, target)
+                .await?;
         }
         tx.commit().await?;
-        Ok(Some(raised))
+        Ok(Intake::Taken { raised })
     };
     match result.await {
-        Ok(None) => {
+        Ok(Intake::Capped) => {
             tracing::info!(
                 device_id = device.id,
                 "a request for more time over the day's cap"
             );
             Json(TimeRequestAnswer::CAPPED).into_response()
         }
-        Ok(Some(raised)) => {
+        Ok(Intake::Gone) => {
+            tracing::info!(
+                device_id = device.id,
+                "a request for more time for an app group the phone doesn't have"
+            );
+            Json(TimeRequestAnswer::GONE).into_response()
+        }
+        Ok(Intake::Taken { raised }) => {
             if raised {
                 state.push.wake();
             }

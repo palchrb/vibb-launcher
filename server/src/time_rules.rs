@@ -164,6 +164,22 @@ pub struct PolicyAnswer {
     pub minutes: Option<i64>,
 }
 
+/// `PolicyResponse.time_policy.group_answers[]` (design 153 §5.6): [PolicyAnswer] for one app group's request, with its
+/// `group_id` - the newest answered request of the phone's day per group.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct PolicyGroupAnswer {
+    pub group_id: i64,
+    pub request_id: String,
+    pub answer: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    pub at_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lift_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minutes: Option<i64>,
+}
+
 /// `PolicyResponse.time_policy` - always sent.
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct TimePolicy {
@@ -174,9 +190,11 @@ pub struct TimePolicy {
     /// Design 100 §14.2 (QA R2-L4: inside `time_policy`, so it caches with the answer): this server answers requests
     /// for more time and closes them only by an answer. Always true.
     pub request_answers: bool,
-    /// The newest answer of the phone's day ([PolicyAnswer]); absent when none.
+    /// The newest answer of the phone's day ([PolicyAnswer]) to a screen-time request (design 153 D8); absent when none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub answer: Option<PolicyAnswer>,
+    /// Design 153 §5.6: the groups' answers ([PolicyGroupAnswer]), always sent (`[]` when none).
+    pub group_answers: Vec<PolicyGroupAnswer>,
     /// Design 139 §5.2: the phone's app groups, always sent (`[]` when none).
     pub groups: Vec<crate::app_groups::PolicyGroup>,
 }

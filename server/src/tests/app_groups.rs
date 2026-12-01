@@ -649,3 +649,217 @@ async fn a_phone_has_at_most_50_groups() {
         crate::app_groups::MAX_GROUPS
     );
 }
+
+/// Design 153: the kid's request for the group `gid` (id made from `n`), asked now: the server's answer.
+async fn ask_for(app: &TestApp, token: &str, n: u32, gid: i64) -> Value {
+    app.request(
+        Method::POST,
+        "/api/devices/time-request",
+        Some(token),
+        Some(json!({
+            "id": format!("{n:032x}"),
+            "asked_at_ms": chrono::Utc::now().timestamp_millis(),
+            "group_id": gid,
+        })),
+    )
+    .await
+    .json()
+}
+
+/// The request's answer row's word, `None` while open.
+async fn answered(app: &TestApp, n: u32) -> Option<String> {
+    sqlx::query_scalar("SELECT answer FROM time_request_answers WHERE request_id = ?")
+        .bind(format!("{n:032x}"))
+        .fetch_optional(&app.db)
+        .await
+        .unwrap()
+}
+
+/// The group form with every day set to `day` (empty: no limit).
+fn group_form<'a>(name: &'a str, app_id: &'a str, day: &'a str) -> Vec<(&'a str, &'a str)> {
+    let mut form = vec![("name", name), ("apps", app_id)];
+    for b in ["b0", "b1", "b2", "b3", "b4", "b5", "b6"] {
+        form.push((b, day));
+    }
+    form
+}
+
+/// Design 153 §8 test 8 (D6, revision 3): a renamed group's card shows the new name; a save that sets today to 0 leaves
+/// the request open and "+15 min" then writes the group lift and the yes; a raised limit leaves it open; a save to no
+/// limit and a delete close it (`superseded`), and the stale card's post then says it is no longer open, nothing
+/// written.
+#[tokio::test]
+async fn a_group_save_or_delete_and_its_open_request() {
+    let app = TestApp::new().await;
+    let cookie = app.admin_cookie_as("mamma", "Mamma").await;
+    let (id, token) = app.enrolled_device("Anna").await;
+    report_apps(
+        &app,
+        &token,
+        &[
+            ("org.example.game", "Game"),
+            ("org.example.puzzle", "Puzzle"),
+        ],
+    )
+    .await;
+    let insert = |name: &'static str, package: &'static str| {
+        let db = app.db.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(
+                "INSERT INTO app_groups (device_id, name, apps_json, days_json) \
+                 VALUES (?, ?, ?, '[60,60,60,60,60,60,60]') RETURNING id",
+            )
+            .bind(id)
+            .bind(name)
+            .bind(json!([package]).to_string())
+            .fetch_one(&db)
+            .await
+            .unwrap()
+        }
+    };
+    let spill = insert("Spill", "org.example.game").await;
+    let film = insert("Film", "org.example.puzzle").await;
+    let accepted = json!({"accepted": true});
+    assert_eq!(ask_for(&app, &token, 1, spill).await, accepted);
+    assert_eq!(ask_for(&app, &token, 2, film).await, accepted);
+    let summary = format!("/devices/{id}");
+    let card = |html: &str, gid: i64| {
+        html.find(&format!("<section id=\"ask-g{gid}\""))
+            .map(|at| html[at..at + html[at..].find("</section>").unwrap()].to_string())
+    };
+    let save = |gid: i64, form: Vec<(&'static str, &'static str)>| {
+        let cookie = cookie.clone();
+        let app = &app;
+        async move {
+            let res = app
+                .request_form(
+                    Method::POST,
+                    &format!("/devices/{id}/time/groups/{gid}"),
+                    Some(&cookie),
+                    &form,
+                )
+                .await;
+            assert_redirect(
+                &res,
+                &format!("/devices/{id}/time/groups/{gid}?saved=1"),
+                Some("group"),
+            );
+        }
+    };
+    let answer = |n: u32, value: &'static str| {
+        let cookie = cookie.clone();
+        let app = &app;
+        async move {
+            app.request_form(
+                Method::POST,
+                &format!("/devices/{id}/time-request/answer"),
+                Some(&cookie),
+                &[("request", &format!("{n:032x}")), ("answer", value)],
+            )
+            .await
+        }
+    };
+    let lifts = || {
+        let db = app.db.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM time_lifts")
+                .fetch_one(&db)
+                .await
+                .unwrap()
+        }
+    };
+
+    // QA L5: renamed after the ask, the card says the new name.
+    save(spill, group_form("Spel", "org.example.game", "60")).await;
+    let html = app.get_page(&summary, &cookie).await.text();
+    assert!(
+        card(&html, spill)
+            .unwrap()
+            .contains("Anna asks for more time for Spel")
+    );
+    // Revision 3: today set to 0 leaves it open; the card's yes then lands as a group lift.
+    save(spill, group_form("Spel", "org.example.game", "0")).await;
+    assert_eq!(answered(&app, 1).await, None);
+    let res = answer(1, "15").await;
+    assert_redirect(&res, &format!("{summary}?done=extra"), Some("quick"));
+    assert_eq!(answered(&app, 1).await.as_deref(), Some("yes"));
+    let lift: (String, Option<i64>, i64) =
+        sqlx::query_as("SELECT target, group_id, minutes FROM time_lifts")
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+    assert_eq!(lift, ("group".to_string(), Some(spill), 15));
+    // A raised limit leaves Film's open; no limit today closes it.
+    save(film, group_form("Film", "org.example.puzzle", "90")).await;
+    assert_eq!(answered(&app, 2).await, None);
+    save(film, group_form("Film", "org.example.puzzle", "")).await;
+    assert_eq!(answered(&app, 2).await.as_deref(), Some("superseded"));
+    let html = app.get_page(&summary, &cookie).await.text();
+    assert!(card(&html, film).is_none());
+    let res = answer(2, "30").await;
+    assert_redirect(&res, &format!("{summary}?done=request_gone"), Some("quick"));
+    assert_eq!(lifts().await, 1, "nothing written");
+    // D6: a delete closes the group's request in its own transaction.
+    assert_eq!(ask_for(&app, &token, 3, spill).await, accepted);
+    let res = app
+        .request_form(
+            Method::POST,
+            &format!("/devices/{id}/time/groups/{spill}/delete"),
+            Some(&cookie),
+            &[],
+        )
+        .await;
+    assert!(res.status.is_redirection());
+    assert_eq!(answered(&app, 3).await.as_deref(), Some("superseded"));
+    let res = answer(3, "no").await;
+    assert_redirect(&res, &format!("{summary}?done=request_gone"), Some("quick"));
+    let html = app.get_page(&summary, &cookie).await.text();
+    assert!(!html.contains("class=\"ask-card\""), "no card left");
+    assert_eq!(lifts().await, 1);
+}
+
+/// Design 153 §8 test 8b (revision 3): a 0 day on Device › Time Rules - "Not today" with no extra minutes; with a
+/// lift's 15 the row reads as any limited day ("5 of 15 min", "Used up"), and closed with time left "Can't count".
+#[tokio::test]
+async fn a_zero_day_opened_by_a_lift_reads_as_a_limited_day() {
+    let app = TestApp::new().await;
+    let cookie = app.admin_cookie().await;
+    let (id, token) = app.enrolled_device("Anna").await;
+    let gid: i64 = sqlx::query_scalar(
+        "INSERT INTO app_groups (device_id, name, apps_json, days_json) VALUES (?, 'Spill', \
+         '[\"org.example.game\"]', '[0,0,0,0,0,0,0]') RETURNING id",
+    )
+    .bind(id)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    let today = crate::display_time::Zone::load(&app.db, crate::i18n::Lang::En)
+        .await
+        .today(chrono::Utc::now())
+        .format("%Y-%m-%d")
+        .to_string();
+    let time = device_page(id, Section::Time);
+    for (used, extra, closed, value) in [
+        (0, 0, true, "data-group-value>Not today<"),
+        (5, 15, false, "data-group-value>5 of 15 min<"),
+        (15, 15, true, "data-group-value>Used up<"),
+        (
+            5,
+            15,
+            true,
+            "text-alarm\" data-group-value>Can&#39;t count<",
+        ),
+    ] {
+        app.post_status(
+            &token,
+            json!({"time_state": {"day": today, "used_minutes": 0, "budget_minutes": null, "extra_minutes": 0,
+                "active_rule_id": null, "active_rule_name": null, "calls_blocked": false, "lock_reason": "NONE",
+                "lifts_active": [], "usage_access": true,
+                "groups": [{"id": gid, "used_minutes": used, "extra_minutes": extra, "closed": closed}]}}),
+        )
+        .await;
+        let html = app.get_page(&time, &cookie).await.text();
+        let groups = section(&html, "groups");
+        assert!(groups.contains(value), "{used}/{extra}/{closed}: {groups}");
+    }
+}

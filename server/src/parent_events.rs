@@ -1990,6 +1990,12 @@ pub struct ExtraTimeParams {
     pub by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub minutes: Option<i64>,
+    /// Design 153 §5.1: a request for one app group - its id and its name at the ask (a snapshot like `phone`); absent
+    /// for screen time. `state` is then `group` or `group_not_today`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 /// The kid's request for more screen time (design r13 §2.6): key the phone's own request `id`, so
@@ -2018,16 +2024,76 @@ pub fn extra_time_request(
         answer: None,
         by: None,
         minutes: None,
+        group_id: None,
+        group: None,
     };
+    extra_time_event(
+        device_id,
+        id,
+        at,
+        &params,
+        format!("/devices/{device_id}#ask"),
+        push,
+    )
+}
+
+/// Design 153 §5.1: the kid's request for more time for one app group (`group`: its id and name at the ask), keyed as
+/// [extra_time_request]; `state` `group`, or `group_not_today` when the group's limit on the phone's today is 0 (a yes
+/// opens a day the parent closed). Target: the group's own card (`#ask-g{gid}`).
+pub fn extra_time_request_group(
+    device_id: i64,
+    phone: &str,
+    id: &str,
+    at: DateTime<Utc>,
+    group: (i64, &str),
+    not_today: bool,
+    push: Push,
+) -> NewEvent {
+    let (group_id, name) = group;
+    let params = ExtraTimeParams {
+        phone: phone.to_string(),
+        at: instant(at),
+        state: if not_today {
+            "group_not_today"
+        } else {
+            "group"
+        }
+        .to_string(),
+        left_minutes: None,
+        rule: None,
+        answer: None,
+        by: None,
+        minutes: None,
+        group_id: Some(group_id),
+        group: Some(name.to_string()),
+    };
+    extra_time_event(
+        device_id,
+        id,
+        at,
+        &params,
+        format!("/devices/{device_id}#ask-g{group_id}"),
+        push,
+    )
+}
+
+fn extra_time_event(
+    device_id: i64,
+    id: &str,
+    at: DateTime<Utc>,
+    params: &ExtraTimeParams,
+    target: String,
+    push: Push,
+) -> NewEvent {
     NewEvent {
         device_id: Some(device_id),
         kind: Kind::ExtraTimeRequest,
         dedup_key: id.to_string(),
         title: String::new(),
         summary: String::new(),
-        target: format!("/devices/{device_id}#ask"),
+        target,
         detail: None,
-        params: Some(serde_json::to_string(&params).expect("strings serialize")),
+        params: Some(serde_json::to_string(params).expect("strings serialize")),
         push_title: String::new(),
         push_body: String::new(),
         happened_at: at,
@@ -2061,11 +2127,20 @@ fn extra_time_told(
                 )
             })
     };
-    let title = titled(
-        lang,
-        &format!("events.extra_time_request.{}.title", form.key()),
-        &p.phone,
-    );
+    // Design 153 §5.5: a group's request names the group ("Anna asks for more time for Spill").
+    let title = match p.group.as_deref() {
+        Some(group) => titled_group(
+            lang,
+            &format!("events.extra_time_request.group.{}.title", form.key()),
+            &p.phone,
+            group,
+        ),
+        None => titled(
+            lang,
+            &format!("events.extra_time_request.{}.title", form.key()),
+            &p.phone,
+        ),
+    };
     if form == Form::Push {
         return (title, push_body(&at, left()));
     }
@@ -2083,6 +2158,8 @@ fn extra_time_told(
             )
             .to_string(),
         ),
+        // Design 153 (revision 3): an ask on a 0 day says so; an ask on a used-up group is the clock alone.
+        "group_not_today" => Some(t(lang, "events.extra_time_request.group_not_today").to_string()),
         _ => None,
     };
     // Design 100 §14.4: the answer, for the other parent too ("… · Mamma ga 30 min", "… · Pappa svarte nei").
@@ -3296,6 +3373,26 @@ fn titled(lang: Lang, key: &str, name: &str) -> String {
     });
     crate::audit::clip(&title, TITLE_MAX).to_string()
 }
+
+/// Design 153 §5.1: a title with the phone's name and an app group's, fitting [TITLE_MAX]: the group cut to its own
+/// limit ([crate::app_groups::MAX_NAME_CHARS]), then the phone's name to what is left - but never under
+/// [GROUP_TITLE_NAME] characters: then the group is cut instead (build note: cutting only the phone's name, as the
+/// design said, left a long group's title no room for the phone at all).
+fn titled_group(lang: Lang, key: &str, name: &str, group: &str) -> String {
+    let words = |n: &str, g: &str| t_params(lang, key, &[("name", n), ("group", g)]);
+    let group = crate::audit::clip(group, crate::app_groups::MAX_NAME_CHARS);
+    let room = TITLE_MAX.saturating_sub(words("", group).chars().count());
+    if room >= GROUP_TITLE_NAME.min(name.chars().count()) {
+        let title = fit_name(name, TITLE_MAX, |n| words(n, group));
+        return crate::audit::clip(&title, TITLE_MAX).to_string();
+    }
+    let name = fit_name(name, GROUP_TITLE_NAME, |n| n.to_string());
+    let title = fit_name(group, TITLE_MAX, |g| words(&name, g));
+    crate::audit::clip(&title, TITLE_MAX).to_string()
+}
+
+/// The phone's name in a group request's title keeps at least this much room (see [titled_group]).
+const GROUP_TITLE_NAME: usize = 16;
 
 /// A zone crossing's words (design 64 §3.4): "Anna arrived at Home" / "14:02", pushed "Anna:
 /// arrived at Home".
@@ -4924,6 +5021,114 @@ mod tests {
             ),
             ("t".to_string(), "s".to_string())
         );
+    }
+
+    /// Design 153 §5.1, §7: a group's request names the group in the inbox, Activity and the push, in both languages;
+    /// its sub-line is the clock alone, "· Not today" for a 0-day ask (never in the push), and the answer suffix as
+    /// screen time's; both names fit the title; the target is the group's card.
+    #[test]
+    fn a_group_request_is_told_with_its_group() {
+        let phone = anna();
+        let at = utc("2026-10-18 15:21:00"); // 17:21 in Oslo
+        let later = utc("2026-10-18 15:30:00");
+        let event = |phone_name: &str, group: &str, not_today: bool| {
+            extra_time_request_group(3, phone_name, "ab12", at, (7, group), not_today, Push::Now)
+        };
+        let tell = |form: Form, lang: Lang, e: &NewEvent| {
+            told_as(
+                form,
+                "extra_time_request",
+                e.title.clone(),
+                e.summary.clone(),
+                e.params.as_deref(),
+                &phone.zone.in_lang(lang),
+                later,
+            )
+        };
+        let used_up = event("Anna", "Spill", false);
+        assert_eq!(used_up.target, "/devices/3#ask-g7");
+        assert_eq!(used_up.dedup_key, "ab12");
+        assert_eq!(
+            tell(Form::Inbox, Lang::En, &used_up),
+            (
+                "Anna asks for more time for Spill".to_string(),
+                "17:21".to_string()
+            )
+        );
+        assert_eq!(
+            tell(Form::Inbox, Lang::Nb, &used_up).0,
+            "Anna ber om mer tid til Spill"
+        );
+        assert_eq!(
+            tell(Form::Push, Lang::En, &used_up),
+            (
+                "Anna: asks for more time for Spill".to_string(),
+                "17:21".to_string()
+            )
+        );
+        assert_eq!(
+            tell(Form::Push, Lang::Nb, &used_up).0,
+            "Anna: ber om mer tid til Spill"
+        );
+        let zero = event("Anna", "Spill", true);
+        assert_eq!(tell(Form::Inbox, Lang::En, &zero).1, "17:21 · Not today");
+        assert_eq!(tell(Form::Inbox, Lang::Nb, &zero).1, "17:21 · Ikke i dag");
+        assert_eq!(
+            tell(Form::Push, Lang::En, &zero).1,
+            "17:21",
+            "the clock alone"
+        );
+        // The answer's suffix, as screen time's.
+        let mut params: ExtraTimeParams =
+            serde_json::from_str(used_up.params.as_deref().unwrap()).unwrap();
+        assert_eq!(params.group_id, Some(7));
+        assert_eq!(params.state, "group");
+        params.answer = Some("yes".into());
+        params.by = Some("Mamma".into());
+        params.minutes = Some(15);
+        let answered = NewEvent {
+            params: Some(serde_json::to_string(&params).unwrap()),
+            ..event("Anna", "Spill", false)
+        };
+        assert_eq!(
+            tell(Form::Inbox, Lang::Nb, &answered),
+            (
+                "Anna ber om mer tid til Spill".to_string(),
+                "17:21 · Mamma ga 15\u{a0}min".to_string()
+            )
+        );
+        // Both long names fit 60: the phone's name keeps 16, the group the rest.
+        let long = event(
+            "Anna Sofie Margrethe Kristine Olsen-Haugen Nordby",
+            "Spill og film og alt annet som tar tid fra lekser og søvn",
+            false,
+        );
+        for form in [Form::Inbox, Form::Push] {
+            let title = tell(form, Lang::En, &long).0;
+            assert!(title.chars().count() <= TITLE_MAX, "{title}");
+            assert!(title.starts_with("Anna Sofie Marg…"), "{title}");
+            assert!(
+                title.contains(" asks for more time for Spill og"),
+                "{title}"
+            );
+            assert!(title.ends_with('…'), "{title}");
+        }
+        // A long phone name beside a short group: the group whole.
+        let title = tell(
+            Form::Inbox,
+            Lang::En,
+            &event(
+                "Anna Sofie Margrethe Kristine Olsen-Haugen Nordby",
+                "Spill",
+                false,
+            ),
+        )
+        .0;
+        assert!(title.ends_with("… asks for more time for Spill"), "{title}");
+        assert!(title.chars().count() <= TITLE_MAX, "{title}");
+        // A screen-time request's params have no group keys.
+        let screen = extra_time_request(3, "Anna", "ab12", at, &TimeAsk::UsedUp, Push::Now);
+        assert!(!screen.params.unwrap().contains("group"));
     }
 
     /// Where the phone stood, from its report: a rule first (its kind), then today's screen time.

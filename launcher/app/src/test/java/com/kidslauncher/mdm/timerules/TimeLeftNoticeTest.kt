@@ -128,6 +128,12 @@ class TimeLeftNoticeTest {
             .filter { Regex("""TimeRequests\.ask\(""").containsMatchIn(it.readText()) }
             .map { it.relativeTo(java).path }.toList()
         assertEquals(listOf("timerules/TimeAsk.kt"), asking)
+        // Design 153 §4.2: a group's one path, beside it - the group sheet's tap through `TimeAsk.askGroupNow`.
+        assertTrue(source("timerules/AppGroupTiles.kt").contains("TimeAsk.askGroupNow(activity, group.id)"))
+        val groupAsking = java.walk().filter { it.isFile && it.extension == "kt" }
+            .filter { Regex("""TimeRequests\.askGroup\(""").containsMatchIn(it.readText()) }
+            .map { it.relativeTo(java).path }.toList()
+        assertEquals(listOf("timerules/TimeAsk.kt"), groupAsking)
     }
 
     /** Q100-H1, Q100-L3: the listeners (the time-rule screen) are told on the main thread, whatever thread the refresh
@@ -141,6 +147,10 @@ class TimeLeftNoticeTest {
         assertEquals(1, Regex("""for \(listener in listeners\)""").findAll(notice).count())
         assertTrue(notice.contains("private val main = android.os.Handler(android.os.Looper.getMainLooper())"))
         assertFalse(body(notice, "fun refreshNow(context: Context)").contains("isRunning"))
+        // Design 153 §4.3 (QA M4): the change key holds the groups' request states, so a group record's write tells an
+        // open group sheet.
+        assertTrue(notice.contains("val seen = Triple(time, state, TimeRequests.groupStates(context, day, policy))"))
+        assertTrue(notice.contains("private var lastSeen: Triple<TimePart, RequestState, Map<Long, RequestState>>? = null"))
     }
 
     /** The body of `fun <signature>`: up to the closing brace at the function's indent. */

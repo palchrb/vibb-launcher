@@ -133,7 +133,8 @@ object AnchorNotice {
 
     /** The same from the parts the screen-time tracker has computed anyway (its minute tick): no snapshot. The poster
      * posts it only while the anchor runs, and only a changed view; Snarveier's Mer tid follows the same notice. A
-     * changed time part or request state also tells the listeners ([addListener], design 100 §8.4). */
+     * changed time part or request state (screen time's or a group's, design 153) also tells the listeners
+     * ([addListener], design 100 §8.4). */
     @Synchronized
     fun refresh(context: Context, budget: BudgetUse?, policy: TimePolicy?, day: String?, nowMs: Long) {
         val state = TimeRequests.state(context, day, policy)
@@ -142,7 +143,9 @@ object AnchorNotice {
             groupWarning,
         )
         AnchorNotification.notice(context, time)
-        val seen = time to state
+        // Design 153 §4.3 (QA M4): the groups' request states too, so a group record's write (the sheet's tap, the
+        // upload's verdict) tells the open group sheet.
+        val seen = Triple(time, state, TimeRequests.groupStates(context, day, policy))
         if (seen != lastSeen) {
             lastSeen = seen
             dispatch()
@@ -156,8 +159,9 @@ object AnchorNotice {
         refresh(context, TimeRulesRuntime.snapshot(context, currentPolicyDecision().policy))
     }
 
-    /** The last time part and request state [refresh] computed: a change is told to the listeners. */
-    private var lastSeen: Pair<TimePart, RequestState>? = null
+    /** The last time part, request state and the groups' request states [refresh] computed: a change is told to the
+     * listeners. */
+    private var lastSeen: Triple<TimePart, RequestState, Map<Long, RequestState>>? = null
 
     private val listeners = java.util.concurrent.CopyOnWriteArrayList<() -> Unit>()
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
