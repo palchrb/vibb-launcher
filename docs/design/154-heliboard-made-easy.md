@@ -1,46 +1,56 @@
 # 154 - HeliBoard made easy
 
-Status: design rev 2, 2026-12-01 (rev 1 966d7f535; its design QA 1H 4M 6L + nits all taken, §13). PLAN 7c, queue
+Status: design rev 3, 2026-12-01 (rev 1 966d7f535; its design QA 1H 4M 6L + nits all taken, §13; rev 3: the owner's
+answers, the streamed dictionary, Voice Typing, the default's observer and step 0's findings, §14). PLAN 7c, queue
 item (5) of 2026-11-22. Launcher + server + contract, no migration, no policy key. Not in the QR setup. Stands on
 HeliBoard's source (tag `v4.2` = F-Droid's suggested 4201, and `v4.3-beta2` = HEAD `106386356`, read 2026-12-01),
 AOSP's `frameworks/base` on `android14-release` (`6e47c7075b91`), `android15-release` (`cc8bb19595c6`),
 `android16-release` (`99b01a65cc4c`) and `android17-release` (`94b4c163b7df`), and Codeberg
-`Helium314/aosp-dictionaries` at `5fc377b7d1bd`. No emulator run yet: step 0 (§9) comes before the build.
+`Helium314/aosp-dictionaries` at `5fc377b7d1bd`. Step 0 (§9) ran on 16 and 14 on 2026-12-01 (emulator.md §6cz):
+P1, P2, P5's second order and P6 pass; its findings are in rev 3.
 
 ## 0. The owner's choices (visible costs first)
 
+**Answered 2026-12-01: Q1 (a), Q2 (a), Q3 (a)** (rev 3). The (b) options are kept below as the record of what was
+offered; the body of this note builds only the (a)s.
+
 **Q1 - HeliBoard the only keyboard, or beside the phone's own?**
-- **(a) Only HeliBoard (recommended).** While HeliBoard is the keyboard, Vibb hides the phone's own keyboards
-  (Gboard on the Jelly Star; a known list, §3.3). Costs you see: no voice typing (Gboard's mic), no Gboard extras
-  (GIFs, translate, stickers), no swipe (Q2); the keyboard switcher has nothing to switch to. The keyboard sends
-  nothing to Google, and Gboard's spell checker, which reads text fields even while another keyboard types (§2.6),
-  goes with Gboard (Android's autofill and system services still see fields, as today). If HeliBoard stops being
+- **(a) Only HeliBoard (recommended; chosen).** While HeliBoard is the keyboard, Vibb hides the phone's own keyboards
+  (Gboard on the Jelly Star; a known list, §3.3) and Google Voice Typing (rev 3: Speech Services by Google, while no
+  accessibility service is on). Costs you see: no voice typing, no Gboard extras
+  (GIFs, translate, stickers), no swipe (Q2), no spell checker (step 0: Android doesn't pick HeliBoard's), and with
+  no accessibility service on, no Google text-to-speech (Speech Services is also the TTS engine: Maps' voice,
+  read-aloud). The switcher has nothing of Gboard's or Voice Typing's to switch to; on Google images it can still list
+  Play services' autofill keyboard, which can't be hidden, so Vibb writes HeliBoard back the moment the default moves
+  (§3.2b). The keyboard sends nothing to Google, and Gboard's spell checker, which reads text fields even while
+  another keyboard types (§2.6), goes with Gboard (Android's autofill and system services still see fields, as today). If HeliBoard stops being
   verified (unticked, another key, an update asking for the network) Vibb brings Gboard back and makes it the keyboard
   before HeliBoard goes (§3.2). In a pause the others are unhidden (the standing rule) but come back switched off -
   the parent switches one on in Android's Settings if needed. **A broken HeliBoard update** (it crashes, but is still
   verified) leaves the phone without a soft keyboard until the parent unticks HeliBoard in the PWA (Vibb then brings
   Gboard back by itself, remotely) or, in a pause, switches Gboard on in Android's Settings; design 90's update wait
   (48 h by default) keeps most bad releases away. Vibb's PIN keypad and Android's lock PIN pad need no keyboard.
-- **(b) Beside the phone's own.** HeliBoard is the default, Gboard stays; the kid can switch with the switcher, and
+- **(b) Beside the phone's own (not chosen).** HeliBoard is the default, Gboard stays; the kid can switch with the switcher, and
   Vibb sets HeliBoard back at the next apply (minutes). Cost: whatever the kid types after a switch goes through
   Gboard, and Gboard's spell checker may keep reading text fields. Also less robust: HeliBoard joins Android's enabled
   list only when the parent switches it on in the flow (in a pause) or at the next reboot (§2.1); until then the
   switcher can't switch back to it.
 
 **Q2 - Swipe (glide typing)?**
-- **(a) Not now (recommended).** No open library exists that HeliBoard can load (§2.5). The NLnet-funded open
+- **(a) Not now (recommended; chosen).** No open library exists that HeliBoard can load (§2.5). The NLnet-funded open
   library is being built by HeliBoard's own author (data gathering ends 2027-01-01); when it ships in HeliBoard, swipe
   comes with a HeliBoard update and no Vibb work.
-- **(b) Google's closed library by hand.** The parent copies `libjni_latinime.so` (from a GApps package) onto the
+- **(b) Google's closed library by hand (not built).** The parent may still do this by hand in a pause - nothing in
+  Vibb is built for it. The parent copies `libjni_latinime.so` (from a GApps package) onto the
   phone and loads it in HeliBoard › Gesture typing in a pause. Vibb never serves it (Google's licence doesn't allow
   it) and can't check it beyond HeliBoard's own checksum. Cost: closed code inside the process that sees every
   keystroke (it has no network: HeliBoard has no INTERNET permission), and a by-hand step per phone.
 
 **Q3 - May the kid open HeliBoard's own settings?**
-- **(a) Yes (recommended).** HeliBoard is allowed (Tillatt), so lock task lets the keyboard's own settings key open
+- **(a) Yes (recommended; chosen).** HeliBoard is allowed (Tillatt), so lock task lets the keyboard's own settings key open
   them: theme, layout, languages, sounds, clipboard. All local - no network, no account. The kid can also remove a
   language or the dictionary; the parent fixes it in the flow. Off Home by default (§3.4), so no stray icon.
-- **(b) No.** Vibb keeps HeliBoard off lock task's list outside a window (as Aurora, design 150 §2.2); the settings key
+- **(b) No (not chosen).** Vibb keeps HeliBoard off lock task's list outside a window (as Aurora, design 150 §2.2); the settings key
   does nothing for the kid, and the parent changes HeliBoard only in a pause. Cost: one more special case in the plan
   (S), and the kid's theme or layout wishes go through the parent.
 
@@ -52,10 +62,11 @@ the Norwegian dictionary is optional and quiet in the setup flow (§3.7).
 The parent adds HeliBoard (`helium314.keyboard`, F-Droid) in Apps and ticks it for the phone. Vibb installs it, and
 from the next apply on makes it the default keyboard by itself - a Device Owner may write `DEFAULT_INPUT_METHOD` on
 14-17 - and (Q1 a) hides the phone's own keyboards, which makes Android switch HeliBoard on (in a pause the parent
-switches it on in the flow instead). The server serves the Norwegian
-bokmål dictionary (pinned by SHA-256); one tap in the setup flow hands it to HeliBoard, which asks "Add dictionary?"
-once (OK). HeliBoard's languages follow Android's language list while nobody changed them in HeliBoard, so Norwegian +
-English is Android's Languages page (an optional flow step), not a PWA setting. No swipe now (Q2). Three setup steps:
+switches it on in the flow instead). The server streams the Norwegian bokmål dictionary through from its pinned
+Codeberg URL (pinned by size and SHA-256, never stored, rev 3); one tap in the setup flow downloads it, checks it and
+hands it to HeliBoard, which asks "Add dictionary?" once (OK, then Back). HeliBoard's languages follow Android's language list while nobody changed them in HeliBoard, so Norwegian +
+English is Android's Languages page (an optional flow step), not a PWA setting; a long press on the space bar switches
+them. No swipe now (Q2). Three setup steps:
 `keyboard` (required, normally done by Vibb itself - an orange line only when something is wrong),
 `keyboard_dictionary` and `keyboard_languages` (optional, quiet). Size **M** in all (launcher M, server S, contract S).
 
@@ -107,7 +118,7 @@ permitted list can never shut out Gboard (a system app): Q1 (a) has to hide it.
 - **Which file:** `dictionaries/main_nb__experimental.dict` (1,133,014 words, next-word data, 2024-07-23; 7,582,271
   bytes, SHA-256 `144907462cf2a4c0d3b7c6e2aa67687a448a3f665ca449072ec433e85ff1b745`, which HeliBoard's own
   `known_dict_hashes.txt` lists). The legacy `main_nb.dict` (171,008 words, 2014, from OpenBoard) states no licence.
-- **Licence - an owner-visible gate before the build (rev 2, QA L3).** The repository is GPL-3.0 (its `LICENSE`);
+- **Licence (rev 2, QA L3; settled in rev 3).** The repository is GPL-3.0 (its `LICENSE`);
   `wordlists/main_nb__experimental.source` says the source word lists are from the Leipzig Corpora Collection
   (wortschatz.uni-leipzig.de) "under CC BY 4.0"; the README adds that the experimental lists were passed through a
   hunspell spellcheck (names fall out). Leipzig's own pages sit behind a bot wall (Anubis proof-of-work) and weren't
@@ -117,9 +128,11 @@ permitted list can never shut out Gboard (a system app): Q1 (a) has to hide it.
   for download are made available under the Creative Commons licence **CC BY**". Two secondary sources (a Danish
   government data catalogue entry, an ACL Anthology page) describe the corpora as CC BY-NC - likely older wording.
   **Result:** the word lists come from the downloadable corpora, so CC BY - one-way compatible with GPL-3.0, with
-  attribution (NOTICE.md). **Gate:** the owner opens the Terms of Usage page once in a browser before step 2 and
-  confirms "CC BY" for downloads. If it says NC, the dictionary is not served (NC is not GPL-compatible); the rest of
-  this design stands and `keyboard_dictionary` is dropped.
+  attribution (NOTICE.md). **Checked by the owner 2026-12-01:** the downloadable corpora are CC BY 4.0 (the site's
+  own data and applications are CC BY-NC); the dictionary is built from the downloadable corpora, so it may be served.
+  The credit goes where the setup credits its other CC BY sources: a paragraph in `NOTICE.md` (as MET's forecast,
+  which the server fetches and the phone shows) and a line on the phone's Open Source Licenses page, in its CC BY
+  block (`legal_info_weather`, followed by `CC-BY-4.0.txt`).
 
 **2.4 Languages: no way in from outside.**
 - HeliBoard exposes one dummy subtype to Android (`res/xml/method_dummy.xml`: "We don't want the subtypes managed by
@@ -134,8 +147,9 @@ permitted list can never shut out Gboard (a system app): Q1 (a) has to hide it.
   locale, best match (`SubtypeSettings.kt` L219-234; v4.2 the same), reloaded on every configuration change
   (`LatinIME.onConfigurationChanged`). `nb` exists (`method.xml` L868: qwerty with å, ø, æ from
   `locale_key_texts/nb.txt`), and so do `en-US`/`en-GB` with built-in dictionaries.
-- So the phone's Android languages "Norsk bokmål" + "English" give HeliBoard nb + en, switched with the space bar,
-  until someone edits the languages inside HeliBoard (then HeliBoard's list rules). A Device Owner can't set the
+- So the phone's Android languages "Norsk bokmål" + "English" give HeliBoard nb + en until someone edits the
+  languages inside HeliBoard (then HeliBoard's list rules). Step 0 (P4): the switch is a **long press on the space
+  bar** (HeliBoard's "Choose input method" list); a swipe on it does nothing. A Device Owner can't set the
   system language list on 14-17 (`LocaleManager.setSystemLocales` is a system API; the provisioning locale extra is
   one locale, at QR time). **Not possible from the PWA**; the parent adds the language on the phone once (§3.6).
 
@@ -166,11 +180,19 @@ permitted list can never shut out Gboard (a system app): Q1 (a) has to hide it.
 - **Switching:** the IME switcher (the nav bar's keyboard button, HeliBoard's language key held, and 16's revamped
   menu, `Flags.imeSwitcherRevamp`, IMMS 16 L1288) lists only enabled IMEs; it is a system window, not an activity,
   so lock task doesn't stop it. Its settings link needs Android's Settings, which the kiosk refuses (hidden on 14-16;
-  on 17 not hideable but lock task refuses it, hardening.md). With Q1 (a) there is nothing to switch to.
+  on 17 not hideable but lock task refuses it, hardening.md). Step 0: both Google images enable **Google Voice Typing**
+  (`com.google.android.tts/…voiceime.VoiceInputMethodService`, Speech Services by Google, a system app that is also
+  the TTS engine) beside Gboard, and the switcher offered "Google Voice Typing" and "HeliBoard" with Gboard hidden. The
+  owner's Jelly also has Play services' `com.google.android.gms/.autofill.service.AutofillInputMethodServiceProxy`
+  enabled with `showInPicker=true` - part of Play services, never hideable. Rev 3 hides Voice Typing (§3.3) and
+  writes HeliBoard back whenever the default moves (§3.2b).
 - **The spell checker:** Android's text services bind one spell checker (`SELECTED_SPELL_CHECKER`, not writable by a
   Device Owner) for every text field, separately from the keyboard. If it is Gboard's, Gboard reads typed words even
-  while HeliBoard types. Hiding Gboard removes its spell checker too; Android then picks another (HeliBoard ships
-  `AndroidSpellCheckerService`) - the gate checks which (K2).
+  while HeliBoard types. Hiding Gboard removes its spell checker too. Step 0 (P2, 14 and 16): Android then picks
+  **none** (`selected_spell_checker` empty, "no available spell checker services found" - HeliBoard's
+  `AndroidSpellCheckerService` is listed but not picked, being non-system); Gboard's comes back with the unhide in a
+  pause. So with Gboard hidden the phone has no spell checker, which is the privacy point; HeliBoard still suggests
+  and corrects as it types.
 
 ## 3. Decisions
 
@@ -200,10 +222,12 @@ suspend/hide loop), diff-only, then the plan:
   the parent to Android's on-screen keyboard page to switch it on (§3.7); outside the window the relock's hide does
   it.
 - **Not verified while `DEFAULT_INPUT_METHOD` is HeliBoard's** (an approved update that asks for the network, the
-  parent's untick, another key - QA M2), in or out of a window, in this order (QA M4, never zero keyboards): (1) the
-  phone's own keyboards unhidden; (2) `DEFAULT_INPUT_METHOD` written to the first of them that is installed (Gboard
-  before AOSP's, §3.3; its id from its `android.view.InputMethod` service); (3) only then does the rest of the pass
-  run - the allowlist's hide or the catalog's uninstall of HeliBoard come later in the same apply or after it. Android
+  parent's untick, another key - QA M2), in or out of a window, in this order (QA M4, never zero keyboards; step 0's
+  P5 showed the order is **required**): (1) the phone's own keyboards unhidden (and Voice Typing); (2)
+  `DEFAULT_INPUT_METHOD` written **explicitly** to the first of the system keyboards that is installed (Gboard before
+  AOSP's, §3.3; its id from its `android.view.InputMethod` service) - never Voice Typing, and never left to Android:
+  in P5's first order Android made Voice Typing the default (listening, the mic on) and kept it after Gboard came
+  back; (3) only then does the rest of the pass run - the allowlist's hide or the catalog's uninstall of HeliBoard come later in the same apply or after it. Android
   enables the new default at the rebuild the unhide causes, or at the latest at the next unlock; until then it is the
   bound keyboard anyway. HeliBoard stays installed while the parent keeps it ticked, but is never made the keyboard
   again until it is verified; the `keyboard` step names why (§3.7).
@@ -222,6 +246,19 @@ suspend/hide loop), diff-only, then the plan:
   installed, switched off); the relock hides again. Nothing here is server-only.
 - A refused or throwing write is logged and remembered (`keyboard_write_refused`, memory) for the step's reading.
 - Unmanaged or calls-only phones (allowlist `null`): nothing.
+- **Something else moving the default** (step 0): `pm clear` of HeliBoard moved it to Gboard, `am force-stop` of a
+  default HeliBoard on 16 to Voice Typing, and the Jelly's Play services autofill keyboard can be picked in the
+  switcher. None is the kid's path but the last; §3.2b writes HeliBoard back at once, and the next apply would too.
+
+**3.2b The default's observer (rev 3, the owner's item 4).** A `ContentObserver` on
+`Settings.Secure.DEFAULT_INPUT_METHOD`, registered once per process (`KeyboardRuntime.watch`, from
+`Application.onCreate`; the setting is readable in direct boot). It acts only on what the last apply decided: the pass
+stores `wanted` = HeliBoard's id when HeliBoard is verified, apps are managed and no window is open, else `null`.
+On a change (debounced 500 ms) it re-reads the window (`OfflineOverride`, `RestrictionsPause`) and the setting, and when
+`wanted` is set and the setting differs, writes `wanted` back with `setSecureSetting` - **at most 5 writes in any 60
+s** (`observerWriteAllowed`, pure), every write logged with what it replaced, the sixth logged once ("budget spent")
+and left to the next apply: no fight loop with something that keeps moving it. Inside a window it does nothing (the
+parent's choice stands, §3.7 L5).
 
 **3.3 The phone's own keyboards (Q1 a) - a known list, never a guess (QA M1).** Rev 1's "every IME package less
 exclusions" would hide Android Accessibility Suite (`com.google.android.marvin.talkback`, which carries TalkBack's
@@ -232,16 +269,27 @@ braille keyboard) whenever TalkBack is off. The hide set is now:
   hidden one is found too);
 - never a package that declares any `AccessibilityService` (enabled or not), never one the parent ticked allowed
   (the allowlist), never Vibb's own or one in `neverRestrict` for another reason;
+- **Google Voice Typing (rev 3, the owner's (a)):** `com.google.android.tts` (Speech Services by Google) joins the hide
+  set **except while any accessibility service is enabled** (`Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES` not
+  empty; unreadable counts as enabled - kept). It is the TTS engine TalkBack speaks with. Spelled out, so neither rule
+  catches the wrong package:
+  - M1's check is per package and literal: *this package itself* declares an `AccessibilityService`
+    (`queryIntentServices(android.accessibilityservice.AccessibilityService)` with `MATCH_DISABLED_COMPONENTS` and
+    `MATCH_UNINSTALLED_PACKAGES`, filtered by package). It runs on the keyboards of the known list only; Android
+    Accessibility Suite (`com.google.android.marvin.talkback`, TalkBack) is never on the list and declares services,
+    so it is never hidden.
+  - Voice Typing's rule is its own and replaces M1 for that one package: it is never "exempt" for declaring or not
+    declaring a service, only kept while a service (TalkBack or any other) is **enabled**. With none enabled nothing
+    needs the TTS engine, so hiding it costs no accessibility.
+  - TalkBack switched on later (the volume-key shortcut works in the kiosk): an observer on
+    `ENABLED_ACCESSIBILITY_SERVICES` runs an apply at once (`KeyboardRuntime.watch`), which unhides Speech Services
+    within seconds.
 - a non-system keyboard needs no rule: one not allowlisted is hidden as every app is, one allowlisted is the
   parent's choice.
 
 The default is written before the hide in the same pass (hiding the current default would leave Android to choose).
 `keptInputMethods` then keeps HeliBoard alone of the keyboards outside windows. A refused hide (17's policy-exempt
 list) goes to `PlatformRefusals` and the log, as every refused hide.
-
-**3.3b Q1 (b), if chosen instead.** No hide. The default is re-written at every apply outside windows, so the kid's
-switch lasts until the next apply. HeliBoard joins Android's enabled list when the parent switches it on through the
-`keyboard` step in a pause, or at the next unlock after a reboot.
 
 **3.4 HeliBoard on the kid's side.**
 - **Off Home (QA L2):** the server reads HeliBoard as off Home where the display rows are read
@@ -252,41 +300,51 @@ switch lasts until the next apply. HeliBoard joins Android's enabled list when t
   pause, as every `on_home = false` app.
 - **Never in an app group:** `helium314.keyboard` joins the server's `NEVER_GROUPED` (Gboard and AOSP's keyboard are
   there); the phone spares it through `inputMethods` (§3.2, H1).
-- **Its settings:** Q3. With (b), the plan leaves HeliBoard off lock task's packages outside windows (not
-  `lockTaskPackages`, like Aurora outside its window); the IME itself works either way (a service, not an activity).
+- **Its settings:** Q3 (a): HeliBoard is an allowed app, so it is pinned like any other and its settings key opens
+  its settings in the kiosk. Nothing to build.
 
-**3.5 The dictionary hand-off.**
-- **Server (QA L1):** `GET /api/devices/keyboard/dictionaries/{sha256}` (device-authenticated as every route).
+**3.5 The dictionary hand-off (rev 3: streamed through, never stored - the owner's (b)).**
+- **Server (QA L1, rev 3):** `GET /api/devices/keyboard/dictionaries/{sha256}` (device-authenticated as every route).
   `{sha256}` is checked against the contract's list before any IO (64 lowercase hex and listed, else 404
-  `{"error":"unknown_dictionary"}`); one entry now (nb). The file comes from the contract's pinned URL
+  `{"error":"unknown_dictionary"}`); one entry now (nb). The server **does not store or cache the file**: no
+  `data/keyboard/`, no prefetch, no background fetch. Each request fetches the contract's pinned URL
   (`https://codeberg.org/Helium314/aosp-dictionaries/raw/commit/5fc377b7d1bd6514f3183d751f0205946a47701d/dictionaries/main_nb__experimental.dict`)
-  through `fdroid::client()` (rustls, its request timeout) with an overall timeout as `INDEX_TOTAL_TIMEOUT` (10 min)
-  and the 60 s stall rule, streamed to a `.part` file, refused at once over the contract's size and kept only at
-  **exactly** that size and SHA-256, then renamed to `data/keyboard/<sha256>.dict` (the F-Droid index's pattern,
-  `fdroid::index_file`); a mismatch keeps nothing. **Never in the request:** the fetch runs in the background,
-  single-flight - started when a phone's allowlist first gets `helium314.keyboard` (the prefetch) and by a request
-  that finds no cached file. Answers: 200 `application/octet-stream` with the cached bytes and their
-  `Content-Length`; 404 as above; 503 (empty, `Retry-After: 30`) while the file isn't cached - fetching, or the last
-  fetch failed (logged; the next request starts a new one). So the phone's OkHttp timeouts (10 s read) never wait on
-  Codeberg.
-- **Phone:** the flow's `keyboard_dictionary` screen, "Åpne": downloads through `ServerClients` to
-  `cacheDir/keyboard/main_nb.dict` (any network: 7.6 MB once, in the parent's hands; a progress line; a 503 shows
-  "Henter ordboka …" and retries every 30 s while the screen is open, up to 5 min; any other failure "Prøv igjen"),
-  checks the SHA-256 against `KEYBOARD_DICTIONARY_NB_SHA256` (a constant pinned to the contract by a test), then starts
+  through `fdroid::client()` (rustls, no proxy, https-only redirects) and streams it through to the phone:
+  - Codeberg must answer within 8 s (under the phone's 10 s read wait), else 502 (empty); a non-2xx answer or a
+    `Content-Length` other than the contract's size is a 502 before any byte goes out.
+  - 200 `application/octet-stream` with `Content-Length` = the contract's size. While it streams the server counts and
+    hashes: past the size it aborts at once; it holds back the last chunk until the end, and sends it only when the
+    total is **exactly** the size and the SHA-256 matches - otherwise the connection is cut short, so a wrong file
+    never arrives whole. A 30 s stall or 10 min in all (`INDEX_TOTAL_TIMEOUT`'s figure) aborts too.
+  - At most two streams at once on the server (a semaphore): a third gets 503 (empty, `Retry-After: 30`).
+  - The route is a file download for the device edge (`RouteClass::Long`: its own in-flight cap, no 30 s timeout).
+- **Phone:** the flow's `keyboard_dictionary` screen, "Åpne": downloads through `createMdmApi` (the server's own
+  transport, a 10-minute call timeout) to `cacheDir/keyboard/main_nb.dict` with the line "Henter ordboka …", checks the
+  size and the SHA-256 against `KEYBOARD_DICTIONARY_NB` (a constant pinned to the contract by a test), then starts
   `Intent(ACTION_VIEW).setDataAndType(uri, "application/octet-stream").setPackage(HELIBOARD)` with
   `FLAG_GRANT_READ_URI_PERMISSION`; `uri` from the existing `${applicationId}.share` FileProvider with a new
-  `<cache-path name="keyboard" path="keyboard/"/>` (HeliBoard's own filter matches: content scheme, `.dict`). HeliBoard
-  copies the file in `onCreate`; the flow deletes its copy at its next resume (the hourly sweep of `cache/share/`
-  takes `cache/keyboard/` too, for a missed one). The parent taps OK in HeliBoard's dialog, comes back, and taps
-  "Gjort".
-- Only in a window (the flow runs only there, so HeliBoard's activity can start whatever Q3 says), and only once
-  `keyboard` is done (§3.7), so the dialog never lands on HeliBoard's welcome wizard.
+  `<cache-path name="keyboard" path="keyboard/"/>` (HeliBoard's own filter matches: content scheme, `.dict`; step 0's
+  P3 used exactly this hand-off). HeliBoard copies the file in `onCreate`; the flow deletes its copy when it resumes
+  and before every download. The parent taps OK in HeliBoard's dialog, then Back once (step 0: HeliBoard's settings
+  stay on top, in the flow's task), and taps "Gjort".
+  - **Any network, not Wi-Fi only (decided in rev 3).** Catalog downloads wait for Wi-Fi because they run unattended;
+    this one is the parent's tap, once, 7.6 MB, with the parent watching the screen - a Wi-Fi rule would only leave
+    the step dead on a phone away from Wi-Fi.
+  - **Retries:** a failed download (a network error, 5xx, 503, a wrong size or hash) is tried again by itself while the
+    screen is open, after 5 s, 15 s and 45 s (a 503's `Retry-After` when longer, at most 60 s; `dictionaryRetryDelayMs`,
+    pure); then "Fikk ikke hentet ordboka." and "Åpne" starts again. A 404 is not retried (the server doesn't know the
+    file: an older server).
+- Only in a window (the flow runs only there), and only once `keyboard` is done (§3.7), so the dialog never lands on
+  HeliBoard's welcome wizard. Step 0 showed the dialog over the wizard is one dialog and does store the file, so
+  `keyboard_ready` keeps the wizard out of sight rather than being needed for the store.
 
 **3.6 Languages.** Nothing on the PWA. The `keyboard_languages` step reads the phone's language list
 (`LocaleManager.getSystemLocales()`, not Vibb's own app locale): done when it has a locale with language `nb` or `no`
 and one with `en`. "Åpne" opens Android's Languages page (`Settings.ACTION_LOCALE_SETTINGS`); the order there keeps
 the phone's language first. Behind the (i): HeliBoard follows the phone's languages until someone changes them in
-HeliBoard.
+HeliBoard; a long press on the space bar switches. Step 0: adding a language **re-enables an unhidden Gboard** (IMMS
+resets the enabled list on a locale change) - in a pause Gboard is unhidden, so it comes back switched on; the
+relock's hide switches it off again (K4).
 
 **3.7 The setup steps** (design 114's one table; `contracts/core/setup_steps.json`):
 
@@ -298,20 +356,22 @@ HeliBoard.
 
 - `when` `keyboard`: the latest report's `installed_apps` lists `helium314.keyboard` and the allowlist has it (server,
   `keyboard_input`, as `update_store_input`); the phone reads the same from `controllablePackages` and its policy.
-  `when` `keyboard_ready`: `keyboard` and the `keyboard` step done (QA M3: the dictionary waits for a switched-on
-  HeliBoard; `missing`'s rule gets a step that depends on another's reading - one new `When` arm, both sides).
+  `when` `keyboard_ready`: `keyboard` and the `keyboard` reading `true` (QA M3: the dictionary waits for a switched-on
+  HeliBoard; like `airplane_role` it reads another step's reading, so the contract's inputs gain only `keyboard`).
 - Feature `keyboard`: Device › Apps, `#allowed` (where HeliBoard is ticked), as Aurora's `update_store`.
 - **The `keyboard` reading (QA M2, M3, L5)** - the report's `setup.keyboard` (boolean) and, when false,
   `setup.keyboard_why`:
   - **done** when HeliBoard is verified, the default, and in Android's enabled list;
   - **done too** when a window is open and the default is another keyboard: a parent's choice in a pause, which the
-    relock undoes - never orange (L5). Under Q1 (b) a kid's switch outside a window is undone by the next apply,
-    which reports after the write, so it isn't read either;
+    relock undoes - never orange (L5);
   - **missing**, with `keyboard_why`: `off` (HeliBoard the default but not switched on - the first install in a
     window; "Åpne" switches it on), `refused` (Vibb's write was refused), `network` (HeliBoard asks for INTERNET),
-    `signer` (another key). Not verified for any other reason (not allowlisted) takes the step away (`when`).
+    `signer` (another key). Verified outside a window with another default (the observer's budget spent, a write
+    that failed without a refusal) reads `refused` too. Not verified for any other reason (not allowlisted) takes the
+    step away (`when`); an unknown read (§3.1) or a package that declares no IME reads `null` (never orange).
 
-  The warn line names the reason (§7); no how-line tells the parent to switch on an unverified keyboard by hand.
+  The warn line names the reason (§7; `setup.warn.keyboard` alone when the report has no reason); no how-line tells
+  the parent to switch on an unverified keyboard by hand.
 - `keyboard_dictionary` can't be read (HeliBoard's private storage): a parent step, "Gjort" / "Hopp over", ticked
   through the existing tick routes.
 - `keyboard_languages`: the report's `setup.keyboard_languages` (boolean, `null` unreadable).
@@ -320,44 +380,56 @@ HeliBoard.
 
 ## 4. The phone
 
-- `keyboard/Keyboard.kt` (new, GPL): `HELIBOARD`, `KNOWN_KEYBOARDS`, `keyboardState` (pure: verified / not verified
-  with its reason / unknown), `KeyboardState` (HeliBoard's id, the keyboards to hide, the fallback keyboard's id),
-  the last-decision prefs, the readings (`keyboard` + `keyboard_why`, `languagesDone`),
-  `KEYBOARD_DICTIONARY_NB_SHA256`, the download and hand-off (`KeyboardDictionary.open(activity)`).
-- `server/EnforcementPlan.kt`: input `keyboard: KeyboardState?`; a verified HeliBoard in `inputMethods` whatever
-  Android's state (H1); Q1 (a) the known keyboards hidden outside windows, in `extraPackages`, out of
-  `inputMethods`; Q3 (b) HeliBoard out of `lockTaskPackages` outside windows.
-- `server/AppEnforcer.kt`: the keyboard pass at the top of `apply()` - the write and its once-per-install rule in a
-  window; when not verified while HeliBoard is the default, the unhide then the fallback write before anything else
-  (M2, M4); `enforceOnNewPackage`/`onPackageChanged` for HeliBoard.
-- `setup/SetupSteps.kt` (`keyboard_ready`), `SetupReadings.kt`, `SetupPages.kt` (the dictionary screen's "Åpne" by
-  key, as `aurora`'s package URI), `SetupFlowActivity` (the download's line, the 503 wait and the retry).
-- `res/xml/share_paths.xml`: the `keyboard` cache path. Strings in both files.
+- `keyboard/Keyboard.kt` (new, GPL, pure): `HELIBOARD`, `KNOWN_KEYBOARDS` (Gboard, AOSP's), `VOICE_TYPING`,
+  `keyboardState` (verified / not verified with its reason / unknown, and the last decision for unknown),
+  `keyboardHideSet` (M1 and Voice Typing's rule, §3.3), `keyboardSteps` (the pass's order), `keyboardReading`
+  (`keyboard` + `keyboard_why`), `languagesDone`, `observerWriteAllowed` (§3.2b), `KEYBOARD_DICTIONARY_NB` (sha256,
+  size), `dictionaryRetryDelayMs`.
+- `keyboard/KeyboardRuntime.kt` (new, GPL): the reads (signers, `FLAG_INSTALLED`, requested permissions, the IME id,
+  enabled IMEs, the default, the accessibility services), the last-decision prefs, the pass (`beforePlan`, called from
+  `apply()`), the observers (§3.2b, §3.3), the report's readings.
+- `keyboard/KeyboardDictionary.kt` (new, GPL): the download, its checks and the hand-off.
+- `server/EnforcementPlan.kt`: input `keyboard: KeyboardPlan?` (HeliBoard when verified, the hide set); a verified
+  HeliBoard in `inputMethods` whatever Android's state (H1); the hide set hidden while apps are managed and no window
+  is open, out of `inputMethods`; every candidate in `extraPackages` (so a hide the plan drops is undone).
+- `server/AppEnforcer.kt`: the keyboard pass before the plan - the write and its once-per-install rule in a window;
+  when not verified while HeliBoard is the default, the unhide then the fallback write before anything else (M2,
+  M4); `enforceOnNewPackage` for HeliBoard (a full apply).
+- `server/MdmApi.kt`: `getKeyboardDictionary(sha256)`, streamed.
+- `setup/SetupSteps.kt` (`keyboard`, `keyboard_ready`), `SetupReadings.kt` (the three readings and the report's
+  `keyboard_why`), `SetupPages.kt` (the dictionary screen's "Åpne": HeliBoard's view intent, so the screen can open),
+  `SetupFlowActivity` (the download's line, the retries, the hand-off, the delete at resume; the `keyboard` screen
+  without "Åpne" for `network` and `signer`).
+- `res/xml/share_paths.xml`: the `keyboard` cache path. Strings in both files. The Open Source Licenses page's CC BY
+  block names the dictionary.
+- `Application.onCreate`: `KeyboardRuntime.watch`.
 - Notes: setup.md (the three steps), a new `docs/notes/launcher/keyboard.md` (the rule), launcher/CLAUDE.md's index.
 
 ## 5. The server
 
 - `setup_status.rs`: the three steps, `When::Keyboard` (`keyboard_input`) and `When::KeyboardReady`, the report's
-  `keyboard`, `keyboard_why` (one of four words, anything else dropped by `clean`) and `keyboard_languages` in
-  `REPORT_READINGS`, the warn line by reason, words; `HELIBOARD` beside `AURORA_STORE`.
-- `keyboard_dictionary.rs` (new): the contract's list, the background single-flight fetch through
-  `fdroid::client()`, the cache, the route's handler; the route in `device_routes.rs`; the prefetch called where a
-  phone's allowlist gains `helium314.keyboard` (`edit_allowlist_in`, so the parent's tick and the auto-allow alike).
+  `keyboard` and `keyboard_languages` in `REPORT_READINGS`, `keyboard_why` (one of four words, anything else dropped
+  by `clean`), the warn line and the how-line by reason (`Choices` and the row read it), words; `HELIBOARD` beside
+  `AURORA_STORE`.
+- `keyboard_dictionary.rs` (new): the contract's list, the handler that streams the pinned file through
+  `fdroid::client()` with its checks (§3.5); the route in `device_routes.rs`; `limits::route_class` counts it a file
+  download.
 - `app_groups.rs`: `NEVER_GROUPED` += `helium314.keyboard`.
-- `app_display.rs::off_home`: `helium314.keyboard` without a phone row counts off Home (L2).
-- i18n nb + en (§7). NOTICE.md: the dictionary's origin and licence (after the L3 gate). Notes: setup-status.md,
-  device-api.md, play-and-updates.md (one line: HeliBoard's catalog row is an ordinary F-Droid row), data-model.md
-  (`data/keyboard/`), pwa.md (the off-Home default).
-- No migration, no policy key, no PWA page beyond the step rows and the warning line.
+- `app_display.rs::off_home`: `helium314.keyboard` without a phone row counts off Home (L2); the app page's save keeps
+  a row for it when the parent puts it on Home (an on-Home row with no name or icon is otherwise deleted).
+- i18n nb + en (§7). NOTICE.md: the dictionary's origin and licence. Notes: setup-status.md, device-api.md,
+  play-and-updates.md (one line: HeliBoard's catalog row is an ordinary F-Droid row), pwa.md (the off-Home default).
+- No migration, no policy key, no stored file, no PWA page beyond the step rows and the warning line.
 
 ## 6. Contracts (one commit with both sides)
 
-- `contracts/core/setup_steps.json`: the three rows, feature `keyboard`, the inputs `keyboard` and `keyboard_ready`
-  in `needed` rows (a fresh phone with HeliBoard not switched on: `keyboard` missing and counted, the dictionary not
-  yet listed; one with `keyboard` done: the two optional ones listed; one with all done; one in a window with Gboard
-  chosen: nothing missing), the report keys in `report` and `clean` (an unknown `keyboard_why` dropped).
-- `contracts/core/keyboard_dictionary.json` (new): `dictionaries: [{lang: "nb", sha256, size, url, licence, source}]`,
-  the route, the answers (200, 404, 503 with `Retry-After`). Server through `contract!`; the launcher's test pins its
+- `contracts/core/setup_steps.json`: the three rows, feature `keyboard`, the input `keyboard` in every `needed` row
+  and rows for the new steps (a fresh phone with HeliBoard not switched on: `keyboard` missing and counted, the
+  dictionary not yet listed; one with `keyboard` done: the two optional ones listed; one with all done; one in a
+  window with Gboard chosen: nothing missing), the report keys in `report` and `clean` (an unknown `keyboard_why`
+  dropped).
+- `contracts/core/keyboard_dictionary.json` (new): `dictionaries: [{lang, sha256, size, url, licence, source}]`, the
+  route, the answers (200, 404, 502, 503 with `Retry-After`). Server through `contract!`; the launcher's test pins its
   constant to it. README row.
 
 ## 7. Words (nb / en; CLAUDE.md "Words in the UI")
@@ -365,6 +437,7 @@ HeliBoard.
 | Key | nb | en |
 |---|---|---|
 | `setup.step.keyboard` | Tastatur | Keyboard |
+| `setup.warn.keyboard` (no reason reported) | HeliBoard er ikke tastaturet | HeliBoard isn't the keyboard |
 | `setup.warn.keyboard.off` | HeliBoard er ikke slått på | HeliBoard isn't switched on |
 | `setup.warn.keyboard.refused` | Fikk ikke velge HeliBoard | Couldn't pick HeliBoard |
 | `setup.warn.keyboard.network` | HeliBoard ber om nett | HeliBoard asks for the internet |
@@ -374,13 +447,13 @@ HeliBoard.
 | `setup.how.keyboard.signer` (i) | Fjern HeliBoard og installer den fra Apper. | Remove HeliBoard and install it from Apps. |
 | `setup.step.keyboard_dictionary` | Ordbok | Dictionary |
 | `setup.why.keyboard_dictionary` (i) | Forslag og retting på norsk. | Suggestions and corrections in Norwegian. |
-| `setup.how.keyboard_dictionary` (i) | På telefonen: Åpne, så OK. | On the phone: Open, then OK. |
+| `setup.how.keyboard_dictionary` (i) | På telefonen: Åpne, OK, så Tilbake. | On the phone: Open, OK, then Back. |
 | `setup.step.keyboard_languages` | Tastaturspråk | Keyboard languages |
-| `setup.why.keyboard_languages` (i) | HeliBoard følger telefonens språk til noen endrer dem i HeliBoard. | HeliBoard follows the phone's languages until someone changes them in HeliBoard. |
+| `setup.why.keyboard_languages` (i) | HeliBoard følger telefonens språk til noen endrer dem i HeliBoard. Hold inne mellomromstasten for å bytte. | HeliBoard follows the phone's languages until someone changes them in HeliBoard. Hold the space bar to switch. |
 | `setup.how.keyboard_languages` (i) | Språk: legg til English (eller Norsk bokmål). | Languages: add English (or Norsk bokmål). |
 | phone `setup_how_keyboard` | Skjermtastatur › HeliBoard: på. | On-screen keyboard › HeliBoard: on. |
-| phone `setup_how_keyboard_dictionary` | Åpne, så OK. | Open, then OK. |
-| phone `setup_how_keyboard_languages` | Legg til English (eller Norsk bokmål). | Add English (or Norsk bokmål). |
+| phone `setup_how_keyboard_dictionary` | Åpne, OK, så Tilbake. | Open, OK, then Back. |
+| phone `setup_how_keyboard_languages` | Legg til English (eller Norsk bokmål). Hold inne mellomromstasten for å bytte. | Add English (or Norsk bokmål). Hold the space bar to switch. |
 | phone `setup_keyboard_dictionary_fetching` | Henter ordboka … | Getting the dictionary … |
 | phone `setup_keyboard_dictionary_failed` | Fikk ikke hentet ordboka. | Couldn't get the dictionary. |
 
@@ -396,18 +469,20 @@ Jelly Star.
   false reads not installed; the once-per-install rule in a window; the reading's cases (done, done in a window with
   another default, `off`, `refused`, `network`, `signer`).
 - `EnforcementPlanTest`: **verified, not yet default or enabled, a time lock on -> HeliBoard not suspended** (H1);
-  the known keyboards hidden outside windows only, in `extraPackages`, HeliBoard alone kept; not verified -> nothing
-  hidden; never hidden: a package declaring an accessibility service, an allowlisted keyboard, an unknown IME
-  package (M1); Q3 (b) if chosen.
+  the hide set hidden outside windows only, in `extraPackages`, HeliBoard alone kept; not verified -> nothing
+  hidden. `KeyboardTest` for the hide set: never a known keyboard declaring an accessibility service, never an
+  allowlisted one, never an unknown IME package or TalkBack's (M1); Voice Typing hidden with no accessibility service
+  enabled, kept with one (or unreadable), whatever it declares.
 - The keyboard pass's order (a pure `keyboardSteps` list over a fake DPM): not verified while default -> unhide, then
   the fallback write, before the plan (M2, M4); verified -> the write before the plan's hide.
-- `SetupStepsTest` (the contract rows), a `KeyboardDictionaryContractTest` (the constant equals the contract's hash).
+- `SetupStepsTest` (the contract rows), a `KeyboardDictionaryContractTest` (the constant equals the contract's hash
+  and size); the observer's budget (5 a minute) and the retry delays.
 - A source scan beside `AuroraStoreScanTest`: the keyboard pass precedes the suspend/hide loop in `apply()`; no other
   `setSecureSetting`.
 - Server: the steps' rule and words (`setup_status::tests` runs every contract row), the route (a bad or unlisted
-  hash 404 with no file read; a seeded cache 200 with its length; no cache 503 at once with `Retry-After` and one
-  fetch started; a fetch with a wrong hash or one byte short keeps nothing - against a local stub as the F-Droid
-  tests do), the prefetch on allow, `NEVER_GROUPED`, `off_home` (no row -> off; a parent's on-Home row wins).
+  hash 404 before any fetch; against a local stub as the other upstream tests do: the right file 200 with its length
+  and bytes; one byte short, one too many or a wrong hash never completes; a 404 or a longer `Content-Length` upstream
+  502; a third stream 503), `NEVER_GROUPED`, `off_home` (no row -> off; a parent's on-Home row wins).
 
 ## 9. Emulator rows (owner's OK first; jelly36 = 16, compat34 = 14; 17 source only - no API 37 image runs here)
 
@@ -431,35 +506,46 @@ the owner confirms Leipzig's licence (§2.3) the same day):
   a keyboard at every moment?
 - P6 (H1): HeliBoard the default and enabled, `pm suspend helium314.keyboard` (shell may need the debug DO's
   `setPackagesSuspended` if refused): does a text field still get a keyboard, or none?
-A failed P1, P2 or P5's second order sends this design back before any code.
+A failed P1, P2 or P5's second order sends this design back before any code. **Run 2026-12-01 (emulator.md §6cz):
+all three pass on 14 and 16; the findings are §14.**
 
 **After the build** (Vibb provisioned, kiosk on, HeliBoard from the catalog):
 - K1 (14, 16): ticking HeliBoard -> within the apply after its install, the default is HeliBoard, it is in the enabled
   list, a text field in Meldinger shows it; Device › Oppsett: `keyboard` done, the two optional rows quiet. Again
   with a bedtime rule on when it installs: HeliBoard not suspended (H1).
-- K2 (14, 16; Q1 a): Gboard hidden (`dumpsys package` `hidden=true`), Android Accessibility Suite not hidden (M1), no
-  switcher button, HeliBoard's held language key offers no other keyboard; the spell checker no longer Gboard's.
+- K2 (14, 16; Q1 a): Gboard and Speech Services hidden (`dumpsys package` `hidden=true`), Android Accessibility Suite
+  not hidden (M1), no switcher entry for Gboard or Voice Typing, HeliBoard's held space bar offers no other keyboard;
+  `selected_spell_checker` empty (no spell checker, step 0). `dumpsys package com.google.android.tts` for whether it
+  declares an accessibility service (the rule doesn't depend on it - noted). TalkBack on by the volume-key shortcut ->
+  Speech Services unhidden within seconds, TalkBack speaks; TalkBack off -> hidden at the next apply.
+- K2b observer (16): `adb shell settings put secure default_input_method <Gboard's id>` (Gboard unhidden in a pause
+  first, then relocked) or picking Play services' autofill keyboard in the switcher -> HeliBoard back within a second,
+  the log line; six writes in a minute -> the sixth left to the next apply and logged once. In a pause nothing is
+  written back.
 - K3 fail closed (16): HeliBoard unticked -> Gboard unhidden and written the default before HeliBoard is hidden or
   removed, a keyboard at every moment (M4), the steps gone; a HeliBoard signed with another key installed in a pause
-  -> not verified: nothing written, Gboard stays, `keyboard` orange "HeliBoard har feil nøkkel".
+  -> not verified: nothing written, Gboard stays, `keyboard` orange "HeliBoard har feil nøkkel". The fallback is
+  Gboard by name, never Voice Typing (step 0's P5), and no mic indicator comes on.
 - K4 windows (16): a pause unhides Gboard (switched off); the parent switches to Gboard in Settings; the pause keeps
-  it and `keyboard` stays quiet (L5); the relock -> HeliBoard again, Gboard hidden. A first install inside the setup
+  it and `keyboard` stays quiet (L5); the relock -> HeliBoard again, Gboard hidden. Adding a language in the pause
+  switches Gboard on (step 0); the relock's hide switches it off again. A first install inside the setup
   hold -> HeliBoard the default, `keyboard` missing `off`; the flow's "Åpne" -> on-screen keyboard page, switched on,
   the step done; only then the Ordbok screen comes.
 - K5 dictionary (14, 16): the flow's Ordbok › Åpne: the download line, HeliBoard's dialog with Norsk bokmål, OK,
-  "Gjort"; suggestions in Norwegian; the cached copy gone after the flow resumes. A server without the cached file ->
-  "Henter ordboka …" until the background fetch lands; the server stopped -> "Fikk ikke hentet ordboka", "Prøv igjen"
-  works after it starts.
-- K6 languages (16): `keyboard_languages` missing with Norsk bokmål alone, done after English is added; the space bar
-  switches.
-- K7 kid's side (16): with Q3 (a) the keyboard's settings key opens HeliBoard's settings in the kiosk, its links lead
-  nowhere (no browser allowed); with (b) it does nothing. HeliBoard not on Home.
+  Back, "Gjort"; suggestions in Norwegian; the copy in `cache/keyboard/` gone after the flow resumes; nothing under
+  the server's `data/` afterwards. The server stopped -> retries, then "Fikk ikke hentet ordboka"; "Åpne" works after
+  it starts. On mobile data only it downloads too.
+- K6 languages (16): `keyboard_languages` missing with Norsk bokmål alone, done after English is added; a long press
+  on the space bar switches.
+- K7 kid's side (16): the keyboard's settings key opens HeliBoard's settings in the kiosk (Q3 a), its links lead
+  nowhere (no browser allowed). HeliBoard not on Home.
 - K8 reboot (16): after a reboot, `default_input_method` unchanged, the first text field after unlock shows HeliBoard
-  (direct-boot aware); Gboard still hidden.
+  (direct-boot aware); Gboard still hidden. `am force-stop helium314.keyboard` -> the default back to HeliBoard at
+  once (§3.2b).
 - K9 (16, M2): a HeliBoard build that requests INTERNET (the catalog's held release approved by the parent, or a test
   build under the pinned key in the debug setup) -> Gboard unhidden and the default first, `keyboard` orange
   "HeliBoard ber om nett", HeliBoard never the default again until a release without it.
-- Jelly Star (owner): K1, K2 and K5 once on the real phone; `adb shell ime list -a -s` for its OEM keyboards (§3.3);
+- Jelly Star (owner): K1, K2, K2b and K5 once on the real phone; `adb shell ime list -a -s` for its OEM keyboards (§3.3);
   whether Android 16's restricted-settings guard greys HeliBoard's switch on Settings' keyboard page (the `keyboard`
   step's `off` path) - if so, the how-line adds "App info › ⋮ › Tillat begrensede innstillinger".
 
@@ -474,21 +560,21 @@ A failed P1, P2 or P5's second order sends this design back before any code.
   the hide is; Settings can't be hidden but lock task refuses it; a hide refused by the policy-exempt list is logged
   (Gboard isn't expected on it). Source only.
 - No `SDK_INT` gate: `setSecureSetting` (21), `setApplicationHidden` (21), `LocaleManager.getSystemLocales` (33),
-  `PackageManager.ResolveInfoFlags` (33), FileProvider grants - all at or below 34. HeliBoard is minSdk 21, targetSdk
+  `PackageManager.ResolveInfoFlags` (33), FileProvider grants, `ContentResolver.registerContentObserver` on
+  `Settings.Secure` (1) - all at or below 34. Step 0 ran on 14 and 16 (§6cz). HeliBoard is minSdk 21, targetSdk
   37 (HEAD).
 
 ## 11. Steps and size
 
-1. Step 0 probe (§9, ~45 min of emulator, owner's OK) and the owner's licence check (§2.3).
-2. Contract + server: steps, route and background fetch, `NEVER_GROUPED`, the off-Home default, words, NOTICE - **S**
-   (the fetch reuses the F-Droid download's client and pattern).
-3. Launcher: `Keyboard.kt`, the keyboard pass and the plan, the readings, the flow's hand-off - **M** (rev 2's
-   fallback write and tri-state read add a little, the dropped nudge takes a little).
+1. Step 0 probe (§9) and the owner's licence check (§2.3) - **done 2026-12-01**.
+2. Contract + server: steps, the streamed route, `NEVER_GROUPED`, the off-Home default, words, NOTICE - **S**.
+3. Launcher: `Keyboard.kt`, `KeyboardRuntime.kt`, the keyboard pass and the plan, the observers, the readings, the
+   flow's download and hand-off - **M**.
 4. Runbook `docs/setup/heliboard.md`: Apps › add from F-Droid `helium314.keyboard`, Tillatt; in a pause or the setup
-   hold, Oppsett › Ordbok › Åpne › OK, Tastaturspråk if listed. **S**.
+   hold, Oppsett › Ordbok › Åpne › OK › Tilbake, Tastaturspråk if listed. **S**.
 5. Code QA, the gate (§9), a launcher RC and a server release (server first: the phone's step rows need it).
 
-Total **M**. Q1 (b) instead of (a): about the same. Q3 (b): +S.
+Total **M**.
 
 ## 12. Not chosen
 
@@ -497,6 +583,12 @@ Total **M**. Q1 (b) instead of (a): about the same. Q3 (b): +S.
   picker and wipes all its settings.
 - Shipping the dictionary in the launcher APK (+7.6 MB in every self-update) or committing it to the repo (+7.6 MB per
   revision, binary in a public repo): the pinned fetch keeps neither.
+- Rev 2's server cache (`data/keyboard/`, a background single-flight fetch, a prefetch on allow, 503 while fetching):
+  the owner chose (b) on 2026-12-01 - the server keeps nothing of the file and fetches only when a phone asks.
+- Q1 (b), Q2 (b) and Q3 (b): not chosen (§0).
+- Hiding Play services' autofill keyboard: it is part of Play services (never hidden or suspended, `PLAY_NEVER_RESTRICT`);
+  the observer (§3.2b) answers it instead.
+- Letting Android pick the fallback keyboard: it picks Voice Typing with the mic live (step 0's P5).
 - The legacy `main_nb.dict` (2014, no licence stated); the nb emoji dictionary (AGPL-3.0 + Unicode data, optional for
   HeliBoard's emoji search - can follow later); Nynorsk (`main_nn.dict`, CC BY-SA 4.0) - one more row in the contract
   if the owner wants it.
@@ -504,8 +596,6 @@ Total **M**. Q1 (b) instead of (a): about the same. Q3 (b): +S.
 - FlorisBoard instead (own experimental glide, Apache-2.0): the owner asked for HeliBoard; a keyboard swap later is
   this design with another package name.
 - A per-phone switch for "the keyboard": nothing to choose per phone - ticking HeliBoard is the switch.
-- Re-asserting the default at once through a settings observer (Q1 b): fights the kid's switch in real time; the apply
-  is enough for (b), and (a) leaves nothing to switch to.
 - Rev 1's hide-then-unhide nudge in a window (QA M3): racy on 17 and it took Gboard from a parent typing in a pause;
   the parent's one switch on the `keyboard` step does it.
 - Hiding every IME package but HeliBoard (rev 1, QA M1): it reaches packages that are more than a keyboard (Android
@@ -531,7 +621,7 @@ Each finding was checked against the code or the sources first.
   (§3.2); P5 for both orders; Q1's cost line names the broken-update case and which recovery covers it (the parent's
   untick, through M2's path, remotely; else a pause and Android's Settings).
 - **L1** taken: `fdroid::client()`, the 10-min overall and 60 s stall timeouts, the hash checked against the list
-  before any IO, the exact size, a background single-flight fetch with a prefetch on allow and 503 + `Retry-After`
+  before any IO, the exact size, a background single-flight fetch (rev 3 replaced it with a stream-through, §14) with a prefetch on allow and 503 + `Retry-After`
   at once (§3.5).
 - **L2** taken: the off-Home default lives in `app_display::off_home` (no row = off), so every way into the allowlist
   gets it (§3.4).
@@ -542,3 +632,38 @@ Each finding was checked against the code or the sources first.
   (§3.7).
 - **L6** taken: a tri-state read, unknown keeps the last decision; `FLAG_INSTALLED` checked (§3.1).
 - Nits: K8 checks `default_input_method` across the reboot; `keyboard_languages` accepts `no` beside `nb`.
+
+## 14. Revision 3 (2026-12-01: the owner's answers, step 0's findings)
+
+- **The owner's answers:** Q1 (a) only HeliBoard; Q2 (a) no swipe from Vibb (a parent may load Google's library by
+  hand in a pause - nothing built); Q3 (a) the kid may open HeliBoard's settings. §0 marks them; §3.3b (Q1 b) and the
+  Q3 (b) plan item are gone; §11's totals lose their (b) variants.
+- **The licence:** checked by the owner - Leipzig's downloadable corpora are CC BY 4.0 (the site's own data and apps
+  CC BY-NC); our dictionary is built from the downloadable corpora. The gate is gone; NOTICE.md and the phone's Open
+  Source Licenses page credit it (§2.3).
+- **The dictionary's path, the owner's (b):** the server no longer stores or caches the file - no `data/keyboard/`,
+  no prefetch, no background fetch. The route validates the hash against the contract before any IO, fetches the
+  pinned URL with `fdroid::client()` within 8 s, and streams it through with `Content-Length` = the contract's size,
+  aborting past it and withholding the last chunk unless the size and SHA-256 match; 10 min overall, a 30 s stall;
+  502 when Codeberg fails before the first byte; 503 + `Retry-After: 30` past two streams; `RouteClass::Long` at the
+  edge. The phone downloads on any network (decided: the parent's tap, once), checks size and SHA-256, hands the file
+  to HeliBoard through the FileProvider, and retries after 5/15/45 s (§3.5). §5, §6 and the server's tests follow;
+  data-model.md is no longer touched.
+- **Google Voice Typing (the owner's (a)):** `com.google.android.tts` joins the hide set except while any
+  accessibility service is enabled (unreadable = kept); M1's literal per-package check runs on the known keyboards
+  only, so it neither exempts Speech Services nor reaches TalkBack's package; an observer on
+  `ENABLED_ACCESSIBILITY_SERVICES` applies at once (§3.3). Q1 (a)'s cost line names voice typing and TTS.
+- **The default's observer (owner's item 4):** a `ContentObserver` on `DEFAULT_INPUT_METHOD` writes HeliBoard back at
+  once while managed, verified and outside windows - debounced, at most 5 writes a minute, each logged (§3.2b). It
+  answers Play services' autofill keyboard on the Jelly (`showInPicker=true`, never hideable), `pm clear` and
+  `force-stop`. §12's "not chosen" observer (a Q1 (b) concern) is gone.
+- **Step 0's findings taken:** the fallback write names Gboard (or AOSP's) explicitly - Android would pick Voice Typing
+  and keep it (§3.2); §3.2's order is required (P5); with Gboard hidden there is no spell checker (§2.6, K2); the
+  language switch is a long press on the space bar (§2.4, §3.6, §7); after the dictionary's OK the parent needs Back
+  once (§3.5, §7's how-lines); adding a language in a pause re-enables Gboard and the relock's hide undoes it (§3.6,
+  K4); `pm clear` / `force-stop` move the default and the observer or the next apply fixes it (§3.2, K8). The dialog
+  over the wizard is one dialog and stores the file, so `keyboard_ready` stays for the wizard's sake (§3.5).
+- **Smaller:** the `keyboard` reading names the verified-but-not-default case outside a window `refused`, and an
+  unknown read or a package with no IME `null` (§3.7); `setup.warn.keyboard` is the line when no reason was reported;
+  the contract gains only the `keyboard` input (`keyboard_ready` reads the `keyboard` reading, as `airplane_role`);
+  HeliBoard's on-Home row is kept by the app page's save (§5); K2, K2b, K3-K8 updated (§9).
