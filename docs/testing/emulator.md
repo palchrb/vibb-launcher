@@ -4705,3 +4705,29 @@ an update still drops the periodic check until a force stop.
 
 Each emulator was shut down (`adb shell sync`, `emu kill`) right after its last row (the last at 00:08:24 UTC), the
 lock released, the server and the page server stopped and the AVD copies deleted.
+
+### §6cw G3 re-run: the unlock's close after the fix - **Pass on 14 (3 of 3) and 16 (3 of 3)**
+
+`main` at `ae31c93b8` (the `aurora-close` thread after `LauncherPreferences.init`), with the owner's OK, 2026-12-01
+00:16-00:38 UTC: the debug launcher (`assembleDebug -PwarningsAsErrors=true`) installed with `install -r` on a copy of
+`compat34` (Android 14) and then a copy of `jelly36` (Android 16, `-feature -Vulkan`), one at a time on port 5556 under
+`/home/palchrb/heavy.lock`, against §6cw's debug server on a copy of its data (Aurora 4.8.4 ticked, the parent PIN
+set). Vibb One installed Aurora at the first sync; Install unknown apps by `appops set`. Each run: Settings (PIN) ›
+"Install from Aurora" (PIN) -> Aurora in front, unsuspended, both restrictions lifted, Aurora and the package installer
+pinned; `adb reboot`; the Child PIN at the keyguard; the state (`dumpsys package`/`user`/`activity`) sampled from the
+PIN's Enter on. Scripts and logs outside the repo. Android 17 not run.
+
+| Run | Android 14 | Android 16 |
+|---|---|---|
+| Reboot 1 | **Pass**: `Unlocked setup took 178 ms`; the pins dropped 0.58 s after Enter, both restrictions on by 1.0 s; the first `Apply` at 4.9 s | **Pass**: 580 ms; pins dropped 2.26 s, both `Changing user restriction ... to: true` from Vibb One at 2.32/2.60 s, Aurora suspended by the 17 s sample (two policy writes at 2.9/3.4 s, inferred as the close's suspend - no log line); the first `Apply` at 4.3 s |
+| Reboot 2 | **Pass**: 120 ms; pins 0.53 s, both restrictions 0.57 s; `Apply` 0.92 s | **Pass** (a third try; one between them void - the screen had slept, the window never opened): 1201 ms; pins 1.86 s, restrictions 1.94/1.95 s, suspended by 2.54 s; `Apply` 3.03 s |
+| Reboot 3 | **Pass** with a slow start (256 ms, the lost race's range in §6cw): pins 0.66 s, restrictions 0.97 s; `Apply` 1.07 s | **Pass**: 734 ms; pins 2.13 s, restrictions 2.54/2.58 s, suspended by 3.2 s; `Apply` 3.58 s |
+| `install -r` of Vibb One, no window | **Pass**: the new process's unlocked start (40 ms), nothing logged by the close | **Pass** (40 ms) |
+| `install -r` mid-window | **Pass**: the start (43 ms) leaves the open window open, as designed (`closeNow` returns while the window runs); no error | **Pass** (19 ms), the same |
+
+No `Couldn't close Aurora` (nor any other `AuroraStore` warning) in any log of either image, against 2 of 3 starts in
+§6cw. Every close came before the first apply or sync. On 14 Aurora read suspended already before the unlock after each
+reboot (the platform's, nothing logged by Vibb One), so there the close only dropped the pins and set the
+restrictions. On 16 the whole close took 2.5-3.4 s from the PIN's Enter, past the ~2 s hoped for: the image's unlocked
+start is slow (`Unlocked setup took` 0.58-1.2 s) - not the race, the order holds. Emulator shut down (`sync`, `emu kill`)
+at 00:38:02 UTC after the last run, the lock released, the server stopped and both AVD copies deleted.
