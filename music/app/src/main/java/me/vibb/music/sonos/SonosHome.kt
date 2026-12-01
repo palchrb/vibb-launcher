@@ -153,8 +153,11 @@ class SonosHome(context: Context) {
         }
     }
 
+    /** Design 152 §5.3: our own SetVolumes as they went out, every room's - written by the actors and the member senders. */
+    val ownVolumes = OwnVolumes(SystemClock::elapsedRealtime)
+
     /** The grouping verbs on other rooms (design 53 §2.6): one at a time, on IO, never in a room's actor. */
-    val verbs = GroupVerbs(speakers, ::log)
+    val verbs = GroupVerbs(speakers, ::log, ownVolumes)
     val nrk = NrkService({ ip, port -> soap.get(ip, port, "/status/accounts") }, ::log)
     val probe = HouseholdProbe(rooms, soap)
 

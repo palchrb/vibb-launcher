@@ -33,6 +33,7 @@ import me.vibb.music.data.Store
 import me.vibb.music.logic.AT_END_LOOK_MS
 import me.vibb.music.logic.NO_AUDIO
 import me.vibb.music.logic.Repeat
+import me.vibb.music.logic.roomUnreachable
 import me.vibb.music.logic.atEndNextLookMs
 import me.vibb.music.logic.itemRemaining
 import me.vibb.music.logic.SpotifyContextTrack
@@ -92,7 +93,7 @@ internal class SonosRenderer(
     // design 53 §2.4: the 1 s display poll reads the player screen's flag and the socket's health, never a call from main
     private val session = SonosSession(clock, SonosHome::log, playerShown = { PlayerHub.playerShown.value }, socketHealthy = { socket.healthy })
     private var poller: SonosPoller? = null
-    private val transport = SonosTransport(session, home.speakers, home.nrk, SonosClock(clock), wake = { poller?.wake() }, log = SonosHome::log)
+    private val transport = SonosTransport(session, home.speakers, home.nrk, SonosClock(clock), wake = { poller?.wake() }, log = SonosHome::log, own = home.ownVolumes)
     private val actor = SonosActor(actorScope, Dispatchers.IO, post = { block -> handler.post { block() } }, postDelayed = { ms, block -> handler.postDelayed({ block() }, ms) })
     private var released = false
 
@@ -208,7 +209,7 @@ internal class SonosRenderer(
         events = socket,
         wakePoll = { poller?.wake() },
         // design 53 §2.12: the group's other rooms' volumes, set and read off our actor
-        memberVolumes = RoomVolumes(home.speakers, actorScope, post = { block -> handler.post { if (!released) block() } }, log = SonosHome::log),
+        memberVolumes = RoomVolumes(home.speakers, actorScope, post = { block -> handler.post { if (!released) block() } }, log = SonosHome::log, own = home.ownVolumes),
         // design 54 §2.9 item 4 (R1.10): the launcher's `suspend_at_s`, read live like the cap - the speaker's sleep timer
         suspendAt = { Bridge.config(context).suspendAtS * 1000 },
     )
@@ -600,13 +601,25 @@ internal class SonosRenderer(
         }
         if (ended) events += RendererEvent.Ended
         // design 54 §2.13: the speaker refused the link (the account linked in the Sonos app can't play it) - ask a grown-up
-        controller.takeLost()?.let { events += RendererEvent.Lost(askAdult = it is ShareRefused) }
+        // design 152 §6 (AM-122): a room that didn't answer - its name, "Fikk ikke kontakt med <rom> - er den på?"
+        controller.takeLost()?.let { events += RendererEvent.Lost(askAdult = it is ShareRefused, noContact = noContactRoom(it)) }
         controller.takeRefused()?.let {
-            PlayerHub.mutableMessages.tryEmit(if (it is ShareRefused) PlayerHub.Message.SONOS_ASK_ADULT else PlayerHub.Message.CANT_PLAY_ON_SONOS)
+            val room = noContactRoom(it)
+            PlayerHub.mutableMessages.tryEmit(
+                when {
+                    it is ShareRefused -> PlayerHub.Message.SONOS_ASK_ADULT
+                    room != null -> PlayerHub.Message.RoomNoContact(room)
+                    else -> PlayerHub.Message.CANT_PLAY_ON_SONOS
+                },
+            )
         }
         events += RendererEvent.StateChanged
         for (e in events) onEvent?.invoke(e)
     }
+
+    /** Design 152 §6 (AM-122, QA L4): the room's name when a start failed because the room didn't answer, else null. */
+    private fun noContactRoom(e: Exception): String? =
+        if (roomUnreachable(e)) home.label(controller.uid) ?: controller.name else null
 
     private fun handling(block: () -> Unit): ListenableFuture<*> {
         inHandler++

@@ -8,7 +8,9 @@ import me.vibb.music.logic.QUEUE_PAGE
 import me.vibb.music.logic.QueueMap
 import me.vibb.music.logic.QueueRead
 import me.vibb.music.logic.Retarget
+import me.vibb.music.logic.VolumeAt
 import me.vibb.music.logic.positionNearest
+import me.vibb.music.logic.queueFlags
 import me.vibb.music.logic.queuePagesAround
 import me.vibb.music.logic.redactUri
 import me.vibb.music.logic.SLEEP_TIMER_SLACK_MS
@@ -165,6 +167,8 @@ class SonosTransport(
     /** Re-poll now (the cached snapshot still says the old state). */
     private val wake: () -> Unit = {},
     private val log: (String) -> Unit = {},
+    /** Design 152 §5.3: our own SetVolumes, recorded right before each goes out (the process's, `SonosHome.ownVolumes`). */
+    val own: OwnVolumes = OwnVolumes(clock.elapsedMs),
 ) {
     private val mutex = Mutex()
 
@@ -240,12 +244,12 @@ class SonosTransport(
      * its own RenderingControl within [MEMBER_CAP_BUDGET_MS], best effort). The coordinator's volume set, or null.
      */
     private fun capRow(spk: SpeakerControl, uid: String, cap: Int?, members: List<String>): Int? {
-        val capped = capVolume(spk, cap)
+        val capped = capVolume(spk, cap, uid)
         if (cap != null) {
             for (m in members.distinct()) {
                 if (m == uid) continue
                 try {
-                    capVolume(speakers.speaker(m, verify = false, budgetMs = MEMBER_CAP_BUDGET_MS), cap)
+                    capVolume(speakers.speaker(m, verify = false, budgetMs = MEMBER_CAP_BUDGET_MS), cap, m)
                 } catch (e: Exception) {
                     log("volume cap: a grouped room isn't known (${failureReason(e)}) - playing anyway")
                 }
@@ -360,7 +364,9 @@ class SonosTransport(
      * occurrence for our k-th, `QueueMap`) once every position before that slot is read - always for a queue of one page,
      * so a start and the map never disagree on a duplicate (qa-54a1-code 5); a partial read falls back to the occurrence
      * nearest the guess. A complete read without a slot is no hit. The pages read go into the returned read; a Browse that
-     * fails ends the search with no hit (the start plays the first added position).
+     * fails ends the search with no hit (the start plays the first added position). Design 152 §1.4: matched on the raw
+     * uris - a start on a listed dead row seeks to it, Sonos plays the next row, and the landing takes a later row the
+     * map names.
      */
     internal fun findInQueue(spk: SpeakerControl, listed: List<String>, index: Int, near: Int, from: QueueRead): Pair<Int?, QueueRead> {
         var read = from
@@ -368,7 +374,7 @@ class SonosTransport(
         try {
             for (start in queuePagesAround(near, read.length)) {
                 read = readRange(spk, read, start, start + QUEUE_PAGE)
-                val slot = QueueMap(listed, read).slotOf(index)
+                val slot = QueueMap(listed, read, skipDead = false).slotOf(index)
                 if (slot != null && (1 until slot).all { it in read.tracks }) return slot to read
                 if (read.complete) return null to read
                 positionNearest(read, uri, near)?.let { return it to read }
@@ -382,11 +388,18 @@ class SonosTransport(
     /**
      * One Browse at 0-based [start] for [count] items into [read]: its items decoded (vibb's `track_spotify_uri`), its
      * `TotalMatches` the length. Also how many came back (a speaker may answer fewer than asked, `NumberReturned`).
+     * Design 152 §1.1: each row's `flags` from the same `res` ([queueFlags]): the rows Sonos can't play.
      */
     private fun readPage(spk: SpeakerControl, read: QueueRead, start: Int, count: Int = QUEUE_PAGE): Pair<QueueRead, Int> {
         val page = spk.browseQueue(start, count)
         val sized = page.total?.takeIf { it >= 0 }?.let { read.copy(length = minOf(it, QUEUE_PAGE * QUEUE_MAX_PAGES)) } ?: read
-        return sized.withPage(start + 1, page.res.map(::trackSpotifyUri), page.updateId ?: read.updateId) to page.res.size
+        return sized.withPage(start + 1, page.res.map(::trackSpotifyUri), page.updateId ?: read.updateId, page.res.map(::queueFlags)) to page.res.size
+    }
+
+    /** Design 152 §1.1: a read's line - its positions and how many rows carry each `flags` value (numbers only, never an id). */
+    private fun readLine(read: QueueRead): String {
+        val flags = read.flagCounts().entries.joinToString(", ") { (f, n) -> "$f x$n" }.ifEmpty { "none" }
+        return "${read.tracks.size} of ${read.length} positions, flags: $flags, dead: ${read.dead.size}"
     }
 
     /** The 0-based range [from] until [until] of the queue, read until covered - a short page asks again from its end (qa-54a1-code 4). */
@@ -438,7 +451,7 @@ class SonosTransport(
         if (uid == null || uid != ifUid || session.kind != Kind.SPOTIFY_SHARELINK) return@withLock null
         val read = readRest(speakers.speaker(uid, verify = false, budgetMs = null), partial)
         session.shareRead(read)
-        log("share: the queue read - ${read.tracks.size} of ${read.length} positions")
+        log("share: the queue read - ${readLine(read)}")
         read
     }
 
@@ -453,7 +466,7 @@ class SonosTransport(
         val spk = speakers.speaker(uid, verify = false, budgetMs = null)
         val meta = spk.queueMeta()
         // no childCount: one page, whose TotalMatches gives the length
-        readRest(spk, QueueRead(meta.childCount ?: 1, emptyMap(), meta.updateId))
+        readRest(spk, QueueRead(meta.childCount ?: 1, emptyMap(), meta.updateId)).also { log("share: the adopted queue read - ${readLine(it)}") }
     }
 
     /** The session's share baseline after an adopt kept it (design 54 §2.9, N3): the target, our listing and the read. */
@@ -639,15 +652,17 @@ class SonosTransport(
      * the step isn't heard on what was playing. A speaker at or below the cap is left alone, and
      * during the session a louder volume set elsewhere is never pulled down (vibb never fights an
      * external change). Best effort: a speaker that won't say or set its volume still plays (logged).
-     * Returns the volume set, or null.
+     * Returns the volume set, or null. Design 152 §5.3 (QA M2): the set is recorded as ours ([own], [uid]) right before
+     * it goes out - inside the play job, before its result reaches main.
      */
-    internal fun capVolume(spk: SpeakerControl, cap: Int?): Int? {
+    internal fun capVolume(spk: SpeakerControl, cap: Int?, uid: String = spk.uid): Int? {
         if (cap == null || cap !in 1..99) return null
         return try {
             val was = spk.volume()
             if (was <= cap) {
                 null
             } else {
+                own.sent(uid, cap, clock.elapsedMs())
                 spk.setVolume(cap)
                 log("volume $was above the cap - set to $cap before Play")
                 cap
@@ -798,24 +813,29 @@ class SonosTransport(
         wake()
     }
 
-    /** Clamped 0..100 and written straight into the snapshot (no re-poll needed). */
+    /**
+     * Clamped 0..100 and written straight into the snapshot (no re-poll needed). Design 152 §5.3 (QA M2): recorded as ours
+     * ([own]) right before it goes out - the actor's order is the verdict's.
+     */
     suspend fun volume(volume: Int, ifUid: String? = null): Boolean = verb(ifUid) {
         val v = volume.coerceIn(0, 100)
+        own.sent(session.uid.orEmpty(), v, clock.elapsedMs())
         it.setVolume(v)
         session.ownVolume(v)
     }
 
     /**
      * Design 53-d (qa-53d-code 2): one GetVolume of the session's speaker, outside the aux - a key press's or the sleep
-     * fade's base when no set of ours is one and the last read is old. Null when [ifUid] is no longer the session's;
-     * speaker errors propagate. A read, not a verb: no fast-cadence window.
+     * fade's base when the room's newest value is old and no live push covers it (design 152 §5.3). The value and the
+     * read's time (the actor's: ordered exactly against our sets). Null when [ifUid] is no longer the session's; speaker
+     * errors propagate. A read, not a verb: no fast-cadence window.
      */
-    suspend fun readVolume(ifUid: String? = null): Int? = mutex.withLock {
+    suspend fun readVolume(ifUid: String? = null): VolumeAt? = mutex.withLock {
         val uid = session.uid
         if (uid == null || (ifUid != null && ifUid != uid)) return@withLock null
         val v = speakers.speaker(uid, verify = false, budgetMs = null).volume()
         session.volumeRead(v)
-        v
+        VolumeAt(v, session.snapshot.volumeAt ?: clock.elapsedMs())
     }
 
     /**
@@ -848,7 +868,7 @@ class SonosTransport(
         val set = mutableMapOf<String, Int>()
         for (m in uids.distinct()) {
             try {
-                capVolume(speakers.speaker(m, verify = false, budgetMs = MEMBER_CAP_BUDGET_MS), cap)?.let { set[m] = it }
+                capVolume(speakers.speaker(m, verify = false, budgetMs = MEMBER_CAP_BUDGET_MS), cap, m)?.let { set[m] = it }
             } catch (e: Exception) {
                 log("volume cap: a joining room isn't known (${failureReason(e)})")
             }

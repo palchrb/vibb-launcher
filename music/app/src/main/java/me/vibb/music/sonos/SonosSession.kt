@@ -148,6 +148,8 @@ data class Fields(
     val volume: Int? = null,
     /** When [volume] was last READ from the speaker (an aux read or a read before a key press or the fade; design 53-d). */
     val volumeAt: Long? = null,
+    /** Design 152 §5.3: the value read at [volumeAt] ([volume] also takes our own sets): the verdict's aux read. */
+    val volumeSeen: Int? = null,
     val retriedAt: Long? = null,
     val streamMoved: Moved? = null,
     val error: String? = null,
@@ -249,6 +251,9 @@ class SonosSession(
     private var retriedAt: Long? = null
     private var auxVolume: Int? = null
     private var auxVolumeAt: Long? = null
+
+    /** Design 152 §5.3: the value read at [auxVolumeAt] (never our own set, which [auxVolume] also takes). */
+    private var auxVolumeSeen: Int? = null
     private var auxGroupedAway = false
     private var auxCoordinator: String? = null
     private var auxN = 0
@@ -419,6 +424,7 @@ class SonosSession(
         // new session: forget the old speaker's volume and topology, refresh them on the first poll
         auxVolume = null
         auxVolumeAt = null
+        auxVolumeSeen = null
         auxGroupedAway = false
         auxCoordinator = null
         auxN = 0
@@ -497,7 +503,8 @@ class SonosSession(
         val at = elapsedMs()
         auxVolume = volume
         auxVolumeAt = at
-        snapshot = snapshot.copy(volume = volume, volumeAt = at)
+        auxVolumeSeen = volume
+        snapshot = snapshot.copy(volume = volume, volumeAt = at, volumeSeen = volume)
     }
 
     // -- the poll --
@@ -621,6 +628,7 @@ class SonosSession(
             try {
                 auxVolume = io.volume()
                 auxVolumeAt = measuredAt
+                auxVolumeSeen = auxVolume
             } catch (_: Exception) {
                 // keep the last known volume
             }
@@ -654,7 +662,7 @@ class SonosSession(
             armed = armed, uid = uid, kind = kind, seq = seq, measuredAt = measuredAt,
             reachable = true, transport = transport, relS = rel, durS = dur, uri = trackUri, ours = ours,
             foreignUri = if (ours) null else trackUri.ifEmpty { null },
-            groupedAway = auxGroupedAway, coordinator = auxCoordinator, lostSession = lost, volume = auxVolume, volumeAt = auxVolumeAt,
+            groupedAway = auxGroupedAway, coordinator = auxCoordinator, lostSession = lost, volume = auxVolume, volumeAt = auxVolumeAt, volumeSeen = auxVolumeSeen,
             transitioning = transitioning,
             trackNo = if (shareKind) pos.track?.trim()?.toIntOrNull() else null,
             trackSpotifyUri = spotify,

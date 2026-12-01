@@ -237,7 +237,24 @@ object PlayerHub {
      * [SONOS_ASK_ADULT] (design 54 §2.13, R4): the speaker refused a share link (both service types, or 0 tracks: the
      * account linked in the Sonos app can't play it) - "Kan ikke spilles på Sonos – spør en voksen"; no source named.
      */
-    enum class Message { NOT_DOWNLOADED, NO_NETWORK, CANT_PLAY, CANT_PLAY_ON_SONOS, SONOS_ASK_ADULT, ROOM_NOT_ALLOWED, STAYED, HEADSET_NO_CONTACT, PHONE_UNPLUG, PHONE_TURN_OFF }
+    /**
+     * [RoomNoContact] (design 152 §6, vibb AM-122): a start on a room failed because the room didn't answer (a refused or
+     * unrouted connection, a timeout) - "Fikk ikke kontakt med <rom> - er den på?", the room's name carried with it (the
+     * player has come home by the time the line shows).
+     */
+    sealed interface Message {
+        data object NOT_DOWNLOADED : Message
+        data object NO_NETWORK : Message
+        data object CANT_PLAY : Message
+        data object CANT_PLAY_ON_SONOS : Message
+        data object SONOS_ASK_ADULT : Message
+        data object ROOM_NOT_ALLOWED : Message
+        data object STAYED : Message
+        data object HEADSET_NO_CONTACT : Message
+        data object PHONE_UNPLUG : Message
+        data object PHONE_TURN_OFF : Message
+        data class RoomNoContact(val room: String) : Message
+    }
 
     internal val mutableState = MutableStateFlow(State())
     val state: StateFlow<State> = mutableState

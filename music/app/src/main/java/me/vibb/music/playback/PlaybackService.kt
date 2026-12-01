@@ -2200,7 +2200,7 @@ class PlaybackService : MediaSessionService() {
                 if (callPause.inCall) callStep()
             }
             is RendererEvent.Error -> onError(event.code, event.gated, event.noNetwork, event.lost)
-            is RendererEvent.Lost -> scope.launch { lost(event.askAdult) }
+            is RendererEvent.Lost -> scope.launch { lost(event.askAdult, event.noContact) }
             RendererEvent.StateChanged -> {
                 publish()
                 mixSpotifyLine()
@@ -3234,11 +3234,18 @@ class PlaybackService : MediaSessionService() {
 
     /**
      * A start on the speaker failed (§4.2): back to the phone, paused, and one topology refresh for the sheet. [askAdult]
-     * (design 54 §2.13): the speaker refused a share link - "Kan ikke spilles på Sonos – spør en voksen".
+     * (design 54 §2.13): the speaker refused a share link - "Kan ikke spilles på Sonos – spør en voksen". [noContact]
+     * (design 152 §6, AM-122): the room didn't answer - "Fikk ikke kontakt med <rom> - er den på?" with its name.
      */
-    private suspend fun lost(askAdult: Boolean) = switching.withLock {
+    private suspend fun lost(askAdult: Boolean, noContact: String?) = switching.withLock {
         val sonos = renderer as? SonosRenderer ?: return@withLock
-        PlayerHub.mutableMessages.tryEmit(if (askAdult) PlayerHub.Message.SONOS_ASK_ADULT else PlayerHub.Message.CANT_PLAY_ON_SONOS)
+        PlayerHub.mutableMessages.tryEmit(
+            when {
+                askAdult -> PlayerHub.Message.SONOS_ASK_ADULT
+                noContact != null -> PlayerHub.Message.RoomNoContact(noContact)
+                else -> PlayerHub.Message.CANT_PLAY_ON_SONOS
+            },
+        )
         // anything of ours still on the speaker (a superseded play that landed) is stopped, ours-gated
         handOff(sonos)
         comeHome(sonos, play = false, quiet = true)

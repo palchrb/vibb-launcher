@@ -58,7 +58,8 @@ Moved from music/CLAUDE.md on 2026-11-01 (the `sonos/` to `src/debug/` part) and
   (the messages, the handshake reducer `Plan`, `SocketEvent`) and `SonosSocket` (OkHttp's own WebSocket: `socketWanted`,
   the host gate, the speaker's pinned trust (53-c), the backoff, the parks, the liveness rule); the bar's anchor is
   `logic/SonosAnchor.kt`. Grouping (design 53-b): `GroupVerbs` (soco's join/leave on other rooms, off the actor, one
-  Mutex) and `RoomVolumes` (the members' volumes, latest-wins per room, off the actor); the group's volume rules are
+  Mutex) and `RoomVolumes` (the members' volumes, latest-wins per room, off the actor); `OwnVolumes` (design 152: our
+  SetVolumes as they went out, the process's one); the group's volume rules and the one volume verdict are
   `logic/GroupVolume.kt`; the scope's and the sheet's belts (`sessionAllowed`, `groupingOffered`, `joinOffered`,
   `leaveOffered`) are in `RoomScope.kt`, the sheet's rows in `ui/OutputRows.kt` (`groupSheet`). `HandOverTiming` logs a
   room hand-over's steps under `VibbHandover` (`#n +N ms`: each tap's or play's numbered timeline, the play job carrying its own; step names, kinds, counts and positions only -

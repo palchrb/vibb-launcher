@@ -1,6 +1,7 @@
 # 152 - Sonos: dead rows in a share link's queue, the volume pushed by the speaker
 
-Status: DESIGN rev 2 2026-12-01 (rev 1 c42c6546b, its design QA in §9), awaiting the owner's answers (§8). §5 (the
+Status: DESIGN rev 2 2026-12-01 (rev 1 c42c6546b, its design QA in §9); BUILT on `music-152` (§10), awaiting code QA.
+Q1 and Q2 not built (the recommended "no"). §5 (the
 volume push) is decided (the owner, 2026-12-01: the app follows what is done right on the speaker - track change,
 pause, volume). Music app only (`sonos/`, `logic/`). No server, contract or DIDL change: nothing we send changes (the
 owner's "Ikke endre noe i didl!!"). §1 and §2 only read the `flags=` in the `res` the speaker already returns to the
@@ -361,3 +362,25 @@ kid from a parent. The cap keeps 26a §5.3's meaning: only our own sets are capp
   - the second previous within 8 s (§0.2);
   - the cap note (§8);
   - the tests (§3, §5.5, §6).
+
+## 10. The build (branch `music-152`)
+
+Built: §1-§3, §5 (with §5.4 as measured, below), §6's AM-122 word, AM-123 re-jump and AM-124 log lines. Not built: the
+trim (Q1) and the grey rooms (Q2). Deviations and choices:
+
+- **§5.4, measured before the build (the owner, 2026-12-01, two grouped speakers, the coordinator's socket).**
+  `playerVolume:1 subscribe` with a member's player id is refused; with the coordinator's own id it succeeds and pushes.
+  `groupVolume:1 subscribe` on the group succeeds, pushes the group's value at once and again at every member's change
+  (a member 5 -> 3: group 4; the coordinator 5 -> 3: its own `playerVolume` 3 and the group 4) within 10-40 ms. So the
+  refused branch is built - no member subscription, no second socket (`MEMBER_VOLUME_PUSH` false; the other branch is
+  that one line) - plus one addition: while grouped, our group's `groupVolume:1` is subscribed, and a value outside the
+  mean of the volumes we know (its floor and ceiling: Sonos' rounding is no difference) makes the members stale - one
+  read of them, debounced to one per 300 ms burst, never while a set of ours is in its hold.
+- **The members' queued sets** resolve when their value went out after the press (`OwnVolumes`' order); our
+  coordinator's when its actor job answered.
+- **The at-end timer and the advance** count "our last item" and "our next" by slot too (§1.3's rule applied there):
+  a list whose only rows after our item are dead rows of ours ends paused at its end, and repeat all wraps to the first
+  item with a slot.
+- **A context's wrap with every row dead** ends the session as our list's end does (nothing is sent).
+- **`PlayerHub.Message`** is a sealed type now, so the no-contact word carries the room's name (§6, QA L4).
+- **AM-123's watch** gives up 30 s after the landing when no poll came to decide it.

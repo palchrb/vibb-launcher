@@ -257,4 +257,72 @@ class SonosQueueTest {
         assertNull("just onto another row: as asked", m.retarget(3, 2, live = 4, liveRelS = 1.0, forward = true))
         assertEquals("previous from where it is", Retarget(1), m.retarget(1, 2, live = 3, liveRelS = 20.0, forward = false))
     }
+
+    // -- design 152 §1-§2: the rows Sonos can't play (flags 8240) --
+
+    private val x = "spotify:track:1FakeTrackX00000000009"
+
+    /** The recorded page with flags (`browse_queue_dead.xml`): A dead, C, X dead, D dead, A, E, an episode. */
+    private fun deadPage(): Pair<List<String?>, List<Int?>> {
+        val page = Soap.parseQueuePage(SonosFakes.reply("browse_queue_dead.xml", "Browse"))
+        return page.res.map(::trackSpotifyUri) to page.res.map(::queueFlags)
+    }
+
+    @Test
+    fun `d152 queueFlags - the flags query value, any other value playable, none or junk null`() {
+        assertEquals(8232, queueFlags("x-sonos-spotify:spotify%3atrack%3a1FakeTrackA00000000001?sid=9&flags=8232&sn=6"))
+        assertEquals(DEAD_ROW_FLAGS, queueFlags("x-sonos-spotify:spotify%3atrack%3a1FakeTrackA00000000001?sid=9&flags=8240&sn=6"))
+        assertEquals(4104, queueFlags("x-sonos-spotify:spotify%3aepisode%3a5FakeEpisode0000000009?sid=9&flags=4104&sn=6"))
+        assertNull("none", queueFlags("x-sonos-spotify:spotify%3atrack%3a1FakeTrackA00000000001?sid=9&sn=6"))
+        assertNull("no query", queueFlags("x-sonos-spotify:spotify%3atrack%3a1FakeTrackA00000000001"))
+        assertNull("junk", queueFlags("x-sonos-spotify:x?flags=grey"))
+        assertNull(queueFlags(null))
+        val (_, flags) = deadPage()
+        assertEquals(listOf(8240, 8232, 8240, 8240, 8232, 8232, 4104), flags)
+    }
+
+    @Test
+    fun `d152 dead - Spotify rows flagged 8240 across pages, a page read again replaces it, a restart resets it`() {
+        val (uris, flags) = deadPage()
+        // two pages: 1..3 and 4..7
+        var r = QueueRead(7, emptyMap(), "41").withPage(1, uris.take(3), rowFlags = flags.take(3))
+        assertEquals("a position not read yet counts as playable", setOf(1, 3), r.dead)
+        r = r.withPage(4, uris.drop(3), rowFlags = flags.drop(3))
+        assertEquals(setOf(1, 3, 4), r.dead)
+        assertEquals("the release line's numbers", mapOf(4104 to 1, 8232 to 3, 8240 to 3), r.flagCounts())
+        assertTrue(r.toString().contains("dead=3") && !r.toString().contains("Fake"))
+        // the queue changed: page 1 read again with other flags
+        r = r.withPage(1, uris.take(3), rowFlags = listOf(8232, 8232, 8232))
+        assertEquals(setOf(4), r.dead)
+        // only a Spotify queue track is dead: a row of another kind is never
+        assertEquals(emptySet<Int>(), QueueRead(1, emptyMap(), null).withPage(1, listOf(null), rowFlags = listOf(8240)).dead)
+        // the read's restart from nothing (readRest, the UpdateID moved under it) has none
+        assertEquals(emptySet<Int>(), QueueRead(r.length, emptyMap(), null).dead)
+    }
+
+    @Test
+    fun `d152 QueueMap - a listed dead row has no slot, a duplicate keeps its playable occurrence, the raw match for a start`() {
+        val (uris, flags) = deadPage()
+        val read = QueueRead(7, emptyMap(), "41").withPage(1, uris, rowFlags = flags)
+        val m = QueueMap(listOf(a, c, d, e), read)
+        assertEquals("A's playable row (5), never its dead one (1); D's only row is dead", listOf(5, 2, null, 6), m.slots)
+        assertNull("a dead row holds no item", m.itemAt(4))
+        assertNull(m.itemAt(1))
+        assertEquals("the transfer's start search matches the raw uris (§1.4)", listOf(1, 2, 4, 6), QueueMap(listOf(a, c, d, e), read, skipDead = false).slots)
+        assertEquals("an unlisted dead row is no item either way", null, QueueMap(listOf(x), read).slotOf(0))
+    }
+
+    @Test
+    fun `d152 contextStep - past dead rows either way, the ends, every row dead`() {
+        val dead = setOf(3, 4)
+        assertEquals("next from 2 passes 3 and 4", 5, contextStep(2, forward = true, length = 7, dead = dead))
+        assertEquals("previous from 5 passes them back to 2", 2, contextStep(5, forward = false, length = 7, dead = dead))
+        assertEquals("no dead rows: ±1 as before", 3, contextStep(2, forward = true, length = 7, dead = emptySet()))
+        assertNull("past the end", contextStep(7, forward = true, length = 7, dead = dead))
+        assertNull("before the first", contextStep(1, forward = false, length = 7, dead = dead))
+        assertNull("only dead rows after", contextStep(5, forward = true, length = 7, dead = setOf(6, 7)))
+        assertEquals("the wrap past a dead first row", 2, contextStep(0, forward = true, length = 7, dead = setOf(1)))
+        assertNull("every row dead", contextStep(0, forward = true, length = 3, dead = setOf(1, 2, 3)))
+        assertEquals("no length known: no upper end", 9, contextStep(8, forward = true, length = null, dead = emptySet()))
+    }
 }

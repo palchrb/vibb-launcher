@@ -20,5 +20,27 @@ fun releaseLogLine(line: String): String = line
 /** A room's name or an item's title in a log line: as it is in a debug build, never in a release one. */
 fun logName(name: String?, debug: Boolean): String = if (debug) name.toString() else "‹name›"
 
+private val CODE = Regex("[A-Z0-9_]{1,64}")
+
+/**
+ * Design 152 §6 (AM-124, QA L3): a code the speaker's socket sent (`errorCode`, `reason`) in a log line only when it is a
+ * code - `[A-Z0-9_]+` - else "other" (a reason can carry a URL or free text); none is "none". [releaseLogLine] rewrites
+ * URLs only, so nothing free-form goes in.
+ */
+fun logCode(raw: String?): String = when {
+    raw == null -> "none"
+    CODE.matches(raw) -> raw
+    else -> "other"
+}
+
+private val WORD = Regex("[A-Za-z0-9:_]{1,40}")
+
+/** Design 152 §6 (AM-124): a socket answer's `namespace` or `response` (command) in a log line - a plain word, else "other". */
+fun logWord(raw: String?): String = when {
+    raw == null -> "none"
+    WORD.matches(raw) -> raw
+    else -> "other"
+}
+
 /** An exception in a log line: a release build names its class only - its text can carry a UPnP description, an ip:port or a uid. */
 fun logFailure(e: Throwable, debug: Boolean): String = if (debug) "${e.javaClass.simpleName}: ${e.message}" else e.javaClass.simpleName

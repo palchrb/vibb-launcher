@@ -176,9 +176,10 @@ sealed interface RendererEvent {
 
     /**
      * The renderer can't play at all (a Sonos room's failed start, design 26a §4.2): back to the phone, paused. [askAdult]
-     * (design 54 §2.13): the speaker refused a share link - the account linked in the Sonos app can't play it.
+     * (design 54 §2.13): the speaker refused a share link - the account linked in the Sonos app can't play it. [noContact]
+     * (design 152 §6, AM-122): the room didn't answer - its name, for "Fikk ikke kontakt med <rom> - er den på?".
      */
-    data class Lost(val askAdult: Boolean = false) : RendererEvent
+    data class Lost(val askAdult: Boolean = false, val noContact: String? = null) : RendererEvent
 
     /** After every batch of the events above (Media3's `onEvents`): time to publish. */
     data object StateChanged : RendererEvent

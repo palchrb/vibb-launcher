@@ -120,13 +120,25 @@ Moved from music/CLAUDE.md on 2026-11-01.
   room (`logic/GroupVolume.kt`: a raise leaves a room at or above the cap where it is, and `setRooms` never sends a
   value above the cap) - never Sonos' `SetGroupVolume`; a member's own slider sets that room only; the known rooms
   move when one can't be read. Our coordinator's set goes through our actor, every other member's through
-  `RoomVolumes` (latest-wins, 1.5 s, off the actor). What the app knows of a room's volume is our own last set
-  (`volOpts`, per room), else the last read (the sheet opening, the members changing, a group key press while one is
-  unknown) - a member's read that differs replaces our set (the Sonos app changed it; never pulled down), but only a
-  read started after that room's last own set (`volGen`). `capChanged` runs over every room of our group our own set
-  took above the new cap. The sleep timer's ramp fades every known room of the group with the coordinator (off the
-  actor for the others, never above the cap) and puts each one's own volume back after the Pause (the user,
-  2026-10-21). A lone room is unchanged.
+  `RoomVolumes` (latest-wins, 1.5 s, off the actor). **One verdict by time** (design 152 §5.3, the owner 2026-12-01:
+  the app follows what is done right on the speaker): every set of ours is recorded as it goes out (`OwnVolumes`, the
+  process's: the actor's `volume`, the start's cap inside the play job, the ramp, a joiner's cap, `RoomVolumes`); every
+  value the speaker says - the socket's `playerVolume` push for our coordinator (`playerVolume:1` on our player at
+  every connection, never part of health), the 60 s aux read, the read before a key press, a member's read (from its
+  start; `volGen` still drops one that started before our set) - goes through `logic/GroupVolume.kt`'s `volumeFact`:
+  equal to our last set confirms it whenever it comes; another within 3 s of its sending is in between (the hold's
+  last one is taken at its end if nothing confirmed it); anything newer is the room's value, an outside change when it
+  differs (logged as numbers). The base (`volumeOf`, the one reader: the slider, the keys, the group mean,
+  "Begge"/"Alle", the cap) is a press not yet sent, our set in its hold, else the newest of our set and the speaker's
+  value. A key press reads GetVolume first only when the room's newest value is over 60 s old and no live push covers
+  it. `capChanged` pulls down only a room whose base is our own set (an outside raise never; our raise over an
+  override's cap when it ends). A follow clears it all. Members (§5.4, measured 2026-12-01): a member's `playerVolume:1`
+  is refused on the coordinator's socket (`MEMBER_VOLUME_PUSH` false; the other branch one line away), so members keep
+  their reads; `groupVolume:1` on our group while grouped pushes the group's value at every member's change - off the
+  mean we know (outside Sonos' rounding) and outside our own hold, the members are read once per burst (300 ms). An
+  outside change on our coordinator while grouped drops the members' bases, so the next group press reads them. The
+  sleep timer's ramp fades every known room of the group with the coordinator (off the actor for the others, never
+  above the cap) and puts each one's own volume back after the Pause (the user, 2026-10-21). A lone room is unchanged.
 - **Bluetooth headphones** (design 52): `BLUETOOTH_CONNECT` is the app's only Bluetooth permission (the launcher's
   `MusicSync` grants it while a policy exists; without it the sheet is the old one). A headset tap only connects (or
   makes a connected one active) - the renderer never moves at the tap; on a Sonos room the headset gets `OUTPUT` once it
@@ -266,5 +278,17 @@ Moved from music/CLAUDE.md on 2026-11-01.
   stored item with the unmapped look, never stopped. "Til slutten", repeat one and our list's end on a queue that goes
   on are the controller's at-end timer (`dur - pos - 400 ms`). The speaker refusing the link (both services, 0 tracks)
   is "Kan ikke spilles på Sonos – spør en voksen" (`SONOS_ASK_ADULT`, `RendererEvent.Lost(askAdult)`); no word names a
-  source. Release log lines carry kinds, counts and positions only. Tests: `SonosShareTest`, `SonosQueueTest`,
+  source. **Dead rows** (design 152 §1-§2; no trim, the queue is never edited): a row whose `res` is a Spotify track
+  with `flags=8240` (grey in the Sonos app; Sonos plays the next row instead) is read from the Browse we already do
+  (`QueueRead.dead`, reset by a read's restart) and gets no slot (`QueueMap`); our next is the next item that has a
+  slot (`slottedNext`: the correction, the advance, the at-end timer's "our last item", the wrap), so a listed dead row
+  is passed, never corrected to. The start's search still matches the raw rows (a start on a dead row lands on the
+  next one the map names). A context's steps pass dead rows (`contextStep`) only from a trusted map, else ±1. **A start
+  that never starts** (vibb AM-123): a share play or jump that landed, frozen at polls from +4 s and +8 s (same `Track`,
+  PLAYING or TRANSITIONING, `RelTime` not past the landing's + 1 s; a moving socket position ends it), gets one re-jump
+  at its own start offset - only while still PLAYING with no verb since, once per generation. A start that fails
+  because the room didn't answer (a refused or unrouted connect, a timeout; AM-122) is "Fikk ikke kontakt med <rom> -
+  er den på?" (`PlayerHub.Message.RoomNoContact`). The socket's `playbackError` and any failed answer to our own
+  commands are one log line of codes only (`logCode`/`logWord`; AM-124). Release log lines carry kinds, counts and
+  positions only. Tests: `SonosShareTest`, `SonosQueueTest`,
   `PlayBodyTest`. Owed: the emulator steps (design 54 R5) and the real room (R6).

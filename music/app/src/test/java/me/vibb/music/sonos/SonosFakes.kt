@@ -216,8 +216,11 @@ class FakeSpeaker(
     }
 
     companion object {
-        /** A Spotify queue track's TrackURI as the 54-0 run showed it. */
-        fun qTrack(id: String, kind: String = "track") = "x-sonos-spotify:spotify%3a$kind%3a$id?sid=9&flags=8232&sn=6"
+        /** A Spotify queue track's TrackURI as the 54-0 run showed it; design 152: [flags] 8240 is a row Sonos can't play. */
+        fun qTrack(id: String, kind: String = "track", flags: Int = 8232) = "x-sonos-spotify:spotify%3a$kind%3a$id?sid=9&flags=$flags&sn=6"
+
+        /** Design 152: a dead row (grey in the Sonos app) of [id]. */
+        fun deadTrack(id: String) = qTrack(id, flags = 8240)
     }
 
     var lastUri: String? = null

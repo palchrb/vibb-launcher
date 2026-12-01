@@ -5,6 +5,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.datasource.HttpDataSource
 import me.vibb.music.media.MediaCache
 import me.vibb.music.playback.PlayerHub.Message
+import me.vibb.music.sonos.SpeakerUnreachable
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -66,5 +67,16 @@ class PlayFailureTest {
         assertTrue(line, line.endsWith(" <- java.net.UnknownHostException: Unable to resolve host \"cdn.example\""))
         assertTrue(line, line.contains("https://cdn.example/book/1.mp3 failed"))
         assertFalse(line, line.contains("SECRET") || line.contains("pw@"))
+    }
+
+    @Test
+    fun `d152 AM-122 a room that didn't answer - a refused or unrouted connect or a timeout - never a speaker that answered`() {
+        assertTrue(roomUnreachable(SpeakerUnreachable("ConnectException: refused", java.net.ConnectException("refused"))))
+        assertTrue(roomUnreachable(SpeakerUnreachable("no route", java.net.NoRouteToHostException("no route"))))
+        assertTrue(roomUnreachable(SpeakerUnreachable("timeout", java.net.SocketTimeoutException("timeout"))))
+        assertFalse("an HTTP error without XML: the speaker answered", roomUnreachable(SpeakerUnreachable("Play: HTTP 500")))
+        assertFalse("a UPnP fault", roomUnreachable(me.vibb.music.sonos.UpnpFault(701, "transition")))
+        assertFalse("a refused link", roomUnreachable(me.vibb.music.sonos.ShareRefused("no")))
+        assertFalse("only through the speaker's own failure", roomUnreachable(java.net.ConnectException("refused")))
     }
 }

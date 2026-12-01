@@ -12,13 +12,25 @@ class FakeWork : SonosWork {
     /** The next job fails with this instead of running. */
     var failNext: Exception? = null
 
+    /** Design 152 §5.3: jobs run, their results wait for [deliver] (an answer not yet back on main). */
+    var holdResults = false
+    private val results = mutableListOf<() -> Unit>()
+
     override fun <T> submit(job: suspend () -> T, then: (Result<T>) -> Unit) {
         jobs.addLast {
             val fail = failNext
             failNext = null
             val r = if (fail != null) Result.failure(fail) else runCatching { runBlocking { job() } }
-            then(r)
+            if (holdResults) results += { then(r) } else then(r)
         }
+    }
+
+    /** The results [holdResults] kept, now on main. */
+    fun deliver() {
+        holdResults = false
+        val all = results.toList()
+        results.clear()
+        all.forEach { it() }
     }
 
     /** Every delay asked of [after], in order (qa-53d-code 4: [drain] runs the blocks at once, so a test reads their spacing here). */
@@ -65,6 +77,9 @@ class FakeStore(private val spk: FakeSpeaker) : SonosStore {
 /** The socket's side for the controller (design 53 §2.2): its health, and what the controller owed or reported. */
 class FakeLink : SonosEventLink {
     override var healthy = false
+
+    /** Design 152 §5.2: the rooms whose volume push is live (acknowledged on an open socket). */
+    override var volumeSubscribed: Set<String> = emptySet()
     val owed = mutableListOf<Pair<Long, Long>>()
     var disagreements = 0
 
@@ -77,13 +92,17 @@ class FakeLink : SonosEventLink {
     }
 }
 
-/** The group's other rooms' volumes (design 53 §2.12): the sets as they went out, and reads answered from [held] at once. */
-class FakeVolumes : MemberVolumes {
+/**
+ * The group's other rooms' volumes (design 53 §2.12): the sets as they went out, and reads answered from [held] at once.
+ * Design 152 §5.3: each set recorded as ours in [own] as it goes out, as `RoomVolumes` does.
+ */
+class FakeVolumes(private val own: OwnVolumes? = null) : MemberVolumes {
     val sets = mutableListOf<Pair<String, Int>>()
     val held = mutableMapOf<String, Int>()
     val reads = mutableListOf<List<String>>()
 
     override fun set(uid: String, volume: Int) {
+        own?.sent(uid, volume)
         sets += uid to volume
         held[uid] = volume
     }
@@ -223,7 +242,7 @@ class ControllerRig(val uid: String = "RINCON_KID01400") {
 
     /** The rows' members of a uid (the start cap's `members`), and the members' volumes off our actor (design 53 §2.12). */
     var membersOf: (String) -> List<String> = { listOf(it) }
-    val volumes = FakeVolumes()
+    val volumes = FakeVolumes(transport.own)
 
     /** The migration probe a poll runs (design 53 §2.8's advance guard), none by default. */
     var probe: MigrationProbe? = null
@@ -251,6 +270,12 @@ class ControllerRig(val uid: String = "RINCON_KID01400") {
 
     /** One event of the socket, received now (design 53 §2.3). */
     fun event(state: WsPlayback, posMs: Long? = null, at: Long = clock.now, item: String? = null) = c.onSocket(SocketEvent.Playback("$uid:100", state, posMs, at, item))
+
+    /** Design 152 §5.2: the speaker's `playerVolume` of [room] (our room by default), received now. */
+    fun volume(v: Int, room: String = uid, at: Long = clock.now) = c.onSocket(SocketEvent.Volume(room, v, muted = false, fixed = false, at = at))
+
+    /** Design 152 §5.4: our group's `groupVolume`, received now. */
+    fun groupVolume(v: Int, at: Long = clock.now) = c.onSocket(SocketEvent.GroupVolume(v, at))
 
     /** Our group's metadata, received now (design 53-d: its `container.id.objectId` only). */
     fun meta(objectId: String?, at: Long = clock.now) = c.onSocket(SocketEvent.Metadata("$uid:100", objectId, at))

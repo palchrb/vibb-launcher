@@ -2880,7 +2880,9 @@ class SonosControllerTest {
         r.c.setRoomVolume(kitchen, 20)
         r.volumes.answer()
         assertEquals(20, r.c.roomVolumes()[kitchen])
-        // a read after it that differs (the Sonos app turned it up) replaces our set - and is never pulled down
+        // a read after it that differs (the Sonos app turned it up) replaces our set once its hold is over (design 152
+        // §5.3: within it, a value is a step on its way) - and is never pulled down
+        r.advance(me.vibb.music.logic.VOLUME_HOLD_MS)
         r.volumes.held[kitchen] = 30
         r.c.readVolumes()
         r.volumes.answer()
@@ -3008,5 +3010,205 @@ class SonosControllerTest {
         paused.c.pause()
         paused.work.drain()
         assertFalse("paused while it settles", paused.line())
+    }
+
+    // -- design 152 §5: the volume pushed by the speaker, one verdict by time --
+
+    private val hold = me.vibb.music.logic.VOLUME_HOLD_MS
+
+    private fun outsideLogs() = r.host.logs.filter { "changed outside the app" in it }
+
+    @Test
+    fun `d152 own 36 - an event of 33 within the hold is in between, 36 confirms it, nothing is an outside change`() {
+        playing()
+        r.c.setVolume(36)
+        r.work.drain()
+        r.advance(500)
+        r.volume(33)
+        assertEquals("a step on its way: the slider stays on ours", 36, r.c.deviceVolume())
+        r.advance(500)
+        r.volume(36)
+        r.advance(hold * 2)
+        r.work.drain()
+        assertEquals(36, r.c.deviceVolume())
+        assertTrue(outsideLogs().isEmpty())
+    }
+
+    @Test
+    fun `d152 after the hold an event of 15 is the room's - the next plus sends 18 and the slider shows 15`() {
+        playing()
+        r.c.setVolume(36)
+        r.work.drain()
+        r.advance(hold)
+        r.volume(15)
+        assertEquals(15, r.c.deviceVolume())
+        assertEquals(listOf("sonos: the room's volume changed outside the app (36 -> 15)"), outsideLogs())
+        r.c.adjustVolume(3)
+        r.work.drain()
+        assertEquals("volume 18", r.spk.commands.last())
+        assertEquals(18, r.c.deviceVolume())
+    }
+
+    @Test
+    fun `d152 QA M2 a press queued behind a 4 s actor job is ours from when it went out - its steps and its event confirm it`() {
+        playing()
+        r.c.setVolume(36) // the actor busy: not sent yet
+        r.advance(4_000)
+        assertEquals("a press on its way is the base", 36, r.c.deviceVolume())
+        r.work.drain() // it goes out now
+        r.advance(50)
+        r.volume(33) // within the hold of when it went out (4 s after the press)
+        assertEquals(36, r.c.deviceVolume())
+        r.advance(50)
+        r.volume(36)
+        r.advance(hold * 2)
+        assertEquals(36, r.c.deviceVolume())
+        assertTrue("never an outside change", outsideLogs().isEmpty())
+    }
+
+    @Test
+    fun `d152 QA M2 the start's cap is ours inside the play job - its event before the result reaches main confirms it`() {
+        r.capPct = 40
+        r.spk.vol = 70
+        r.work.holdResults = true
+        r.c.load(r.entry, r.items, 0, 0)
+        r.c.playTile()
+        r.work.drain()
+        assertEquals(listOf("volume 40", "seturi", "play"), r.spk.commands)
+        r.advance(hold + 1_000)
+        r.volume(40) // the play's result still on its way to main
+        r.work.deliver()
+        assertTrue(outsideLogs().isEmpty())
+        assertEquals(40, r.c.deviceVolume())
+        assertEquals(40, r.c.volOpt)
+    }
+
+    @Test
+    fun `d152 an outside change inside the hold (15 during our 36) is taken at the hold's end`() {
+        playing()
+        r.c.setVolume(36)
+        r.work.drain()
+        r.advance(500)
+        r.volume(15)
+        assertEquals("in the hold: ours", 36, r.c.deviceVolume())
+        r.advance(hold)
+        r.work.drain() // the hold's timer
+        assertEquals("never lost", 15, r.c.deviceVolume())
+        assertEquals(1, outsideLogs().size)
+        r.c.adjustVolume(3)
+        r.work.drain()
+        assertEquals("volume 18", r.spk.commands.last())
+    }
+
+    @Test
+    fun `d152 QA M3 with the socket down the aux read newer than our set is the base`() {
+        playing()
+        r.c.setVolume(40)
+        r.work.drain()
+        r.advance(61_000)
+        // the 60 s aux read: the parent turned the room down in the Sonos app
+        r.c.onPoll(Tick.Next(5_000), r.session.snapshot.copy(measuredAt = r.now, relS = 497.0, volume = 15, volumeAt = r.now, volumeSeen = 15))
+        assertEquals(15, r.c.deviceVolume())
+        r.c.adjustVolume(3)
+        r.work.drain()
+        assertEquals("never 43", "volume 18", r.spk.commands.last())
+    }
+
+    @Test
+    fun `d152 the cap - an outside 80 over 60 is never pulled down, our own raise over an override's cap is when it ends`() {
+        playing()
+        r.c.setVolume(70) // the override: no cap in force
+        r.work.drain()
+        r.advance(hold)
+        r.volume(80) // the speaker's own buttons
+        r.capPct = 60
+        r.c.capChanged()
+        r.work.drain()
+        assertEquals("never fights an outside change", 1, r.spk.commands.count { it.startsWith("volume") })
+
+        val o = ControllerRig()
+        o.start()
+        o.speaker("0:07:11")
+        o.poll()
+        o.c.setVolume(75)
+        o.work.drain()
+        o.advance(500)
+        o.volume(75) // confirmed: still ours
+        o.advance(hold * 3)
+        o.capPct = 60
+        o.c.capChanged()
+        o.work.drain()
+        assertEquals("our own raise follows the cap down", "volume 60", o.spk.commands.last())
+    }
+
+    @Test
+    fun `d152 with the volume push live a key press sends no GetVolume, without it a stale room reads first`() {
+        playing()
+        r.advance(61_000)
+        r.link.volumeSubscribed = setOf(r.uid)
+        val reads = r.spk.log.count { it == "getvolume" }
+        r.c.adjustVolume(3)
+        r.work.drain()
+        assertEquals(reads, r.spk.log.count { it == "getvolume" })
+        assertEquals("volume 33", r.spk.commands.last())
+        r.advance(61_000)
+        r.link.volumeSubscribed = emptySet()
+        r.c.adjustVolume(3)
+        r.work.drain()
+        assertEquals(reads + 1, r.spk.log.count { it == "getvolume" })
+    }
+
+    @Test
+    fun `d152 QA L5 an outside change on our coordinator while grouped makes the next group press read the members`() {
+        room(kitchen, 35)
+        playing()
+        r.volumes.held[kitchen] = 35
+        r.c.topology(listOf(r.uid, kitchen))
+        assertEquals(1, r.volumes.reads.size)
+        r.advance(hold)
+        r.volumes.held[kitchen] = 12 // the Sonos app's group slider moved both rooms
+        r.volume(10)
+        assertNull("the member's base is gone", r.c.roomVolumes()[kitchen])
+        r.c.adjustVolume(3)
+        r.work.drain()
+        assertEquals("read first", 2, r.volumes.reads.size)
+        assertEquals("volume 13", r.spk.commands.last())
+        assertEquals(kitchen to 15, r.volumes.sets.last())
+    }
+
+    @Test
+    fun `d152 §5_4 the group's volume off the mean we know reads the members once per burst - equal or in our hold never`() {
+        room(kitchen, 35)
+        playing()
+        r.volumes.held[kitchen] = 35
+        r.c.topology(listOf(r.uid, kitchen))
+        val reads = r.volumes.reads.size
+        r.groupVolume(33) // the mean of 30 and 35
+        r.groupVolume(32)
+        r.work.drain()
+        assertEquals("equal (Sonos' rounding either way): no read", reads, r.volumes.reads.size)
+        r.volumes.held[kitchen] = 15
+        r.groupVolume(25)
+        r.groupVolume(23)
+        r.groupVolume(22) // a member's slider in the Sonos app: a burst
+        r.work.drain()
+        assertEquals("one read of the members", listOf(listOf(kitchen)), r.volumes.reads.drop(reads))
+        assertEquals(15, r.c.roomVolumes()[kitchen])
+        // our own set's hold: the group's value on its way says nothing
+        r.c.setRoomVolume(kitchen, 25)
+        r.groupVolume(20)
+        r.work.drain()
+        assertEquals(reads + 1, r.volumes.reads.size)
+    }
+
+    @Test
+    fun `d152 AM-122 a start the room never answered is told apart from one the speaker refused`() {
+        r.spk.failOn = mapOf("seturi" to { SpeakerUnreachable("ConnectException", java.net.ConnectException("refused")) })
+        r.start()
+        assertTrue(me.vibb.music.logic.roomUnreachable(r.c.takeLost()!!))
+        val h = ControllerRig()
+        h.spk.failOn = mapOf("seturi" to { SpeakerUnreachable("SetAVTransportURI: HTTP 500") })
+        h.start()
+        assertFalse("it answered: today's words", me.vibb.music.logic.roomUnreachable(h.c.takeLost()!!))
     }
 }

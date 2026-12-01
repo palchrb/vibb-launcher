@@ -33,16 +33,34 @@ fun trackSpotifyUri(trackUri: String?): String? {
 }
 
 /**
+ * Design 152 §1: a queue row Sonos can't play (grey in the Sonos app; measured 2026-12-01 on the owner's speakers: 3-5 %
+ * of a ShareLink's rows). Its `res` carries `flags=8240`; a playable track 8232, a podcast episode 4104. A play of such
+ * a row shows the next row at once, and the row itself is never reported.
+ */
+const val DEAD_ROW_FLAGS = 8240
+
+/**
+ * vibb's `_flags_of` (design 152 §1.1): the `flags` query value of a queue row's `res` as an int; null for none or junk.
+ * Only [DEAD_ROW_FLAGS] means anything: any other value (8232, 4104, unknown, none) is playable.
+ */
+fun queueFlags(res: String?): Int? {
+    val query = res?.substringAfter('?', "")?.takeIf { it.isNotEmpty() } ?: return null
+    return query.split('&').firstOrNull { it.startsWith("flags=") }?.substringAfter('=')?.toIntOrNull()
+}
+
+/**
  * One read of the speaker's queue (design 54 §2.3): [length] positions, the decoded uri of each position read
  * ([tracks]; null for an item that isn't a Spotify track), and the Browse's `UpdateID` ([updateId]) - plus the
  * socket's `queueVersion` when the socket was healthy at the read ([socketVersion], N5). A start reads only the page
- * of its track; the rest follows off the hush ([complete] then).
+ * of its track; the rest follows off the hush ([complete] then). Design 152 §1.1: each position's `flags` as read
+ * ([flags]; none for a row without), so the rows Sonos can't play are known ([dead]).
  */
 data class QueueRead(
     val length: Int,
     val tracks: Map<Int, String?>,
     val updateId: String?,
     val socketVersion: String? = null,
+    val flags: Map<Int, Int> = emptyMap(),
 ) {
     /** Every position 1..[length] read. */
     val complete: Boolean get() = (1..length).all { it in tracks }
@@ -50,13 +68,26 @@ data class QueueRead(
     /** The uris of the positions read (`ours` (b): "in the queue we read"). */
     val uris: Set<String> get() = tracks.values.filterNotNull().toSet()
 
-    /** This read with one more page: the items from 1-based [first]; a page past [length] is cut. */
-    fun withPage(first: Int, items: List<String?>, updateId: String? = this.updateId): QueueRead {
+    /**
+     * Design 152 §1.1: the positions read whose row is a Spotify queue track (a decoded uri) with exactly
+     * [DEAD_ROW_FLAGS]. A position not read yet counts as playable.
+     */
+    val dead: Set<Int> get() = flags.filter { (p, f) -> f == DEAD_ROW_FLAGS && tracks[p] != null }.keys
+
+    /**
+     * This read with one more page: the items from 1-based [first] and each row's `flags` ([rowFlags], aligned with
+     * [items]; shorter or empty: none); a page past [length] is cut. A position read again replaces what it read before.
+     */
+    fun withPage(first: Int, items: List<String?>, updateId: String? = this.updateId, rowFlags: List<Int?> = emptyList()): QueueRead {
         val add = items.withIndex().associate { (i, u) -> first + i to u }.filterKeys { it in 1..length }
-        return copy(tracks = tracks + add, updateId = updateId)
+        val got = rowFlags.withIndex().mapNotNull { (i, f) -> f?.let { first + i to it } }.toMap().filterKeys { it in add }
+        return copy(tracks = tracks + add, updateId = updateId, flags = flags - add.keys + got)
     }
 
-    override fun toString(): String = "QueueRead(length=$length, read=${tracks.size}, updateId=$updateId, socketVersion=$socketVersion)"
+    /** Design 152 §1.1: how many positions read carry each `flags` value (the release log's numbers - never an id). */
+    fun flagCounts(): Map<Int, Int> = flags.values.groupingBy { it }.eachCount().toSortedMap()
+
+    override fun toString(): String = "QueueRead(length=$length, read=${tracks.size}, dead=${dead.size}, updateId=$updateId, socketVersion=$socketVersion)"
 }
 
 /** Where a version sample comes from (N5): the Browse's `UpdateID`, or the socket's `queueVersion`. */
@@ -83,15 +114,21 @@ fun versionCheck(read: QueueRead, source: VersionSource, value: String?): Versio
  * The map (design 54 §2.3): for each item of our listing ([listed], the track uris in the listing's own order) its
  * queue position or null ([slots]) - duplicates matched in order, the k-th occurrence of a uri in our listing to the
  * k-th in the queue - so gaps, extras, either direction and any cap come out exact. [itemAt] is the inverse. Exact
- * once the read is [QueueRead.complete]; from a partial read it maps what was read.
+ * once the read is [QueueRead.complete]; from a partial read it maps what was read. Design 152 §1.2: a dead row
+ * ([QueueRead.dead]) is no slot - a listed item whose only row is dead has none, a duplicate whose other occurrence
+ * plays keeps that one. [skipDead] false matches the raw uris (a transfer's start search, §1.4).
  */
-class QueueMap(private val listed: List<String>, val read: QueueRead) {
+class QueueMap(private val listed: List<String>, val read: QueueRead, skipDead: Boolean = true) {
     val slots: List<Int?>
     private val items: Map<Int, Int>
 
     init {
         val byUri = mutableMapOf<String, ArrayDeque<Int>>()
-        for (p in read.tracks.keys.sorted()) read.tracks[p]?.let { byUri.getOrPut(it) { ArrayDeque() }.addLast(p) }
+        val dead = if (skipDead) read.dead else emptySet()
+        for (p in read.tracks.keys.sorted()) {
+            if (p in dead) continue
+            read.tracks[p]?.let { byUri.getOrPut(it) { ArrayDeque() }.addLast(p) }
+        }
         slots = listed.map { byUri[it]?.removeFirstOrNull() }
         items = slots.withIndex().mapNotNull { (i, p) -> p?.let { it to i } }.toMap()
     }
@@ -154,6 +191,21 @@ class QueueMap(private val listed: List<String>, val read: QueueRead) {
 
 /** [QueueMap.retarget]'s answer: the queue [position] the step ends on, and whether a jump goes there ([jump]). */
 data class Retarget(val position: Int, val jump: Boolean = true)
+
+/**
+ * Design 152 §2.1: a context's next ([forward]) or previous from queue position [from] - the first position that way that
+ * isn't [dead] (a dead row is never asked for: Sonos would play the row after it, or go back to where it was). Null past
+ * the queue's ends (1..[length]; no [length]: no upper end), or when every row that way is dead.
+ */
+fun contextStep(from: Int, forward: Boolean, length: Int?, dead: Set<Int>): Int? {
+    val step = if (forward) 1 else -1
+    var p = from + step
+    while (p >= 1 && (length == null || p <= length)) {
+        if (p !in dead) return p
+        p += step
+    }
+    return null
+}
 
 /** Browse pages of this many items (SoCo's `get_queue` default, design 54 §2.3). */
 const val QUEUE_PAGE = 100

@@ -47,7 +47,7 @@ class SonosEventsTest {
         assertEquals(
             listOf(
                 "playback:1 subscribe $stua:100", "playback:1 getPlaybackStatus $stua:100",
-                "playbackMetadata:1 subscribe $stua:100", "groups:1 subscribe Sonos_FAKEhousehold000000000000001",
+                "playbackMetadata:1 subscribe $stua:100", "playerVolume:1 subscribe", "groups:1 subscribe Sonos_FAKEhousehold000000000000001",
             ),
             steps[1].commands.map(::what),
         )
@@ -83,7 +83,7 @@ class SonosEventsTest {
         shaken(plan)
         val (joined, away, alone) = messages("groups_changed.json")
         val j = feed(plan, joined)
-        assertTrue("Kjøkken joined, the id stayed: nothing to send", j.commands.isEmpty())
+        assertEquals("Kjøkken joined, the id stayed: only the group's volume (design 152 §5.4)", listOf("groupVolume:1 subscribe $stua:100"), j.commands.map(::what))
         assertEquals(listOf(SocketEvent.Groups("$stua:100", stua, listOf(stua, kjokken), listOf(WsGroup("$stua:100", stua, listOf(stua, kjokken))))), j.events)
         assertTrue(plan.healthy)
         val a = feed(plan, away)
@@ -162,7 +162,7 @@ class SonosEventsTest {
         assertEquals(
             listOf(
                 "playback:1 subscribe $stua:100", "playback:1 getPlaybackStatus $stua:100",
-                "playbackMetadata:1 subscribe $stua:100", "groups:1 subscribe Sonos_FAKEhousehold000000000000001",
+                "playbackMetadata:1 subscribe $stua:100", "playerVolume:1 subscribe", "groups:1 subscribe Sonos_FAKEhousehold000000000000001",
             ),
             steps[1].commands.map(::what),
         )
@@ -314,6 +314,93 @@ class SonosEventsTest {
         assertEquals(OUR_OBJECT_ID, m.objectId)
         val bare = "[{\"namespace\":\"playback:1\",\"groupId\":\"$stua:100\",\"type\":\"playbackStatus\"},{\"playbackState\":\"PLAYBACK_STATE_PLAYING\"}]"
         assertEquals(SocketEvent.Playback("$stua:100", WsPlayback.PLAYING, null, 1L), feed(plan, bare).events.single())
+    }
+
+    // -- design 152 §5.2, §5.4, §6 --
+
+    @Test
+    fun `d152 our player's volume - subscribed once it is known, at every connection, its answer before the early return, events read`() {
+        val plan = SonosEvents.Plan(stua, ip)
+        val steps = shaken(plan)
+        assertEquals("once, in the handshake", 1, steps.flatMap { it.commands }.count { "playerVolume:1 subscribe" in what(it) })
+        assertEquals(stua, header(steps[1].commands.single { "playerVolume" in it })["playerId"]?.jsonPrimitive?.content)
+        assertTrue("not acknowledged yet", plan.volumeSubscribed.isEmpty())
+        val (ack, five, zero, member, refused) = messages("player_volume.json")
+        assertTrue(feed(plan, ack).events.isEmpty())
+        assertEquals(setOf(stua), plan.volumeSubscribed)
+        assertTrue("the volume is never part of health", plan.healthy)
+        assertEquals(listOf(SocketEvent.Volume(stua, 5, muted = false, fixed = false, at = 3L)), feed(plan, five, at = 3L).events)
+        assertEquals(0, (feed(plan, zero).events.single() as SocketEvent.Volume).volume)
+        assertTrue("a player we never subscribed: dropped", feed(plan, member).events.isEmpty())
+        assertTrue("an answer about a player we never asked: nothing", feed(plan, refused).events.none { it is SocketEvent.Volume })
+        // a reconnect is a new plan: subscribed again
+        assertEquals(1, shaken(SonosEvents.Plan(stua, ip)).flatMap { it.commands }.count { "playerVolume:1 subscribe" in what(it) })
+    }
+
+    @Test
+    fun `d152 a refused volume subscribe leaves playback's health alone and is one line's fields`() {
+        val plan = SonosEvents.Plan(stua, ip)
+        shaken(plan)
+        val refusal = "[{\"namespace\":\"playerVolume:1\",\"playerId\":\"$stua\",\"response\":\"subscribe\",\"success\":false,\"type\":\"globalError\",\"cmdId\":\"vibb-6\"}," +
+            "{\"errorCode\":\"ERROR_UNSUPPORTED_NAMESPACE\"}]"
+        val events = feed(plan, refusal).events
+        assertTrue(plan.healthy)
+        assertTrue(plan.volumeSubscribed.isEmpty())
+        assertEquals(listOf(SocketEvent.Error("playerVolume:1", "subscribe", "ERROR_UNSUPPORTED_NAMESPACE")), events)
+    }
+
+    @Test
+    fun `d152 §5_4 measured - a member's subscribe is refused once and never asked again, the group's volume read while grouped`() {
+        // the other branch (a firmware that takes a member's id): every member asked once; the measured refusal ends it
+        val plan = SonosEvents.Plan(stua, ip, memberVolumes = true)
+        shaken(plan)
+        val (joined, _, _) = messages("groups_changed.json")
+        val j = feed(plan, joined)
+        assertEquals(listOf("playerVolume:1 subscribe", "groupVolume:1 subscribe $stua:100"), j.commands.map(::what))
+        assertEquals(kjokken, header(j.commands.first())["playerId"]?.jsonPrimitive?.content)
+        val refused = messages("player_volume.json")[4]
+        val r = feed(plan, refused)
+        assertTrue("no retry", r.commands.isEmpty())
+        assertTrue(r.events.single() is SocketEvent.Error)
+        assertTrue("the next groups asks nothing again", feed(plan, joined).commands.isEmpty())
+        assertFalse(kjokken in plan.volumeSubscribed)
+
+        // the built branch (the default): no member is asked; the group's value is
+        val built = SonosEvents.Plan(stua, ip)
+        shaken(built)
+        assertEquals(listOf("groupVolume:1 subscribe $stua:100"), feed(built, joined).commands.map(::what))
+        val (ack, five, four, other) = messages("group_volume.json")
+        assertTrue(feed(built, ack).events.isEmpty())
+        assertEquals(listOf(SocketEvent.GroupVolume(5, 4L)), feed(built, five, at = 4L).events)
+        assertEquals(4, (feed(built, four).events.single() as SocketEvent.GroupVolume).volume)
+        assertTrue("another group's: dropped", feed(built, other).events.isEmpty())
+        // a lone room subscribes none, and the capture's own groupVolume pushes (the probe's) are never read
+        assertTrue(shaken().flatMap { it.commands }.none { "groupVolume" in what(it) })
+        val lone = SonosEvents.Plan(stua, ip)
+        val events = messages("capture_2026-10-21.json").flatMap { feed(lone, it).events }
+        assertTrue(events.none { it is SocketEvent.GroupVolume || it is SocketEvent.Volume || it is SocketEvent.Error })
+    }
+
+    @Test
+    fun `d152 AM-124 a playbackError of our group - codes, the http status, the current item yes or no - a URL reason is other`() {
+        val plan = SonosEvents.Plan(stua, ip)
+        shaken(plan)
+        val (status, error, withUrl, other) = messages("playback_error.json")
+        feed(plan, status)
+        val e = feed(plan, error).events.single() as SocketEvent.Error
+        assertEquals(SocketEvent.Error("playback:1", "playbackError", "ERROR_PLAYBACK_FAILED", playback = true, httpStatus = 403, reason = "ERROR_HTTP_403", currentItem = true), e)
+        val u = feed(plan, withUrl).events.single() as SocketEvent.Error
+        assertEquals("other", u.reason)
+        assertEquals("another item than the current one", false, u.currentItem)
+        assertFalse(u.toString().contains("https:") || u.toString().contains("FAKE"))
+        assertTrue("another group's: dropped", feed(plan, other).events.isEmpty())
+        // an answer to a command of ours that failed is one line too (the probe's own replies in the captures never are)
+        val moved = messages("subscribe_refused.json").single()
+        val m = SonosEvents.Plan(stua, ip)
+        val hs = messages("handshake.json")
+        feed(m, hs[0])
+        feed(m, hs[1])
+        assertEquals(listOf(SocketEvent.Error("playback:1", "subscribe", "ERROR_INVALID_OBJECT_ID")), feed(m, moved).events)
     }
 
     @Test
