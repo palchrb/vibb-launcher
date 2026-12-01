@@ -2098,6 +2098,12 @@ Rows:
 - §6bx: the relearning on the phone - Jelly Star (§6by).
 - §6cd/§6ce 15: moot, not owed - it can't occur on a Vibb phone: the maximum time to lock is the screen timeout
   (`lock/KeyguardCover.kt:39`), so the keyguard shows at every timeout; the fold's rule stays unit-tested.
+- §6cw 119b E3: Element X's MAS login - not on the images.
+- §6cw 119b E6 c: a launch on the old stub session during a window - not run (probe limit); E6 e on 14 - not run.
+- §6cw 149 E1: a new enrolment's bootstrap with the clock uninstalled for user 0 - not run (needs a fresh enrolment).
+- §6cw 150 G3: Vibb One's process killed inside the window (`am kill`/`am crash` don't end it), then the screen-on
+  close alone; the reboot row again after finding 1's fix (14 and 16).
+- §6cw 119b, 149, 150 - Android 17.
 
 ## 6s. The plain series cover, skip 15/15, the one "Favoritter" tile (design r12)
 
@@ -4583,3 +4589,119 @@ app) counts as a force stop for WorkManager, a reboot, a natural (not forced) ru
 
 Each emulator was shut down (`adb shell sync`, `emu kill`) right after its last row (Android 16 at 16:34:34, Android 14
 at 16:40:47 UTC), the lock released and the AVD copies deleted.
+
+## 6cw. Release gate for launcher rc.3 / server 0.99.0: 119b E1-E6, 149 E2-E5, 150 G1-G3, §6cv C4 on Aurora 4.8.5 - run 2026-11-30/12-01
+
+**119b E1 (the release gate): Pass on 14 and 16 - no chooser or disambiguation anywhere.**
+
+`main` at `a26efb0662e4218ac0a85bfd844a6f6fb1c94886`. With the owner's OK (2026-11-30, from 23 CET), one emulator at a
+time on port 5556 under `/home/palchrb/heavy.lock`: a copy of `jelly36` (Android 16, Play image, Chrome 133, started
+with `-feature -Vulkan`; 22:09-23:09 UTC) and a copy of `compat34` (Android 14, google_apis, Chrome 113; 23:09-23:43),
+both carrying §6cr's enrolment (Telefon 1 on 16, Telefon 2 on 14; Child PIN 2580); then the same copies wiped for C4
+(16: 23:43-23:53 and 00:00-00:08; 14: 23:53-00:00). All copies deleted afterwards. The build: the debug launcher of
+that commit (`assembleDebug -PwarningsAsErrors=true`) installed with `install -r`, and the debug server of that commit
+(`--features emulator_keys`; migrations 0189-0190 ran) on a copy of §6cr's data. The PWA by script. One probe app
+(`probe.target`: androidx.browser 1.9.0 and AppAuth 0.11.1, `<queries>` for the Custom Tabs action and http/https
+`VIEW`, an https App Link `applink.probe.invalid` forced verified with `pm set-app-links`), allowed on the phones with
+"Allow these apps" (it is `outside_play`). Login role on, the listed site `10-0-2-2.nip.io` (a public name for
+`10.0.2.2`; pages from a local server on port 8731), map links on. Probe, page server and scripts stayed outside the
+repo. Android 17 not run (no API 37 image).
+
+### Design 119b
+
+| Row | Android 16 | Android 14 |
+|---|---|---|
+| E1 lookups | **Pass**: `getPackageName(null)` = Vibb One, helper scan `[Vibb One]`, bind true, `warmup` true, `newSession` a session, `mayLaunchUrl` false; `isAuthTabSupported(Vibb One)` false | **Pass**, the same |
+| E1 launches on the stub's session | **Pass**: the listed page -> `A login window is open`, the stub off, Chrome's tab in the probe's task over the gate; `example.com` -> the gate's "This link can't be opened here."; `play.google.com/store/...` and `market://` -> `PlayLinkBlockedActivity`; `maps.google.com/?q=` and `www.google.com/maps/...` -> the gate, then `MapLinkActivity` | **Pass** (no chooser): the listed page and the map links as on 16; `example.com` the note; `market://` -> `PlayLinkBlockedActivity`; `play.google.com/store/...` -> **the gate** (below) |
+| E1 `setPackage(Vibb One)` without a session, and a plain `VIEW` | **Pass**: Play -> `PlayLinkBlockedActivity`, maps -> the gate -> `MapLinkActivity`; a plain `VIEW` of the Play link resolves to the Play Store itself (1 candidate), of the map link to the gate (1) | **Pass**: a `setPackage(Vibb One)` Play link resolves to 2 candidates (`PlayLinkBlockedActivity`, `LinkGateActivity`) and Android starts the gate, no chooser; a plain `VIEW` the gate |
+| E2 AppAuth sample | **Pass**: `browser=Vibb One customTab=true`, a window, a tap on the IdP page, `probe.appauth:/...` to `RedirectUriReceiverActivity`, `APPAUTH result code=...`, `ended: done`, the stub back on | **Pass**, the same |
+| E3 | **Pass**: `setPackage(chrome)` outside a window -> `ActivityNotFoundException`, Chrome hidden; `isAuthTabSupported(Vibb One)` false. Element X's MAS **not run** (not on the image) | **Pass**, the same; Element X not run |
+| E4 `query-services` | **Pass**: before Vibb One; in a pause (PWA) Chrome; after "Lock again" Vibb One; role off: none. `dumpsys role`: the browser role Vibb One's throughout | **Pass**, the same |
+| E5 | **Pass**: Chrome ticked -> `The link gate off, the Custom Tabs stub off`, Chrome only, the role Chrome's; unticked -> gate and stub on, Vibb One only, the role Vibb One's | **Pass**, the same |
+| E6 a, b | **Pass**: Vibb One, Vibb One, Vibb One; at the window Chrome only; the probe's connection got `onServiceDisconnected` and `onBindingDied` together, ~1.1-1.3 s after its bind (the stub off at the opening) | **Pass**, the same |
+| E6 c | **Pass** for the lookups: `getPackageName(null)` null, the scan `[com.android.chrome]`. A launch on the old stub session **not run** (the probe's activity got no `onNewIntent` from a second `am start`; a script limit, not Vibb) | the same |
+| E6 d | **Pass**: the probe binds Chrome from its scan, its own tab, the `setTimeout` redirect hands off (`CALLBACK received ... b-e6d-16`) | the redirect **stays in the tab** - Chrome 113's own behaviour with a self-client tab too (§6ct E0), not Vibb's |
+| E6 d2 | **Pass**: the probe's tab over the gate's: `The left grace ran out with chrome in front: the window kept` (twice, 60 s apart); usage access revoked: `ended: left` at the next read, the probe's tab gone, the stub on; Home: `left` 62 s after Home | **Pass** with usage access: kept; Home: `left` at the running grace's end (37 s after Home). The image had no usage access at first (`GET_USAGE_STATS: default`): then `left` with Chrome in front, as designed |
+| E6 e | **Pass**: ✕ at 22:38:57, Chrome and `query-services` Chrome for 2 min, `ended: closed` 22:40:57.3, the stub on 0.18 s later | not run (h "none" covers the same close) |
+| E6 f | **Pass**: the role Vibb One's at a, b, d and e | **Pass** |
+| E6 g | **Pass** (E2: the login ends `done` with the stub going off at the opening) | **Pass** |
+| E6 h retry | **Pass**: ✕, no `closed`; the scan finds Chrome; its tab's no-gesture redirect hands off; at 2 min `The closed grace ran out with chrome in front: the window kept`; then `left` 60 s after the probe's tab closed | **Pass**, but the redirect stays in the tab (Chrome 113, as d) |
+| E6 h none / Home | **Pass**: ✕ 22:31:36 -> `closed` 22:33:36.2, Chrome hidden, `query-services` Vibb One by 22:33:38 (one sample "No services found" in between); Home after ✕: `closed` 2:00.6 later | **Pass**: `closed` 2:00.3 after ✕, the stub 0.6 s later; Home: 2:00.3 |
+
+Seen, not findings:
+- **14, the first window after the role's Chrome clear**: Chrome 113's first-run screen re-dispatched the tab with
+  `flg=0x18080000` (its own task, not the probe's); every later window had the tab in the caller's task. A one-off after
+  `Cleared com.android.chrome's data`.
+- **Play links differ by image, never a chooser**: on 16 the Play Store can't be suspended (`Cannot suspend package
+  "com.android.vending": required for package verification`, the Play image's verifier), so `PlayLinkBlockedActivity`
+  passes the link on and lock task answers `BlockedAppActivity`; on 14 the gate wins over the Play blocker for a
+  package-set https Play link. Both are the images' states, not 119b's.
+
+### Design 149 (E1 not run)
+
+The clock (`com.google.android.deskclock`) and the camera (`com.android.camera2`) were on both phones' stored
+allowlists from the earlier bootstrap, then `pm uninstall --user 0` (both).
+
+| Row | Android 16 | Android 14 |
+|---|---|---|
+| E1 a new enrolment's bootstrap | **Not run**: needs a fresh enrolment; the copies were enrolled | not run |
+| E2 old phone | **Pass**: not installed; Device › Apps rows off "Not installed"; not offered in Bedtime's Exceptions; no `SystemAppEnable` line | **Pass**, the same |
+| E3 on | **Pass**: the row on "Installing…" at once, then `SystemAppEnable: Installed the allowlisted system app com.google.android.deskclock for this user` 0.12 s into the next sync and before its `Apply`; `pm list packages --user 0` has it; the row plain on | **Pass**, the same |
+| E4 bedtime | **Pass**: Bedtime on (the lock screen up), the camera ticked: installed 22:45:29.138, `Apply` .191 in the same sync, `suspended=true` | **Pass**, the same order |
+| E5 off, then on | **Pass**: off -> `installed=true hidden=true`, the row plain off; on -> unhidden, no `SystemAppEnable` line | **Pass**, the same |
+
+### Design 150 rev 3 (Aurora by hand)
+
+Aurora 4.8.4 added to the catalog from F-Droid (`/apps/tracked/new`), ticked on Device › Apps (the catalog row's switch
+carries `tracked_app_id`); Vibb One installed it (`AppDownloads: Installing Aurora v4.8.4@76`, installer Vibb One).
+The parent PIN set from the PWA.
+
+| Row | Android 16 | Android 14 |
+|---|---|---|
+| G1 setup | **Pass**: suspended at install and in a pause; never on Home (a pause too); "Aurora lacks access" on Device › Apps until App info › Install unknown apps (reached for the suspended Aurora in a pause) was switched on, back with the op reset; `ComposeActivity`, a `market://` deep link to `DeepLinkConfirmActivity` and a `SEND` share all end in `ActionDisabledByAdminDialog`; no widgets | **Pass**, the same |
+| G2 open | **Pass**: Settings (PIN) › "Install from Aurora" (PIN): `Install mode (aurora) on until ...` (15 min), Aurora in front under lock task, unsuspended, both restrictions lifted, Aurora and `com.google.android.packageinstaller` on the lock-task list | **Pass**, the same |
+| G2 in the window | **Pass**: Aurora's onboarding (installer permission "Granted"), anonymous login; Fossify Calculator v9 by Manual download: `status=-1`, Android's "Do you want to install this app?" shown in lock task, Install -> v9, installer and update owner Aurora, hidden until ticked, no relock block; ticked; v10 by hand: `status=0, INSTALL_SUCCEEDED`, **no prompt**, still allowed | **Pass**, the same |
+| G2 ends | **Pass**: "End now" in the notification -> Home in front, Aurora suspended, both restrictions back, both pins gone; Bedtime saved during a window -> the lock screen, the same closed state | **Pass**, the same |
+| G3 fail closed | **Partly**: `am kill` and `am crash` didn't end Vibb One's process (pid unchanged), so "Vibb killed" wasn't reproduced; the clock moved past the end -> closed by the clock change's apply (`Sync for [clock]`) before the screen came on. **Reboot mid-window: closed at the unlock** (the pins and the lift stayed until the unlock) | **Fail (finding 1)**: reboot mid-window -> at the first unlock `W AuroraStore: Couldn't close Aurora: IllegalStateException` (23:42:27.777); the window stayed open - Aurora unsuspended and pinned with the package installer, both restrictions lifted - until the first apply at 23:42:39.36, 12 s after the unlock |
+
+**Finding 1 (M, fix XS) - the unlock's Aurora close races the preferences' init.** `Application.initUnlocked` starts
+the `aurora-close` thread (`launcher/app/src/main/java/com/kidslauncher/mdm/Application.kt:331`) before
+`LauncherPreferences.init` (`Application.kt:360`). `AuroraStore.closeNow` reads `OfflineOverride.isActive()` ->
+`LauncherPreferences.mdm()` (`server/OfflineOverride.kt:21`), which throws `IllegalStateException` until the init has
+run; `closeNow` catches it and logs (`play/AuroraStore.kt:178`), so the close design 150's code QA M1 put there doesn't
+run. Seen at 2 of 3 unlocked starts: the 14 reboot above, and on 16 the process start after `install -r` (22:11:44, no
+window open then); the 16 reboot's start won the race (its language step took 2 ms, against 263-266 ms in the two lost
+ones). Exposure: from the unlock to the first apply (12 s on the 14 image) the whole lift of a window cut by a reboot -
+Aurora isn't on Home, but it runs pinned with both restrictions off. Fix: start the thread after
+`LauncherPreferences.init` (or have `closeNow` wait for it), with a source-order row in `AuroraStoreScanTest`.
+
+**Note (L, copy):** the window's notification body is install mode's shared line "New apps stay hidden until a parent
+allows them." (`notification_install_mode_text`, `values/strings.xml:634`) under "Aurora is open until ..." - true for
+Aurora too; design 150's copy table names the title only.
+
+### §6cv's C4 on Aurora 4.8.5: does the `UpdateWorker` job survive a run that finds an update? **No, on 16 and 14.**
+
+Aurora 4.8.5 from GitLab (release `4.8.5`, 2026-11-28, `AuroraStore-4.8.5.apk`, the plain build): SHA-256
+`8de3fee45516ceff15564606adc63e1032c9460c49521aa0c2fee9065d0424a1`, versionCode 77, targetSdk 37, WorkManager 2.11.2.
+Signed (v1+v2) by `CN=Rahul Patel, OU=UI/UX, O=Drragons-CAF`, certificate SHA-256
+`4c626157ad02bda3401a7263555f68a79663fc3e13a4d4369a12570941aa280f` - the fingerprint in Aurora's README ("Certificate
+Fingerprints"); the release notes carry none. Not F-Droid's key (`5c83c767...`), so it can't update the catalog's
+F-Droid copy. Plain wiped copies, no Vibb, no device owner: `adb install`, the install op, the battery exemption,
+onboarding, anonymous login, Fossify v9 by Manual download (owner Aurora). Each run: the clock past the period, `cmd
+jobscheduler run -f -n androidx.work.systemjobscheduler com.aurora.store <id>` with Aurora's pid unchanged, 75 s, the
+`JOB` list.
+
+| Run | Android 16 | Android 14 |
+|---|---|---|
+| 1 | `Found 24 updates out of which 23 cannot be auto-updated`, `Enqueued download worker for org.fossify.math`, v10 as a Play patch, `status=0, INSTALL_SUCCEEDED`; **job gone** (only the `CacheWorker` job left) | `Found 21 updates ...`, the same, v10 silently; **job gone** |
+| 2 (after `am force-stop` + a launch brought it back; v9 again) | the same; **job gone** | the same; **job gone** |
+
+The log order is §6cv's every time: `Scheduling work ID 73bf1df0... Job ID n`, then `GreedyScheduler: Cancelling work
+ID 73bf1df0...` 7-12 ms later (device times; 16: 03:34:19.780 -> .792, 07:06:58.930 -> .938; 14: 03:26:31.791 -> .798,
+06:59:19.923 -> .930). A first wiped 16 copy's three runs failed before finding anything (`ServerError(code=500 ...
+DF-DFERH-01)` in Play's details call, `Worker result FAILURE`) and kept the job each time (the cancel before the
+schedule, as §6cv's C1); a fresh wipe and login then worked. So 4.8.5 changes nothing for design 150: a run that finds
+an update still drops the periodic check until a force stop.
+
+Each emulator was shut down (`adb shell sync`, `emu kill`) right after its last row (the last at 00:08:24 UTC), the
+lock released, the server and the page server stopped and the AVD copies deleted.
