@@ -36,6 +36,9 @@ class AuroraStoreScanTest {
     fun `the unlock, every screen-on and End now close it at once`() {
         val app = src("Application.kt").substringAfter("private fun initUnlocked(")
         assertTrue("AuroraStore.closeNow(this, ceReadable = true)" in app.substringBefore("\n    private fun "))
+        // §6cw G3: the close reads the preferences (the offline override), so it starts after their init.
+        val body = app.substringBefore("\n    private fun ")
+        assertTrue(body.indexOf("LauncherPreferences.init(") in 0 until body.indexOf("AuroraStore.closeNow(this, ceReadable = true)"))
         assertTrue("AuroraStore.closeNow(app)" in src("lock/PinLockRuntime.kt"))
         val end = src("play/PlayRuntime.kt").substringAfter("fun endInstallMode(").substringBefore("scope.launch")
         assertTrue("AuroraStore.closeNow(app)" in end)

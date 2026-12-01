@@ -325,10 +325,6 @@ class Application : android.app.Application() {
         } catch (e: Exception) {
             android.util.Log.e("Application", "PIN lock state unreadable - Home stays dark while a PIN may be set", e)
         }
-        // Design 150 §2.4 (code QA M1): a reboot inside Aurora's by-hand window left the install restrictions lifted,
-        // Aurora unsuspended and pinned with the package installer - closed here, at CE storage's first read (the
-        // stored window reads closed by the boot count), not at the first apply. Off the main thread; never throws.
-        Thread({ com.kidslauncher.mdm.play.AuroraStore.closeNow(this, ceReadable = true) }, "aurora-close").start()
         // Design 59 §3.9: the boot's first CE start (decide's boot-count test) stamps this boot's start with the
         // unlock, before the anchor's first sync can send it. Never throws.
         com.kidslauncher.mdm.server.PowerEvents.recordUnlock(this, com.kidslauncher.mdm.lock.AndroidLock.firstCeStartOfBoot)
@@ -363,6 +359,12 @@ class Application : android.app.Application() {
             android.util.Log.e("Application", "Setup failed, continuing", e)
             com.kidslauncher.mdm.crash.CrashReports.record(this, e)
         }
+        // Design 150 §2.4 (code QA M1): a reboot inside Aurora's by-hand window left the install restrictions lifted,
+        // Aurora unsuspended and pinned with the package installer - closed here, at CE storage's first read (the
+        // stored window reads closed by the boot count), not at the first apply. After LauncherPreferences.init: the
+        // close reads the offline override through it, and before it threw (emulator.md §6cw, G3). Off the main
+        // thread; never throws.
+        Thread({ com.kidslauncher.mdm.play.AuroraStore.closeNow(this, ceReadable = true) }, "aurora-close").start()
         // Design 59 F3: the main thread's share of the gap between the unlock and our Home (the boot's Home start
         // is posted behind this) - the timing recipe in the design reads this line (with the rules' line below).
         android.util.Log.i("Application", "Unlocked setup took ${android.os.SystemClock.elapsedRealtime() - setupStart} ms")
