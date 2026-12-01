@@ -80,6 +80,9 @@ class FakeLink : SonosEventLink {
 
     /** Design 152 §5.2: the rooms whose volume push is live (acknowledged on an open socket). */
     override var volumeSubscribed: Set<String> = emptySet()
+
+    /** Design 152 §5.4: our group's `groupVolume:1` push is live. */
+    override var groupVolumeSubscribed = false
     val owed = mutableListOf<Pair<Long, Long>>()
     var disagreements = 0
 

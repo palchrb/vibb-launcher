@@ -135,8 +135,10 @@ Moved from music/CLAUDE.md on 2026-11-01.
   override's cap when it ends). A follow clears it all. Members (§5.4, measured 2026-12-01): a member's `playerVolume:1`
   is refused on the coordinator's socket (`MEMBER_VOLUME_PUSH` false; the other branch one line away), so members keep
   their reads; `groupVolume:1` on our group while grouped pushes the group's value at every member's change - off the
-  mean we know (outside Sonos' rounding) and outside our own hold, the members are read once per burst (300 ms). An
-  outside change on our coordinator while grouped drops the members' bases, so the next group press reads them. The
+  mean we know (outside Sonos' rounding), the members are read once per burst (300 ms); a value inside our own hold is
+  looked at once at its end. An outside change on our coordinator while grouped leaves the members alone while the
+  group's value is pushed (a coordinator-only change doesn't move them); without that push their bases go and they are
+  read at once. The
   sleep timer's ramp fades every known room of the group with the coordinator (off the actor for the others, never
   above the cap) and puts each one's own volume back after the Pause (the user, 2026-10-21). A lone room is unchanged.
 - **Bluetooth headphones** (design 52): `BLUETOOTH_CONNECT` is the app's only Bluetooth permission (the launcher's
@@ -281,8 +283,9 @@ Moved from music/CLAUDE.md on 2026-11-01.
   source. **Dead rows** (design 152 §1-§2; no trim, the queue is never edited): a row whose `res` is a Spotify track
   with `flags=8240` (grey in the Sonos app; Sonos plays the next row instead) is read from the Browse we already do
   (`QueueRead.dead`, reset by a read's restart) and gets no slot (`QueueMap`); our next is the next item that has a
-  slot (`slottedNext`: the correction, the advance, the at-end timer's "our last item", the wrap), so a listed dead row
-  is passed, never corrected to. The start's search still matches the raw rows (a start on a dead row lands on the
+  slot (`slottedNext`: the correction, the advance, the at-end timer's "our last item" and "Til slutten", the wrap; while
+  the read runs or the map is untrusted, an item whose read rows are all dead), so a listed dead row is passed, never
+  corrected to. The start's search still matches the raw rows (a start on a dead row lands on the
   next one the map names). A context's steps pass dead rows (`contextStep`) only from a trusted map, else ±1. **A start
   that never starts** (vibb AM-123): a share play or jump that landed, frozen at polls from +4 s and +8 s (same `Track`,
   PLAYING or TRANSITIONING, `RelTime` not past the landing's + 1 s; a moving socket position ends it), gets one re-jump

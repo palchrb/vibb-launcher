@@ -737,6 +737,83 @@ class SonosShareTest {
         assertTrue(r.c.showsPlaying(r.now))
     }
 
+    /** A poll whose at-end timer is dropped (FakeWork would run it at once, whatever its delay). */
+    private fun ControllerRig.pollQuiet() {
+        val tick = runBlocking { transport.poll(probe) }
+        c.onPoll(tick, session.snapshot)
+        work.afters.clear()
+        work.drain(afters = false)
+    }
+
+    @Test
+    fun `d152 code QA M1 Til slutten with a listed dead next holds on the item after it, with only dead rows after it ends paused`() {
+        val r = listedDead()
+        var held = false
+        r.c.holdAtEnd = { held = true }
+        r.at(1, c, "0:02:59")
+        r.poll()
+        assertTrue(r.spk.commands.contains("pause"))
+        assertTrue(held)
+        assertEquals("E waits at 0, never the dead D", 2, r.c.index)
+        r.c.playTile()
+        r.work.drain()
+        assertEquals("seektrack 3", jumps(r).last())
+        assertNull("never Kan ikke spilles på Sonos", r.c.takeRefused())
+
+        val end = deadRows(listOf(FakeSpeaker.qTrack(c), FakeSpeaker.deadTrack(d), FakeSpeaker.qTrack(x)), listOf(c, d))
+        var endHeld = false
+        end.c.holdAtEnd = { endHeld = true }
+        end.at(1, c, "0:02:59")
+        end.poll()
+        assertTrue("our list's end: paused, ended", end.c.takeEnded())
+        assertFalse("held() never runs there", endHeld)
+    }
+
+    @Test
+    fun `d152 repeat all past dead rows - the at-end wrap and the natural boundary's correction go to the first item that plays`() {
+        // the at-end timer: D is our last item, the queue goes on (X); A, our first, is dead
+        val queue = listOf(FakeSpeaker.deadTrack(a), FakeSpeaker.qTrack(c), FakeSpeaker.qTrack(d), FakeSpeaker.qTrack(x))
+        val r = ControllerRig().apply { spk.shareTracks = queue }
+        r.c.repeat = Repeat.ALL
+        r.c.load(spEntry, spItems, 2, 0, listed = keys)
+        r.c.playTile()
+        r.work.drain()
+        r.at(3, d, "0:02:59")
+        r.poll()
+        assertEquals("C's slot, never the dead A's", "seektrack 2", jumps(r).last())
+        assertEquals(1, r.c.index)
+
+        // queueMoved: the timer missed, the speaker went on to X by itself - corrected to C
+        val q = ControllerRig().apply { spk.shareTracks = queue }
+        q.c.repeat = Repeat.ALL
+        q.c.load(spEntry, spItems, 2, 0, listed = keys)
+        q.c.playTile()
+        q.work.drain()
+        q.at(3, d, "0:02:58")
+        q.pollQuiet()
+        q.advance(2_500)
+        q.at(4, x, "0:00:00")
+        q.pollQuiet()
+        assertEquals("seektrack 2", jumps(q).last())
+    }
+
+    @Test
+    fun `d152 code QA L1 with the map untrusted the natural advance over a listed dead row is never corrected to it`() {
+        val r = listedDead()
+        r.at(1, c, "0:02:58")
+        r.poll()
+        r.spk.updateId += 5 // the Sonos app edited the queue
+        r.c.onSocket(SocketEvent.Playback("${r.uid}:100", WsPlayback.PLAYING, 178_500, r.now, queueVersion = "99"))
+        r.work.drain()
+        assertTrue(r.host.logs.any { it.contains("untrusted") })
+        r.advance(2_500)
+        r.at(3, e, "0:00:00")
+        r.poll()
+        assertEquals(2, r.c.index)
+        assertEquals("no correction to D (E would play twice)", listOf("seektrack 1"), jumps(r))
+        assertFalse(r.spk.log.contains("getplaymode"))
+    }
+
     // -- design 152 §2: a context's steps pass the dead rows --
 
     private fun deadContext(queue: List<String>, live: String): ControllerRig {
@@ -802,6 +879,25 @@ class SonosShareTest {
         assertEquals("±1 as before", "seektrack 3", jumps(untrusted).last())
     }
 
+    @Test
+    fun `d152 a context's wrap with every row dead ends the session - nothing sent, our sleep timer cleared`() {
+        val r = ControllerRig().apply { spk.shareTracks = listOf(FakeSpeaker.deadTrack(a), FakeSpeaker.deadTrack(d)) }
+        r.suspendAtMs = r.wallMs + 3_600_000
+        r.startContext(d)
+        r.c.repeat = Repeat.ALL
+        r.at(2, d, "0:02:50")
+        r.poll()
+        r.advance(2_500)
+        r.at(2, d, "0:02:52")
+        r.poll()
+        r.advance(10_000)
+        r.at(2, d, "0:03:00", transport = "STOPPED")
+        r.poll()
+        assertTrue(r.c.takeEnded())
+        assertEquals("the start's only", listOf("seektrack 2"), jumps(r))
+        assertTrue("our own sleep timer goes with it", r.spk.log.contains("sleeptimer "))
+    }
+
     // -- design 152 §6 (vibb AM-123): a share start that never starts gets one re-jump --
 
     /** C started at 0:42 and landed. */
@@ -830,6 +926,20 @@ class SonosShareTest {
         r.frozenPoll()
         r.frozenPoll()
         assertEquals("once per generation", 2, jumps(r).size)
+    }
+
+    @Test
+    fun `d152 code QA nit a first frozen look that comes late still gets its second look 4 s on, never a 1 s one`() {
+        val r = startedAt42()
+        r.advance(SonosController.STALL_SECOND_MS + 1_000) // the +4 s poll never came
+        r.at(2, c, "0:00:42")
+        r.poll()
+        r.advance(1_000)
+        r.poll()
+        assertEquals("a 1 s look decides nothing", 1, jumps(r).size)
+        r.advance(SonosController.STALL_FIRST_MS)
+        r.poll()
+        assertEquals("then the re-jump", 2, jumps(r).size)
     }
 
     @Test

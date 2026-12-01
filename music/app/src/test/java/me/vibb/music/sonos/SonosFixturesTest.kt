@@ -353,6 +353,7 @@ class SonosFixturesTest {
                 fail()
             } catch (e: SpeakerUnreachable) {
                 assertEquals("time budget spent", e.message)
+                assertTrue("design 152: a timeout - the room is no contact", me.vibb.music.logic.roomUnreachable(e))
             }
             assertEquals("nothing sent", n, server.requests.size)
         }

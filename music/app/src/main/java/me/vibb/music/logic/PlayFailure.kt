@@ -3,6 +3,7 @@ package me.vibb.music.logic
 import me.vibb.music.media.MediaCache
 import me.vibb.music.playback.PlayerHub
 import me.vibb.music.sonos.SpeakerUnreachable
+import java.io.InterruptedIOException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
@@ -34,11 +35,14 @@ fun noNetwork(error: Throwable): Boolean =
 /**
  * Design 152 §6 (vibb AM-122, QA L4): a room's start failed because the room didn't answer - a [SpeakerUnreachable]
  * whose cause is a refused or unrouted connection or a timeout - so the kid reads "Fikk ikke kontakt med <rom> - er den
- * på?", not "Kan ikke spilles på Sonos". A speaker that answered without XML (an HTTP error) is also unreachable by type,
- * but it did answer: today's words.
+ * på?", not "Kan ikke spilles på Sonos". A timeout is also OkHttp's call deadline (an `InterruptedIOException`
+ * "timeout") and our own budget spent (`Soap`'s, a `SocketTimeoutException` cause; code QA nit). A speaker that answered
+ * without XML (an HTTP error) is also unreachable by type, but it did answer: today's words.
  */
 fun roomUnreachable(error: Throwable): Boolean =
-    error is SpeakerUnreachable && causes(error).drop(1).any { it is ConnectException || it is NoRouteToHostException || it is SocketTimeoutException }
+    error is SpeakerUnreachable && causes(error).drop(1).any {
+        it is ConnectException || it is NoRouteToHostException || it is SocketTimeoutException || (it is InterruptedIOException && it.message == "timeout")
+    }
 
 /** The player's line for a failed item: the streaming gate's [offline] first, then [noNetwork], else today's words. */
 fun failureMessage(offline: Boolean, noNetwork: Boolean): PlayerHub.Message = when {

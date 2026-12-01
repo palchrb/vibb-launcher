@@ -275,8 +275,12 @@ object SonosEvents {
         /** The last `itemId` of our group (AM-124: whether an error is about the current item). */
         private var lastItem: String? = null
 
-        /** Design 152 §5.4: the group whose `groupVolume:1` we subscribed (our coordinated group while grouped). */
+        /** Design 152 §5.4: the group whose `groupVolume:1` we subscribed (our coordinated group while grouped), and its ack. */
         private var groupVolumeOf: String? = null
+        private var groupVolumeAcked = false
+
+        /** Design 152 §5.4: our group's volume is pushed - subscribed for the group we coordinate now and acknowledged. */
+        val groupVolumeSubscribed: Boolean get() = groupVolumeOf != null && groupVolumeAcked
 
         /** The player id the speaker gave our uid (null until `getGroups` answered). */
         val playerId: String? get() = player
@@ -313,7 +317,7 @@ object SonosEvents {
             // (logged through [refusal]); it never touches the playback's health
             if (m.str("response") == "subscribe" && m.str("namespace") == "playerVolume:1") return volumeAnswer(m, type, at)
             // design 152 §5.4: the group volume's answer (a refusal is logged through [refusal]); a value it carries counts
-            if (m.str("response") == "subscribe" && m.str("namespace") == "groupVolume:1") return if (type == "groupVolume") groupVolume(m, at) else Step()
+            if (m.str("response") == "subscribe" && m.str("namespace") == "groupVolume:1") return groupVolumeAnswer(m, type, at)
             // a subscribe's answer is told by its `response` first (qa-53a-code 7). Captured 2026-10-21 (design 53 §5
             // check 1): an ack is `type: none` with an empty body, the status follows as its own `playbackStatus`; a MOVED
             // is the subscribe's own reply (`success: false`, `type: groupCoordinatorChanged`). Only the answer about OUR
@@ -341,6 +345,13 @@ object SonosEvents {
                 "playbackError" -> playbackError(m)
                 else -> Step()
             }
+        }
+
+        /** Design 152 §5.4: `groupVolume:1 subscribe`'s answer for the group we asked about: acknowledged or not. */
+        private fun groupVolumeAnswer(m: WsMessage, type: String?, at: Long): Step {
+            if (m.str("groupId") != groupVolumeOf || groupVolumeOf == null) return Step()
+            groupVolumeAcked = (m.header["success"] as? JsonPrimitive)?.booleanOrNull != false
+            return if (groupVolumeAcked && type == "groupVolume") groupVolume(m, at) else Step()
         }
 
         /** Design 152 §5.4: a `groupVolume` of the group we subscribed it for - its value (0..100). */
@@ -425,8 +436,10 @@ object SonosEvents {
             val grouped = coordinated?.takeIf { it.playerIds.size > 1 }
             if (grouped == null) {
                 groupVolumeOf = null
+                groupVolumeAcked = false
             } else if (grouped.id != groupVolumeOf) {
                 groupVolumeOf = grouped.id
+                groupVolumeAcked = false
                 commands += command(next(), "groupVolume:1", "subscribe", "groupId", grouped.id)
             }
             val first = !groupsSeen

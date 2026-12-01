@@ -516,6 +516,9 @@ interface SonosEventLink {
      */
     val volumeSubscribed: Set<String> get() = emptySet()
 
+    /** Design 152 §5.4: our group's `groupVolume:1` push is live (acknowledged on an open connection). Any thread. */
+    val groupVolumeSubscribed: Boolean get() = false
+
     /** A verb of ours that must change the state went out at [since] and was answered at [answeredAt]: an event is owed. */
     fun owed(since: Long, answeredAt: Long) {}
 
@@ -555,6 +558,7 @@ class SonosSocket(
         var opened = false
         var planHealthy = false
         var volumes: Set<String> = emptySet()
+        var groupVolume = false
     }
 
     private var target: Target? = null
@@ -592,6 +596,11 @@ class SonosSocket(
     private var volumesNow: Set<String> = emptySet()
 
     override val volumeSubscribed: Set<String> get() = volumesNow
+
+    @Volatile
+    private var groupVolumeNow = false
+
+    override val groupVolumeSubscribed: Boolean get() = groupVolumeNow
 
     /** Open, re-target or close (null). A change of the uid or of the Wi-Fi network closes the old one first. */
     fun want(next: Target?) {
@@ -718,6 +727,7 @@ class SonosSocket(
     private fun health() {
         val c = conn
         volumesNow = if (c != null && c.opened) c.volumes else emptySet()
+        groupVolumeNow = c != null && c.opened && c.groupVolume
         val h = c != null && c.opened && c.planHealthy
         if (h == healthyNow) return
         healthyNow = h
@@ -741,9 +751,10 @@ class SonosSocket(
     }
 
     /** Design 152 §5.2: the connection's acknowledged volume pushes changed. */
-    private fun planVolumes(id: Int, rooms: Set<String>) {
+    private fun planVolumes(id: Int, rooms: Set<String>, group: Boolean) {
         val c = conn?.takeIf { it.id == id } ?: return
         c.volumes = rooms
+        c.groupVolume = group
         health()
     }
 
@@ -793,6 +804,7 @@ class SonosSocket(
         private val plan = SonosEvents.Plan(uid, ip)
         private var lastHealthy = false
         private var lastVolumes: Set<String> = emptySet()
+        private var lastGroupVolume = false
 
         override fun onOpen(webSocket: WebSocket, response: Response) {
             main.post { opened(id) }
@@ -811,9 +823,11 @@ class SonosSocket(
                 main.post { planHealth(id, h) }
             }
             val v = plan.volumeSubscribed
-            if (v != lastVolumes) {
+            val g = plan.groupVolumeSubscribed
+            if (v != lastVolumes || g != lastGroupVolume) {
                 lastVolumes = v
-                main.post { planVolumes(id, v) }
+                lastGroupVolume = g
+                main.post { planVolumes(id, v, g) }
             }
         }
 

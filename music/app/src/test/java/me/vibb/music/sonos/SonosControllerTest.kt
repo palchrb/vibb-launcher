@@ -3159,7 +3159,7 @@ class SonosControllerTest {
     }
 
     @Test
-    fun `d152 QA L5 an outside change on our coordinator while grouped makes the next group press read the members`() {
+    fun `d152 QA L5 an outside change on our coordinator while grouped reads the members - none with the group's volume pushed`() {
         room(kitchen, 35)
         playing()
         r.volumes.held[kitchen] = 35
@@ -3168,12 +3168,28 @@ class SonosControllerTest {
         r.advance(hold)
         r.volumes.held[kitchen] = 12 // the Sonos app's group slider moved both rooms
         r.volume(10)
-        assertNull("the member's base is gone", r.c.roomVolumes()[kitchen])
+        assertEquals("the members' bases go and they are read", listOf(kitchen), r.volumes.reads.last())
+        assertEquals(12, r.c.roomVolumes()[kitchen])
         r.c.adjustVolume(3)
         r.work.drain()
-        assertEquals("read first", 2, r.volumes.reads.size)
+        assertEquals("no second read", 2, r.volumes.reads.size)
         assertEquals("volume 13", r.spk.commands.last())
         assertEquals(kitchen to 15, r.volumes.sets.last())
+
+        // code QA L3, the owner's measurement: a change on the coordinator alone leaves the members as they were, and
+        // the group's pushed value tells a member's change - so with it the members are left alone
+        val g = ControllerRig()
+        g.others[kitchen] = FakeSpeaker(kitchen).apply { vol = 35 }
+        g.start()
+        g.speaker("0:07:11")
+        g.poll()
+        g.volumes.held[kitchen] = 35
+        g.c.topology(listOf(g.uid, kitchen))
+        g.link.groupVolumeSubscribed = true
+        g.advance(hold)
+        g.volume(10)
+        assertEquals("no read", 1, g.volumes.reads.size)
+        assertEquals(35, g.c.roomVolumes()[kitchen])
     }
 
     @Test
@@ -3199,6 +3215,24 @@ class SonosControllerTest {
         r.groupVolume(20)
         r.work.drain()
         assertEquals(reads + 1, r.volumes.reads.size)
+    }
+
+    @Test
+    fun `d152 code QA L2 a group value that came during our own hold is looked at once when the hold ends`() {
+        room(kitchen, 35)
+        playing()
+        r.volumes.held[kitchen] = 35
+        r.c.topology(listOf(r.uid, kitchen))
+        val reads = r.volumes.reads.size
+        r.c.setRoomVolume(kitchen, 25) // our own set: its hold is open
+        r.volumes.held[kitchen] = 10 // meanwhile turned down in the Sonos app
+        r.groupVolume(20)
+        r.work.drain(afters = false)
+        assertEquals("not in the hold", reads, r.volumes.reads.size)
+        r.advance(hold)
+        r.work.drain()
+        assertEquals("looked at again at the hold's end: one read", reads + 1, r.volumes.reads.size)
+        assertEquals(10, r.c.roomVolumes()[kitchen])
     }
 
     @Test

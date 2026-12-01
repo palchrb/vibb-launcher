@@ -383,4 +383,18 @@ trim (Q1) and the grey rooms (Q2). Deviations and choices:
   item with a slot.
 - **A context's wrap with every row dead** ends the session as our list's end does (nothing is sent).
 - **`PlayerHub.Message`** is a sealed type now, so the no-contact word carries the room's name (§6, QA L4).
-- **AM-123's watch** gives up 30 s after the landing when no poll came to decide it.
+- **AM-123's watch** gives up 30 s after its first frozen look (or the landing) when no poll came to decide it; a first
+  frozen look that comes at +8 s or later asks for its second look 4 s on, and the two looks are always 4 s apart.
+
+Code QA (0H 1M 3L 4 nits), all taken:
+- **M1**: "Til slutten" at the at-end timer holds on the next item that plays (a listed dead row is passed); with only
+  dead rows of ours after it, our list ends paused.
+- **L1**: while the read runs or the map is untrusted, our next passes an item whose read rows are all dead, so a
+  natural advance over a listed dead row is never corrected to it.
+- **L2**: a group value that comes during our own hold is looked at once when the hold ends.
+- **L3**: with `groupVolume:1` acknowledged, an outside change on our coordinator leaves the members alone (measured: a
+  coordinator-only change leaves them as they were; a member's change shows in the group's value); without it the
+  members' bases go and they are read at once.
+- Nits: the all-dead context wrap ends as our list's end does (`endPaused`, our sleep timer cleared); OkHttp's call
+  deadline (`InterruptedIOException` "timeout") and our own spent budget are timeouts for AM-122's word; the late first
+  look above; the tests named.
