@@ -4998,7 +4998,7 @@
   "setup.how.keyboard_dictionary": "På telefonen: Åpne, OK, så Tilbake.",
   "setup.step.keyboard_languages": "Tastaturspråk",
   "setup.why.keyboard_languages": "HeliBoard følger telefonens språk til noen endrer dem i HeliBoard. Hold inne mellomromstasten for å bytte.",
-  "setup.how.keyboard_languages": "Språk: legg til English (eller Norsk bokmål).",
+  "setup.how.keyboard_languages": "Slå av «Lås telefonens språk» (Avansert › Begrensninger), legg til English (eller Norsk bokmål) under Språk, og slå den på igjen.",
   "device.groups.cant_count": "Kan ikke telle",
   "device.groups.cant_count_fix": "Kan ikke telle: telefonen stenger gruppen til Data om appbruk er på. Slå den på i telefonens Oppsett.",
   "device.groups.refused.too_many_groups": "Høyst 50 grupper"

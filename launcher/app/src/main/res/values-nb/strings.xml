@@ -973,7 +973,7 @@
     <string name="setup_how_keyboard_network">Vibb bruker telefonens eget tastatur til HeliBoard er uten nett igjen.</string>
     <string name="setup_how_keyboard_signer">Fjern HeliBoard og installer den fra Apper.</string>
     <string name="setup_how_keyboard_dictionary">Åpne, OK, så Tilbake.</string>
-    <string name="setup_how_keyboard_languages">Legg til English (eller Norsk bokmål). Hold inne mellomromstasten for å bytte.</string>
+    <string name="setup_how_keyboard_languages">Slå av «Lås telefonens språk» i Vibb Phone først. Legg til English (eller Norsk bokmål). Hold inne mellomromstasten for å bytte.</string>
     <string name="setup_keyboard_dictionary_fetching">Henter ordboka …</string>
     <string name="setup_keyboard_dictionary_failed">Fikk ikke hentet ordboka.</string>
     <string name="setup_how_assistant">Velg Vibb One, og trykk OK.</string>

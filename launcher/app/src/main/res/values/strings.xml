@@ -1065,7 +1065,7 @@
     <string name="setup_how_keyboard_network">Vibb uses the phone\'s own keyboard until HeliBoard is offline again.</string>
     <string name="setup_how_keyboard_signer">Remove HeliBoard and install it from Apps.</string>
     <string name="setup_how_keyboard_dictionary">Open, OK, then Back.</string>
-    <string name="setup_how_keyboard_languages">Add English (or Norsk bokmål). Hold the space bar to switch.</string>
+    <string name="setup_how_keyboard_languages">Turn off “Lock the phone\'s language” in Vibb Phone first. Add English (or Norsk bokmål). Hold the space bar to switch.</string>
     <string name="setup_keyboard_dictionary_fetching">Getting the dictionary …</string>
     <string name="setup_keyboard_dictionary_failed">Couldn\'t get the dictionary.</string>
     <string name="setup_how_assistant">Choose Vibb One, then OK.</string>
