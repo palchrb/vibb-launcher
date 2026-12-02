@@ -1186,7 +1186,8 @@ data class Keep(val wifi: Boolean, val check: FixCheck?, val disagreed: Boolean 
  * satellite fix never beats a Wi-Fi fix (design 145 D1); against a [supported] link fix only a strong one wins (D3);
  * else by accuracy ([gpsWins]). A Wi-Fi fix kept carries its [check], or the satellites' when they agree
  * ([gnssConfirms] on [gnss], the stream's most accurate fix). [supported]: the neighbours, the router left out, place
- * the fix inside the zone - read only with a `link` check.
+ * the fix inside the zone - read only with a `link` check. [extras] false (design 146's fallback, [extrasPresent]: the
+ * phone's GPS names no satellites): D1 and D3 are off, the choice by accuracy.
  */
 fun keepBetter(
     gps: TeachFix?,
@@ -1195,14 +1196,15 @@ fun keepBetter(
     release: Boolean,
     supported: Boolean = false,
     gnss: TeachFix? = gps,
+    extras: Boolean = true,
 ): Keep {
     // Code QA L1: the `gnss` check reads the stream's most accurate fix ([gnss]), not the counted one D6 weighs.
     fun wifi(held: Held? = null) = Keep(true, check ?: FixCheck.GNSS.takeIf { gnssConfirms(gnss, fix, release) }, held = held)
     return when {
         gps == null -> Keep(true, check)
         gpsOverrules(gps, fix, release) -> Keep(false, null, disagreed = true)
-        !gpsCounted(gps) -> wifi(Held.NOSAT)
-        check == FixCheck.LINK && supported && !gpsStrong(gps, release) -> wifi(Held.WEAK)
+        extras && !gpsCounted(gps) -> wifi(Held.NOSAT)
+        extras && check == FixCheck.LINK && supported && !gpsStrong(gps, release) -> wifi(Held.WEAK)
         gpsWins(fix.accuracyM, gps.accuracyM) -> Keep(false, null)
         else -> wifi()
     }
@@ -1376,7 +1378,7 @@ fun runsGps(plan: AttemptPlan, step: WifiStep?): Boolean =
  * needed GPS unchecked, a refused one nothing); LEARNED_FIRST a used or renewing fix as it is ([runsGps]: no GPS ran);
  * otherwise a refused fix leaves GPS, and [keepBetter] decides - the satellites far off overrule (a disagreement), an
  * uncounted or (against a supported link) weak fix is held back, a kept Wi-Fi fix takes the satellites' check, an
- * Apple fix within the still vouch renews it.
+ * Apple fix within the still vouch renews it. [extras] false: as [keepBetter], and GPS_FIRST keeps GPS when it came.
  */
 fun attemptKeep(
     plan: AttemptPlan,
@@ -1387,15 +1389,16 @@ fun attemptKeep(
     release: Boolean,
     supported: Boolean = false,
     gnss: TeachFix? = gps,
+    extras: Boolean = true,
 ): AttemptKeep {
     if (fix == null || step == null) return AttemptKeep(if (gps != null) Kept.GPS else Kept.NONE)
     fun better(): AttemptKeep {
-        val k = keepBetter(gps, fix, check, release, supported, gnss)
+        val k = keepBetter(gps, fix, check, release, supported, gnss, extras)
         if (!k.wifi) return AttemptKeep(Kept.GPS, disagreed = k.disagreed)
         return AttemptKeep(if (step == WifiStep.RENEW) Kept.RENEW else Kept.WIFI, k.check, held = k.held)
     }
     if (plan == AttemptPlan.GPS_FIRST) {
-        val weighs = gps != null && step != WifiStep.REFUSE && ((check == FixCheck.LINK && supported) || !gpsCounted(gps))
+        val weighs = gps != null && step != WifiStep.REFUSE && extras && ((check == FixCheck.LINK && supported) || !gpsCounted(gps))
         return when {
             weighs -> better()
             gps != null -> AttemptKeep(Kept.GPS)

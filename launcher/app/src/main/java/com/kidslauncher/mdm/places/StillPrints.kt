@@ -34,8 +34,8 @@ internal object StillPrints {
     private fun file(context: Context, name: String) = AtomicFile(File(context.applicationContext.noBackupFilesDir, name))
 
     /** A sealed file's bytes: `null` when there is none, or when it can't be opened now (a broken one is deleted -
-     * `unreadable`; a transient error keeps it and [ok] says so). */
-    private fun read(context: Context, name: String, keep: Boolean = false, ok: (Boolean) -> Unit = {}): ByteArray? {
+     * `unreadable`; a transient error keeps it and [ok] says so). Design 146's ring ([GpsVs]) is sealed the same way. */
+    internal fun read(context: Context, name: String, keep: Boolean = false, ok: (Boolean) -> Unit = {}): ByteArray? {
         val f = file(context, name)
         if (!f.baseFile.exists()) return null
         return try {
@@ -52,7 +52,7 @@ internal object StillPrints {
         }
     }
 
-    private fun write(context: Context, name: String, bytes: ByteArray?): Boolean {
+    internal fun write(context: Context, name: String, bytes: ByteArray?): Boolean {
         val f = file(context, name)
         if (bytes == null) {
             f.delete()

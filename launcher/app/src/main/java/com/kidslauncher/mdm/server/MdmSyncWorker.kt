@@ -953,7 +953,10 @@ private suspend fun currentLocationReport(
     // The motion, the fire count and since when the phone is still, read together before any fix (M1).
     val motionNow = if (stillOn) MotionGate.snapshot(context) else null
     val motion = motionNow?.motion ?: Motion.NO_SENSOR
-    val kept = if (zonesOn) LocateCommands.keptUnreported() else null
+    // Design 146 build: a kept satellite fix that 145's keep refuses against the reported link fix now (kept before that
+    // fix came) is dropped, so no `KEPT` beat or crossing promotes it.
+    val networkOff = context.getSystemService(android.location.LocationManager::class.java)?.let { WifiPlaces.networkOff(it) } == true
+    val kept = if (zonesOn) LocateCommands.keptUnreported()?.takeUnless { WifiPlaces.keptRefused(context, it, networkOff) } else null
     // The still skip and `still` count from the last genuinely fresh own fix (F-3), or a zone link's later renewal of
     // its vouch (design 125 D12).
     val lastFreshFix = if (stillOn) ZoneWatch.lastFreshFixMs(context) else lastOwnFix

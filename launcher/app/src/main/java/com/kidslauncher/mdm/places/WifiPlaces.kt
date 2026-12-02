@@ -205,7 +205,22 @@ object WifiPlaces {
 
         /** Design 138 round 2 L4: the attempt reported a single-router fix - never a print's vouch or an outcome. */
         @Volatile var routerFix = false
+
+        /** Design 146: this attempt's number - its GPS-vs-Wi-Fi pairs wait for a later attempt's fresh fix. */
+        internal val id: Int = askIds.incrementAndGet()
+
+        /** Design 146 D4: a Wi-Fi fix of this attempt lay surely outside the connected router's zone (counted once). */
+        @Volatile internal var routerDisagreed = false
     }
+
+    /** Design 146: [Ask.id]'s source. */
+    private val askIds = AtomicInteger(0)
+
+    /** Design 146 build: the last link-checked Wi-Fi fix this process reported - its time and its D3 support - so the
+     * passive feed weighs a satellite fix against it as the attempt did. Memory only. */
+    private class LinkReport(val timeMs: Long, val supported: Boolean)
+
+    @Volatile private var linkReport: LinkReport? = null
 
     private val lock = Any()
 
@@ -280,8 +295,8 @@ object WifiPlaces {
     internal fun ownLastKnown(elapsedMs: Long): Boolean = com.kidslauncher.mdm.zones.ownLastKnown(elapsedMs, ownNewestFixElapsedMs)
 
     /** Design 145 D8: the phone is connected now to a router linked to a watched zone (a parent's confirmation or a
-     * learned link) - the router a weak teaching fix must not beat. */
-    private suspend fun onLinkedRouter(context: Context, store: Store): Boolean {
+     * learned link) - the router a weak teaching fix must not beat; with [inside], only a zone it accepts (design 146). */
+    private suspend fun onLinkedRouter(context: Context, store: Store, inside: (LinkZone) -> Boolean = { true }): Boolean {
         val conn = connectedNow(context).connected
         val router = routerOf(conn, store.keys) ?: return false
         val link = linkConn(conn, store.keys)
@@ -289,12 +304,52 @@ object WifiPlaces {
         val now = nowMin()
         val confirmed = confirmedAps(ZoneWatch.watchedZones(), store.keys)
         val struck = struck(context)
-        return linkZones(store.keys).any { zoneLink(router, link, it, confirmed, struck, rows, now, apOwn = false) != null }
+        return linkZones(store.keys).any { inside(it) && zoneLink(router, link, it, confirmed, struck, rows, now, apOwn = false) != null }
     }
 
-    /** Design 145 D10: the passive feed's drop, logged here so the places log scan covers it - the reason only. */
-    internal fun passiveDropped(reason: String) {
-        Log.i("ZoneWatch", "Passive fix dropped reason=$reason")
+    /** Design 145 D10: the passive feed's drop, logged here so the places log scan covers it - the reason only (and,
+     * design 146, a refused satellite fix's signal). */
+    internal fun passiveDropped(reason: String, sig: String? = null) {
+        Log.i("ZoneWatch", "Passive fix dropped reason=$reason" + (sig?.let { " sig=$it" } ?: ""))
+    }
+
+    /**
+     * Design 146 build (the owner's Jelly, 2026-12-01): 145's keep for a satellite fix [g] that didn't come from our own
+     * attempt - the passive feed's, or the kept slot's at a heartbeat - against the reported fix, where that is a `link`
+     * Wi-Fi fix the connected router still holds ([passiveRefusal]). With the network provider on, nothing.
+     */
+    private suspend fun refusalNow(context: Context, g: TeachFix, networkOff: Boolean): String? {
+        if (!networkOff || g.provider != "gps") return null
+        val reported = LocateCommands.cachedQueued() ?: return null
+        if (reported.check != FixCheck.LINK.wire || reported.provider !in PRINT_WIFI_PROVIDERS) return null
+        val acc = reported.accuracy?.toDouble() ?: return null
+        val store = open(context) ?: return null
+        val fix = LearnedFix(reported.latitude, reported.longitude, acc, 0, reported.elapsedMs ?: 0L, false, emptySet(), reported.provider ?: PROVIDER_WIFI)
+        val holds = runCatching {
+            onLinkedRouter(context, store) { z -> distanceM(fix.lat, fix.lng, z.zone.latitude, z.zone.longitude) <= z.zone.radiusM }
+        }.getOrDefault(false)
+        val supported = linkReport?.takeIf { it.timeMs == reported.timeMs }?.supported == true
+        return passiveRefusal(g, fix, FixCheck.LINK, holds, supported, GpsVs.extras(context), release)
+    }
+
+    /** The passive feed's [location], refused by [refusalNow]: logged and counted. On the feed's executor (the
+     * connection's callback at most [LINK_CALLBACK_MS]). */
+    internal fun passiveRefused(context: Context, location: Location, networkOff: Boolean): Boolean {
+        val reason = kotlinx.coroutines.runBlocking { refusalNow(context, teachFix(location), networkOff) } ?: return false
+        passiveDropped(reason, signal(location))
+        GpsVs.countPassiveHeld(context)
+        return true
+    }
+
+    /** A heartbeat's kept fix [kept] that [refusalNow] refuses now - a passive or teaching fix kept before the link fix
+     * was reported - is dropped from the slot, never promoted (design 146 build). */
+    internal suspend fun keptRefused(context: Context, kept: com.kidslauncher.mdm.zones.QueuedFix, networkOff: Boolean): Boolean {
+        val g = TeachFix(kept.latitude, kept.longitude, kept.accuracy, null, kept.elapsedMs ?: 0L, kept.provider, kept.satellites, kept.mock)
+        val reason = refusalNow(context, g, networkOff) ?: return false
+        LocateCommands.dropKept(context, kept.timeMs)
+        Log.i("ZoneWatch", "Kept fix dropped reason=$reason sats=${kept.satellites ?: "-"} acc=${kept.accuracy?.toInt() ?: "-"}")
+        GpsVs.countPassiveHeld(context)
+        return true
     }
 
     /** Scan refusals since the process started, by reason - counts only (code QA L6). Guarded by itself. */
@@ -426,6 +481,9 @@ object WifiPlaces {
         lastLearned = null
         // Design 134 P4: the fingerprint and its ring go with the table.
         StillPrints.clear(context, reason)
+        // Design 146: the GPS-vs-Wi-Fi ring and its counters too.
+        GpsVs.clear(context)
+        linkReport = null
         pendingStrikes = emptyMap()
         // Design 138 D7 (L2): the struck ids outlive every clear but a new enrolment's.
         if (reason == "unenrol") struckPrefs(context).edit().clear().commit()
@@ -1365,6 +1423,8 @@ object WifiPlaces {
         }
         // Design 145 D6 (QA L1): a phone whose GNSS names no satellites shows up - GPS never beats a Wi-Fi fix there.
         if (all.size >= UNCOUNTED_LOG_FIXES && all.none { gpsCounted(teachFix(it)) }) Log.w(LOG_TAG, "gps uncounted fixes=${all.size}")
+        // Design 146 (QA M4): the extras fallback counts the streams in a row that named no satellite.
+        GpsVs.noteStream(context, all.size, all.any { gpsCounted(teachFix(it)) })
         return GpsTry(all.filter(accept), taught)
     }
 
@@ -1426,7 +1486,10 @@ object WifiPlaces {
                 suspend fun routerOnly(on: Snapshot? = null, unchecked: LearnedFix? = null): LearnedFix? =
                     store?.let { routerOnlyFix(app, it, on ?: snap.await(), ask, unchecked) }
                 // Design 131: what confirmed the Wi-Fi fix, and what may become of it before GPS has a say.
-                suspend fun judge(fix: LearnedFix?, on: Snapshot? = null): Judged? = fix?.let { judged(app, store, on ?: snap.await(), it, ask, disagreement) }
+                // Design 146 §6: every Wi-Fi fix the attempt judged, for the GPS fix's pairs.
+                val had = java.util.Collections.synchronizedList(mutableListOf<Judged>())
+                suspend fun judge(fix: LearnedFix?, on: Snapshot? = null): Judged? =
+                    fix?.let { judged(app, store, on ?: snap.await(), it, ask, disagreement) }?.also { had += it }
                 fun report(j: Judged, check: FixCheck?): Location? =
                     location(j.fix, check).takeIf(accept)?.also {
                         ask.notFresh = !wifiFresh(j.fix, check)
@@ -1452,7 +1515,9 @@ object WifiPlaces {
                     // Code QA L2: against a supported link fix a strong fix first; L1: the gnss check reads the most accurate.
                     val gps = run?.pick(preferCounted = j != null && j.verdict.step != WifiStep.REFUSE, strongFirst = j?.supported == true && j.verdict.step != WifiStep.REFUSE)
                     val gnss = run?.pick(preferCounted = false)
-                    val k = attemptKeep(asPlan, j?.verdict?.step, j?.fix, j?.check, gps?.let(::teachFix), release, j?.supported == true, gnss?.let(::teachFix))
+                    // Design 146 §6: the weighed fix against every Wi-Fi fix the attempt had, before the keep decides.
+                    if (gps != null) pairs(app, ask, gps, had.toList(), asPlan)
+                    val k = attemptKeep(asPlan, j?.verdict?.step, j?.fix, j?.check, gps?.let(::teachFix), release, j?.supported == true, gnss?.let(::teachFix), GpsVs.extras(app))
                     // Code QA M1: only a run the keep held back is a last-known the fallback skips (D9).
                     if (run != null && keepHeldGps(k, gps != null)) stampHeld(run)
                     if (k.disagreed) {
@@ -1468,7 +1533,8 @@ object WifiPlaces {
                     }
                     return when (k.kept) {
                         Kept.GPS -> gps
-                        Kept.WIFI -> j?.let { report(it, k.check) } ?: gps
+                        // Design 146 build: a link fix reported - the passive feed weighs against it with its support.
+                        Kept.WIFI -> j?.let { w -> report(w, k.check)?.also { if (k.check == FixCheck.LINK) linkReport = LinkReport(it.time, w.supported) } } ?: gps
                         Kept.RENEW -> renew() ?: gps
                         Kept.NONE -> null
                     }
@@ -1561,6 +1627,29 @@ object WifiPlaces {
             ownTeaching.decrementAndGet()
             // Design 131: however many rules saw it, one rise an attempt.
             ZoneWatch.countWifiDisagreed(app, disagreement.rise())
+            // Design 146 D4: a phone-only count, never `wifi_disagreed` (QA M3); nothing else changes.
+            if (ask.routerDisagreed) runCatching { GpsVs.countRouterDisagreed(app) }
+        }
+    }
+
+    /**
+     * Design 146 §6: the weighed GPS fix [gps] against every Wi-Fi fix the attempt [ask] had ([had], each once) - logged
+     * `gps vs=` with the fix's signal and the plan, and recorded in the ring ([GpsVs]). Classes, networks and rounded
+     * distances only. Never throws into the attempt.
+     */
+    private fun pairs(context: Context, ask: Ask, gps: Location, had: List<Judged>, plan: AttemptPlan) {
+        try {
+            val fixes = had.fold(mutableListOf<Judged>()) { out, j -> out.apply { if (none { it.fix === j.fix }) add(j) } }
+            if (fixes.isEmpty()) return
+            val g = teachFix(gps)
+            val cn0 = gps.extras?.getInt("maxCn0", -1)?.takeIf { it >= 0 }
+            val at = VsAt(nowMin(), SystemClock.elapsedRealtime(), BootClock.bootCount())
+            val recorded = GpsVs.record(context, at.atMin) { first ->
+                fixes.mapIndexed { i, j -> vsPair(first + i, ask.id, g, cn0, j.fix, j.check, j.rest, plan, at) }
+            }
+            Log.i(LOG_TAG, "gps vs=${vsText(recorded)} sig=${signal(gps)} plan=$plan")
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "gps vs skipped: ${e.javaClass.simpleName}")
         }
     }
 
@@ -1640,6 +1729,8 @@ object WifiPlaces {
             if (outcome && acc != null) {
                 val vouch = ask.vouchFix?.let { VouchPoint((it.timeMs / 60_000).toInt(), it.latitude, it.longitude, it.accuracy ?: 0f) }
                 StillPrints.afterFix(app, OutcomeFix(fresh.latitude, fresh.longitude, acc, nowMin, BootClock.bootCount(), MotionGate.snapshot(app).movedAtElapsedMs), vouch)
+                // Design 146 §6: the same fix says which side of an earlier attempt's GPS-vs-Wi-Fi pairs it agrees with.
+                GpsVs.afterFix(app, ask.id, VsNext(fresh.latitude, fresh.longitude, acc, nowMin, BootClock.bootCount(), MotionGate.snapshot(app).movedAtElapsedMs, fresh.provider == "gps"))
             }
             // Revision 4 (D20.1): the connected AP read with the new vouch, in memory; none on the move or not connected.
             vouchLink = vouchLinkOf(fresh.timeMs, BootClock.bootCount(), ask.linkAp, moving)
@@ -1666,8 +1757,8 @@ object WifiPlaces {
         }
     }
 
-    /** A Wi-Fi fix with what confirmed it and its verdict (design 131). */
-    private class Judged(val fix: LearnedFix, val check: FixCheck?, val verdict: WifiVerdict, val supported: Boolean = false)
+    /** A Wi-Fi fix with what confirmed it and its verdict (design 131); [rest] design 146's class of a link fix's rest. */
+    private class Judged(val fix: LearnedFix, val check: FixCheck?, val verdict: WifiVerdict, val supported: Boolean = false, val rest: VsRest? = null)
 
     /**
      * Design 131: [fix]'s check - the link ([linkConfirms]: the connection now, the table as it is now) or the last
@@ -1691,19 +1782,24 @@ object WifiPlaces {
             null
         }
         val confirmed = store?.let { confirmedAps(ZoneWatch.watchedZones(), it.keys) }.orEmpty()
+        val struck = struck(context)
         // Design 138 rev 3: the single-router fix passed its own vetoes (routerFix); every other fix the link check.
-        val by = if (fix.router) LinkBy.CONFIRMED else linkCheck(fix, router, conn, rows, zones, now, confirmed, struck(context), rest) { z -> cellAway(snap.cells, rows, now, z, fix.accuracyM) }
+        val by = if (fix.router) LinkBy.CONFIRMED else linkCheck(fix, router, conn, rows, zones, now, confirmed, struck, rest) { z -> cellAway(snap.cells, rows, now, z, fix.accuracyM) }
         if (by == LinkBy.LEARNED && store != null && router != null) {
             zones.forEach { z -> save(context, store.generation) { touchRouter(it, z, router, now) } }
         }
+        val restClass = when (rest) {
+            is Rest.Fix -> VsRest.FIX
+            is Rest.One -> VsRest.ONE
+            Rest.Nothing -> VsRest.NOTHING
+            Rest.NoFix -> VsRest.NOFIX
+            null -> VsRest.UNKNOWN
+        }
         if (router != null && zones.isNotEmpty()) {
-            Log.i(LOG_TAG, "zone link " + (by?.wire ?: "none") + " rest=" + when (rest) {
-                is Rest.Fix -> "fix"
-                is Rest.One -> "one"
-                Rest.Nothing -> "nothing"
-                Rest.NoFix -> "nofix"
-                null -> "unknown"
-            })
+            Log.i(LOG_TAG, "zone link " + (by?.wire ?: "none") + " rest=" + restClass.wire)
+            // Design 146 D4: the connected router holds a link to a zone this fix lies surely outside - counted, nothing else.
+            val linked = zones.filter { zoneLink(router, conn, it, confirmed, struck, rows, now, apOwn = false) != null }.map { it.zone }
+            if (routerDisagrees(fix, linked)) ask.routerDisagreed = true
         }
         val check = when {
             by != null -> FixCheck.LINK
@@ -1725,7 +1821,7 @@ object WifiPlaces {
         }
         // Design 145 D3: the neighbours, the router left out, place it inside - a learned fix's rest, a router fix's own.
         val supported = check == FixCheck.LINK && (if (fix.router) fix.neighbours else rest is Rest.Fix)
-        return Judged(fix, check, verdict, supported)
+        return Judged(fix, check, verdict, supported, restClass)
     }
 
     /** D12: the cap try may renew the vouch - motion `STILL`, no refresh due, the vouched fix surely inside a zone whose

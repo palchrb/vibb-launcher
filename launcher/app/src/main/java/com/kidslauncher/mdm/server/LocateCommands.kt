@@ -78,6 +78,8 @@ private data class CachedFix(
     val bootCount: Int = -1,
     /** Design 131: what confirmed a Wi-Fi fix (`gnss`, `link`), kept with it for every re-send. */
     val check: String? = null,
+    /** Design 146 build: a kept satellite fix's `satellites` extra (`null` none) - the heartbeat weighs it again. */
+    val satellites: Int? = null,
 )
 
 /**
@@ -420,9 +422,17 @@ object LocateCommands {
             elapsedMs = location.elapsedRealtimeNanos.takeIf { it > 0 }?.let { it / 1_000_000L },
             bootCount = BootClock.bootCount(),
             check = location.fixCheck(),
+            satellites = location.extras?.getInt("satellites", -1)?.takeIf { it >= 0 },
         )
         PreferenceManager.getDefaultSharedPreferences(context).edit()
             .putString(KEPT_FIX_KEY, ServerJson.encodeToString(kept)).commit()
+    }
+
+    /** Design 146 build: the kept fix of [timeMs] goes - a heartbeat found that 145's keep refuses it now
+     * (`WifiPlaces.keptRefused`); a newer one kept meanwhile stays. */
+    @Synchronized
+    fun dropKept(context: Context, timeMs: Long) {
+        if (keptFix()?.timeMs == timeMs) PreferenceManager.getDefaultSharedPreferences(context).edit().remove(KEPT_FIX_KEY).commit()
     }
 
     private fun keptRaw(): String? = try {
@@ -445,7 +455,7 @@ object LocateCommands {
         val kept = keptFix() ?: return null
         val cached = cachedFixTimeMs()
         if (cached != null && kept.timeMs <= cached) return null
-        return com.kidslauncher.mdm.zones.QueuedFix(kept.latitude, kept.longitude, kept.accuracy, kept.timeMs, kept.provider, kept.mock, kept.elapsedMs, kept.bootCount, kept.check)
+        return com.kidslauncher.mdm.zones.QueuedFix(kept.latitude, kept.longitude, kept.accuracy, kept.timeMs, kept.provider, kept.mock, kept.elapsedMs, kept.bootCount, kept.check, kept.satellites)
     }
 
     /** The reported (cached) fix and the kept fix newer than it ([keptUnreported]), read together under the writers'
