@@ -1,7 +1,9 @@
 package com.kidslauncher.mdm.portal
 
 import android.app.ActivityManager
+import android.app.AlarmManager
 import android.app.KeyguardManager
+import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -64,6 +66,20 @@ const val ACTION_SESSION_DONE = "com.kidslauncher.mdm.portal.SESSION_DONE"
 /** Vibb One tells the window to close now (the PIN lock, Part A off, a pause's end): a broadcast to this package only,
  * which the window's receiver takes as not exported (R2-M4). */
 const val ACTION_CLOSE_WINDOW = "com.kidslauncher.mdm.portal.CLOSE_WINDOW"
+
+/** The opening a new window's start is for ([PortalSnapshot.openedMs], §6dc's Low 1). */
+const val EXTRA_OPENED_MS = "com.kidslauncher.mdm.portal.OPENED_MS"
+
+/** An opening's time is up ([PortalDueReceiver], §6dc's Low 2). */
+const val ACTION_WINDOW_DUE = "com.kidslauncher.mdm.portal.WINDOW_DUE"
+
+/** The due alarm fires this long after the opening's time, so a running window ends itself first, with its line. */
+private const val DUE_GRACE_MS = 5_000L
+
+/** A close Vibb One sent is checked this long after: a window that didn't hear it (frozen) is ended by the main process. */
+private const val UNHEARD_MS = 5_000L
+
+private const val DUE_REQUEST = 1026
 
 /**
  * Design 102 Part A in Vibb One's main process: the parent's grants ([PortalGrants], in this process's own
@@ -245,7 +261,7 @@ object PortalRuntime {
                     }
                     main.post {
                         try {
-                            app.startActivity(windowIntent(app, net, null))
+                            app.startActivity(windowIntent(app, net, null, opened))
                         } catch (e: Exception) {
                             Log.w(LOG_TAG, "The auto-open's start failed: ${e.javaClass.simpleName}")
                         }
@@ -281,8 +297,8 @@ object PortalRuntime {
      * One opening's main-process half, off the main thread, under this object's lock (code QA L2: the entry and the
      * auto-open never both start a window; [take] and [grants] hold the same lock): one window at a time read again,
      * the start stamped, a grant's opening taken (a killed window has used it), the snapshot written, a sign-in's
-     * connection spent (rev 6). The snapshot's `openedMs`, or `null` when a window is open or starting - the caller then
-     * brings it forward. The caller starts [windowIntent].
+     * connection spent (rev 6), the opening's due alarm armed (§6dc's Low 2). The snapshot's `openedMs`, or `null` when
+     * a window is open or starting - the caller then brings it forward. The caller starts [windowIntent] with it.
      */
     @Synchronized
     fun prepareOpening(
@@ -302,17 +318,94 @@ object PortalRuntime {
         val snapshot = snapshotFor(context, kind, start, approved, url, recordedSite, ssid, userAgent)
         writeSnapshot(context, snapshot)
         if (kind == PortalKind.SIGN_IN) spend(context, net)
+        armDue(context, portalDueMs(snapshot.openedMs, snapshot.minutes, snapshot.pauseEndMs))
         return snapshot.openedMs
     }
 
     @Volatile
     private var lastStart = 0L
 
+    /**
+     * §6dc's Low 2: the opening's end from the main process, [DUE_GRACE_MS] after [dueMs] (wall ms) - a window in the
+     * background is frozen by Android's app freezer and its own 1 s timer stops. Exact and while idle with
+     * `USE_EXACT_ALARM`, as `TimeRuleAlarm` and the torch. One alarm: one window at a time, and [endDue] ends every
+     * open session that is due, so a newer opening's alarm replaces it.
+     */
+    private fun armDue(context: Context, dueMs: Long) {
+        try {
+            val alarms = context.getSystemService(AlarmManager::class.java) ?: return
+            val at = SystemClock.elapsedRealtime() + (dueMs - System.currentTimeMillis()).coerceAtLeast(0L) + DUE_GRACE_MS
+            if (alarms.canScheduleExactAlarms()) {
+                alarms.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, dueIntent(context))
+            } else {
+                alarms.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, dueIntent(context))
+            }
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "Couldn't arm the window's end: ${e.javaClass.simpleName}")
+        }
+    }
+
+    private fun dueIntent(context: Context): PendingIntent = PendingIntent.getBroadcast(
+        context.applicationContext,
+        DUE_REQUEST,
+        Intent(context.applicationContext, PortalDueReceiver::class.java).setAction(ACTION_WINDOW_DUE),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+    /**
+     * §6dc's Low 2: every open session that is due at [atMs] ([portalDue]) is ended here, in the main process - its
+     * window is frozen in the background (or its close broadcast is held while `:portal` is cached), so it can't end
+     * itself. The file is written first; then `:portal` is ended and its Recents card removed, but only when no other
+     * session is still open and no start is in flight ([START_GRACE_MS]) - the main process's side of the live-window
+     * count (code QA L3): a newer window in the same process stays. With `:portal` gone already the outcome is `lost`.
+     * Then folded and reported, as [PortalSessionReceiver]. Off the main thread.
+     */
+    @Synchronized
+    fun endDue(context: Context, atMs: Long, closeAll: Boolean) {
+        try {
+            val noBackup = context.noBackupFilesDir
+            val minutes = policy().minutes
+            val pauseOn = RestrictionsPause.isActive()
+            val running = portalRunning(context)
+            var ended = 0
+            for (file in PortalFiles.readSessions(noBackup)) {
+                val due = portalDue(file, atMs, minutes, pauseOn, closeAll) ?: continue
+                PortalFiles.writeSession(noBackup, file.copy(closedMs = due.closedMs, outcome = if (running) due.outcome else "lost"))
+                ended++
+            }
+            if (ended == 0) return
+            val now = System.currentTimeMillis()
+            val starting = lastStart != 0L && SystemClock.elapsedRealtime() - lastStart < START_GRACE_MS
+            val open = PortalFiles.readSessions(noBackup).any { sessionOpen(it, now, minutes) }
+            if (!starting && !open) endPortal(context)
+            Log.i(LOG_TAG, "ended $ended window(s) from the main process${if (open || starting) ", another still open" else ""}")
+            fold(context)
+            com.kidslauncher.mdm.push.SyncRunner.request(context, "portal_session")
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "Couldn't end a due window: ${e.javaClass.simpleName}")
+        }
+    }
+
+    /** `:portal` ended from the main process (a process of this app's own uid), and the window's Recents card with it:
+     * a dead card would only restore a window that opens nothing (§6dc's Low 1). */
+    private fun endPortal(context: Context) {
+        val am = context.getSystemService(ActivityManager::class.java) ?: return
+        runCatching {
+            am.runningAppProcesses?.filter { isPortalProcess(it.processName) }?.forEach { android.os.Process.killProcess(it.pid) }
+        }.onFailure { Log.w(LOG_TAG, "Couldn't end the window's process: ${it.javaClass.simpleName}") }
+        val window = PortalWindowActivity::class.java.name
+        for (task in runCatching { am.appTasks }.getOrDefault(emptyList())) {
+            runCatching { if (task.taskInfo.baseIntent.component?.className == window) task.finishAndRemoveTask() }
+        }
+    }
+
     /** A new window in a task of its own (rev 6: its own affinity, so Home doesn't end it and any entry finds it);
-     * MULTIPLE_TASK, so a window still showing its end line is never reused for a new opening. */
-    fun windowIntent(context: Context, net: Network, portal: CaptivePortal?): Intent =
+     * MULTIPLE_TASK, so a window still showing its end line is never reused for a new opening. [openedMs] names the
+     * opening (§6dc's Low 1): the window takes the snapshot only when it is that opening's. */
+    fun windowIntent(context: Context, net: Network, portal: CaptivePortal?, openedMs: Long): Intent =
         Intent(context, PortalWindowActivity::class.java)
             .putExtra(ConnectivityManager.EXTRA_NETWORK, net)
+            .putExtra(EXTRA_OPENED_MS, openedMs)
             .apply { portal?.let { putExtra(ConnectivityManager.EXTRA_CAPTIVE_PORTAL, it) } }
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)
 
@@ -431,13 +524,19 @@ object PortalRuntime {
     }
 
     /** Vibb One → the window: close now (R2-M4). Always sent (code QA M2: a pause window outlives its minutes): this
-     * package only, to a receiver that isn't exported; no window running, nobody hears it. */
+     * package only, to a receiver that isn't exported; no window running, nobody hears it. Android holds a broadcast to
+     * a cached `:portal` until it runs again (§6dc's Low 2), so [UNHEARD_MS] later the main process ends what is still
+     * open itself ([endDue]): any window for the lock and Part A off, a pause's window (and one past its minutes) for a
+     * pause's end. */
     fun closeWindow(context: Context, why: String) {
         try {
             context.sendBroadcast(Intent(ACTION_CLOSE_WINDOW).setPackage(context.packageName).putExtra("why", why))
         } catch (e: Exception) {
             Log.w(LOG_TAG, "Couldn't tell the window to close: ${e.javaClass.simpleName}")
         }
+        val app = context.applicationContext
+        val sentAt = System.currentTimeMillis()
+        main.postDelayed({ autoRunner.execute { endDue(app, sentAt, closeAll = why != "pause") } }, UNHEARD_MS)
     }
 
     /** The snapshot for one opening, written before the window starts. */

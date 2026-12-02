@@ -23,3 +23,20 @@ class PortalSessionReceiver : BroadcastReceiver() {
         }.start()
     }
 }
+
+/** An opening's time is up (§6dc's Low 2): the main process ends a window that couldn't end itself
+ * ([PortalRuntime.endDue]). Not exported: only this app's own alarm sends it; the alarm starts the main process if gone. */
+class PortalDueReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != ACTION_WINDOW_DUE) return
+        val pending = goAsync()
+        val app = context.applicationContext
+        Thread {
+            try {
+                PortalRuntime.endDue(app, System.currentTimeMillis(), closeAll = false)
+            } finally {
+                pending.finish()
+            }
+        }.start()
+    }
+}

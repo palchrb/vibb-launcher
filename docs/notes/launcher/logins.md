@@ -36,7 +36,10 @@ Part B's link gate and login window are design 119 (`docs/design/119-chrome-only
 - **`:portal`** (`PortalWindowActivity`, `android:process=":portal"`, not exported): `Application.onCreate` returns
   right after `preparePortalProcess()` (`WebView.setDataDirectorySuffix("portal")`), so nothing of the main process's
   start-up runs there and no preference is read. The window reads the snapshot `noBackupFilesDir/portal/state.json`
-  (written by the entry right before the start; a stale one opens nothing), binds the process to the network
+  (written by the entry right before the start; taken once, by the start that names its opening - pure
+  `portalWindowStarts`, §6dc's Low 1: the start intent's `EXTRA_OPENED_MS` equals the snapshot's, the snapshot is under
+  60 s old, and no window has written that opening's session yet; a window restored from a dead Recents card, or
+  recreated, finishes and its card goes), binds the process to the network
   (`bindProcessToNetwork`), writes `sessions/<opened_ms>.json` at its start and end, and tells the main process by an
   explicit broadcast to the non-exported `PortalSessionReceiver`. A window opened in a pause writes the pause's end into
   its session file, so it holds the one-window slot until then, not 11 minutes (code QA M2). Vibb One tells the window to close
@@ -67,7 +70,7 @@ Part B's link gate and login window are design 119 (`docs/design/119-chrome-only
   trimmed to Copy and Select all (`PortalWebView`), no text classifier.
 - **Closing** (pure `portalClose`, the `close` rows): `validated` (`reportCaptivePortalDismissed()`) or `passes` (Vibb's
   check, every 5 s on the bound network) for a sign-in; `closed_by_vibb`; a pause lifts the limits while it lasts;
-  `timeout` after 10 minutes for every opening. A reopen never closes on a working
+  `timeout` after 10 minutes for every opening (a frozen window: below, "A frozen window ends on time"). A reopen never closes on a working
   network. After each main-frame page Android re-probes at most every 3 s through `reportNetworkConnectivity` (best
   effort, E7); `reportCaptivePortalDismissed()` only at the window's end (code QA L7).
 - **Vibb's https check** (`portal/PortalCheck.kt`, pure `portalPasses`, the `passes` rows): OkHttp on the network's
@@ -110,6 +113,19 @@ Part B's link gate and login window are design 119 (`docs/design/119-chrome-only
   in its process ends every still-open file `lost` (a window killed in the background for memory). The window counts
   its live instances (`liveWindows`): only the last one unbinds the process from the network and ends `:portal` (code
   QA L3: an ending window and the next one's new task share the process).
+- **A frozen window ends on time** (§6dc's Low 2): Android's app freezer freezes a backgrounded `:portal` (16: within
+  minutes of Home), so the window's 1 s tick stops and Vibb One's close broadcast is held until it runs again. The main
+  process ends it: `prepareOpening` arms one alarm (`PortalDueReceiver`, not exported, main process;
+  `setExactAndAllowWhileIdle` with `USE_EXACT_ALARM`, else `setAndAllowWhileIdle`, as `TimeRuleAlarm`) at the opening's
+  end (pure `portalDueMs`: its minutes, a pause window's pause end) plus 5 s, so a running window ends itself first with
+  its line; and every `closeWindow` (the lock, Part A off, a pause's end) is checked 5 s after it is sent.
+  `PortalRuntime.endDue` writes each open session that is due (pure `portalDue`) closed - `timeout` at
+  `openedMs + minutes`, `closed_by_vibb` at the pause's end or the close, `lost` when `:portal` is already gone -, then
+  kills `:portal` (`Process.killProcess`, same uid) and removes the window's Recents card (`appTasks`), only when no
+  other session is open and no start is in its 5 s (the main process's side of `liveWindows`), and folds. A window
+  that runs again past its time writes `closedMs` at that time, not now (pure `portalClosedAt`). Not reached while
+  frozen: validation and Vibb's check (no main-process end can dismiss the window's `CaptivePortal` or keep the reopen's
+  record) - such a window ends at its minutes, `timeout`, or as soon as it runs again.
 - **The window's own task** (rev 6, §6db's Low 1 and Low 2): affinity `${applicationId}.portal`, a new opening
   `NEW_TASK | MULTIPLE_TASK` (`PortalRuntime.windowIntent`), every other way in `NEW_TASK` alone
   (`forwardIntent`: Android finds the task by component and brings it forward, no new instance). Home no longer ends
@@ -122,10 +138,10 @@ Part B's link gate and login window are design 119 (`docs/design/119-chrome-only
 - **The report**: `captive_portal` (`CaptivePortalReport`: `handler` from `resolveActivity`, `parent_code_set`,
   the last 10 sessions), a full-report field.
 - **Tests**: `PortalRulesTest` (`login_rules.json`: navigation, sites, schemes, approve, auto_open, frames, passes,
-  close, grants, open sessions, wifi rows, revisit; the window's manifest entry and its two intents), `LoginWindowsTest` (the shared `login_windows.json`), `ParentPinStoreTest` (the
+  close, grants, open sessions, wifi rows, revisit; the window's manifest entry and its two intents; the window's opening and its end from the main process, §6dc's Lows), `LoginWindowsTest` (the shared `login_windows.json`), `ParentPinStoreTest` (the
   one-shot entry), `ServerTransportTest` (both configs, the tailnet fence, the DoH rule, the source scan).
 - **Checks owed**: `docs/testing/emulator.md` §6ap (E1-E7, E10-E13) with `scripts/fake-portal.py`, and the Jelly Star's
-  D-C1/D-C2; rev 6's rows A1-A9 (design 102, "Revision 6") on 14 and 16.
+  D-C1/D-C2; rev 6's rows A1-A9 (design 102, "Revision 6") on 14 and 16 - run in §6dc; its Low 1 and Low 2 fixed after it (branch `portal-window-lows`), their re-check A11-A12 (design 102, "Revision 6") owed.
 
 ## Part B: Chrome only for logins (`logins/`, `server/BrowserConfig.kt`)
 

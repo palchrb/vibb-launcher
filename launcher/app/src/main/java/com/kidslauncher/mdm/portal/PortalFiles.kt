@@ -109,3 +109,46 @@ fun sessionOpen(session: PortalSessionFile, nowMs: Long, minutes: Int): Boolean 
     val until = maxOf(session.openedMs + minutes * 60_000L, session.pauseEndMs ?: 0L) + 60_000L
     return nowMs <= until
 }
+
+/** A snapshot this old opens no window (a restarted activity long after its opening). */
+const val SNAPSHOT_FRESH_MS = 60_000L
+
+/**
+ * Whether a created window may take its opening (§6dc's Low 1): the opening its start intent names ([intentOpenedMs],
+ * [PortalRuntime.windowIntent]) is the snapshot's, the snapshot is fresh, and no window has written that opening's
+ * session yet. A window restored from a dead Recents card carries its own old opening, and a recreated one finds its
+ * session written: both finish, so two windows never share one session file.
+ */
+fun portalWindowStarts(intentOpenedMs: Long, snapshotOpenedMs: Long, nowMs: Long, sessionWritten: Boolean): Boolean =
+    intentOpenedMs == snapshotOpenedMs && nowMs - snapshotOpenedMs in 0..SNAPSHOT_FRESH_MS && !sessionWritten
+
+/** When an opening's time is up (§6dc's Low 2): a window opened in a pause at the pause's end, else its minutes. */
+fun portalDueMs(openedMs: Long, minutes: Int, pauseEndMs: Long?): Long = pauseEndMs ?: (openedMs + minutes * 60_000L)
+
+/** The `closedMs` a window writes with [outcome] at [nowMs]: a `timeout` at its minutes' end, and a pause window's close
+ * past its pause at the pause's end - not later, when a frozen window only ran again late (§6dc's Low 2). */
+fun portalClosedAt(outcome: String, nowMs: Long, openedMs: Long, minutes: Int, pauseEndMs: Long?): Long = when {
+    outcome == "timeout" -> minOf(nowMs, openedMs + minutes * 60_000L)
+    outcome == "closed_by_vibb" && pauseEndMs != null -> minOf(nowMs, pauseEndMs)
+    else -> nowMs
+}
+
+/** How the main process ends an open session whose window can't (§6dc's Low 2). */
+data class PortalDue(val closedMs: Long, val outcome: String)
+
+/**
+ * The main process's end of an open session at [atMs], or `null` while it may stay open (§6dc's Low 2: Android's app
+ * freezer stops a background window's own timer and holds Vibb One's close broadcast): [closeAll] (the PIN lock, Part A
+ * off, sent at [atMs]) ends one opened before it `closed_by_vibb` then; a window opened in a pause at the pause's end, or
+ * once the pause is off ([pauseOn]); any other at its minutes' end, `timeout`. As [portalClose]: no 10 minutes while a
+ * pause window's pause lasts.
+ */
+fun portalDue(session: PortalSessionFile, atMs: Long, minutes: Int, pauseOn: Boolean, closeAll: Boolean): PortalDue? {
+    if (session.closedMs != null || session.openedMs > atMs) return null
+    val pauseEnd = session.pauseEndMs
+    return when {
+        closeAll -> PortalDue(atMs, "closed_by_vibb")
+        pauseEnd != null -> if (pauseOn && atMs < pauseEnd) null else PortalDue(minOf(atMs, pauseEnd), "closed_by_vibb")
+        else -> portalDueMs(session.openedMs, minutes, null).takeIf { atMs >= it }?.let { PortalDue(it, "timeout") }
+    }
+}

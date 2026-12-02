@@ -73,6 +73,16 @@ automatisk, burde ikke vi bare gjøre det og?"), launcher only, no server or con
     once, and the old session is reported `lost`. A window ending on its timeout line while a new one opens: the new
     one stays bound and alive.
 
+  After §6dc (branch `portal-window-lows`): a window takes only the opening its start names (`EXTRA_OPENED_MS` equals
+  the snapshot's, and that opening's session not yet written), so a dead Recents card restores nothing (Low 1); and the
+  main process ends a window the app freezer holds - an alarm at the opening's end (its minutes, a pause window's
+  pause end) plus 5 s, and 5 s after each close Vibb One sends - writing the session (`timeout` at `openedMs + minutes`)
+  and ending `:portal` and its card when no other window is open (Low 2). Validation is not reached while frozen.
+  Owed on 14 and 16:
+  - A11 (Low 1): A9's kill, a new window, then the dead card: it opens nothing and goes; one window.
+  - A12 (Low 2): a window behind Home past its 10 minutes: it ends within seconds of 10:05, `timeout` at 10:00, the
+    card gone; the same for a pause window when the pause ends from the PWA (`closed_by_vibb`).
+
 **Revision 5** takes the third design QA (`docs/review/qa-102-design.md`, "Revisions 3-4": 0 High, 4 Medium, 6 Low)
 and two decisions of the user (2026-11-15). What changed:
 
