@@ -350,9 +350,10 @@ Nothing new reaches the report or the PWA. No coordinate, name or address is log
     (`weak`); otherwise by accuracy (`accuracy`); a strong one wins, and far off it overrules.
   - **YES, any other reported fix** (code QA M1: arriving home, a weak GPS fix may be the reported one): D1 at least,
     an uncounted fix is never kept.
-  - **UNREADABLE** (the connection redacted after the callback, or the table's keys not open; code QA L1): against a
-    link fix D1 still holds - fail closed. Otherwise as before.
-  - **NO**: as before. Off the router the reported fix is a past fix, and a newer fix beats it (AOSP's recency).
+  - **UNREADABLE** (the connection redacted after the callback, a read that threw, or the table's keys not open; code
+    QA L1): against a link fix D1 still holds - fail closed. Otherwise as before.
+  - **NO**: as before. Off the router the reported fix is a past fix, and a newer fix beats it (AOSP's recency). A phone
+    without a Wi-Fi places key reads NO: the check never makes one (verification L5).
 - **The support persists** (code QA M3): a link fix reported carries it in the `vibb_supported` extra
   (`withFixSupported`), stored with the cached and kept fix (`CachedFix.supported`, `QueuedFix.supported`, never
   sent). A new process weighs as the attempt did.
@@ -364,9 +365,11 @@ Nothing new reaches the report or the PWA. No coordinate, name or address is log
     covers a fix kept before the link fix came (a Wi-Fi fix carries its oldest result's time). The kept slot stores
     the `satellites` extra for it.
   - The last-known fallback (code QA M2): another app's last `gps` fix - often the passive fix just refused - goes
-    through the same rule (`lastKnownRefused`, the plain connection read) before it can be cached.
-  - The kept slot's other readers (code QA L3): the shutdown's record and the router fix's continuity gate read
-    `newestKnownChecked` - the kept fix only when the rule doesn't refuse it now. Read only; the next sync drops it.
+    through the same rule and the same read as the passive feed (`lastKnownRefused`, the callback when redacted) after
+    the mock and reportable filters, before it can be cached.
+  - The kept slot's other readers (code QA L3): the shutdown's record, the router fix's continuity gate and the fence's
+    verdict read it through `keptChecked` / `newestKnownChecked` - the kept fix only when the rule doesn't refuse it
+    now, on the plain read (they can't wait for the callback). Read only; the next sync drops it.
 - Known limit (code QA L2): a mesh node or a band whose BSSID has no link of its own (no confirmation, no learned
   router row) reads as NO, and the passive feed works as before there. Inherent to the link; the next attempt weighs.
 

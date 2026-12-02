@@ -215,7 +215,9 @@ object ZoneWatch {
         val gate = MotionGate.snapshot(app)
         val still = record != null &&
             stillSinceRegistration(gate.motion, record.registeredAtElapsed, android.os.Process.getStartElapsedRealtime(), now, gate.fires, gate.movedAtElapsedMs)
-        val (reported, kept) = LocateCommands.reportedAndKept()
+        val (reported, keptRaw) = LocateCommands.reportedAndKept()
+        // Design 146 (verification L4): never a kept fix 145's keep refuses now.
+        val kept = com.kidslauncher.mdm.places.WifiPlaces.keptChecked(app, keptRaw)
         val verdict = fenceVerdict(zoneId, zones, entering, since, reported, kept, first, still)
         Log.i(LOG_TAG, "Fence of zone $zoneId (entering=$entering, first=$first, still=$still): $verdict")
         if (verdict != FenceVerdict.CROSSING) return

@@ -178,7 +178,13 @@ class GpsVsTest {
         assertTrue(source("server/LocateCommands.kt").contains("}.withFixCheck(cached.check).withFixSupported(cached.supported)"))
         assertEquals(2, Regex("""supported = location\.fixSupported\(\),""").findAll(source("server/LocateCommands.kt")).count())
         // Code QA M2: the last-known fallback; L3: the kept slot's other readers.
-        assertTrue(source("server/LocateCommands.kt").contains(".filter { !WifiPlaces.lastKnownRefused(context, it, networkOff) }"))
+        // Verification L3: judged after the other filters; L2: the callback read, a cancellation rethrown.
+        assertTrue(Regex("""ZoneWatch\.accept\(context, it\) && reportable\(it\) \}\s+(//[^\n]*\s+)*\.filter \{ !WifiPlaces\.lastKnownRefused\(context, it, networkOff\) \}""").containsMatchIn(source("server/LocateCommands.kt")))
+        assertTrue(Regex("""\.maxByOrNull \{ it\.time \}\s+\} catch \(e: kotlinx\.coroutines\.CancellationException\) \{\s+throw e""").containsMatchIn(source("server/LocateCommands.kt")))
+        assertTrue(glue.contains("val reason = refusalNow(context, teachFix(location), networkOff) ?: return false\n        Log.i(\"ZoneWatch\", \"Last-known"))
+        // Verification L1: a failed plain read is unreadable for the rule; L5: no Wi-Fi places key is made for it.
+        assertTrue(glue.contains("readConnection(context, failed = LinkRead.UNREADABLE)"))
+        assertTrue(glue.contains("val store = if (placesKeyExists(context)) open(context) else null"))
         assertTrue(source("server/PowerEvents.kt").contains("val newest = com.kidslauncher.mdm.places.WifiPlaces.newestKnownChecked(app)"))
         assertTrue(glue.contains("val known = newestKnownChecked(context)?.let {"))
         // The attempt's keep takes the fallback; D4 counts once an attempt, never as wifi_disagreed.

@@ -323,8 +323,10 @@ object WifiPlaces {
         val reported = LocateCommands.cachedQueued() ?: return null
         val link = reportedLink(reported)
         val holds = try {
-            val store = open(context)
+            // Verification L5: never make a Wi-Fi places key here - no key, no zone link the router could hold.
+            val store = if (placesKeyExists(context)) open(context) else null
             when {
+                store == null && !placesKeyExists(context) -> RouterHolds.NO
                 store == null || conn.read == LinkRead.UNREADABLE -> RouterHolds.UNREADABLE
                 linkedRouter(context, store, conn.connected) { z -> distanceM(reported.latitude, reported.longitude, z.zone.latitude, z.zone.longitude) <= z.zone.radiusM } -> RouterHolds.YES
                 else -> RouterHolds.NO
@@ -337,11 +339,15 @@ object WifiPlaces {
 
     /** [refusalOn] with the connection read now, through the callback when redacted (design 134 D25). */
     private suspend fun refusalNow(context: Context, g: TeachFix, networkOff: Boolean): String? =
-        if (refusalMayApply(g, networkOff)) refusalOn(context, g, connectedNow(context)) else null
+        if (refusalMayApply(g, networkOff)) refusalOn(context, g, connectedNow(context, failed = LinkRead.UNREADABLE)) else null
 
-    /** [refusalOn] with the plain read only - for callers that can't wait (the shutdown, the last-known fallback). */
+    /** [refusalOn] with the plain read only - for readers that can't wait (the shutdown, the fence, the router fix's
+     * gate); a read that fails is unreadable (verification L1), never "not connected". */
     private fun refusalSync(context: Context, g: TeachFix, networkOff: Boolean): String? =
-        if (refusalMayApply(g, networkOff)) refusalOn(context, g, readConnection(context)) else null
+        if (refusalMayApply(g, networkOff)) refusalOn(context, g, readConnection(context, failed = LinkRead.UNREADABLE)) else null
+
+    /** The install already has a Wi-Fi places key (in memory or stored) - [open] then makes none. */
+    private fun placesKeyExists(context: Context): Boolean = synchronized(lock) { keys != null || prefs(context).contains(KEY_HMAC) }
 
     private fun queuedTeachFix(q: com.kidslauncher.mdm.zones.QueuedFix) =
         TeachFix(q.latitude, q.longitude, q.accuracy, null, q.elapsedMs ?: 0L, q.provider, q.satellites, q.mock)
@@ -366,9 +372,10 @@ object WifiPlaces {
     }
 
     /** Code QA M2: the last-known fallback's [location] - another app's last `gps` fix, often the passive fix just
-     * refused - by the same rule; logged and counted. */
-    internal fun lastKnownRefused(context: Context, location: Location, networkOff: Boolean): Boolean {
-        val reason = refusalSync(context, teachFix(location), networkOff) ?: return false
+     * refused - by the same rule and the same read as the passive feed (verification L2: the callback when redacted);
+     * logged and counted. */
+    internal suspend fun lastKnownRefused(context: Context, location: Location, networkOff: Boolean): Boolean {
+        val reason = refusalNow(context, teachFix(location), networkOff) ?: return false
         Log.i("ZoneWatch", "Last-known fix dropped reason=$reason sig=${signal(location)}")
         GpsVs.countPassiveHeld(context)
         return true
@@ -377,10 +384,15 @@ object WifiPlaces {
     /** Code QA L3: the newest fix the phone knows for a reader that doesn't re-check it (the shutdown's record, the
      * router fix's continuity gate) - the kept fix only when the rule doesn't refuse it now, else the reported one.
      * Read only: the slot itself goes at the next sync ([keptRefused]). */
-    internal fun newestKnownChecked(context: Context): com.kidslauncher.mdm.zones.QueuedFix? {
-        val kept = LocateCommands.keptUnreported() ?: return LocateCommands.cachedQueued()
+    internal fun newestKnownChecked(context: Context): com.kidslauncher.mdm.zones.QueuedFix? =
+        keptChecked(context, LocateCommands.keptUnreported()) ?: LocateCommands.cachedQueued()
+
+    /** [kept] (the kept slot's unreported fix) unless the rule refuses it now - for the fence's verdict (verification L4)
+     * and [newestKnownChecked]. Read only, the plain connection read. */
+    internal fun keptChecked(context: Context, kept: com.kidslauncher.mdm.zones.QueuedFix?): com.kidslauncher.mdm.zones.QueuedFix? {
+        kept ?: return null
         val networkOff = context.getSystemService(LocationManager::class.java)?.let { networkOff(it) } == true
-        return if (refusalSync(context, queuedTeachFix(kept), networkOff) != null) LocateCommands.cachedQueued() else kept
+        return kept.takeIf { refusalSync(context, queuedTeachFix(kept), networkOff) == null }
     }
 
     /** Scan refusals since the process started, by reason - counts only (code QA L6). Guarded by itself. */
@@ -665,7 +677,7 @@ object WifiPlaces {
     /** The connection as `WifiManager.getConnectionInfo()` gives it (deprecated in 31, still served on 14-17 with fine
      * and background location and Location on - design 134 D25), and whether the active network carries Wi-Fi when it
      * gives no readable BSSID ([LinkRead.UNREADABLE]). */
-    private fun readConnection(context: Context): ConnRead {
+    private fun readConnection(context: Context, failed: LinkRead = LinkRead.NONE): ConnRead {
         PlacesDebugHooks.madeUpConnected()?.let { return ConnRead(it, LinkRead.READ) }
         return try {
             @Suppress("DEPRECATION")
@@ -677,7 +689,8 @@ object WifiPlaces {
             val c = info?.let { connectionOf(it, unmetered) }
             ConnRead(c, if (c != null) LinkRead.READ else if (onWifi) LinkRead.UNREADABLE else LinkRead.NONE)
         } catch (e: Exception) {
-            ConnRead(null, LinkRead.NONE)
+            // [failed]: design 146's refusal reads a failed read as unreadable (fail closed, verification L1).
+            ConnRead(null, failed)
         }
     }
 
@@ -686,8 +699,8 @@ object WifiPlaces {
      * `FLAG_INCLUDE_LOCATION_INFO` (API 31; `getNetworkCapabilities()` alone always redacts the `WifiInfo` in its
      * `TransportInfo`) for the Wi-Fi network, up to [LINK_CALLBACK_MS], then unregistered.
      */
-    private suspend fun connectedNow(context: Context): ConnRead {
-        val sync = readConnection(context)
+    private suspend fun connectedNow(context: Context, failed: LinkRead = LinkRead.NONE): ConnRead {
+        val sync = readConnection(context, failed)
         if (sync.read != LinkRead.UNREADABLE) return sync
         val cm = context.getSystemService(ConnectivityManager::class.java) ?: return sync
         val got = CompletableDeferred<Connected>()

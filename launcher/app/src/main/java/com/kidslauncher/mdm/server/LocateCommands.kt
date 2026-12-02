@@ -269,10 +269,13 @@ object LocateCommands {
                     }
                 }
                 .filter { !(networkOff && WifiPlaces.ownLastKnown(it.elapsedRealtimeNanos / 1_000_000)) }
-                // Design 146 (code QA M2): never the passive fix 145's keep just refused - another app's last `gps` fix.
-                .filter { !WifiPlaces.lastKnownRefused(context, it, networkOff) }
                 .filter { ZoneWatch.accept(context, it) && reportable(it) }
+                // Design 146 (code QA M2): never the passive fix 145's keep just refused - another app's last `gps` fix;
+                // after the other filters, so only a candidate that would be taken is judged and counted (verification L3).
+                .filter { !WifiPlaces.lastKnownRefused(context, it, networkOff) }
                 .maxByOrNull { it.time }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(LOG_TAG, "Failed to read cached location", e)
             null
