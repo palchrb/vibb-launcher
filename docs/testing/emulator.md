@@ -5051,3 +5051,83 @@ Seen, not findings:
 Each emulator was shut down (`sync`, `emu kill`) right after its last row (14 at 11:38:15, 16 at 11:56:22 UTC), the lock
 released, the server, the fake portal and the proxy stopped, and the AVD copies and the cargo target dir deleted.
 Scripts, logs and screenshots outside the repo.
+
+## 6dc. Design 102 rev 6: the window opens by itself, its own task, one window (A1-A10) - run 2026-12-02
+
+**Rev 6 holds on Android 14 and 16 for A1-A8 and A10, and A9's own two checks pass; two Lows found around A9 (a
+restored window beside a new one, and a background window's 10 minutes under Android's app freezer).** The owner's
+question (A10): after an auto-opened window is closed with Lukk, Home's line, the Wi-Fi page's "Logg på" and Android's
+"Logg på Wifi-nettverket" are all still there, a tap on each opens the window again, and nothing reopens by itself on
+that connection - yes, on both.
+
+`main` at `44a41ab0cdba058f1decaa1ff3a584bde99c8635` (the merged `portal-auto-open`). With the owner's OK for the day,
+one emulator at a time on port 5556 under `/home/palchrb/heavy.lock`: a wiped copy of `compat34` (Android 14,
+google_apis; 13:29:58-14:06:08 UTC) and a wiped copy of `jelly36` (Android 16, Play image, `-feature -Vulkan`;
+14:07:50-14:35:38), both `wm density 240`, **the phone in nb** (Settings › Languages: Norsk bokmål (Norge), English
+removed, before provisioning). The debug launcher of that commit (`assembleDebug -PwarningsAsErrors=true`), §4's adb
+lines, enrolled with a typed code (Telefon14, Telefon16) on its debug server (`--features emulator_keys`, fresh data,
+`LAUNCHER_DEBUG_SIGNATURE_CHECKSUM` the debug signer's, `LAUNCHER_SIGNATURE_CHECKSUM` and `PHONE_SERVER_URL` set to
+dummy values so a typed code can be made, phones on `10.0.2.2:3281`); the setup flow skipped, kiosk `LOCKED`, a Parent
+PIN (a test value), a Child PIN (Android's PIN) from A2 on. The rig is §6db's (the fake portal, Android's probe on it,
+the `-http-proxy` playing the captive network); a new captive connection is Wi-Fi off and on with the proxy `captive`.
+Decisions read from logcat (`PortalRuntime: auto-open (<why>): Open|Wait`), the session files (`run-as`) and the
+report's `captive_portal` in the server's database. Calls: `adb emu gsm call` from a phone-book contact (an unknown
+number is rejected by Vibb's screening before it rings). Android 17 not run (no API 37 image).
+
+The Admin's 60 s screen timeout (`maxTimeToLock` with the Child PIN) overrides "stay awake while charging"
+(`mStayOn=false`, enforced): rows that need the screen on ran with an input event every 20 s.
+
+| Row | Android 14 | Android 16 |
+|---|---|---|
+| A1 auto-open, Lukk, no reopen | **Pass**: requirement off, on Home: `auto-open (captive): Open`, the window over Home 0.9 s after the Wi-Fi network came up (`approved: none`, `start: vibb`, title "Logg på Wi-Fi · AndroidWifi"); Lukk -> Home; screen off and on (no PIN then): nothing reopens. In Klokke: the window over Klokke, Lukk -> Klokke | **Pass**, the same (Home and Klokke) |
+| A2 screen off, then unlock | **Pass**: captive found asleep (`Wait`, Wi-Fi joined after `cmd wifi start-scan`), `SCREEN_ON` -> `Wait` (keyguard); Android's PIN: `USER_PRESENT` 13:45:23.135, Home's start .143, `auto-open (unlock): Open` 24.181 (1.05 s), the window on top of Home, once. Screen off ended it (`closed_by_vibb`); the next unlock opened nothing | **Pass**: `USER_PRESENT` 14:21:55.872, `Open` 56.890 (1.02 s), over Home, once |
+| A3 code required | **Pass**: a new captive connection -> `Wait`, no keypad, Home stays; the line and the notification there | **Pass**, the same |
+| A4 pause / grant | **Pass**: requirement on, a PIN pause from the PWA (kiosk `NONE`): `Open`, `approved: pause`; the pause ended from the PWA -> `closed_by_vibb`, kiosk `LOCKED`. Requirement on and "one more sign-in": a new connection -> `Wait`, nothing opens, the grant left (`left: 1`); Home's line -> the window without the keypad, `approved: grant` (`left: 0`) | **Pass**, the same |
+| A5 call / time rule / window open | **Pass** for a ringing call (Vibb's `InCallActivity` on top): `Wait`; hung up -> nothing opens until the next unlock (unspent). **Pass** for a time rule in force (a global rule, `LockActivity` on top): `Wait`. "A window already open" **not run**: on one Wi-Fi a sign-in window spends its connection, so `spent` decides first; only a reopen window (or Low 1's stray) can be open on an unspent captive connection | **Pass**, call and time rule, the same. Deleting the rule: the lock's leave decided again, `auto-open (the lock left): Open` |
+| A6 a new connection | **Pass**: Wi-Fi off and on after a spent connection -> `Open` again (a new handle in `spent_connection`) | **Pass** |
+| A7 forward from another task | **Pass**: a window from the Wi-Fi page ("Logg på"; own task, affinity `….portal`); Home, Home's line -> the same `ActivityRecord` in front, no new session; Home, the notification (`CAPTIVE_PORTAL` -> the entry -> `flg=0x10000000`) -> the same | **Pass**, the same |
+| A8 same window, Recents | **Pass**: requirement on, Home's line -> keypad -> code -> the window; Home, the line again -> the same record and session, no keypad. Recents (kiosk on) shows the window's card; a tap brings it back | **Pass**, the same |
+| A9 a killed `:portal`, a timeout beside a new window | **Pass**: window in the background, `am kill` -> `:portal` gone; Home's line -> keypad -> a new window at once, the old session reported `lost` (`first_host: null`). **Low 1** below. Timeout beside a new window: **Pass** - the old window's `timeout` was written 69 ms after the new opening, the new window stayed bound and alive in the same `:portal`; **Low 2** below (how it got there) | **Pass** for the kill (`lost`); Low 1 the same. Timeout beside a new window: **Pass**, the same way (the old `timeout` 48 ms after the new opening, 11 min 15 s after its own; the new one alive in the same `:portal`); Low 2 the same |
+| A10 after Lukk (the owner's question) | **Pass**: after Lukk on an auto-opened window Home's line "Wi-Fi-en vil at du logger på", the Wi-Fi page's "Logg på" ("Tilkoblet – må logges på") and Android's "Logg på Wifi-nettverket" are all there; each tap opens the window (`start: vibb`, `vibb`, `system`), the connection never again by itself | **Pass**, the same |
+
+Extra: an auto-opened (binderless) window closes on Accept (`validated`, Wi-Fi `IS_VALIDATED`, the line gone) on 14.
+
+**Low 1 (fix XS) - a window restored from Recents opens beside a new one (reproduced on 14 and 16).** Rev 6 put the
+window in Recents. When `:portal` dies with a window in the background (`am kill`, or Android for memory), its task
+stays in Recents. A new window opened within 60 s writes a fresh `state.json`; a tap on the dead task's card then
+recreates the old activity, which reads that fresh snapshot, passes the 60 s check
+(`launcher/app/src/main/java/com/kidslauncher/mdm/portal/PortalWindowActivity.kt:151`) and opens a second live window
+on the same session file (14: t17 and t18; 16: t16 and t17, 13 s after the new opening). Lukk on either closes the
+shared session, so the other no longer counts as open and Home's line opens a third (14: t18 and t19 live together).
+Both stay sign-in windows with every limit; only "one window" breaks. Fix: refuse a restored activity
+(`savedInstanceState != null`) or carry the opening's `openedMs` in the intent and require it to equal the snapshot's.
+After 60 s the dead card opens nothing (the stale check), a card that does nothing.
+
+**Low 2 (fix S) - a window in the background doesn't end on its 10 minutes (reproduced on 14 and 16).** Rev 6
+keeps the window alive behind Home. Its `:portal` becomes cached and Android's app freezer freezes it (`Apps frozen: …
+me.vibb.launcher.debug:portal`; 16: within 3.5 min of Home), so its 1 s tick (`PortalWindowActivity.kt:270`,
+`elapsedRealtime`) doesn't run: on 14 opened 13:49:09, still alive at 14:00:21; on 16 opened 14:23:57, still alive and
+frozen at 14:35:09. The main process counts its session open only to 11 minutes (`PortalFiles.kt:107`), so Home's line
+then opened a new window; that thawed the process and the old window ended `timeout` at once, reported 12 min 13 s (14)
+and 11 min 15 s (16) after it opened. No extra time in front (a thawed window ends on its first tick), but the report's
+end is late, the closes that wait on its tick (validation, Vibb's check, a pause's end) wait for the thaw, and a new
+window starts while the old one still lives. Fix: the main process ends a background window at its minutes (kill
+`:portal` from an alarm at `openedMs + minutes`), and the window writes `closedMs` as `openedMs + minutes` when it finds
+its time already past.
+
+Seen, not findings:
+- A window started from Android's notification: after Lukk (`reportCaptivePortalDismissed`) Android's notification
+  doesn't come back (14 and 16, checked 12-15 s after; the Wi-Fi still `CAPTIVE_PORTAL`); Home's line and the Wi-Fi
+  page stay. The auto-opened window has no binder, so A10 is unaffected. Lukk's dismiss
+  (`PortalWindowActivity.kt:174`) dates from 2026-11-15, not rev 6.
+- Some sessions report `network: null` (no " · AndroidWifi" in the title): the SSID not yet known right after the
+  connection, on Home's line and on an auto-open.
+- A call's end and a time rule's end are not triggers by themselves: after a call the window waits for the next unlock
+  (by design: the unlock, `SCREEN_ON` and the lock's leave are the only re-decisions); a rule's end did open it through
+  the lock's leave.
+- Android 16's Play image put up "Google Play-tjenester er ikke tilgjengelig" (GMS's `CoverSheetWelcomeActivity`
+  refused by lock task) once after a wake; Google's, not Vibb's.
+
+Each emulator was shut down (`sync`, `emu kill`) right after its last row (14 at 14:06:08, 16 at 14:35:38 UTC), the lock
+released, the server, the fake portal and the proxy stopped, and the AVD copies and the cargo target dir deleted.
+Scripts, logs and screenshots outside the repo.
