@@ -5134,8 +5134,8 @@ Scripts, logs and screenshots outside the repo.
 
 ## 6dd. Design 102 rev 6: the lows re-checked (A11, A12, A9) - run 2026-12-02
 
-**Low 1 and Low 2 are fixed on Android 14 (A11, A12 both cases, A9); on Android 16 A11 passes, A12 and A9 are owed**
-(two runs on 16 were stopped before their 10-minute waits ended, a third paused at the owner's ask).
+**Low 1 and Low 2 are fixed on Android 14 and 16 (A11, A12 both cases, A9).** On 16 the rows after A11 ran in a second
+session (21:33-22:00 UTC, a fresh wiped `jelly36` copy, the same build and rig).
 `main` at `6affe710d422429c304fc6c9631ba549cdcc3210` (the merged `portal-window-lows`). §6dc's rig and phone (nb, kiosk
 `LOCKED`, the Parent code required, no Child PIN so the screen stays on), the debug launcher of that commit and its debug
 server (`--features emulator_keys`, fresh data), one emulator at a time on 5556 under `heavy.lock`: a wiped copy of
@@ -5146,13 +5146,13 @@ while it is Android's "prev" process it stays unfrozen.
 | Row | Android 14 | Android 16 |
 |---|---|---|
 | A11 dead card after A9's kill | **Pass**: W1 (t11) killed, a new W2 (t12) from Home's line, W1 `lost`; a tap on t11's card: `TO_FRONT` then `CLOSE` within 70 ms, Home in front, t11 gone from Recents, only t12 live (the line brings back the same record) | **Pass**, the same (t11 gone, only t12) |
-| A12 behind Home past 10 minutes | **Pass**: frozen (`freezing … :portal`) 45 s after opening; at opening + 10:05.0 `sync unfroze`, the main process killed `:portal` and logged `ended 1 window(s) from the main process`; reported `timeout`, `closed_ms` = `opened_ms` + 600000 exactly; the card gone | owed |
-| A12 pause window, pause ended from the PWA | **Pass**: `auto-open (captive): Open` (`approved: pause`), frozen behind Home; Lock again from the PWA -> `:portal` unfrozen for the close and ended 0.22 s later, `closed_by_vibb`, the card gone, kiosk `LOCKED` | owed |
-| A9 timeout beside a new window | **Pass**: Home's line between 10:00 and 10:05 brings the old window forward (its session counts open to minutes + 60 s), which ends at once (`timeout` at its 10:00, its `:portal` gone, the card gone); the 10:05 alarm then ends nothing; a new window from the line opens in a fresh `:portal`, loads the portal and stays alive until its own 10:05 | owed |
+| A12 behind Home past 10 minutes | **Pass**: frozen (`freezing … :portal`) 45 s after opening; at opening + 10:05.0 `sync unfroze`, the main process killed `:portal` and logged `ended 1 window(s) from the main process`; reported `timeout`, `closed_ms` = `opened_ms` + 600000 exactly; the card gone | **Pass**: frozen 40 s after opening; at opening + 10:05.0 `sync unfroze` (the alarm's allowlist thaws the uid), `timeout` with `closed_ms` = `opened_ms` + 600000 exactly, `:portal` gone 2.5 s later, the card gone. The thawed window ended itself first (its own clamp), so no `ended … from the main process` line; the same outcome |
+| A12 pause window, pause ended from the PWA | **Pass**: `auto-open (captive): Open` (`approved: pause`), frozen behind Home; Lock again from the PWA -> `:portal` unfrozen for the close and ended 0.22 s later, `closed_by_vibb`, the card gone, kiosk `LOCKED` | **Pass**: `auto-open (captive): Open` (`approved: pause`), frozen behind Home; Lock again from the PWA -> `:portal` unfrozen for the close and ended 0.15 s later, `closed_by_vibb` (0.13 s after the POST), the card gone, kiosk `LOCKED` |
+| A9 timeout beside a new window | **Pass**: Home's line between 10:00 and 10:05 brings the old window forward (its session counts open to minutes + 60 s), which ends at once (`timeout` at its 10:00, its `:portal` gone, the card gone); the 10:05 alarm then ends nothing; a new window from the line opens in a fresh `:portal`, loads the portal and stays alive until its own 10:05 | **Pass**, the same: the line at 10:00.6 brings the frozen old window forward, which ends at once (`timeout` at its 10:00, `:portal` gone 2.9 s after the tap, the card gone); the alarm, moved to the new window's end, ends nothing at the old 10:05; a new window opens in a fresh `:portal`, loads the portal and stays alive until its own 10:05 |
 
 Seen, not findings: a window brought forward after its minutes shows for up to about 3 s before it ends (14, unfrozen);
 the alarm is one for all windows, so a new opening moves it to the new window's end.
 
-Each emulator was shut down (`sync`, `emu kill`) right after its last row (14 at 17:12:29, 16 at 17:19:36 UTC), the lock
+Each emulator was shut down (`sync`, `emu kill`) right after its last row (14 at 17:12:29, 16 at 17:19:36 and 22:00:59 UTC), the lock
 released, the server, the fake portal and the proxy stopped, and the AVD copies, the cargo target dir and the worktree
 deleted. Scripts, logs and screenshots outside the repo.
