@@ -6,7 +6,7 @@ import java.time.LocalDate
 /*
  * Design 102 Part A: the Wi-Fi sign-in window's rules, pure and JVM-tested (`PortalRulesTest` over
  * `login_rules.json`): where the page may go ([portalNavigation], [portalFrame], [frameDocument]), when the window opens
- * ([portalApprove]) and closes ([portalClose], [portalPasses]), the parent's grants ([grantsToday] and its friends)
+ * ([portalApprove], by itself [portalAutoOpen]) and closes ([portalClose], [portalPasses]), the parent's grants ([grantsToday] and its friends)
  * and the Wi-Fi page's row ([wifiRowState], [revisitMatches]). The Android parts are [CaptivePortalEntry],
  * [PortalWindowActivity] and [PortalRuntime].
  */
@@ -264,6 +264,74 @@ fun portalApprove(input: ApproveInput, pin: PinOutcome?): Approval = when {
     pin == PinOutcome.NOT_CONFIGURED -> Approval.Refuse("no_code")
     pin == PinOutcome.FOREIGN_ACCESS -> Approval.Refuse("foreign_access")
     else -> Approval.Refuse("unavailable")
+}
+
+/**
+ * The window opening by itself (design 102 rev 6; the owner, 2026-12-02: "iPhone og sånn åpner jo innloggingsvinduet
+ * automatisk"): the connected Wi-Fi is captive ([captive]: `CAPTIVE_PORTAL`, not `VALIDATED`) and this connection
+ * ([spent]: its `Network` handle with the boot count) hasn't had a window yet; the screen on and Android's keyguard
+ * gone; no PIN lock, time rule or call; no window open; and the approval needs nobody: a pause or the requirement off.
+ * [grantLeft] is read and never used (code QA M2: a grant stays for the kid's own tap). [passes] is Vibb's https
+ * check, `null` until it has run.
+ */
+data class AutoOpenInput(
+    val partOn: Boolean,
+    val captive: Boolean,
+    val spent: Boolean,
+    val screenOn: Boolean,
+    val keyguard: Boolean,
+    val locked: Boolean,
+    val timeRule: Boolean,
+    val inCall: Boolean,
+    val windowOpen: Boolean,
+    val requireCode: Boolean,
+    val pause: Boolean,
+    val grantLeft: Boolean,
+    val passes: Boolean?,
+)
+
+/** The auto-open's next move. */
+sealed interface AutoOpen {
+    /** Nothing on this connection: not captive, Part A off, or it has had its window. */
+    data object None : AutoOpen
+
+    /** Not now (the screen, the lock, a rule, a call, a window, the code required): the next unlock looks again. */
+    data object Wait : AutoOpen
+
+    /** Everything else holds: run Vibb's https check, then decide again with its answer. */
+    data object Check : AutoOpen
+
+    /** The network works: this connection is done, nothing opens. */
+    data object Spent : AutoOpen
+
+    /** Open the window now, approved by `pause` or `none`. */
+    data class Open(val approved: String) : AutoOpen
+}
+
+/** Rev 6: whether the window opens by itself now ([AutoOpenInput]). With the parent code required it never does: the
+ * kid's ways in stay Home's line, the Wi-Fi page and Android's notification. Pure, `PortalRulesTest`. */
+fun portalAutoOpen(input: AutoOpenInput): AutoOpen {
+    if (!input.partOn || !input.captive || input.spent) return AutoOpen.None
+    if (!input.screenOn || input.keyguard || input.locked || input.timeRule || input.inCall || input.windowOpen) return AutoOpen.Wait
+    val approval = portalApprove(
+        ApproveInput(
+            kind = PortalKind.SIGN_IN,
+            networkOk = true,
+            passes = input.passes == true,
+            locked = false,
+            windowOpen = false,
+            requireCode = input.requireCode,
+            pause = input.pause,
+            grantLeft = false,
+        ),
+        null,
+    )
+    return when {
+        approval is Approval.Refuse && approval.reason == "works" -> AutoOpen.Spent
+        approval !is Approval.Open -> AutoOpen.Wait
+        input.passes == null -> AutoOpen.Check
+        else -> AutoOpen.Open(approval.approved)
+    }
 }
 
 /** The window's inputs for its close (§3.3): what Android and Vibb's check say, the time open, and the pause. */

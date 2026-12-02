@@ -101,7 +101,8 @@ class CaptivePortalEntry : UIObjectActivity() {
         when (val approval = portalApprove(input, pin)) {
             Approval.Forward -> {
                 leaving = true
-                startActivity(Intent(this, PortalWindowActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                // The window lives in a task of its own (rev 6): brought forward from whichever task this entry is in.
+                startActivity(PortalRuntime.forwardIntent(this))
                 finish()
             }
             Approval.Keypad -> askCode()
@@ -141,19 +142,14 @@ class CaptivePortalEntry : UIObjectActivity() {
         val first = url ?: return refuse("network")
         lifecycleScope.launch {
             val ssid = PortalRuntime.wifi().takeIf { it.network == net }?.ssid
-            withContext(Dispatchers.IO) {
-                PortalRuntime.take(applicationContext, approved)
-                PortalRuntime.writeSnapshot(
-                    applicationContext,
-                    PortalRuntime.snapshotFor(applicationContext, kind, start, approved, first, record?.site, ssid ?: record?.ssid, userAgent),
-                )
+            val opened = withContext(Dispatchers.IO) {
+                PortalRuntime.prepareOpening(applicationContext, net, kind, start, approved, first, record?.site, ssid ?: record?.ssid, userAgent)
             }
             if (isFinishing || isDestroyed) return@launch
             leaving = true
+            // Code QA L2: a window started meanwhile (the auto-open) holds the slot - brought forward instead.
             startActivity(
-                Intent(this@CaptivePortalEntry, PortalWindowActivity::class.java)
-                    .putExtra(ConnectivityManager.EXTRA_NETWORK, net)
-                    .apply { portal?.let { putExtra(ConnectivityManager.EXTRA_CAPTIVE_PORTAL, it) } },
+                if (opened != null) PortalRuntime.windowIntent(this@CaptivePortalEntry, net, portal) else PortalRuntime.forwardIntent(this@CaptivePortalEntry),
             )
             finish()
         }
