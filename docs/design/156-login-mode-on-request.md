@@ -1,6 +1,7 @@
 # Design 156: Login mode on request
 
-Status: design note, revision 1, 2026-12-02, branch `design-156-login-mode`. Docs only: no code, no build, no emulator.
+Status: design note, revision 2, 2026-12-02, branch `design-156-login-mode` (revision 1: 57ac1bb89). Docs only: no
+code, no build, no emulator. Revision 2 takes the design QA of rev 1 (0H 3M 5L 3 nits, all taken, and three cuts; §12).
 It replaces design 155 (shelved by the owner 2026-12-02: "jeg liker ikke 155 egentlig"; logins are needed "nesten
 aldri"). It builds on design 119 (the link gate, the login window), 119b (the Custom Tabs stub, revisions 3-4) and
 153 (the kid's ask: records, `AskSource`, the ask block, the cards, the shared cap). The owner's idea (2026-12-02,
@@ -14,14 +15,14 @@ Marks: **[code]** this repo at 313d8f6f4; **[meas]** a measurement in the repo (
 ## 0. In plain words
 
 - **What the kid does.** When an app (Vipps, say) says it finds no browser, the kid opens Innstillinger and taps
-  "Be om innlogging" on the "Nettleser" card. A link Vibb stops offers the same button on its note.
+  "Be om innlogging" on the "Nettleser" card. That is the only place to ask.
 - **What the parent does.** A card on the phone's page: "Emma ber om innlogging" with "10 min · 30 min · Nei". The
-  parent can also open it without being asked, on the phone's Innlogging page.
+  parent can also open it without being asked, on the phone's Innlogging page, and end it there.
 - **What the phone does.** For those minutes Chrome is out, but it still loads only the login sites the parent listed
   (as today's login window). Every other link still gets Vibb's calm note. When the time is up, Chrome is hidden again
   and its tabs end.
-- **When the kid sees the button.** Only when a yes could change something: the login role is on and Chrome is hidden.
-  With Chrome ticked as an app, in a pause, with the role off, or while a window is open: no button.
+- **When the kid sees the card.** Only when a yes could change something: the login role is on with at least one site
+  listed, and Chrome is hidden. With Chrome ticked as an app, in a pause, with the role off, or with no sites: no card.
 - **What it is not.** No marked apps, no watch of which app is in front, no new setup step (155's machinery is
   gone). One timed record beside today's link window, opened only by the parent's yes in the policy.
 - **What we must test first, today, with no build (§10 step 1).** Whether Vipps + BankID log in with Chrome visible
@@ -35,8 +36,9 @@ Marks: **[code]** this repo at 313d8f6f4; **[meas]** a measurement in the repo (
   left, ✕, the screen lock. During a window the stub is off (119b rev 3), so an app's own next tab finds Chrome and is
   its own client.
 - **Vipps [meas].** Works with Chrome ticked and in a pause (Chrome visible, the stub off, Vibb One still the
-  browser-role holder). Under the role with Chrome hidden it says "no browser" before sending any link; the stub
-  doesn't change that on the Jelly (J1, Android 16). Untested: Chrome visible **with** the lockdown on (§10 step 1).
+  browser-role holder). Under the role with Chrome hidden it says "no browser" before sending any link, so Vibb's gate
+  never sees it; the stub doesn't change that on the Jelly (J1, Android 16). Untested: Chrome visible **with** the
+  lockdown on (§10 step 1).
 - **E0 [meas].** With the app as its tab's client, Chrome hands an https App Link back to the app even after a
   script redirect. That is the state a login mode gives every app (the stub off, Chrome found by the app itself).
 - **Warm caches [meas, 155 §9 F2: open].** A Vipps process started while Chrome was hidden may keep "no browser" for
@@ -48,6 +50,11 @@ Marks: **[code]** this repo at 313d8f6f4; **[meas]** a measurement in the repo (
   for a sync. Today's link window already pays this.
 - **The stub's switch changes Vibb One's package hash [meas, 119b E6].** The gate still qualifies, so
   `ROLE_BROWSER` stays Vibb One's while Chrome is visible.
+- **Recents in the kiosk [code].** `DEFAULT_LOCK_TASK_FEATURES` (`handlers/devices.rs`) always carries
+  `LOCK_FEATURE_OVERVIEW`; only the PIN lock's LOCKED state takes it away (`featuresWhileLocked`).
+- **153's records [code].** `TimeRequestRecord.source` is derived from `groupId` alone (`TimeRequests.kt:39`), and
+  `TimeRequests.upload` returns at once unless screen time's record is PENDING or group records exist (`:476`). A third
+  source needs both widened (D5).
 
 ## 2. Decisions
 
@@ -55,9 +62,10 @@ Marks: **[code]** this repo at 313d8f6f4; **[meas]** a measurement in the repo (
   window's; `KEY_MODE` is the mode's: `{grant, openedElapsed, openedMs, endsElapsed, boot, process}`. "Open"
   (`openLocked`, so `isOpen`, `underLock`, `chromeStep`, `chromeAppeared`, `stubAfterWindow`, the plan's
   `loginWindowOpen`) is either record. **Each end hides Chrome only when the other record isn't open**; the stub comes
-  back only then. The link record keeps its anchor, graces, screen watch and 5 minutes, unchanged.
+  back only then. Each record has its own parts (§5): the link record keeps its anchors, graces, screen watch, tick,
+  alarm and `last_window`, unchanged; the mode has its own tick, alarm and spent record.
 - **D2 - Only the policy opens it.** The policy's `login_browser.mode` carries the parent's grant `{grant, minutes,
-  until_ms}`. The phone opens a grant whose id isn't its spent id, while it is allowed (D6). Nothing on the phone - no
+  until_ms}`. The phone opens a grant whose id isn't its spent id, while it is allowed (D9). Nothing on the phone - no
   tap, no PIN, no intent - opens a mode. The spent id is written (`commit()`) **before** the unhide, so a crash or a
   reboot never opens the same grant twice.
 - **D3 - Its time is one instant on the elapsed clock.** At the opening: `endsElapsed = now + min(minutes, until_ms -
@@ -65,29 +73,45 @@ Marks: **[code]** this repo at 313d8f6f4; **[meas]** a measurement in the repo (
   trusted time the minutes alone. A late delivery gets what is left; a grant past `until_ms` opens nothing.
 - **D4 - Its ends** (§5's table): the time (`timeout`), the parent's Avslutt or a newer policy without it
   (`revoked`), the apply's rules (`rule`), a tightening (`tightened`), another boot or process (`stale`). **Not** the
-  screen lock and **not** a kid's "Ferdig" (Q3): behind a secure keyguard nothing reaches Chrome, a BankID login that
-  waits for an SMS or another app survives a screen timeout, and inside the lockdown the minutes left add nothing
-  beyond the listed sites. Fewer ends, fewer paths.
-- **D5 - The ask is design 153's machinery, a third source.** `AskSource.Login` beside `Screen` and `Group(id)`; one
-  record `login_record_v1`; the same route `POST /api/devices/time-request`, the same upload loop, the same ask block
-  (`ui/AskBlock.kt`), the same notes, the same shared count and cap (Q4). On the server its own event kind
-  `login_request` (so no screen-time or group query can ever read it as theirs), `Target::Login` in `time_answers.rs`,
-  a card `section#ask-login` among `ask_cards`, and `time_policy.login_answer`.
+  screen lock and **not** a kid's "Ferdig": behind a secure keyguard nothing reaches Chrome, a BankID login that waits
+  for an SMS or another app survives a screen timeout, and inside the lockdown the minutes left add nothing beyond the
+  listed sites. Fewer ends, fewer paths.
+- **D5 - The ask is design 153's machinery, a third source.** `AskSource.Login` beside `Screen` and `Group(id)`, read
+  through 153's readers (`requestState`'s answer, `askNote`, `givenLift` - none for a login -, `liftBy`,
+  `noteChangeMs`). The record:
+  - `TimeRequestRecord` gains `login: Boolean = false`, never encoded when false (so `record_v1` and the group records
+    stay byte for byte); `source` reads it first: `if (login) AskSource.Login else groupId?.let(::Group) ?: Screen`;
+  - kept under its own key `login_record_v1` (one record), read and written under 153's lock and `commit()`;
+    `records()`, `recordOf` and `writeOf` gain the `Login` branch, so `stateOf`, `pendingElsewhere` and
+    `uploadRequests`' write-back see it as the login's, never as screen time's;
+  - `upload`'s early return widens to "no PENDING record of any source" (the login record included), so a login-only
+    ask is sent; `uploadStep` DROPs a login record while `login_browser` is `null` or has no sites;
+  - `TimeRequestBody` gains `login: Boolean = false`, not encoded when false;
+  - `TimeRequestsTest` rows: a login record reads as `Login` in `stateOf` and `pendingElsewhere`; a login-only PENDING
+    record is uploaded; the write-back lands in `login_record_v1`; a screen-time body is byte-identical to today's.
+  On the server its own event kind `login_request` (so no screen-time or group query can ever read it as theirs),
+  `Target::Login` in `time_answers.rs`, a card `section#ask-login` among `ask_cards`, and `time_policy.login_answer`.
+  The shared count and cap stay as 153's (Q2).
 - **D6 - Offered only when a yes could open Chrome** (pure `loginAskOffered`): the role `On` and ready
-  (`BrowserConfig.roleReady`), the gate on, Vibb One holding `ROLE_BROWSER`, no pause or override, no time-rule lock,
-  not Play's update window, no window or mode open, enrolled. Chrome ticked (the role is `null` then), the role off,
-  `failed` or `absent`, a pause: no card, no button. The same conditions, read under the lock, gate the opening
-  (`windowStillAllowed` plus `roleHeld`).
-- **D7 - Two ways in for the kid** (§3): Kid Settings' "Nettleser" card, and a button on the gate's note.
+  (`BrowserConfig.roleReady`) **with at least one site** (`loginHostsOf` not empty), the gate on, Vibb One holding
+  `ROLE_BROWSER`, no pause or override, no time-rule lock, not Play's update window, no window or mode open, enrolled.
+  Chrome ticked (the role is `null` then), the role off, `failed` or `absent`, no sites, a pause: no card.
+- **D7 - One way in for the kid**: Kid Settings' "Nettleser" card (§3). The gate's note gets nothing: a link it stops
+  is never a listed site (a listed one opens a window), and an app like Vipps gives up before sending a link, so the
+  note is never where a login is needed.
 - **D8 - Two ways in for the parent** (§4): the ask card, and "Åpne nå" on Device › Innlogging. Both write one grant;
   one live grant a phone (a new one ends the old; the phone extends its record to the new grant's time).
-- **D9 - A grant waits while the phone can't use it.** Under a time rule, in a pause, before the role is ready: the
-  phone doesn't open it; if that ends before `until_ms`, it opens then. A mode open when a lock or a pause starts ends
-  `rule`, and its grant is spent.
+- **D9 - `allowed` is the apply's level conditions, and a grant waits while they don't hold.** `allowed =
+  !scheduleLocked && browser.ready && gateOn && !playState.updateWindow && !overrideActive && roleHeld` (the
+  override flag covers the pause too), read on each apply - not `!ruleEnds`, which is an edge and would miss a grant
+  waiting out a pause. So under a time rule, in a pause, before the role is ready, the phone doesn't open it; the first
+  apply after that ends (the pause's end is one) opens it, if `until_ms` hasn't passed. A mode open when a lock or a
+  pause starts ends `rule`, and its grant is spent.
 - **D10 - No usage access, no marked apps, no front watch, no new setup step.** The mode doesn't care which app uses it.
 - **D11 - The warm cache is decided by §10 step 1**, before the build: if a warm Vipps logs in once Chrome is out,
-  nothing more; if only a cold one does, the open card says one more line (§3) and the parent's step-1 notes say why.
-  Vibb One can't restart another app cleanly (§9).
+  nothing more; if only a cold one does, the open card says one more line (§3). Recents is on in the kiosk [code §1],
+  so swiping the app away is the kid's way to close it; step 1 checks that this ends Vipps's process. Vibb One can't
+  restart another app cleanly (§9).
 - **D12 - No compatibility code.** The server ships first; the launcher RC names it in `assets/vibb/min_server`
   (design 140). An older server would store a login ask as a screen-time ask.
 
@@ -102,26 +126,21 @@ Marks: **[code]** this repo at 313d8f6f4; **[meas]** a measurement in the repo (
 | Offered, Idle | "Nettleser", the accent pill "Be om innlogging" |
 | Pending (sending, waiting, offline) | the note line: "Spurt kl. 14:02 · venter på svar" (153's `ask_note_*`) |
 | Mode open | "Åpen til 14:12" (and D11's line only if step 1 needs it) |
-| Answered yes, the mode over | "Mamma ga deg 10 min", then "Spør igjen" while offered |
+| Answered yes, the mode over | "Mamma ga deg 10 min", then "Spør igjen" while offered; after Avslutt the answer has no minutes, so the note is 153's for a yes without them (153 code QA L8) |
 | Answered no | "Pappa svarte nei kl. 14:10", then "Spør igjen" |
 | Capped | the note when there is one, then "Du har spurt tre ganger i dag." |
 
-- The tap is `TimeAsk.askLoginNow(context, host = null)`: a fresh snapshot, `loginAskStep` (153's `askStep` shape
-  with D6's `offered`), a PENDING record, the listeners told, a sync. The card re-renders from the record and from
+- The tap is `TimeAsk.askLoginNow(context)`: a fresh snapshot, `loginAskStep` (153's `askStep` shape with D6's
+  `offered`), a PENDING record, the listeners told, a sync. The card re-renders from the record and from
   `LoginWindow`'s mode listener (opened, ended), as 153's sheet follows its two listeners.
 - Kid Settings checks the time rule on resume, as today; under a lock the card is never reached.
 
-**The gate's note** (`LinkGateActivity.note()`): while `loginAskOffered` and the login source's step is ASK, the note
-gets a second button "Be om innlogging" beside OK. Its tap asks with the link's host (`refusedHostOf`: a host,
-never a path), the message becomes the note line ("Spurt kl. 14:02 · sender …"), the button goes, OK closes. Never on
-Meldinger's note (`fromMessages`: a chat link isn't a login). The pending state and the answer live on the card.
-
-**Words** (nb / en; CLAUDE.md "Words in the UI"; the phone gets four new strings, three of them two words):
+**Words** (nb / en; CLAUDE.md "Words in the UI"; the phone gets three new strings, and a fourth only if step 1 needs it):
 
 | Where | nb | en | Key |
 |---|---|---|---|
 | Card heading | Nettleser | Browser | `kid_login_title` (new) |
-| Pill, the note's button | Be om innlogging | Ask to log in | `kid_login_ask` (new) |
+| Pill | Be om innlogging | Ask to log in | `kid_login_ask` (new) |
 | Open | Åpen til 14:12 | Open until 14:12 | `kid_login_open` (new) |
 | Only if step 1 shows a warm cache | Lukk appen og åpne den igjen. | Close the app and open it again. | `kid_login_reopen` (new, maybe) |
 | Notes, again, cap | as 153 | as 153 | `ask_note_*`, `lock_ask_again`, `lock_ask_capped` (exist) |
@@ -129,36 +148,34 @@ Meldinger's note (`fromMessages`: a chat link isn't a login). The pending state 
 Checked: the heading names what the app said is missing; the pill is the owner's own words; the open state is the
 state; no sub-line explains anything; nothing tells the kid a parent can open it.
 
-**What shows when Chrome is already available: nothing.** No card, no note button.
+**What shows when Chrome is already available: nothing.** No card.
 
 ## 4. The parent
 
+Nothing in this section shows while the login role is off, Chrome is ticked, or the site list is empty (L4).
+
 **The ask card** (`ask_cards`, after the screen-time card and the group cards):
-- `section id="ask-login" class="ask-card"`, the title "{phone} ber om innlogging", the sub-line the clock, with the
-  host when the ask came from a note ("14:02 · vipps.no"), and "· ikke på listen" when no listed site takes that host
-  (the matching "Stoppet nylig" already uses, `handlers::logins`): a quiet value, since a yes loads nothing there.
-- Buttons "10 min · 30 min · Nei", posting to the existing `/devices/{id}/time-request/answer#ask-login`.
-- A quiet (i) only while the phone's fresh report says it is locked (153's `locked`): "Telefonen er låst nå." (D9).
-- Shown only while the login role is on (`logins::browser_policy` would be `Some`); otherwise no card, and a stale
-  card's post gets "Forespørselen er ikke åpen lenger." (153's `Gone`).
+- `section id="ask-login" class="ask-card"`, the title "{phone} ber om innlogging", the sub-line the clock ("14:02").
+- Buttons "10 min · 30 min · Nei", posting to the existing `/devices/{id}/time-request/answer#ask-login`. The anchor is
+  the form action's only: the answer's `303` lands on `#quick` with the flash, as 153's (`time_answer.rs:181`), never
+  at the top.
+- No (i). Shown only while the role is on with sites (`logins::browser_policy` `Some` with hosts); otherwise no card,
+  and a stale card's post gets "Forespørselen er ikke åpen lenger." (153's `Gone`).
 - Push, inbox and Activity: the new kind's words; its Notify Me switch "Ber om innlogging", on by default.
 
 **"Åpne nå" on Device › Innlogging** (`#logins-apps`, a row `#logins-mode` under the phone's state, only while that
-state is Klar):
+state is Klar). Two states, from the server's grant and the phone's spent record:
 
-| Grant | The row |
+| | The row |
 |---|---|
-| none live | "Åpne nå" with "10 min" and "30 min" |
-| live, the phone's report shows it open | "Åpen til 14:12" and "Avslutt" |
-| live, not yet open | "Venter på telefonen" (exists) and "Avslutt" |
-| live, the report shows it ended | as none |
+| no live grant, or the live grant's id is the phone's reported `mode_spent.grant` with `ended: true` | "Åpne nå" with "10 min" and "30 min" |
+| a live grant otherwise | "Åpen til 14:12" and "Avslutt" |
 
-Every save is a `303` to `#logins-mode` (no jump). "Åpne nå" also answers an open login ask `yes` (153 D5's rule:
-the grant answers the ask). Not on Quick actions (Q7): the button lives where the thing lives.
+Every save is a `303` to `#logins-mode` (no jump). "Åpne nå" also answers an open login ask `yes` (153 D5's rule).
+Not on Quick actions: the button lives where the thing lives.
 
-**Durations**: 10 and 30 minutes (Q2), checked by the server; anything else is a 400.
-**Asks a day**: three in all, shared with time asks (Q4). **During a time rule**: allowed; the phone opens it when the
-lock ends, within its time (D9, Q8).
+**Durations**: 10 and 30 minutes, checked by the server; anything else is a 400. **Asks a day**: three in all, shared
+with time asks (Q2). **During a time rule or a pause**: allowed; the phone opens it when that ends, within its time (D9).
 
 **Words** (`en.json`/`nb.json`, `i18n::tests`, `nb_pages_have_no_english` with a login ask seeded):
 
@@ -166,9 +183,7 @@ lock ends, within its time (D9, Q8).
 |---|---|---|
 | Card title | {name} ber om innlogging | {name} asks to log in |
 | Card label (aria) | Forespørsel om innlogging | Request to log in |
-| Sub-line, unlisted | 14:02 · example.com · ikke på listen | 14:02 · example.com · not listed |
 | Buttons | 10 min · 30 min · Nei | 10 min · 30 min · No |
-| (i), locked | Telefonen er låst nå. | The phone is locked now. |
 | Row label, buttons | Åpne nå · 10 min · 30 min | Open now · 10 min · 30 min |
 | Row state, end | Åpen til 14:12 · Avslutt | Open until 14:12 · End |
 | Inbox, Activity / push | {name} ber om innlogging / {name}: ber om innlogging | {name} asks to log in / {name}: asks to log in |
@@ -178,12 +193,21 @@ lock ends, within its time (D9, Q8).
 
 ## 5. The phone: the mode's life
 
+**The parts, per record** (L1). The mode has its own handler tick (`modeTick`), its own alarm (action
+`LOGIN_MODE_CHECK`, request code 9902, which `LoginWindowReceiver` routes to `onModeAlarm`, stepping the mode only), and
+its own spent record `KEY_MODE_SPENT` `{grant, ended}`, written at the opening (`ended: false`) and at the end
+(`ended: true`) - never the link record's `last_window`. The screen watch, the anchors, the tab and close graces and
+`last_window` stay the link record's. The mode's alarm is `setAndAllowWhileIdle(ELAPSED_REALTIME_WAKEUP, …)` (inexact,
+no exact-alarm permission), since a mode outlives the screen off and Doze would hold a plain `set`; the screen-on also
+steps the mode (the existing screen-on path, `PlayRuntime`'s), so a mode past its end never shows Chrome after a wake.
+
 **Open** (`LoginWindow.syncMode(context, grant, allowed)`, in `AppEnforcer.applyHeld` right after `duringApply`, so
-the plan's `loginWindowOpen` reads it; pure `loginModeStep`, `login_rules.json`'s new `mode` rows). Under the lock:
-- no mode record, a grant with `grant != spent`, `endsElapsed` in the future, `allowed` re-read under the lock: write
-  the spent id, write the record, unhide Chrome, the stub off (`switchStub(false)`), the timer and an inexact
-  elapsed alarm (`LoginWindowReceiver`, its own request code) at `endsElapsed`. A refused unhide removes the record
-  (the grant stays spent: the parent sees "Venter på telefonen" until the time runs out, and can open again);
+the plan's `loginWindowOpen` reads it; `allowed` is D9's; pure `loginModeStep`, `login_rules.json`'s new `mode` rows).
+Under the lock:
+- no mode record, a grant with `grant != spent`, `endsElapsed` in the future, `allowed`: write the spent record, write
+  the mode record, unhide Chrome, the tick and the alarm at `endsElapsed`. The stub is left to the same apply's
+  `afterLoop` (it reads `underLock`, which now counts the mode: one hash change, not two). A refused unhide removes the
+  record and marks the spent record `ended` (the parent's row shows "Åpne nå" again after the report);
 - a mode record and a grant with another id: the new grant's time from now, its id spent (an extension, no unhide);
 - a mode record and no grant in an accepted policy: `revoked`.
 
@@ -191,55 +215,61 @@ the plan's `loginWindowOpen` reads it; pure `loginModeStep`, `login_rules.json`'
 
 | End | When | `end` |
 |---|---|---|
-| The time | `endsElapsed` reached (the handler timer; the alarm wakes a dead process) | `timeout` |
+| The time | `endsElapsed` reached (the mode's tick; its alarm wakes a dead or dozing process; the screen-on step) | `timeout` |
 | The parent | Avslutt, or an accepted policy without this grant (a newer grant extends instead) | `revoked` |
 | The apply | `loginWindowRuleEnds` as today: a time rule, the role off or not ready, the gate off, Play's update window, a pause's or the override's start or end | `rule` |
 | A tightening | `BrowserConfig`'s (a listed site removed) | `tightened` |
 | Another boot or main process | at the process start and every apply | `stale` |
 
-Closing is 119's: delete the record, hide Chrome unless the link record is open (hiding ends Chrome's tabs), the stub
-back by `stubAfterWindow` unless the link record is open, `last_window` written, a sync asked.
+Closing is 119's shape: delete the mode record, hide Chrome unless the link record is open (hiding ends Chrome's tabs),
+the stub back by `stubAfterWindow` unless the link record is open (an end from the apply leaves it to `afterLoop`),
+the spent record `ended: true`, a sync asked. The end word goes to the log, not the report.
 
 **With the rest:**
 - **Link windows.** A login link during the mode opens a link window as today (Vibb's tab, the anchor). Its end
   leaves Chrome out while the mode is open; the mode's end leaves it out while the link window is. A plain link gets
-  Vibb's note, without the ask button (Chrome is out).
+  Vibb's note, as today.
 - **The stub** is off for the whole mode, phone-wide (`customTabsStubOn(..., windowOpen)` with either record).
-- **Pause and override.** Their start ends the mode (`rule`): every app is out then and the lockdown is lifted. The
-  pause's end has nothing of the mode's to restore.
+- **Pause and override.** Their start ends the mode (`rule`): every app is out then and the lockdown is lifted. A grant
+  that arrives in a pause waits for its end (D9).
 - **Play's update window.** Ends it (`rule`); the screen is off then.
-- **Reboot mid-mode.** At the start the record is `stale`: Chrome hidden, the grant spent, not reopened. The kid asks
-  again. The spent id written before the unhide means even 119's boot crash can't loop on it.
+- **Reboot mid-mode.** At the start the record is `stale`: Chrome hidden, the spent record `ended`, the grant not
+  reopened. The kid asks again. The spent id written before the unhide means even 119's boot crash can't loop on it.
 - **Server unreachable.** Once open, the mode ends on its own clock. The kid's ask waits as 153's ("sendes når
   telefonen er på nett"). The parent's Avslutt lands at the next sync; the time bounds it anyway.
 - **Home and the drawer.** Chrome is never listed (`loginRoleListable`), as today.
-- **The report.** `login_browser.mode: {grant, opened_ms, ends_ms}` while open, else `null`; `last_window` gains
-  `kind` (`link` | `mode`) and, for a mode, `grant`. No host.
+- **The report.** `login_browser.mode_spent: {grant, ended}` (the spent record), else `null`. `last_window` is
+  unchanged (the link window's alone).
 
 ## 6. The server
 
 - **Migration** (the next free number at build time, 0191 today): `login_grants (id INTEGER PRIMARY KEY
   AUTOINCREMENT, device_id … ON DELETE CASCADE, minutes CHECK (minutes IN (10, 30)), given_at, until_at, request_id
   TEXT NULL, given_by … ON DELETE SET NULL, by_name, ended_at NULL)`, an index on `(device_id, id)`;
-  `notification_prefs.push_login_request INTEGER NOT NULL DEFAULT 1`. Its retention joins the lifts' (the build reads `docs/notes/server/retention-and-crashes.md`).
+  `notification_prefs.push_login_request INTEGER NOT NULL DEFAULT 1`. Its retention joins the lifts' (the build reads
+  `docs/notes/server/retention-and-crashes.md`).
 - **`logins.rs`**: `live_grant(db, device)` (the newest with `ended_at IS NULL` and `until_at > now`), `give(tx,
   device, minutes, request_id, admin)` (ends a live grant, inserts, returns the id), `end_grant`. `browser_policy`
-  adds `mode` from `live_grant`. `clean_browser` keeps `mode` (an id, two plausible instants) and `last_window.kind`/
-  `grant`.
-- **The intake** (`device_api::time_request`): `TimeRequestBody` gains `#[serde(default)] login: bool` and `host:
-  Option<String>` (the report's host rule, else dropped). With `login`: `gone` while `browser_policy` is `None`; the
-  cap's `COUNT(*)` counts `kind IN ('extra_time_request', 'login_request')` (Q4); the event
-  `parent_events::login_request(device, phone, id, asked, host, push)` with target `/devices/{id}#ask-login`;
-  `supersede` with `Target::Login`. `group_id` and `login` together: 400.
-- **`time_answers.rs`**: `Target::Login` (its kind `login_request`; Screen and Group keep `extra_time_request`), so
-  `open_request`, `standing`, `supersede` take the kind from the target. `policy_login_answer` as `policy_answer`,
-  the minutes joined from `login_grants.request_id`. `Given::Grant { grant_id, minutes }` writes `yes` with no lift.
+  adds `mode` from `live_grant`. `clean_browser` keeps `mode_spent` (an id and a boolean) and nothing else new.
+- **The intake** (`device_api::time_request`): `TimeRequestBody` gains `#[serde(default)] login: bool`. With `login`:
+  `gone` while `browser_policy` is `None` or has no hosts; the cap's `COUNT(*)` counts `kind IN ('extra_time_request',
+  'login_request')` (Q2); the event `parent_events::login_request(device, phone, id, asked, push)` with target
+  `/devices/{id}#ask-login`; `supersede` with `Target::Login`. `group_id` and `login` together: 400.
+- **`time_answers.rs`**: `Target::Login`, whose kind is `login_request` (Screen and Group keep `extra_time_request`);
+  `open_request` and `supersede` take the kind from the target. **`standing` looks the request up in both kinds and
+  derives the target from the row's kind** (then `group_id` for the other two), never from a guess. **`write_answer`'s
+  params `UPDATE` binds the target's kind**, so a login answer's `answer`/`by`/`minutes` reach its own event.
+  `policy_login_answer` as `policy_answer`, the minutes joined from `login_grants.request_id` and dropped once that
+  grant's `ended_at` came from Avslutt (as 153's "ended early" `CASE`, code QA L8). `Given::Grant { grant_id, minutes }`
+  writes `yes` with no lift.
 - **The answer** (`time_answer::answer`): `Standing::Open(open, Target::Login)`: minutes 10 or 30 -> `logins::give`
-  then `write_answer`, in one transaction; "Nei" as today. After the commit: the security line, `command_notify`.
-  `#ask-login`.
-- **Device › Innlogging** (`handlers::logins::save`): `section=mode`, `action=open&minutes=10|30` (`give`, then the
-  open login ask answered `yes` in the same transaction) or `action=end` (`end_grant`); `command_notify`; `303
-  #logins-mode`. The view reads `live_grant` and the report's `mode`/`last_window` for §4's row.
+  then `write_answer`, in one transaction; a `false` from `write_answer` (another parent answered) rolls the whole
+  answer back, the grant included, as today. "Nei" as today. After the commit: the security line, `command_notify`.
+  The `303` is 153's `#quick` with the flash.
+- **Device › Innlogging** (`handlers::logins::save`): `section=mode`, `action=open&minutes=10|30` or `action=end`;
+  `command_notify`; `303 #logins-mode`. An open is `give`, then the open login ask (if any) answered `yes` in the same
+  transaction - **a `false` from that `write_answer` does not roll the grant back**: the parent's own tap stands, the
+  ask was only answered by someone else first. The view reads `live_grant` and the report's `mode_spent` for §4's row.
 
 **The policy** (`policy_json_keys_snapshot`, `PolicyResponseCompatTest`):
 
@@ -254,15 +284,15 @@ back by `stubAfterWindow` unless the link record is open, `last_window` written,
 changes the body, so the ETag/304 path needs nothing.
 
 **Contracts** (one commit with both sides; README rows gain "156"):
-- `core/time_request.json`: `request_login`, `request_login_host`, the `gone` answer for a login ask with the role
-  off, `policy_login_yes`/`policy_login_no` (served from seeded rows), `login_states` rows run by the launcher's
-  `LoginAskTest` (offered or not per D6's inputs; Idle, Pending, open, yes over, no, the shared cap with screen-time
-  asks, a screen-time answer never read as the login's and the other way round).
-- `core/login_windows.json`: policy rows with `mode` (and `null`), report rows with `mode` and `last_window.kind`/
-  `grant`, `clean` rows.
+- `core/time_request.json`: `request_login`, the `gone` answer for a login ask with the role off or no sites,
+  `policy_login_yes`/`policy_login_no`/`policy_login_ended` (served from seeded rows), `login_states` rows run by the
+  launcher's `LoginAskTest` (offered or not per D6's inputs, no sites included; Idle, Pending, open, yes over, yes after
+  Avslutt, no, the shared cap with screen-time asks, a screen-time answer never read as the login's and the other way
+  round).
+- `core/login_windows.json`: policy rows with `mode` (and `null`), report and `clean` rows with `mode_spent`.
 - The launcher's own `login_rules.json`: `mode` rows (open, spent, extend, revoked, each end, the elapsed instant from
-  `until_ms` and the minutes, no trusted time), two-record rows (a link end inside a mode leaves Chrome out and the
-  stub off, and the reverse), `stub` and `plans` rows with a mode open.
+  `until_ms` and the minutes, no trusted time, D9's `allowed` with a grant waiting out a pause), two-record rows (a
+  link end inside a mode leaves Chrome out and the stub off, and the reverse), `stub` and `plans` rows with a mode open.
 
 ## 7. Security
 
@@ -279,12 +309,12 @@ changes the body, so the ETag/304 path needs nothing.
   provider (the stub is off phone-wide), so an unlisted site there shows Chrome's blocked page rather than Vibb's
   note; full Chrome through a tab's "Open in Chrome browser" (listed sites only). Today's link window has the same
   reach for up to 5 minutes.
-- **The host the phone sends** is cut by the report's host rule, stored as a parameter, rendered escaped.
 
 ## 8. Android 14-17
 
 - `setApplicationHidden`, `setComponentEnabledSetting` and `ROLE_BROWSER` as in 119 and 119b, measured on 14 and 16;
   the mode adds no API. The role ignores the hidden state [meas 119 M1]; the stub's switch is 119b rev 3's [meas E6].
+- **`setAndAllowWhileIdle`** (API 23) on all four; inexact, so the screen-on step backs it (§5).
 - **Finding 1** (High on 14's first image, Low on 16): one unhide per mode, which is "almost never". Accepted; the
   spent id stops a loop.
 - **Package visibility (11+)**: an app needs `<queries>` to see Chrome; Vipps has it [meas].
@@ -296,92 +326,107 @@ changes the body, so the ETag/304 path needs nothing.
 
 ## 9. Risks and residue
 
-- **A warm "no browser"** (D11). If step 1 shows it, the kid's line says to close and reopen the app. Whether
-  Recents can close it depends on the kiosk's Overview feature on that phone; Back to Home doesn't end a process.
-  Restarting the app for the kid (a hide and unhide of it, which ends its processes) is **not** proposed: Vibb doesn't
-  know which app, and a hidden package loses its alarms, jobs and notifications as a removed one does [aosp, assumed].
+- **A warm "no browser"** (D11). If step 1 shows it, the kid's line says to close and reopen the app; Recents is on
+  in the kiosk, and swiping a task away normally ends its process [aosp: not when the app runs a foreground service].
+  If step 1 shows Vipps's process surviving the swipe, the line can't work, and the path is a follow-up design: Vibb
+  One restarts the one app the kid picks on the open card (a hide and unhide of that app, which ends its processes,
+  but also its alarms, jobs and notifications, as a removed package's [aosp, assumed]). Not proposed now.
 - **Chrome's blocked page and its hosts aren't reported** (the gate never sees them): a BankID helper host outside the
   list is found on Chrome's page or in a pause, as today.
-- **The note's button invites asks for links that aren't logins** (a video link). The card shows the host and "ikke på
-  listen"; the cap is shared (Q5).
 - **The lockdown vs BankID**: untested until step 1.
 
 ## 10. Size and steps
 
-- **Launcher, S+**: `KEY_MODE` and `syncMode` in `LoginWindow` (open, extend, ends, two-record hides, its timer),
-  `loginModeStep`/`loginAskOffered`/`loginCard` (pure), `AskSource.Login` through 153's readers and the upload loop,
-  Kid Settings' card, the note's button, the policy and report fields. ~350-450 lines plus tests [estimate].
-- **Server, S+**: the migration, `logins.rs`'s grants, the intake's `login`, `Target::Login`, the card, the
-  Innlogging row, the event kind and its switch, words. ~400 lines plus tests [estimate].
+- **Launcher, S+**: `KEY_MODE`, `KEY_MODE_SPENT`, `syncMode`, the mode's tick and alarm in `LoginWindow` (open,
+  extend, ends, two-record hides), `loginModeStep`/`loginAskOffered`/`loginCard` (pure), `AskSource.Login` through
+  153's readers, the record's `login` flag and the upload's widened return, Kid Settings' card, the policy and report
+  fields. ~350-450 lines plus tests [estimate].
+- **Server, S+**: the migration, `logins.rs`'s grants, the intake's `login`, `Target::Login` and the two-kind
+  `standing`, the card, the Innlogging row, the event kind and its switch, words. ~400 lines plus tests [estimate].
 - **Steps:**
   1. **Today, the owner, no build.** List `vipps.no` and `bankid.no` (Device › Innlogging). In an allowed app other
      than Meldinger (Element X, a message to yourself), tap `https://vipps.no`: a link window opens with Vibb's tab
      (Chrome out, the stub off - the mode's state). Go Home; open Vipps; start BankID within the minute (with usage
      access, 144's front read keeps the window while Vipps's own tab is in front, up to the 5 minutes). Twice: **cold**
      (`adb shell am force-stop no.dnb.vipps` first) and **warm** (Vipps opened just before and showing "no browser").
-     Logcat `LinkGate|LoginWindow|vipps|bankid|ActivityTaskManager: START`. Read: cold logs in - the design holds;
-     warm fails - D11's line; cold fails at a blocked host - add it and retry; cold says "no browser" with Chrome out
-     - Vipps checks something else, and the design stops here.
+     Logcat `LinkGate|LoginWindow|vipps|bankid|ActivityTaskManager: START`. Also, once: open Recents on the Jelly in
+     the kiosk (the swipe-up-and-hold), swipe Vipps away, and `adb shell pidof no.dnb.vipps` (expected: nothing).
+     Read: cold logs in - the design holds; warm fails - D11's line, if the swipe ended the process (else §9's
+     follow-up); cold fails at a blocked host - add it and retry; cold says "no browser" with Chrome out - Vipps checks
+     something else, and the design stops here.
   2. The build, server and launcher in one branch (min_server).
-  3. Code QA. 4. Emulator rows (with the owner's OK). 5. J1 on the Jelly.
+  3. Code QA. 4. Emulator rows (the owner's OK asked at build time). 5. J1 on the Jelly.
 
 ## 11. Tests and rows
 
-**JVM / server (lean):** §6's contract rows; `LoginBrowserTest` over the `mode` and two-record rows; `LoginAskTest`;
-the server's intake (login, host cut, `gone` with the role off, the shared cap, supersede per target), the answer (a
-grant, the answer row, `#ask-login`), the Innlogging page (open answers the ask, end, a second open ends the first, the
-row's four states, `assert_lands`), the policy (`mode` live and not, `login_answer`), `policy_json_keys_snapshot`,
-`PolicyResponseCompatTest`, `i18n::tests`, `nb_pages_have_no_english`.
+**JVM / server (lean):** §6's contract rows; D5's `TimeRequestsTest` rows; `LoginBrowserTest` over the `mode` and
+two-record rows; `LoginAskTest`; the server's intake (login, `gone` with the role off or no sites, the shared cap,
+supersede per target), `standing` finding a login request by its kind, the answer (a grant, the answer row, the params
+on the login event, `#quick`), the Innlogging page (open answers the ask, an open whose ask another parent answered
+keeps its grant, end, a second open ends the first, the row's two states with `mode_spent`, no row with no sites,
+`assert_lands`), the policy (`mode` live and not, `login_answer` with and without minutes after Avslutt),
+`policy_json_keys_snapshot`, `PolicyResponseCompatTest`, `i18n::tests`, `nb_pages_have_no_english`.
 
 **Emulator** (`compat34` and `jelly36`; 17 when an image is at hand; a new §6 section in `docs/testing/emulator.md`).
-The role on, a test page listed; a probe app with `<queries>` for the Custom Tabs action, an https App Link forced
-verified (as E0), and its own checks logged (`queryIntentServices` for the action, `getPackageInfo(chrome)`,
-`resolveActivity` with `setPackage(chrome)`); the PWA by script.
+The role on, a test page listed, a probe app with an https App Link forced verified (as E0); the PWA by script. Each
+row also checks `dumpsys role` (`ROLE_BROWSER` Vibb One's) where it says so.
 
 | # | What | Expected |
 |---|---|---|
-| M1 | Kid Settings: the card; tap "Be om innlogging"; the PWA card; "10 min" | the card Pending, then "Åpen til …"; Chrome unhidden, `query-services` Chrome only (the stub off); `dumpsys role` Vibb One's |
-| M2 | The probe's checks in the mode: cold, and warm (its process started while Chrome was hidden) | cold finds Chrome; warm: record (D11) |
-| M3 | The probe's own tab to the listed page, a `setTimeout` redirect to its App Link | Chrome's tab, the probe as client; hands off |
-| M4 | The probe's tab to `example.com`; a plain `VIEW` to `example.com` from the probe | Chrome's blocked page; Vibb's note with no ask button |
-| M5 | Wait out the 10 minutes | `timeout`: Chrome hidden, its tasks gone, the stub on, `last_window` `kind: mode`; the card "Mamma ga deg 10 min" |
-| M6 | "Åpne nå" 10 min, then Avslutt | open within a sync; `revoked` within a sync; the row back to "Åpne nå" |
+| M1 | Kid Settings: the card; tap "Be om innlogging"; the PWA card; "10 min" | the card Pending, then "Åpen til …"; Chrome unhidden, `query-services` Chrome only (the stub off); the role Vibb One's |
+| M4 | The probe's tab to `example.com`; a plain `VIEW` to `example.com` from the probe | Chrome's blocked page; Vibb's note |
+| M5 | Wait out the 10 minutes | `timeout`: Chrome hidden, its tasks gone, the stub on; the card "Mamma ga deg 10 min"; `mode_spent` `ended: true` |
+| M6 | "Åpne nå" 10 min, then Avslutt | open within a sync; `revoked` within a sync; the row back to "Åpne nå"; the card's note without minutes |
 | M7 | In the mode a listed link from the probe (a link window), ✕, wait out the close grace | the link window ends `closed`; Chrome stays out, the stub off; the mode ends by its own rule |
-| M8 | In the mode: a rule turned on now; a pause start; a listed site removed; the main process killed | `rule`, `rule`, `tightened`, `stale`; not reopened after the restart (spent) |
-| M9 | `adb reboot` (clean) 60 s into a mode | Chrome hidden at the start, not reopened; the PWA row back to "Åpne nå" once the report shows the end |
+| M8 | In the mode: a rule turned on now; a pause start; a listed site removed; the main process killed | `rule`, `rule`, `tightened`, `stale`; not reopened after the restart (spent); the role Vibb One's throughout |
+| M9 | `adb reboot` (clean) 60 s into a mode | Chrome hidden at the start, not reopened; the PWA row back to "Åpne nå" once the report shows `ended` |
 | M10 | Screen off with a PIN, unlock after a minute | the mode kept; Chrome's tab still there |
-| M11 | An unlisted link in Element X: the note's button; the PWA card | "14:02 · example.com · ikke på listen"; with Chrome ticked, in a pause, or in a mode: no button, no card |
-| M12 | "Åpne nå" under a rule turned on now; lift the rule within the time; again, past the time | opens at the lift; past `until_ms` nothing opens |
-| M13 | Two screen-time asks, then a login ask; then a fourth of either | the login ask taken; then "Du har spurt tre ganger i dag." on both |
-| M14 | `dumpsys role` through M1-M13 | `ROLE_BROWSER` Vibb One's |
+| M11 | Chrome ticked; a pause; the site list emptied; a mode open | no card on the phone; no row and no ask card in the PWA (the first three); no card's pill (the last) |
+| M12 | "Åpne nå" under a rule turned on now; lift the rule within the time; again, past the time. "Åpne nå" in a pause; end the pause within the time | opens at the lift; past `until_ms` nothing opens; opens at the pause's end |
+| M13 | Two screen-time asks, then a login ask; then a fourth of either | the login ask taken (a login-only PENDING record uploaded); then "Du har spurt tre ganger i dag." on both |
+| M15 | A 10-minute mode, the screen off, `adb shell dumpsys deviceidle force-idle`, wait past the end, then wake | the mode ended by its alarm or at once at the screen-on: Chrome hidden before the kid can reach it |
 | J1 | The owner's Jelly (Android 16): Vipps + BankID in a mode, cold and warm; logcat as step 1 | `START … pkg=com.android.chrome` from Vipps; the callback to Vipps; Chrome hidden at the end |
 
-## 12. Owner questions
+(Rev 1's M2, M3 and M14 are dropped: M2 and M3 are step 1's and E0's questions; M14's role check is in M1 and M8.)
 
-1. **Approve the login mode** (§2)? Cost: for the minutes it is open, an app that names Chrome or scans for a tab
-   provider gets Chrome, and an unlisted site there shows Chrome's "blocked" page instead of Vibb's note; only the
-   listed sites load. Recommendation: yes - it is a parent-timed version of today's link window.
-2. **Durations: "10 min" and "30 min"** on the card and "Åpne nå"? Recommendation: yes (a BankID registration can
-   take more than 10).
-3. **Ends: the time, the parent's Avslutt, the rules; not the screen lock, not a kid's "Ferdig"; a reboot ends it for
-   good.** Recommendation: yes (D4).
-4. **Asks a day: three in all, shared with time asks?** Or three of its own. Recommendation: shared - no count
-   changes, and "Åpne nå" is always there for the parent.
-5. **The gate's note offers "Be om innlogging" on every stopped link** (not Meldinger's), with the host on the
-   card? Recommendation: yes - it is the moment the kid needs it; the host and "ikke på listen" let the parent say no
-   at a glance.
-6. **Kid Settings' card named "Nettleser"** (the word the apps use), pill "Be om innlogging"? Or "Innlogging".
-   No heads-up on the kid's phone when the parent says yes (calm; the card says "Åpen til …"). Recommendation: yes.
-7. **"Åpne nå" only on Device › Innlogging**, not Quick actions? Recommendation: yes (where the thing lives).
-8. **A grant waits while the phone is locked or paused**, opening when that ends within its time? Recommendation: yes.
-9. **The warm cache**: decided by step 1 - if a warm Vipps fails, the kid's line "Lukk appen og åpne den igjen."; no
-   restart of apps by Vibb. Agree?
-10. **Run step 1 today** on the current RC (§10)? Recommendation: yes - it decides 9 and whether the design holds at
-    all, before any code.
-11. **One build** (the ask and "Åpne nå" together)? Recommendation: yes - the ask is 153's machinery, S.
-12. **Emulator rows M1-M14** on 14 and 16 need your OK for a round, after the build.
+## 12. Design QA of rev 1 (2026-12-02, on 57ac1bb89: 0H 3M 5L 3 nits, all taken; three cuts)
 
-## 13. Not chosen
+- **M1 - a login record read as screen time, and never sent:** `TimeRequestRecord.source` came from `groupId` alone,
+  and `upload` returned early without a screen-time or group record. Now the record's `login` flag (not encoded when
+  false) is read first, `login_record_v1` is in `records`/`recordOf`/`writeOf`, the early return widens; test rows (D5).
+- **M2 + cut 1 - the gate note's button:** dropped, and with it the host in the ask, "ikke på listen" and
+  `request_login_host`. A stopped link is never a listed site, and Vipps never reaches the note (D7).
+- **M3 + cut 2 - the Innlogging row:** two states from the server's grant; the phone reports its spent grant and
+  whether it ended (`mode_spent`), and the row shows "Åpne nå" once it has. `last_window.kind`/`grant` dropped (§4, §5).
+- **L1 - one name per record's part:** the mode's own tick, alarm (`LOGIN_MODE_CHECK`, code 9902, `onModeAlarm`) and
+  spent record; `setAndAllowWhileIdle` plus a screen-on step (§5).
+- **L2 - `allowed`:** the apply's level conditions, not `!ruleEnds`, so a grant waiting out a pause opens at its end;
+  an opening within the apply leaves the stub to `afterLoop` (D9, §5).
+- **L3 - the server's kinds:** `standing` searches both kinds and takes the target from the kind; `write_answer`'s
+  params `UPDATE` binds the target's kind; "Åpne nå" keeps its grant when `write_answer` says another parent answered
+  first, the card's path still rolls back (§6).
+- **L4 - an empty site list:** no kid card, no ask card, no row (D6, §4).
+- **L5 - a dozing phone:** row M15; M2, M3, M14 dropped (§11).
+- **Nits:** `#ask-login` is the form's anchor only, the `303` lands on `#quick` as 153's; after Avslutt the login
+  answer has no minutes; step 1 checks Recents and the swipe on the Jelly (Overview is on in the kiosk [code]), with
+  §9's follow-up if the swipe doesn't end the process.
+- **Cut 3:** the card's (i) "Telefonen er låst nå." dropped.
+- **The owner questions** go down to three (§13); the emulator OK is asked at build time.
+
+## 13. Owner questions
+
+1. **Approve the login mode as specified?** 10 or 30 minutes; it ends on the time, the parent's Avslutt and the rules
+   (not the screen lock, not a kid's "Ferdig"; a reboot ends it for good); a grant waits while the phone is locked or
+   paused; the kid's card is named "Nettleser" with "Be om innlogging". The cost: for the minutes it is open, an app
+   that names Chrome gets Chrome's own "blocked" page for unlisted sites instead of Vibb's note; only the listed sites
+   load. Recommendation: yes.
+2. **Three asks a day shared with screen time, or three of its own?** Recommendation: shared - no count changes, and
+   "Åpne nå" is always there for the parent.
+3. **Run step 1 on the Jelly today** (§10: Vipps + BankID through a link window, cold and warm, and the Recents
+   swipe)? Recommendation: yes - it decides whether the design holds and whether the kid's card needs its extra line,
+   before any code.
+
+## 14. Not chosen
 
 - **Design 155's "Chrome follows the login app"**: shelved by the owner; this design keeps its two-record rule only.
 - **Chrome always out under the lockdown** (PLAN's option kept in mind): every app's Chrome-by-name links show
@@ -392,4 +437,6 @@ verified (as E0), and its own checks logged (`queryIntentServices` for the actio
   second link would keep the mode's ceiling. Two records, as 155 QA M1 found.
 - **The login ask in the `extra_time_request` kind** (153's way for groups): every screen-time query would have to
   learn to skip it; its own kind keeps them untouched.
+- **An ask on the gate's note** (rev 1): never where a login is needed (D7).
 - **A heads-up to the kid at the yes**: Vibb's look is calm; the card and the parent's word are enough.
+- **"Åpne nå" on Quick actions**: the button lives where the thing lives.
