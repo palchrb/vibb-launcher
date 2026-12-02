@@ -1,6 +1,6 @@
 # Launcher notes: Wi-Fi sign-in pages and Chrome only for logins (designs 102 and 119)
 
-The design is `docs/design/102-captive-portals-and-logins.md` (revision 5 on top), its QA `docs/review/qa-102-design.md`;
+The design is `docs/design/102-captive-portals-and-logins.md` (revision 5 on top, revision 6 after the build), its QA `docs/review/qa-102-design.md`;
 Part B's link gate and login window are design 119 (`docs/design/119-chrome-only-for-logins.md`, revision 2, its QA
 `docs/review/119-chrome-only-for-logins-design-qa.md`). The server's side is `docs/notes/server/logins.md`.
 
@@ -86,13 +86,36 @@ Part B's link gate and login window are design 119 (`docs/design/119-chrome-only
   (`home_portal_line`, never a sound or a badge); both read `PortalRuntime.row()` off the main thread (code QA L9).
   `PortalRuntime.start` watches the Wi-Fi networks
   (`FLAG_INCLUDE_LOCATION_INFO` for the SSID) for both.
+- **The window opens by itself** (rev 6, the owner 2026-12-02, as iOS; pure `portalAutoOpen`, the `auto_open` rows):
+  when the connected Wi-Fi turns captive, `PortalRuntime` (main process, one decision at a time on its own thread)
+  opens the window with no entry and no tap - only while Part A is on (the entry enabled), the screen on
+  (`isInteractive`), Android's keyguard gone, no PIN lock, no time rule (`lockReason`, a pause doesn't lift it here),
+  no call (ours, the audio mode in a call, ringing or VoIP, or Telecom's `isInCall` when READ_PHONE_STATE is held -
+  it is self-granted only while calls are managed), no window open, and an approval that needs nobody (`pause`,
+  `none`, `grant` - a grant is taken). With the code required it never opens itself: the line and the notification
+  as before. Vibb's https check runs last; a pass spends the connection and opens nothing. **Once per connection**:
+  the prefs key `spent_connection` holds `<Network handle>@<boot count>`, written by every sign-in opening (auto or
+  the kid's), so a window closed with Lukk, timed out or ended by the screen never comes back by itself on that
+  connection; a reconnect is a new handle. Not met at detection (the screen off, the keyguard up): the next
+  `USER_PRESENT` (EXPORTED, a protected broadcast) or `SCREEN_ON` decides again, while still captive. Its session's
+  `start` is `vibb` (the server's `STARTS` unchanged). A start in the last 5 s counts as an open window
+  (`START_GRACE_MS`), so an auto-open and a tap on the line in the same second start one.
+- **The window's own task** (rev 6, §6db's Low 1 and Low 2): affinity `${applicationId}.portal`, a new opening
+  `NEW_TASK | MULTIPLE_TASK` (`PortalRuntime.windowIntent`), every other way in `NEW_TASK` alone
+  (`forwardIntent`: Android finds the task by component and brings it forward, no new instance). Home no longer ends
+  it (it ends on validation, `passes`, its 10 minutes, Lukk/Back, the screen off, as before); the Wi-Fi page's
+  window is reached from Home's line. In Recents as "Logg på Wi-Fi" while it lives (`autoRemoveFromRecents`):
+  `excludeFromRecents` was dropped, since Android removes a background excluded task as unreachable when another
+  task starts (`RecentTasks`, "remove-hidden-task"). The kiosk's LOCKED features have no Recents, so the card shows
+  only in a pause. Lock task: Vibb's own package is allowlisted, so its new task starts in LOCKED mode as Kid
+  Settings' and Dagen's do. `:portal` is unchanged.
 - **The report**: `captive_portal` (`CaptivePortalReport`: `handler` from `resolveActivity`, `parent_code_set`,
   the last 10 sessions), a full-report field.
-- **Tests**: `PortalRulesTest` (`login_rules.json`: navigation, sites, schemes, approve, frames, passes, close, grants,
-  open sessions, wifi rows, revisit), `LoginWindowsTest` (the shared `login_windows.json`), `ParentPinStoreTest` (the
+- **Tests**: `PortalRulesTest` (`login_rules.json`: navigation, sites, schemes, approve, auto_open, frames, passes,
+  close, grants, open sessions, wifi rows, revisit; the window's manifest entry and its two intents), `LoginWindowsTest` (the shared `login_windows.json`), `ParentPinStoreTest` (the
   one-shot entry), `ServerTransportTest` (both configs, the tailnet fence, the DoH rule, the source scan).
 - **Checks owed**: `docs/testing/emulator.md` §6ap (E1-E7, E10-E13) with `scripts/fake-portal.py`, and the Jelly Star's
-  D-C1/D-C2.
+  D-C1/D-C2; rev 6's rows A1-A8 (design 102, "Revision 6") on 14 and 16.
 
 ## Part B: Chrome only for logins (`logins/`, `server/BrowserConfig.kt`)
 

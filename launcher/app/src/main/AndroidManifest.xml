@@ -329,13 +329,18 @@
             </intent-filter>
         </activity>
         <!-- Design 102 §3.3: the Wi-Fi sign-in window, a WebView in its own process (`:portal`, bound to the portal's
-             network; Application.onCreate returns early there). Not exported: only the entry starts it. -->
+             network; Application.onCreate returns early there). Not exported: only the entry and the auto-open start it.
+             Rev 6: a task of its own (NEW_TASK, the `.portal` affinity), so Home leaves it open and any way in brings it
+             forward; in Recents while it lives (an excludeFromRecents task in the background is removed by Android as
+             unreachable once another task starts), gone from there when it finishes. -->
         <activity
             android:name=".portal.PortalWindowActivity"
+            android:autoRemoveFromRecents="true"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|keyboard|keyboardHidden|locale|layoutDirection|fontScale|density"
-            android:excludeFromRecents="true"
             android:exported="false"
+            android:label="@string/portal_title"
             android:process=":portal"
+            android:taskAffinity="${applicationId}.portal"
             android:theme="@style/launcherBaseTheme"
             android:windowSoftInputMode="adjustResize" />
         <!-- Design 102 §3.1: the window's session is in - an explicit broadcast from this app's `:portal` only. -->

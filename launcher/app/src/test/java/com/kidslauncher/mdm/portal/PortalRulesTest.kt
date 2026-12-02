@@ -12,8 +12,12 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.long
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.w3c.dom.Element
+import java.io.File
 import java.time.LocalDate
+import javax.xml.parsers.DocumentBuilderFactory
 
 /** Design 102 Part A: the window's and the entry's rules over `login_rules.json` (the launcher's alone). */
 class PortalRulesTest {
@@ -76,6 +80,62 @@ class PortalRulesTest {
             }
             assertEquals(row.name(), row.str("result"), result)
         }
+    }
+
+    /** Rev 6: the window opening by itself, each row an override of the base (`auto_open_comment`). */
+    @Test
+    fun `auto open`() {
+        for (row in rows("auto_open")) {
+            fun flag(key: String, base: Boolean) = row[key]?.jsonPrimitive?.boolean ?: base
+            val input = AutoOpenInput(
+                partOn = flag("part_on", true),
+                captive = flag("captive", true),
+                spent = flag("spent", false),
+                screenOn = flag("screen_on", true),
+                keyguard = flag("keyguard", false),
+                locked = flag("locked", false),
+                timeRule = flag("time_rule", false),
+                inCall = flag("in_call", false),
+                windowOpen = flag("window_open", false),
+                requireCode = flag("require_code", false),
+                pause = flag("pause", false),
+                grantLeft = flag("grant_left", false),
+                passes = row["passes"]?.jsonPrimitive?.boolean,
+            )
+            val result = when (val a = portalAutoOpen(input)) {
+                AutoOpen.None -> "none"
+                AutoOpen.Wait -> "wait"
+                AutoOpen.Check -> "check"
+                AutoOpen.Spent -> "spent"
+                is AutoOpen.Open -> "open:${a.approved}"
+            }
+            assertEquals(row.name(), row.str("result"), result)
+        }
+    }
+
+    /** Rev 6 (§6db's Lows): the window in a task of its own, in `:portal`, in Recents while it lives; a new opening is
+     * a new task, any other way in brings the open one forward (no REORDER_TO_FRONT, which looks only in the caller's
+     * task). */
+    @Test
+    fun `the window's own task`() {
+        val ns = "http://schemas.android.com/apk/res/android"
+        val manifest = listOf("src/main/AndroidManifest.xml", "app/src/main/AndroidManifest.xml").map(::File).first { it.exists() }
+        val nodes = DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+            .newDocumentBuilder().parse(manifest).getElementsByTagName("activity")
+        val activities = (0 until nodes.length).map { nodes.item(it) as Element }
+        val window = activities.single { it.getAttributeNS(ns, "name") == ".portal.PortalWindowActivity" }
+        assertEquals("\${applicationId}.portal", window.getAttributeNS(ns, "taskAffinity"))
+        assertEquals(":portal", window.getAttributeNS(ns, "process"))
+        assertEquals("false", window.getAttributeNS(ns, "exported"))
+        assertEquals("", window.getAttributeNS(ns, "excludeFromRecents"))
+        assertEquals("", window.getAttributeNS(ns, "launchMode"))
+        assertTrue(activities.none { it !== window && it.getAttributeNS(ns, "taskAffinity") == "\${applicationId}.portal" })
+        val code = listOf("src/main/java", "app/src/main/java").map { File(it, "com/kidslauncher/mdm/portal") }.first { it.exists() }
+        val runtime = File(code, "PortalRuntime.kt").readText()
+        assertTrue(runtime.contains(".addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)"))
+        assertTrue(runtime.contains("Intent(context, PortalWindowActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)\n"))
+        val entry = File(code, "CaptivePortalEntry.kt").readText()
+        assertTrue(!entry.contains("REORDER_TO_FRONT") && !entry.contains("PortalWindowActivity::class.java"))
     }
 
     @Test

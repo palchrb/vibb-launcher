@@ -90,6 +90,26 @@
     {"name": "an app that could read the code", "kind": "sign_in", "network_ok": true, "passes": false, "locked": false, "window_open": false, "require_code": true, "pause": false, "grant_left": false, "pin": "foreign_access", "result": "refuse:foreign_access"},
     {"name": "the Keystore key's fault (named residue)", "kind": "sign_in", "network_ok": true, "passes": false, "locked": false, "window_open": false, "require_code": true, "pause": false, "grant_left": false, "pin": "unavailable", "result": "refuse:unavailable"}
   ],
+  "auto_open_comment": "Design 102 rev 6. Each row overrides the base: Part A on, captive, not spent, screen on, no keyguard, no PIN lock, no time rule, no call, no window, the code not required, no pause, no grant, the check not run (passes null).",
+  "auto_open": [
+    {"name": "the code off: the check first", "result": "check"},
+    {"name": "the code off, the check fails: open", "passes": false, "result": "open:none"},
+    {"name": "the network works: spent, nothing opens", "passes": true, "result": "spent"},
+    {"name": "the code required: no auto keypad", "require_code": true, "result": "wait"},
+    {"name": "the code required, a grant: open", "require_code": true, "grant_left": true, "passes": false, "result": "open:grant"},
+    {"name": "the code required, a pause: open", "require_code": true, "pause": true, "passes": false, "result": "open:pause"},
+    {"name": "the screen off: wait for the unlock", "screen_on": false, "result": "wait"},
+    {"name": "the keyguard up: wait for the unlock", "keyguard": true, "result": "wait"},
+    {"name": "the PIN lock", "locked": true, "result": "wait"},
+    {"name": "a time rule", "time_rule": true, "result": "wait"},
+    {"name": "a call", "in_call": true, "result": "wait"},
+    {"name": "a window open", "window_open": true, "result": "wait"},
+    {"name": "a pause doesn't lift a time rule here", "pause": true, "time_rule": true, "result": "wait"},
+    {"name": "this connection had its window", "spent": true, "passes": false, "result": "none"},
+    {"name": "not captive", "captive": false, "result": "none"},
+    {"name": "Part A off", "part_on": false, "result": "none"},
+    {"name": "spent beats the screen", "spent": true, "screen_on": false, "result": "none"}
+  ],
   "frames": [
     {"accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", "main": false, "document": true},
     {"accept": " TEXT/HTML", "main": false, "document": true},

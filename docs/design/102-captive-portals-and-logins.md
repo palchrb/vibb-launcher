@@ -11,6 +11,55 @@ innlogging til nå", one code-free opening per tap, uncapped (an unused one stil
 ends `budget`, the kid's "Spør en voksen om Wi-Fi-innlogging" row and the PWA's "I dag uten kode" row are gone, and
 `wifi_signin_budget` is no longer raised. The text below keeps the budget as designed; read it with this note.
 
+**Revision 6** (2026-12-02, branch `portal-auto-open`; the owner: "iPhone og sånn åpner jo innloggingsvinduet
+automatisk, burde ikke vi bare gjøre det og?"), launcher only, no server or contract change:
+
+- **The window opens by itself** (pure `portalAutoOpen`, `login_rules.json`'s `auto_open` rows). When the connected
+  Wi-Fi becomes `CAPTIVE_PORTAL`, Vibb opens the window with no tap, only if all of these hold:
+  - the approval needs nobody: `pause`, `none` (the requirement off) or `grant`. With the parent code required,
+    nothing opens by itself and no keypad comes up; Home's line and Android's notification are the ways in, as before;
+  - the screen is on and Android's keyguard is gone;
+  - no PIN lock, no time rule, no call;
+  - no window open, and Vibb's https check doesn't pass (a pass opens nothing).
+
+  It opens once per connection (the `Network` handle with the boot count). Every sign-in opening spends the
+  connection, so a window closed with Lukk, timed out or ended by the screen doesn't come back by itself. A new
+  connection may open again. If the conditions don't hold when the captive state is found, the next unlock
+  (`USER_PRESENT`, or `SCREEN_ON` with no keyguard) decides again while the connection is still captive. The session
+  reports `start: "vibb"`. The window is started straight from the main process, with no entry; this is allowed
+  because the device owner is exempt from Android's background-start limits.
+- **The window has a task of its own** (emulator §6db, Low 1 and Low 2):
+  - the affinity is `${applicationId}.portal`;
+  - a new opening is `NEW_TASK | MULTIPLE_TASK`; every other way in is `NEW_TASK` alone, which brings the open window
+    forward from any task (`REORDER_TO_FRONT` looked only in the caller's task);
+  - Home no longer ends the window. It still ends on validation, `passes`, its 10 minutes, Lukk or Back, and the
+    screen going off.
+
+  The window shows in Recents ("Logg på Wi-Fi") while it lives. `excludeFromRecents` was dropped because Android
+  removes an excluded task in the background as unreachable once another task starts. The kiosk has no Recents while
+  LOCKED. The `:portal` process is unchanged.
+- **Android 14-17** (checked by reading each version's behaviour, not on a device):
+  - no API above 34 is used;
+  - lock task: a new task of Vibb's own allowlisted package is allowed in LOCKED mode, as Kid Settings', Dagen's and
+    the phone book's are on 14 and 16;
+  - background starts: the device owner is exempt on 14-17;
+  - Android 15's task rules: the auto-open starts a new task with no source task, and a forward comes from Vibb's own
+    entry on top;
+  - Recents trims hidden tasks on 11 and later.
+
+  Emulator rows owed, on 14 and 16:
+  - A1: the requirement off, the Wi-Fi turns captive with the phone unlocked on Home or in another app. The window
+    opens by itself (`approved: none`, `start: vibb`). Lukk returns to where the kid was, and nothing reopens on that
+    connection, including after a screen off and unlock.
+  - A2: the same with the screen off, then an unlock: the window opens once.
+  - A3: the code required: nothing opens by itself; the line and the notification as before.
+  - A4: a grant, and a pause: the window opens by itself (`grant` taken, `pause`).
+  - A5: a call, a time rule, or a window already open: nothing opens by itself.
+  - A6: Wi-Fi off and on (a new connection): the window opens again.
+  - A7 (Low 1): a window from the Wi-Fi page, then Home's line, brings it forward. The notification does the same.
+  - A8 (Low 2): a window from Home's line, then the Home key and the line again: the same window and session, no
+    keypad. In a pause, Recents shows the card.
+
 **Revision 5** takes the third design QA (`docs/review/qa-102-design.md`, "Revisions 3-4": 0 High, 4 Medium, 6 Low)
 and two decisions of the user (2026-11-15). What changed:
 

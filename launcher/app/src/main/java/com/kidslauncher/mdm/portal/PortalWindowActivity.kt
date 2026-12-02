@@ -70,6 +70,8 @@ private const val LISTS_FAILED = 2
  * default network. Its state comes from the main process's snapshot ([PortalSnapshot]) - never from preferences - and
  * its session goes back as a file and an explicit broadcast ([PortalSessionReceiver]).
  *
+ * - A task of its own (rev 6: affinity `.portal`, [PortalRuntime.windowIntent]): Home leaves it open behind, and every
+ *   way in brings it forward ([PortalRuntime.forwardIntent]); in Recents as "Logg på Wi-Fi" while it lives.
  * - No address bar, no menu; Close, and Back steps back and closes on the first page.
  * - Where the page may go: [portalNavigation] and [portalFrame] over the hooks (`shouldOverrideUrlLoading` for a
  *   main-frame GET, `shouldInterceptRequest` for a POST and a sub-frame's document, R5/R6), the filter's lists
