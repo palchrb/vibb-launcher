@@ -18,6 +18,7 @@ import me.vibb.music.logic.sleepTimerFor
 import me.vibb.music.logic.sleepTimerOurs
 import me.vibb.music.logic.sleepTimerResetDue
 import me.vibb.music.logic.trackSpotifyUri
+import java.util.concurrent.ConcurrentHashMap
 
 /*
  * The SOAP sequences against the session's speaker, ported from palchrb/vibb `pi/sonosd.py`
@@ -33,6 +34,24 @@ import me.vibb.music.logic.trackSpotifyUri
  * on the main thread: the calls block on the network (the caller's IO actor, design 26a §0).
  */
 
+/**
+ * The rooms a hush muted and couldn't put back (code QA M on AM-129): owed an unmute, paid by the next hush of the room
+ * (its restore then unmutes it). One per process (`SonosHome`); any thread. Ours, not vibb's.
+ */
+class LeftMuted {
+    private val rooms = ConcurrentHashMap.newKeySet<String>()
+
+    fun owe(uid: String) {
+        rooms.add(uid)
+    }
+
+    fun paid(uid: String) {
+        rooms.remove(uid)
+    }
+
+    operator fun contains(uid: String): Boolean = uid in rooms
+}
+
 /** What the transport commands, on top of what a poll reads. */
 interface SpeakerControl : SpeakerIo {
     val ip: String
@@ -43,6 +62,9 @@ interface SpeakerControl : SpeakerIo {
     fun mute(): Boolean
 
     fun setMute(mute: Boolean)
+
+    /** The rooms of the group this speaker coordinates, coordinator first (one GetZoneGroupState); empty: none; null: unreadable. */
+    fun groupMembers(): List<String>?
 
     fun removeAllTracksFromQueue()
 
@@ -169,6 +191,8 @@ class SonosTransport(
     private val log: (String) -> Unit = {},
     /** Design 152 §5.3: our own SetVolumes, recorded right before each goes out (the process's, `SonosHome.ownVolumes`). */
     val own: OwnVolumes = OwnVolumes(clock.elapsedMs),
+    /** Code QA M (AM-129): the rooms a hush left muted (the process's, `SonosHome.leftMuted`). */
+    private val leftMuted: LeftMuted = LeftMuted(),
 ) {
     private val mutex = Mutex()
 
@@ -192,9 +216,9 @@ class SonosTransport(
         val spk = speakers.speaker(body.uid, verify = true, budgetMs = null)
         HandOverTiming.step("the speaker resolved (its description read)")
         val start = body.startS
-        val unhush = hush(spk, start, members)
+        val hushed = hush(spk, start, members)
         val result = try {
-            val capped = capRow(spk, body.uid, cap, members)
+            val capped = capRow(spk, body.uid, cap, members - hushed.silent)
             if (start >= 5 || cap != null) HandOverTiming.step("hush and cap done")
             val (uri, built) = when (body.kind) {
                 Kind.URL -> {
@@ -232,7 +256,7 @@ class SonosTransport(
             val sought = if (start >= 5) seekSettled(spk, start).also { HandOverTiming.step("the settled seek done (sought: $it)") } else true
             PlayResult(body.uid, uri, sought, built, capped)
         } finally {
-            unhush()
+            hushed.restore()
         }
         wake()
         HandOverTiming.done("the play job done, a poll woken")
@@ -277,9 +301,9 @@ class SonosTransport(
         session.beginPlay(body.uid, Kind.SPOTIFY_SHARELINK)
         val spk = speakers.speaker(body.uid, verify = true, budgetMs = null)
         HandOverTiming.step("the speaker resolved (its description read)")
-        val unhush = hush(spk, body.startS, members)
+        val hushed = hush(spk, body.startS, members)
         val result = try {
-            val capped = capRow(spk, body.uid, cap, members)
+            val capped = capRow(spk, body.uid, cap, members - hushed.silent)
             if (body.startS >= 5 || cap != null) HandOverTiming.step("hush and cap done")
             if (!gate()) return@withLock null
             try {
@@ -326,7 +350,7 @@ class SonosTransport(
             HandOverTiming.step("the speaker's sleep timer set or cleared")
             PlayResult(body.uid, queueUri(body.uid), sought, link.metadata(sn), capped, share = ShareStart(first, length, start, position != null, sn, read))
         } finally {
-            unhush()
+            hushed.restore()
         }
         wake()
         HandOverTiming.done("the play job done, a poll woken")
@@ -521,9 +545,9 @@ class SonosTransport(
             val read = session.shareRead ?: QueueRead(to, emptyMap(), null)
             return@withLock PlayResult(uid, queueUri(uid), true, "", null, share = ShareStart(to, read.length, to, true, 0, read), sent = false)
         }
-        val unhush = hush(spk, startS, members)
+        val hushed = hush(spk, startS, members)
         val result = try {
-            val capped = capRow(spk, uid, cap, members)
+            val capped = capRow(spk, uid, cap, members - hushed.silent)
             if (!gate()) return@withLock null
             playFromQueue(spk, uid, to)
             session.jumped(hintS)
@@ -531,7 +555,7 @@ class SonosTransport(
             val sought = if (startS >= 5) seekSettled(spk, startS) else true
             PlayResult(uid, queueUri(uid), sought, "", capped, share = ShareStart(to, session.shareRead?.length ?: to, to, true, 0, session.shareRead ?: QueueRead(to, emptyMap(), null)))
         } finally {
-            unhush()
+            hushed.restore()
         }
         wake()
         result
@@ -623,46 +647,71 @@ class SonosTransport(
         }
     }
 
+    /** A hush in force: [silent] the rooms that never answered its `GetMute` (the cap skips them); [restore] puts every mute back. */
+    internal class Hushed(val silent: Set<String>, val restore: () -> Unit)
+
     /**
      * `_hush`: a resume can't seek before the transport plays, so about a second always plays from
-     * 0:00 first - muted. Returns the restore, which puts the OLD mute back (a deliberately muted
-     * speaker stays muted). Below 5 s nothing is touched; both directions are best-effort.
+     * 0:00 first - muted. Its restore puts the OLD mute back (a deliberately muted speaker stays
+     * muted). Below 5 s nothing is touched; both directions are best-effort.
      *
-     * Grouped (palchrb/vibb AM-129, commit 9668f7b02, MIT): every other room of the row ([members], the row's uids) is
-     * hushed too - the coordinator's mute alone left them playing that second out loud. Each room by its own
-     * RenderingControl (`GetMute`/`SetMute`, a member within [MEMBER_CAP_BUDGET_MS]) and each gets its own old value
-     * back - not vibb's GroupRenderingControl `SetGroupMute`, whose restore is one bit for the whole group and unmutes
-     * a room muted on its own. A room whose mute can't be read is left alone (heard, never stopping the play); one
-     * whose mute was read is always put back, after a failed `SetMute` too.
+     * Grouped (palchrb/vibb AM-129, commit 9668f7b02, MIT): every other room of the group is hushed too - the
+     * coordinator's mute alone left them playing that second out loud. The rooms are the coordinator's own word
+     * ([liveRooms]: one GetZoneGroupState when [members], the row's uids, names another room), else [members]. Each room
+     * by its own RenderingControl (`GetMute`/`SetMute`, a member within [MEMBER_CAP_BUDGET_MS]) and each gets its own
+     * old value back - not vibb's GroupRenderingControl `SetGroupMute`, whose restore is one bit for the whole group
+     * and unmutes a room muted on its own. A room whose mute can't be read is left alone (heard, never stopping the
+     * play); one whose mute was read is always put back ([restoreRoom]), after a failed `SetMute` too.
      */
-    internal fun hush(spk: SpeakerControl, startS: Double, members: List<String> = emptyList()): () -> Unit {
-        if (startS < 5) return {}
+    internal fun hush(spk: SpeakerControl, startS: Double, members: List<String> = emptyList()): Hushed {
+        if (startS < 5) return Hushed(emptySet()) {}
+        val silent = mutableSetOf<String>()
         val restores = mutableListOf<() -> Unit>()
-        hushRoom(spk)?.let { was -> restores += { spk.setMute(was) } }
-        for (m in members.distinct()) {
+        val own = try {
+            hushRoom(spk)
+        } catch (_: Exception) {
+            null
+        }
+        own?.let { was -> restores += { restoreRoom(spk.uid, was) { spk } } }
+        for (m in liveRooms(spk, members)) {
             if (m == spk.uid) continue
             try {
                 val was = hushRoom(speakers.speaker(m, verify = false, budgetMs = MEMBER_CAP_BUDGET_MS)) ?: continue
-                restores += { speakers.speaker(m, verify = false, budgetMs = MEMBER_CAP_BUDGET_MS).setMute(was) }
+                // re-resolved: a SoapSpeaker's budget runs from its creation, the hush's own is spent after the seek
+                restores += { restoreRoom(m, was) { speakers.speaker(m, verify = false, budgetMs = MEMBER_CAP_BUDGET_MS) } }
             } catch (e: Exception) {
-                log("hush: a grouped room isn't known (${failureReason(e)}) - playing anyway")
+                silent += m
+                log("hush: room $m didn't answer (${failureReason(e)}) - playing anyway")
             }
         }
-        if (restores.isEmpty()) return {}
-        return {
-            for (restore in restores) {
-                try {
-                    restore()
-                } catch (_: Exception) {
-                }
-            }
-        }
+        return Hushed(silent) { restores.forEach { it() } }
     }
 
-    /** One room's hush: its mute read (null: the room is left alone), then muted, best effort. The old value. */
+    /**
+     * Code QA L1: the rooms to hush - the coordinator's own group when [members] names another room (a room that left
+     * since the list was read is never muted, one that joined is), [members] as given when it can't be read; a lone
+     * room none.
+     */
+    private fun liveRooms(spk: SpeakerControl, members: List<String>): List<String> {
+        if (members.none { it != spk.uid }) return emptyList()
+        val live = try {
+            spk.groupMembers()
+        } catch (e: Exception) {
+            log("hush: the group not read (${failureReason(e)}) - the row's rooms")
+            null
+        }
+        return live ?: members.distinct()
+    }
+
+    /**
+     * One room's hush: its mute read (null: left alone; a [SpeakerUnreachable] is thrown on), then muted, best effort.
+     * The old value - unmuted for a room an earlier hush left muted ([leftMuted]).
+     */
     private fun hushRoom(spk: SpeakerControl): Boolean? {
-        val was = try {
+        val read = try {
             spk.mute()
+        } catch (e: SpeakerUnreachable) {
+            throw e
         } catch (_: Exception) {
             return null
         }
@@ -670,7 +719,28 @@ class SonosTransport(
             spk.setMute(true)
         } catch (_: Exception) {
         }
-        return was
+        return read && spk.uid !in leftMuted
+    }
+
+    /**
+     * Code QA M: [uid]'s mute back to [was] through [first]; a failure is logged and tried once more with the client's
+     * own timeouts. Still failing, a room that was unmuted is owed ([leftMuted]): the next hush of it restores it unmuted.
+     */
+    private fun restoreRoom(uid: String, was: Boolean, first: () -> SpeakerControl) {
+        try {
+            first().setMute(was)
+            leftMuted.paid(uid)
+            return
+        } catch (e: Exception) {
+            log("hush: room $uid's mute not put back (${failureReason(e)}) - once more")
+        }
+        try {
+            speakers.speaker(uid, verify = false, budgetMs = null).setMute(was)
+            leftMuted.paid(uid)
+        } catch (e: Exception) {
+            log("hush: room $uid's mute still not put back (${failureReason(e)})${if (was) "" else " - left muted, unmuted at its next hush"}")
+            if (!was) leftMuted.owe(uid)
+        }
     }
 
     /**

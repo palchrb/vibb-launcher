@@ -119,7 +119,8 @@ Moved from music/CLAUDE.md on 2026-11-01.
   (from the slide's or the drag's base, so sliding back restores the balance), each clamped to 0..100 and the cap per
   room (`logic/GroupVolume.kt`: a raise leaves a room at or above the cap where it is, and `setRooms` never sends a
   value above the cap) - never Sonos' `SetGroupVolume`; the resume hush (a start at 5 s or more) mutes every room of
-  the row by its own `SetMute` and puts each room's own old mute back - never `SetGroupMute` (vibb AM-129, 26a §9);
+  the coordinator's live group by its own `SetMute` and puts each room's own old mute back, a room it couldn't put
+  back unmuted at its next hush - never `SetGroupMute` (vibb AM-129, 26a §2.5, §9);
   a member's own slider sets that room only; the known rooms
   move when one can't be read. Our coordinator's set goes through our actor, every other member's through
   `RoomVolumes` (latest-wins, 1.5 s, off the actor). **One verdict by time** (design 152 §5.3, the owner 2026-12-01:

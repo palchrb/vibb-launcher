@@ -205,8 +205,12 @@ All in the actor (the session lock, 393-394), never on the main thread.
   target): that is what `renderer.json` stores and what adopt compares against (QA ambiguity 1).
 - `hush` (538-559): when `startS >= 5`, read mute, set mute true, and restore the **old** value in `finally` (a
   deliberately muted speaker stays muted); below 5 s never touches mute; all best-effort. Grouped (vibb AM-129,
-  2026-12-02): every room of the row is hushed the same way, each by its own `GetMute`/`SetMute` (1.5 s a member)
-  and given its own old value back; see §9.
+  2026-12-02): every room of the group is hushed the same way, each by its own `GetMute`/`SetMute` (1.5 s a member)
+  and given its own old value back; the rooms are the coordinator's `GetZoneGroupState` (only when the row names
+  another room; unreadable: the row). A failed restore is logged and tried once more with no budget; still failing,
+  an unmuted room is owed (`LeftMuted`, per process) and its next hush restores it unmuted. A member that times out
+  on `GetMute` is skipped by the cap too. Sequential, not parallel (deterministic order; one silent member costs
+  1.5 s once). See §9.
 - `seekSettled(startS)` (561-589): poll GetTransportInfo every 0.3 s up to 8 s until PLAYING, then up to 3 Seeks,
   retrying only on faults 701/710/711 with 0.4 s between; false = degrade ("playing from the top"), never an error.
 - `adopt(uid, kind, uri)` (591-604): bookkeeping only, zero transport commands.
@@ -702,7 +706,7 @@ Step 3c, after 3b; the one change that touches the server, launcher and music ap
 | previous never restarts for the url kind (`pending` never cleared) | `Transport.kt`'s rules; `pending` clears when the speaker shows our uri or after 8 s | vibb's rule couldn't fire; the phone's rule is the one the kid knows |
 | natural advance plays the next item at 0 (4509) | the same, with `markDone` on the finished item | the phone marks done on auto transitions everywhere |
 | room -> phone resumes even a paused speaker (1695-1708) | resumes only a PLAYING speaker | a phone in a pocket must not start sounding (design 20) |
-| AM-129 (9668f7b02): the hush mutes the group by GroupRenderingControl `Get/SetGroupMute` on the coordinator, the player mute as fallback | each room of the row by its own RenderingControl `GetMute`/`SetMute`, each restored to its own old value; a lone room as before; a room that can't read its mute is left alone | group mute is one bit for the group: its restore unmutes a room muted on its own (vibb's known edge), and a partly muted group reads as unmuted. Cost: two calls a member before Play, one after; a stale row misses a room that joined since (heard, as before) |
+| AM-129 (9668f7b02): the hush mutes the group by GroupRenderingControl `Get/SetGroupMute` on the coordinator, the player mute as fallback | each room of the row by its own RenderingControl `GetMute`/`SetMute`, each restored to its own old value; a lone room as before; a room that can't read its mute is left alone | group mute is one bit for the group: its restore unmutes a room muted on its own (vibb's known edge), and a partly muted group reads as unmuted. Cost: one `GetZoneGroupState` on the coordinator (grouped rows only), two calls a member before Play, one after - the live read means a room that left the group is never muted, one that joined is |
 | no volume cap on Sonos | the parent's cap, clamped on our own `SetVolume` only | design 21 user answer: the cap applies to every output (confirmed 2026-10-11); external changes are never fought (vibb) |
 | volume via a Pi card | the phone's volume keys (remote `DeviceInfo`), ±3 per press | the mockup has no volume UI |
 | shuffle unsupported on Sonos (1892-1901) | supported for url kind | the phone sequences the queue itself, shuffle is only an order |

@@ -308,6 +308,9 @@ class SoapSpeaker(
     override fun groupCoordinator(): String? =
         Topology.coordinatorOf(soap.call(ip, port, SonosService.ZONE_GROUP_TOPOLOGY, "GetZoneGroupState", emptyList(), left())["ZoneGroupState"].orEmpty(), uid)
 
+    override fun groupMembers(): List<String>? =
+        Topology.membersOf(soap.call(ip, port, SonosService.ZONE_GROUP_TOPOLOGY, "GetZoneGroupState", emptyList(), left())["ZoneGroupState"].orEmpty(), uid)
+
     override fun volume(): Int = rc("GetVolume", "Channel" to "Master")["CurrentVolume"]?.trim()?.toIntOrNull()
         ?: throw SpeakerUnreachable("GetVolume: no CurrentVolume")
 

@@ -1112,7 +1112,7 @@ class SonosControllerTest {
         assertEquals(
             listOf(
                 // AM-129: every room of the row hushed first, each its own mute back after the seek
-                "${coord.uid} getmute", "${coord.uid} mute true", "${stua.uid} getmute", "${stua.uid} mute true",
+                "${coord.uid} getmute", "${coord.uid} mute true", "${coord.uid} getgroupstate", "${stua.uid} getmute", "${stua.uid} mute true",
                 "${bad.uid} getmute", "${bad.uid} mute true", "${sleepy.uid} getmute", "${sleepy.uid} mute true",
                 "${coord.uid} getvolume", "${coord.uid} volume 40",
                 "${stua.uid} getvolume", "${stua.uid} volume 40", "${bad.uid} getvolume", "${coord.uid} clearqueue", "${coord.uid} seturi",

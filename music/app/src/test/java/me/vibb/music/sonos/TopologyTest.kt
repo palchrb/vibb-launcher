@@ -176,6 +176,15 @@ class TopologyTest {
     }
 
     @Test
+    fun `AM-129 the rooms of the group a coordinator coordinates - visible only, coordinator first`() {
+        val zgs = zoneGroupState("zgs_wrapped.xml")
+        assertEquals(listOf("RINCON_KJOKKEN01400", "RINCON_STUA01400"), Topology.membersOf(zgs, "RINCON_KJOKKEN01400"))
+        assertEquals(listOf("RINCON_BAD01400"), Topology.membersOf(zgs, "RINCON_BAD01400"))
+        assertEquals("a member coordinates nothing", emptyList<String>(), Topology.membersOf(zgs, "RINCON_STUA01400"))
+        assertNull(Topology.membersOf("not xml <", "RINCON_BAD01400"))
+    }
+
+    @Test
     fun `the coordinator of a speaker's own group, visible or not`() {
         val zgs = zoneGroupState("zgs_wrapped.xml")
         assertEquals("RINCON_KJOKKEN01400", Topology.coordinatorOf(zgs, "RINCON_STUA01400"))
