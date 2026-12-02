@@ -878,7 +878,7 @@ async fn unticking_everything_or_deleting_the_device_clears_the_lock_choice() {
             Method::POST,
             &format!("/devices/{id}/delete"),
             Some(&cookie),
-            &[],
+            &[("password", super::ADMIN_PASSWORD)],
         )
         .await;
     assert!(res.status.is_redirection(), "{}", res.status);

@@ -858,7 +858,8 @@ Tilgang): the "camera" words here are history.
   poll's reload goes to `#location` too), Ring / Stop Ringing / Lock / Erase → `#actions` (Recent right under it),
   Cancel → `&cancel=done|too_late#recent` (its line in Recent), the two pickers → `#location-settings` (the last
   group of a long page: a `<noscript>` Save or a save after a refused erase must not land at the top). Erase
-  Phone…'s form posts to `.../command/wipe#erase`: a wrong name renders the page there with the confirm open.
+  Phone…'s form posts to `.../command/wipe#erase`: a wrong name or a refused re-auth (2026-12-01: the password again
+  or a passkey, connectivity.md) renders the page there with the confirm open.
 - **Robust**: the actions queue only for an existing phone (`queue_command` checks it inside its transaction - the
   replace, the used-up mark and the insert are one transaction; an unknown phone is a 404, a DB error a 500 "nothing
   was queued"); every read on the page, `locations.json` and `locate-result.json` is a 500 on a DB error, never an

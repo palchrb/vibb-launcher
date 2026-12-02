@@ -62,18 +62,22 @@
     </section>
     {% endif %}
 
-    {#- Erase Phone… alone at the bottom: the type-the-name confirm; a wrong name renders this page
-        with it open (#erase). -#}
+    {#- Erase Phone… alone at the bottom: type the name, then the password again (or a passkey); a refusal renders
+        this page with it open (#erase) and the reason under its field. -#}
     <section id="erase-phone" aria-label="{{ self.t("locate.command.wipe") }}">
         <div class="group">
-            <details class="confirm cell" id="erase"{% if erase_refused %} open{% endif %}>
+            <details class="confirm cell" id="erase"{% if erase.any() %} open{% endif %}>
                 <summary class="row row-button row-danger">{{ self.t("locate.command.wipe") }}&hellip;</summary>
                 <form method="post" action="/devices/{{ device.id }}/command/wipe#erase" class="confirm-body">
                     <p>{{ self.tp("locate.erase.question", [("name", device.name.as_str())]) }}</p>
                     <label class="field-label" for="confirm_wipe">{{ self.tp("locate.erase.type", [("name", device.name.as_str())]) }}</label>
-                    <input type="text" id="confirm_wipe" name="confirm_name" autocomplete="off" required{% if erase_refused %} aria-invalid="true" aria-describedby="confirm_wipe-error"{% endif %}>
-                    {% if erase_refused %}<p class="field-error" id="confirm_wipe-error" data-flash="erase">{{ self.t("locate.erase.refused") }}</p>{% endif %}
-                    <button type="submit" class="button-destructive">{{ self.tp("locate.erase.button", [("name", device.name.as_str())]) }}</button>
+                    <input type="text" id="confirm_wipe" name="confirm_name" autocomplete="off" required{% if erase.name %} aria-invalid="true" aria-describedby="confirm_wipe-error" autofocus{% endif %}>
+                    {% if erase.name %}<p class="field-error" id="confirm_wipe-error" data-flash="erase">{{ self.t("locate.erase.refused") }}</p>{% endif %}
+                    {% include "partials/reauth_passkey.html" %}
+                    <label class="field-label" for="wipe_password"{% if passkey_only %} hidden{% endif %}>{{ self.t("device.lock.your_password") }}</label>
+                    <input type="password" id="wipe_password" name="password" autocomplete="current-password"{% if passkey_only %} hidden{% else %} required{% endif %}{% if erase.reauth.is_some() %} aria-invalid="true" autofocus{% endif %}>
+                    {% if let Some(why) = erase.reauth %}<p class="field-error" role="alert" data-flash="erase">{{ why }}</p>{% endif %}
+                    <button type="submit" class="button-destructive"{% if passkey_only %} hidden{% endif %}>{{ self.tp("locate.erase.button", [("name", device.name.as_str())]) }}</button>
                     {% include "partials/confirm_cancel.html" %}
                 </form>
             </details>
@@ -94,5 +98,6 @@
 
     </div>
 </main>
+{% if passkey_reauth %}<script src="/static/passkey.js?v=9" defer data-swap-ready></script>{% endif %}
 </body>
 </html>

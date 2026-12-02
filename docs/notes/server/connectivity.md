@@ -332,6 +332,14 @@ Moved verbatim from server/CLAUDE.md on 2026-10-19; the core file's 'Where the r
   removal - includes `partials/reauth_passkey.html` ("Confirm with passkey" + "or", shown by `passkey.js` only when
   the parent has a passkey for this host and the browser supports them); the password change and the 2FA reset list
   the passkeys that still work (`partials/passkeys_still_work.html`).
+- **Erase Phone and Remove Phone ask for re-auth** (2026-12-01), as Show Child PIN and a backup's Download, Restore
+  and Upload do: `admin_auth::Who` (the account, session and `Ceremony`) and `admin_auth::confirm` (over `reauth`;
+  three wrong in a row end the sessions), both routes in `passkeys::reauth_route`. Erase (`locate::wipe`) checks the
+  typed name first, then the re-auth; Remove (`devices::delete_device`, the form's action now `#remove`) the re-auth
+  alone. A refusal renders the page (400) with the confirm open and the reason under the field; an unknown phone is a
+  404 before any password. Done: `device_wipe_queued` / `device_removed` (the parent and the phone's name; Remove's
+  line stays, `security::delete_phone_lines` takes only the phone's own) and `parent_events::Kind::EraseSent` /
+  `PhoneRemoved` (no switch: pushed to every parent and in every inbox; Remove's has no phone id).
 - **The ways back delete passkeys** (D1.3b): `parents::reset_parent` and `remove_parent` in their transaction,
   `reset-2fa <user>` (and its alias `reset-sign-in <user>`, `main::is_reset_command`) in one with its `UPDATE`; Reset's
   and Remove's confirms (a waiting row's New One-Time Password… and Withdraw… too) say "Pappa's passkeys are removed

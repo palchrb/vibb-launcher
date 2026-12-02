@@ -657,7 +657,7 @@ async fn the_caps_the_lifetime_and_a_deleted_phone() {
                 Method::POST,
                 &format!("/devices/{id}/delete"),
                 Some(&cookie),
-                &[],
+                &[("password", crate::tests::ADMIN_PASSWORD)],
             )
             .await;
         assert!(res.status.is_redirection());

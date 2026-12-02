@@ -121,6 +121,11 @@ pub enum Kind {
     /// family's local date: at most one a day per phone, under its own switch. Told from its parameters
     /// ([PhoneAtParams]).
     StorageFull,
+    /// 2026-12-01: a parent sent Erase to a phone, or removed a phone from the server - after the password again (or a
+    /// passkey). Pushed to every parent at once (no switch) and in each inbox, as [Kind::BackupRestored]. Told from
+    /// their parameters ([ChangeParams]); a removed phone's has no phone id (its rows went with it).
+    EraseSent,
+    PhoneRemoved,
 }
 
 /// A kind's own push rate (design 77 §7, QA R2-M3), beside [EVENTS_AN_HOUR] and [URGENT_PUSHES_AN_HOUR]: a phone's
@@ -134,7 +139,7 @@ pub struct PushBudget {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 31] = [
+    pub const ALL: [Kind; 33] = [
         Kind::EmergencyCall,
         Kind::PinUsed,
         Kind::PinLockout,
@@ -166,6 +171,8 @@ impl Kind {
         Kind::BackupRestored,
         Kind::FilterDown,
         Kind::StorageFull,
+        Kind::EraseSent,
+        Kind::PhoneRemoved,
     ];
 
     pub fn wire(self) -> &'static str {
@@ -201,6 +208,8 @@ impl Kind {
             Kind::BackupRestored => "backup_restored",
             Kind::FilterDown => "filter_down",
             Kind::StorageFull => "storage_full",
+            Kind::EraseSent => "erase_sent",
+            Kind::PhoneRemoved => "phone_removed",
         }
     }
 
@@ -235,7 +244,12 @@ impl Kind {
     pub fn parent_made(self) -> bool {
         matches!(
             self,
-            Kind::AppAdded | Kind::ContactAdded | Kind::LocationRegular | Kind::ServerTlsOff
+            Kind::AppAdded
+                | Kind::ContactAdded
+                | Kind::LocationRegular
+                | Kind::ServerTlsOff
+                | Kind::EraseSent
+                | Kind::PhoneRemoved
         )
     }
 
@@ -263,6 +277,8 @@ impl Kind {
             | Kind::LocationRegular
             | Kind::BackupDownloaded
             | Kind::BackupRestored => None,
+            // 2026-12-01: a phone erased or removed.
+            Kind::EraseSent | Kind::PhoneRemoved => None,
             Kind::PinUsed => Some(("push_pin_used", "Parent PIN used")),
             Kind::PinLockout => Some(("push_pin_lockout", "Parent PIN locked")),
             Kind::ForeignAccess => Some(("push_foreign_access", "An app may read the PIN")),
@@ -2948,6 +2964,45 @@ pub fn backup_restored(parent: &str, file: &str, at: DateTime<Utc>, push: Push) 
     )
 }
 
+/// `parent` sent Erase to the phone (`device_id`, `phone`) at `at`: key = the instant, target Find Phone's requests.
+pub fn erase_sent(device_id: i64, phone: &str, parent: &str, at: DateTime<Utc>) -> NewEvent {
+    let params = ChangeParams {
+        parent: parent.to_string(),
+        phone: phone.to_string(),
+        what: String::new(),
+        at: instant(at),
+    };
+    change(
+        Kind::EraseSent,
+        Some(device_id),
+        at.timestamp_millis().to_string(),
+        format!("/devices/{device_id}/find#recent"),
+        &params,
+        at,
+        Push::Now,
+    )
+}
+
+/// `parent` removed the phone `device_id` (`phone`) from the server at `at`: no phone row any more, so none here; key =
+/// the phone's old id and the instant, target the phone list.
+pub fn phone_removed(device_id: i64, phone: &str, parent: &str, at: DateTime<Utc>) -> NewEvent {
+    let params = ChangeParams {
+        parent: parent.to_string(),
+        phone: phone.to_string(),
+        what: String::new(),
+        at: instant(at),
+    };
+    change(
+        Kind::PhoneRemoved,
+        None,
+        format!("{device_id}:{}", at.timestamp_millis()),
+        "/devices".to_string(),
+        &params,
+        at,
+        Push::Now,
+    )
+}
+
 /// A change's words, the same in the inbox and the push: "Mamma allowed Minecraft on Emma's phone", "Mamma added Ola to
 /// Emma's phone", "Mamma set a custom DNS server", "Mamma set Location to Regularly on Emma's phone", "Mamma downloaded
 /// a backup", "Mamma restored a backup" (no name: "A backup was restored") / the time.
@@ -2960,6 +3015,8 @@ fn change_told(kind: Kind, p: &ChangeParams, zone: &Zone, now: DateTime<Utc>) ->
         Kind::CustomDnsSet => "events.custom_dns_set.title",
         Kind::LocationRegular => "events.location_regular.title",
         Kind::BackupDownloaded => "events.backup_downloaded.title",
+        Kind::EraseSent => "events.erase_sent.title",
+        Kind::PhoneRemoved => "events.phone_removed.title",
         _ if p.parent.is_empty() => "events.backup_restored.plain",
         _ => "events.backup_restored.title",
     };
@@ -3297,7 +3354,9 @@ pub fn told_as(
         | Kind::CustomDnsSet
         | Kind::LocationRegular
         | Kind::BackupDownloaded
-        | Kind::BackupRestored => params
+        | Kind::BackupRestored
+        | Kind::EraseSent
+        | Kind::PhoneRemoved => params
             .and_then(|p| serde_json::from_str::<ChangeParams>(p).ok())
             .map(|p| change_told(kind, &p, zone, now)),
         // An older row's words are stored (design 70 §4: one whose title is not empty).
@@ -4553,6 +4612,18 @@ mod tests {
                 "Screen time isn't saved.",
                 "/devices/3/time",
             ),
+            (
+                erase_sent(3, "Anna", "Mamma", two),
+                "Mamma sent Erase to Anna's phone",
+                "14:02",
+                "/devices/3/find#recent",
+            ),
+            (
+                phone_removed(3, "Anna", "Mamma", two),
+                "Mamma removed Anna's phone",
+                "14:02",
+                "/devices",
+            ),
         ];
         for (event, title, summary, target) in &rows {
             // Nothing is stored as words any more (design 70 §4): every kind is told from its
@@ -5625,6 +5696,8 @@ mod tests {
             backup_restored("", "backup-20261018-020000.zip", two, Push::No),
             phone.filter_down("5:120000", two),
             phone.storage_full(),
+            erase_sent(3, &phone.name, "Mamma", two),
+            phone_removed(3, &phone.name, "Mamma", two),
         ];
         let kinds: std::collections::BTreeSet<&str> =
             events.iter().map(|e| e.kind.wire()).collect();

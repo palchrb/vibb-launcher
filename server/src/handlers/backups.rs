@@ -16,9 +16,10 @@ use serde::Deserialize;
 use std::io::Write;
 
 use crate::AppState;
+use crate::admin_auth::{Confirmed, Who, confirm};
 use crate::handlers::settings::Flash;
 use crate::i18n::{Lang, Words, t};
-use crate::security::{self, CurrentAdmin};
+use crate::security;
 
 /// The backups' folder in `AppState::data_dir` (`data/backups`).
 pub(crate) const BACKUP_DIR: &str = "backups";
@@ -1115,81 +1116,6 @@ impl Answer {
     }
 }
 
-/// The signed-in parent on Backups (privacy review 2026-11-17 M1): for the page's passkey button and the re-auth of
-/// Download, Restore and Upload.
-pub struct Who {
-    admin: crate::models::AdminUser,
-    ceremony: crate::passkeys::Ceremony,
-    session: tower_sessions::Session,
-}
-
-impl axum::extract::FromRequestParts<AppState> for Who {
-    type Rejection = Response;
-
-    async fn from_request_parts(
-        parts: &mut axum::http::request::Parts,
-        state: &AppState,
-    ) -> Result<Self, Self::Rejection> {
-        let Some(CurrentAdmin(admin)) = parts.extensions.get::<CurrentAdmin>().cloned() else {
-            return Err(StatusCode::UNAUTHORIZED.into_response());
-        };
-        let session = <tower_sessions::Session as axum::extract::FromRequestParts<AppState>>::from_request_parts(
-            parts, state,
-        )
-        .await
-        .map_err(IntoResponse::into_response)?;
-        Ok(Who {
-            admin,
-            ceremony: crate::passkeys::Ceremony::of(parts, state),
-            session,
-        })
-    }
-}
-
-/// A backup form's re-auth (privacy review M1, as Show Child PIN's): the password or a passkey's assertion, through
-/// `admin_auth::reauth`.
-enum Confirmed {
-    Yes,
-    /// Busy (429) or signed out: answered as is.
-    Answer(Response),
-    /// Wrong, or a passkey-only parent's password: the reason, worded.
-    No(String),
-}
-
-async fn confirm(
-    state: &AppState,
-    who: &Who,
-    password: &str,
-    assertion: &str,
-    lang: Lang,
-) -> Confirmed {
-    let proof = crate::admin_auth::Proof::of(password, assertion, &who.ceremony);
-    match crate::admin_auth::reauth(state, &who.session, &who.admin, proof).await {
-        crate::admin_auth::Reauth::Right => Confirmed::Yes,
-        crate::admin_auth::Reauth::Busy => {
-            Confirmed::Answer(crate::admin_auth::busy_response(lang))
-        }
-        crate::admin_auth::Reauth::SignedOut => {
-            Confirmed::Answer(crate::admin_auth::signed_out_response())
-        }
-        crate::admin_auth::Reauth::NeedsPasskey => {
-            Confirmed::No(t(lang, "passkeys.only.needs_passkey").to_string())
-        }
-        crate::admin_auth::Reauth::Wrong { left } => Confirmed::No(
-            t(
-                lang,
-                match (left, proof.is_passkey()) {
-                    (1, true) => "passkeys.reauth.failed_last",
-                    (_, true) => "passkeys.reauth.failed",
-                    (1, false) => "device.lock.wrong_last",
-                    _ => "device.lock.wrong",
-                },
-            )
-            .to_string(),
-        ),
-    }
-}
-
 /// The page. Every form renders its answer here, in the POST's response (as before design 31), and
 /// posts to its group's fragment, so the answer lands where the parent was.
 async fn render_backups(
@@ -1259,7 +1185,7 @@ async fn render_backups(
         schedule: BackupScheduleConfig::load(&state.data_dir).await,
         weekdays: &WEEKDAYS,
         docker,
-        passkey_reauth: crate::passkeys::has_here(&state.db, who.admin.id, &who.ceremony).await,
+        passkey_reauth: who.passkey_flags(&state.db).await.0,
         passkey_only: who.admin.passkey_only,
         problem,
     };

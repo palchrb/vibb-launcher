@@ -40,15 +40,12 @@ async fn apps_page(app: &TestApp, id: i64, query: &[(&str, &str)]) -> String {
     super::read_response(response).await.text()
 }
 
+/// Advanced through the router: Remove Phone… needs the signed-in parent (its re-auth).
 async fn advanced_page(app: &TestApp, id: i64) -> String {
-    let response = crate::handlers::device_pages::view_advanced(
-        axum::extract::State(app.state.clone()),
-        crate::i18n::Lang::En,
-        axum::extract::Path(id),
-        axum::extract::Query(Default::default()),
-    )
-    .await;
-    super::read_response(response).await.text()
+    let cookie = app.admin_cookie().await;
+    app.get_page(&format!("/devices/{id}/advanced"), &cookie)
+        .await
+        .text()
 }
 
 async fn security_details(app: &TestApp, event_type: &str) -> Vec<String> {

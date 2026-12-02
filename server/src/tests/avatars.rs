@@ -282,7 +282,7 @@ async fn remove_and_replace_go_back_to_the_letter_and_prune_the_file() {
             Method::POST,
             &format!("/devices/{id}/delete"),
             Some(&cookie),
-            &[],
+            &[("password", super::ADMIN_PASSWORD)],
         )
         .await;
     assert!(res.status.is_redirection());
@@ -599,7 +599,7 @@ async fn a_new_phone_takes_the_first_free_tone() {
             Method::POST,
             &format!("/devices/{}/delete", ids[2]),
             Some(&cookie),
-            &[],
+            &[("password", super::ADMIN_PASSWORD)],
         )
         .await;
     assert!(res.status.is_redirection());

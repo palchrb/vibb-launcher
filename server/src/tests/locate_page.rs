@@ -187,7 +187,10 @@ async fn every_form_on_the_locate_pages_returns_to_its_group() {
         ),
         (
             format!("/devices/{id}/command/wipe#erase"),
-            &[("confirm_name", "Anna")],
+            &[
+                ("confirm_name", "Anna"),
+                ("password", super::ADMIN_PASSWORD),
+            ],
             (find.clone(), Some("actions")),
         ),
         (
@@ -495,7 +498,7 @@ async fn a_wrong_name_opens_the_erase_confirm_with_the_refusal() {
                 &[("confirm_name", name)],
             )
             .await;
-        assert_eq!(res.status, StatusCode::OK, "{name:?}");
+        assert_eq!(res.status, StatusCode::BAD_REQUEST, "{name:?}");
         let page = res.text();
         assert!(
             page.contains("<details class=\"confirm cell\" id=\"erase\" open>"),

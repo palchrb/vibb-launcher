@@ -499,11 +499,17 @@
 
     <section id="remove" aria-label="{{ self.t("device.advanced.remove_label") }}">
         <div class="group">
-            <details class="confirm cell">
+            {#- The password again (or a passkey); a refusal renders this page with it open (#remove) and the reason
+                under the field. -#}
+            <details class="confirm cell"{% if delete_refusal.is_some() %} open{% endif %}>
                 <summary class="row">{{ self.t("device.advanced.remove") }}&hellip;</summary>
-                <form method="post" action="/devices/{{ device.id }}/delete" class="confirm-body">
+                <form method="post" action="/devices/{{ device.id }}/delete#remove" class="confirm-body">
                     <p>{{ self.tp("device.advanced.remove_confirm", [("name", device.name.as_str())]) }}</p>
-                    <button type="submit" class="button-destructive">{{ self.t("device.advanced.remove") }}</button>
+                    {% include "partials/reauth_passkey.html" %}
+                    <label class="field-label" for="remove_password"{% if passkey_only %} hidden{% endif %}>{{ self.t("device.lock.your_password") }}</label>
+                    <input type="password" id="remove_password" name="password" autocomplete="current-password"{% if passkey_only %} hidden{% else %} required{% endif %}{% if delete_refusal.is_some() %} aria-invalid="true" autofocus{% endif %}>
+                    {% if let Some(why) = delete_refusal %}<p class="field-error" role="alert" data-flash="remove">{{ why }}</p>{% endif %}
+                    <button type="submit" class="button-destructive"{% if passkey_only %} hidden{% endif %}>{{ self.t("device.advanced.remove") }}</button>
                     {% include "partials/confirm_cancel.html" %}
                 </form>
             </details>
@@ -513,5 +519,6 @@
     {% if let Some(s) = setup %}{% if s.wait_for_phone %}<span hidden data-waits></span>{% endif %}{% endif %}
     </div>
 </main>
+{% if passkey_reauth %}<script src="/static/passkey.js?v=9" defer data-swap-ready></script>{% endif %}
 </body>
 </html>

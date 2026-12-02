@@ -140,10 +140,27 @@ struct FindTemplate {
     wipe_not_ready: bool,
     /// Design 59 §2.3: Android's lock is chosen - after a restart the actions wait for the PIN.
     android_lock: bool,
-    /// The name typed into Erase Phone… didn't match: the confirm is open with the refusal.
-    erase_refused: bool,
+    /// Erase Phone… refused: the confirm is open with the reason under its field.
+    erase: EraseRefused,
+    /// The re-auth fields (`partials/reauth_passkey.html`): a passkey for this host, passkey-only.
+    passkey_reauth: bool,
+    passkey_only: bool,
 }
 crate::i18n::words!(FindTemplate);
+
+/// Why Erase Phone… was refused, if it was: the typed name didn't match, or the password (or passkey) didn't prove the
+/// parent - the reason, worded.
+#[derive(Default)]
+struct EraseRefused {
+    name: bool,
+    reauth: Option<String>,
+}
+
+impl EraseRefused {
+    fn any(&self) -> bool {
+        self.name || self.reauth.is_some()
+    }
+}
 
 /// How many requests the Find Phone page lists at most besides the ones still in flight; Show all
 /// leads to the summary's Activity.
@@ -2077,12 +2094,13 @@ pub async fn show_zones(
     .into_response()
 }
 
-/// The Find Phone page for `device`; `erase_refused` = a wrong name was typed into Erase Phone….
+/// The Find Phone page for `device`; `erase` = why Erase Phone… was refused, if it was.
 async fn render_find_page(
     state: &AppState,
     device: Device,
     cancel: Option<&str>,
-    erase_refused: bool,
+    erase: EraseRefused,
+    who: &crate::admin_auth::Who,
     lang: Lang,
 ) -> Result<Html<String>, sqlx::Error> {
     let id = device.id;
@@ -2101,6 +2119,7 @@ async fn render_find_page(
     .await?
     .flatten()
         == Some(false);
+    let (passkey_reauth, passkey_only) = who.passkey_flags(&state.db).await;
     Ok(Html(
         FindTemplate {
             lang,
@@ -2111,7 +2130,9 @@ async fn render_find_page(
             activity_href,
             wipe_not_ready,
             android_lock: policy.android_lock,
-            erase_refused,
+            erase,
+            passkey_reauth,
+            passkey_only,
         }
         .render()
         .unwrap(),
@@ -2124,6 +2145,7 @@ pub async fn show_find(
     State(state): State<AppState>,
     lang: Lang,
     Path(id): Path<i64>,
+    who: crate::admin_auth::Who,
     Query(params): Query<HashMap<String, String>>,
 ) -> Response {
     let device = match phone_or_error(&state, id, lang).await {
@@ -2131,7 +2153,7 @@ pub async fn show_find(
         Err(answer) => return *answer,
     };
     let cancel = params.get("cancel").map(String::as_str);
-    match render_find_page(&state, device, cancel, false, lang).await {
+    match render_find_page(&state, device, cancel, EraseRefused::default(), &who, lang).await {
         Ok(page) => page.into_response(),
         Err(err) => db_error(id, err, lang),
     }
@@ -3103,32 +3125,74 @@ pub async fn update_location_policy(
     }
 }
 
-/// Erase Phone…: gated the same way backup restore/delete are (`templates/backups.html`) - the
-/// parent types the phone's exact name before anything is queued. An erase is irreversible and a
-/// phone that erases never answers, so this confirmation is the only safety net there is. A name
-/// that doesn't match renders Find Phone with the confirm open and the refusal in it (the form's
-/// action ends in `#erase`, so the answer lands there); 404 for an unknown phone.
+/// Erase Phone…: the parent types the phone's exact name, then confirms with the password again (or a passkey), as
+/// Show Child PIN and a backup's Restore do (`admin_auth::confirm`; three wrong in a row end the sessions). An erase
+/// is irreversible and a phone that erases never answers, so this is the only safety net there is. A wrong name is
+/// checked first (no password counted); either refusal renders Find Phone (400) with the confirm open and the reason
+/// under its field (the form's action ends in `#erase`, so the answer lands there); 404 for an unknown phone, before
+/// any password is checked. Sent: `device_wipe_queued` logged and every parent told at once
+/// ([crate::parent_events::erase_sent]).
 pub async fn wipe(
     State(state): State<AppState>,
     lang: Lang,
     Path(id): Path<i64>,
-    Extension(CurrentAdmin(admin)): Extension<CurrentAdmin>,
+    who: crate::admin_auth::Who,
     Form(form): Form<HashMap<String, String>>,
 ) -> Response {
+    use crate::admin_auth::Confirmed;
     let device = match phone_or_error(&state, id, lang).await {
         Ok(device) => device,
         Err(answer) => return *answer,
     };
-
-    let confirm = form.get("confirm_name").map(|s| s.trim()).unwrap_or("");
-    if confirm != device.name {
-        return match render_find_page(&state, device, None, true, lang).await {
-            Ok(page) => page.into_response(),
+    let field = |name: &str| form.get(name).map(String::as_str).unwrap_or_default();
+    let refused = if field("confirm_name").trim() != device.name {
+        EraseRefused {
+            name: true,
+            reauth: None,
+        }
+    } else {
+        match crate::admin_auth::confirm(&state, &who, field("password"), field("assertion"), lang)
+            .await
+        {
+            Confirmed::Yes => EraseRefused::default(),
+            Confirmed::Answer(answer) => return answer,
+            Confirmed::No(why) => EraseRefused {
+                name: false,
+                reauth: Some(why),
+            },
+        }
+    };
+    if refused.any() {
+        return match render_find_page(&state, device, None, refused, &who, lang).await {
+            Ok(page) => (StatusCode::BAD_REQUEST, page).into_response(),
             Err(err) => db_error(id, err, lang),
         };
     }
-    let event = ("device_wipe_queued", device.name.as_str());
-    send(&state, id, &admin, "wipe", event, back_to_actions(id), lang).await
+    let admin = &who.admin;
+    match queue_command(&state, id, "wipe", admin).await {
+        Ok(true) => {
+            security::record_security_event(
+                &state.db,
+                "device_wipe_queued",
+                Some(&admin.username),
+                None,
+                Some(security::Detail::facts(device.name.as_str())),
+            )
+            .await;
+            let told = crate::parent_events::erase_sent(id, &device.name, admin.name(), Utc::now());
+            crate::parent_events::raise_logged(&state, &told).await;
+            Redirect::to(&back_to_actions(id)).into_response()
+        }
+        Ok(false) => crate::i18n::error(lang, StatusCode::NOT_FOUND, "error.device_not_found"),
+        Err(err) => {
+            tracing::error!(device_id = id, %err, "can't queue the erase");
+            crate::i18n::error(
+                lang,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "error.command_send",
+            )
+        }
+    }
 }
 
 #[cfg(test)]

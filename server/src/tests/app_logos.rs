@@ -626,7 +626,7 @@ async fn the_pages_show_the_logos() {
             Method::POST,
             &format!("/devices/{lily}/delete"),
             Some(&cookie),
-            &[],
+            &[("password", super::ADMIN_PASSWORD)],
         )
         .await;
     assert!(res.status.is_redirection());

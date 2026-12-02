@@ -1045,6 +1045,11 @@ struct AdvancedTemplate {
     /// A refused rename: what was typed and why (the row opens, the reason under the field).
     name_refusal: Option<(String, &'static str)>,
     max_name: usize,
+    /// Remove Phone… refused (the password or passkey didn't prove the parent): the reason, the confirm open.
+    delete_refusal: Option<String>,
+    /// Remove Phone…'s re-auth fields (`partials/reauth_passkey.html`): a passkey for this host, passkey-only.
+    passkey_reauth: bool,
+    passkey_only: bool,
 }
 crate::i18n::words!(AdvancedTemplate);
 
@@ -1072,20 +1077,46 @@ pub async fn view_advanced(
     State(state): State<AppState>,
     lang: Lang,
     Path(id): Path<i64>,
+    who: crate::admin_auth::Who,
     Query(query): Query<std::collections::HashMap<String, String>>,
 ) -> Response {
-    advanced_page(&state, lang, id, &query, StatusCode::OK, None).await
+    advanced_page(
+        &state,
+        lang,
+        id,
+        &query,
+        StatusCode::OK,
+        Refusal::None,
+        &who,
+    )
+    .await
 }
 
-/// Advanced, rendered with [status]; [name_refusal] a refused rename's typed name and reason.
-async fn advanced_page(
+/// A form on Advanced that was refused, rendered into the page.
+pub(crate) enum Refusal {
+    None,
+    /// A rename: the typed name and why.
+    Name(String, &'static str),
+    /// Remove Phone…'s re-auth: why, worded.
+    Delete(String),
+}
+
+/// Advanced, rendered with [status] and a refused form's reason ([Refusal]).
+pub(crate) async fn advanced_page(
     state: &AppState,
     lang: Lang,
     id: i64,
     query: &std::collections::HashMap<String, String>,
     status: StatusCode,
-    name_refusal: Option<(String, &'static str)>,
+    refusal: Refusal,
+    who: &crate::admin_auth::Who,
 ) -> Response {
+    let (name_refusal, delete_refusal) = match refusal {
+        Refusal::None => (None, None),
+        Refusal::Name(typed, why) => (Some((typed, why)), None),
+        Refusal::Delete(why) => (None, Some(why)),
+    };
+    let (passkey_reauth, passkey_only) = who.passkey_flags(&state.db).await;
     let state = state.clone();
     let device = match load_device(&state, id).await {
         Ok(device) => device,
@@ -1159,6 +1190,9 @@ async fn advanced_page(
             AdvancedTemplate {
                 lang,
                 name_refusal,
+                delete_refusal,
+                passkey_reauth,
+                passkey_only,
                 max_name: crate::handlers::devices::MAX_DEVICE_NAME_CHARS,
                 who: crate::handlers::devices::BandAvatar::of(&device),
                 title: format!("{} · {}", t(lang, "device.page.advanced"), device.name),
@@ -1217,6 +1251,7 @@ pub async fn rename_device(
     State(state): State<AppState>,
     lang: Lang,
     Path(id): Path<i64>,
+    who: crate::admin_auth::Who,
     Form(form): Form<RenameForm>,
 ) -> Response {
     let name = form.name.trim();
@@ -1234,7 +1269,8 @@ pub async fn rename_device(
             id,
             &std::collections::HashMap::new(),
             StatusCode::BAD_REQUEST,
-            Some((typed, why)),
+            Refusal::Name(typed, why),
+            &who,
         )
         .await;
     }
