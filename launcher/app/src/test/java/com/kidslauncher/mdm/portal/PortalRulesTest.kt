@@ -162,12 +162,20 @@ class PortalRulesTest {
     fun `the window's opening and its end from the main process`() {
         val t = 1_794_000_000_000L
         val min = 60_000L
-        // Low 1: the start names the snapshot's opening, fresh, not yet taken.
-        assertTrue(portalWindowStarts(t, t, t + 500, sessionWritten = false))
-        assertEquals(false, portalWindowStarts(t - 30_000, t, t + 500, sessionWritten = false)) // a dead card, a newer snapshot
-        assertEquals(false, portalWindowStarts(0L, t, t + 500, sessionWritten = false)) // no opening named (a forward's stray)
-        assertEquals(false, portalWindowStarts(t, t, t + 500, sessionWritten = true)) // already taken (restored, recreated)
-        assertEquals(false, portalWindowStarts(t, t, t + 61_000, sessionWritten = false)) // stale
+        // Low 1: the start names the snapshot's opening, fresh; the snapshot is taken once.
+        assertTrue(portalWindowStarts(t, t, t + 500))
+        assertEquals(false, portalWindowStarts(0L, t, t + 500)) // no opening named (a forward's stray)
+        assertEquals(false, portalWindowStarts(t, t, t + 61_000)) // stale
+        val dir = kotlin.io.path.createTempDirectory("portal").toFile()
+        try {
+            val snap = PortalSnapshot(openedMs = t, kind = "sign_in", start = "vibb", approved = "none", url = "http://x", minutes = 10, filterOn = false)
+            PortalFiles.write(PortalFiles.snapshot(dir), PortalJson.encodeToString(PortalSnapshot.serializer(), snap))
+            assertNull(PortalFiles.takeSnapshot(dir, t - 30_000, t + 500)) // a dead card's old opening: left to its own window
+            assertEquals(snap, PortalFiles.takeSnapshot(dir, t, t + 500))
+            assertNull(PortalFiles.takeSnapshot(dir, t, t + 600)) // taken (a restored or recreated window)
+        } finally {
+            dir.deleteRecursively()
+        }
         // Low 2: when it's due, and the time a late window writes.
         assertEquals(t + 10 * min, portalDueMs(t, 10, null))
         assertEquals(t + 30 * min, portalDueMs(t, 10, t + 30 * min))
@@ -185,6 +193,13 @@ class PortalRulesTest {
         assertNull(portalDue(file(pauseEnd = t + 60 * min), t + 30 * min, 10, pauseOn = true, closeAll = false))
         assertEquals(PortalDue(t + 30 * min, "closed_by_vibb"), portalDue(file(pauseEnd = t + 60 * min), t + 30 * min, 10, pauseOn = false, closeAll = false))
         assertEquals(PortalDue(t + 60 * min, "closed_by_vibb"), portalDue(file(pauseEnd = t + 60 * min), t + 61 * min, 10, pauseOn = true, closeAll = false))
+        // Code QA L1: the session's own minutes, whatever the policy says now (the policy's only for a file without them).
+        val own = file().copy(minutes = 30)
+        assertNull(portalDue(own, t + 20 * min, 10, pauseOn = false, closeAll = false))
+        assertEquals(PortalDue(t + 30 * min, "timeout"), portalDue(own, t + 31 * min, 10, pauseOn = false, closeAll = false))
+        assertTrue(sessionOpen(own, t + 20 * min, 10))
+        assertEquals(t + 30 * min, sessionDueMs(own, 10))
+        assertEquals(t + 10 * min, sessionDueMs(file(), 10))
         // The lock and Part A off: any window opened before the close, at the close.
         assertEquals(PortalDue(t + 2 * min, "closed_by_vibb"), portalDue(file(), t + 2 * min, 10, pauseOn = false, closeAll = true))
         assertNull(portalDue(file(), t - 1_000, 10, pauseOn = false, closeAll = true))

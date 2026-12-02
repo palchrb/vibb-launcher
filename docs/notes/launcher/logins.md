@@ -37,9 +37,9 @@ Part B's link gate and login window are design 119 (`docs/design/119-chrome-only
   right after `preparePortalProcess()` (`WebView.setDataDirectorySuffix("portal")`), so nothing of the main process's
   start-up runs there and no preference is read. The window reads the snapshot `noBackupFilesDir/portal/state.json`
   (written by the entry right before the start; taken once, by the start that names its opening - pure
-  `portalWindowStarts`, §6dc's Low 1: the start intent's `EXTRA_OPENED_MS` equals the snapshot's, the snapshot is under
-  60 s old, and no window has written that opening's session yet; a window restored from a dead Recents card, or
-  recreated, finishes and its card goes), binds the process to the network
+  `portalWindowStarts`, §6dc's Low 1: the start intent's `EXTRA_OPENED_MS` equals the snapshot's and the snapshot is
+  under 60 s old; the window then consumes it (`PortalFiles.takeSnapshot` deletes it, and only the delete that succeeds
+  takes it); a window restored from a dead Recents card, or recreated, finishes and its card goes), binds the process to the network
   (`bindProcessToNetwork`), writes `sessions/<opened_ms>.json` at its start and end, and tells the main process by an
   explicit broadcast to the non-exported `PortalSessionReceiver`. A window opened in a pause writes the pause's end into
   its session file, so it holds the one-window slot until then, not 11 minutes (code QA M2). Vibb One tells the window to close
@@ -117,12 +117,15 @@ Part B's link gate and login window are design 119 (`docs/design/119-chrome-only
   minutes of Home), so the window's 1 s tick stops and Vibb One's close broadcast is held until it runs again. The main
   process ends it: `prepareOpening` arms one alarm (`PortalDueReceiver`, not exported, main process;
   `setExactAndAllowWhileIdle` with `USE_EXACT_ALARM`, else `setAndAllowWhileIdle`, as `TimeRuleAlarm`) at the opening's
-  end (pure `portalDueMs`: its minutes, a pause window's pause end) plus 5 s, so a running window ends itself first with
-  its line; and every `closeWindow` (the lock, Part A off, a pause's end) is checked 5 s after it is sent.
-  `PortalRuntime.endDue` writes each open session that is due (pure `portalDue`) closed - `timeout` at
+  end (pure `portalDueMs`: its minutes, a pause window's pause end) plus 5 s, counted from the opening's
+  `elapsedRealtime` (the snapshot's `openedElapsed`, which the window's own minutes count from too), so a running window
+  ends itself first with its line; and every `closeWindow` (the lock, Part A off, a pause's end) is checked 5 s after it is sent.
+  Each session file carries its opening's `minutes` (the snapshot's), so both processes count to the same end whatever
+  the policy says later. `PortalRuntime.endDue` writes each open session that is due (pure `portalDue`) closed - `timeout` at
   `openedMs + minutes`, `closed_by_vibb` at the pause's end or the close, `lost` when `:portal` is already gone -, then
   kills `:portal` (`Process.killProcess`, same uid) and removes the window's Recents card (`appTasks`), only when no
-  other session is open and no start is in its 5 s (the main process's side of `liveWindows`), and folds. A window
+  other session is open and no start is in its 5 s (the main process's side of `liveWindows`), folds, and arms the
+  alarm again for the earliest session still open (the minutes raised, a clock step, a late alarm). A window
   that runs again past its time writes `closedMs` at that time, not now (pure `portalClosedAt`). Not reached while
   frozen: validation and Vibb's check (no main-process end can dismiss the window's `CaptivePortal` or keep the reopen's
   record) - such a window ends at its minutes, `timeout`, or as soon as it runs again.

@@ -318,7 +318,9 @@ object PortalRuntime {
         val snapshot = snapshotFor(context, kind, start, approved, url, recordedSite, ssid, userAgent)
         writeSnapshot(context, snapshot)
         if (kind == PortalKind.SIGN_IN) spend(context, net)
-        armDue(context, portalDueMs(snapshot.openedMs, snapshot.minutes, snapshot.pauseEndMs))
+        // From the opening's elapsed start, as the window's own minutes (code QA L2): the window always ends first.
+        val dueMs = portalDueMs(snapshot.openedMs, snapshot.minutes, snapshot.pauseEndMs)
+        armDue(context, snapshot.openedElapsed + (dueMs - snapshot.openedMs) + DUE_GRACE_MS)
         return snapshot.openedMs
     }
 
@@ -326,15 +328,14 @@ object PortalRuntime {
     private var lastStart = 0L
 
     /**
-     * §6dc's Low 2: the opening's end from the main process, [DUE_GRACE_MS] after [dueMs] (wall ms) - a window in the
-     * background is frozen by Android's app freezer and its own 1 s timer stops. Exact and while idle with
-     * `USE_EXACT_ALARM`, as `TimeRuleAlarm` and the torch. One alarm: one window at a time, and [endDue] ends every
-     * open session that is due, so a newer opening's alarm replaces it.
+     * §6dc's Low 2: the opening's end from the main process at [at] (`elapsedRealtime`, [DUE_GRACE_MS] after the
+     * opening's due time) - a window in the background is frozen by Android's app freezer and its own 1 s timer stops.
+     * Exact and while idle with `USE_EXACT_ALARM`, as `TimeRuleAlarm` and the torch. One alarm: one window at a time,
+     * [endDue] ends every open session that is due and re-arms for the earliest one still open.
      */
-    private fun armDue(context: Context, dueMs: Long) {
+    private fun armDue(context: Context, at: Long) {
         try {
             val alarms = context.getSystemService(AlarmManager::class.java) ?: return
-            val at = SystemClock.elapsedRealtime() + (dueMs - System.currentTimeMillis()).coerceAtLeast(0L) + DUE_GRACE_MS
             if (alarms.canScheduleExactAlarms()) {
                 alarms.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, dueIntent(context))
             } else {
@@ -358,7 +359,9 @@ object PortalRuntime {
      * itself. The file is written first; then `:portal` is ended and its Recents card removed, but only when no other
      * session is still open and no start is in flight ([START_GRACE_MS]) - the main process's side of the live-window
      * count (code QA L3): a newer window in the same process stays. With `:portal` gone already the outcome is `lost`.
-     * Then folded and reported, as [PortalSessionReceiver]. Off the main thread.
+     * Then folded and reported, as [PortalSessionReceiver]. Each session counts to its own minutes (code QA L1), and the
+     * alarm is armed again for the earliest session still open (the minutes raised, a clock step, a late alarm). Off the
+     * main thread.
      */
     @Synchronized
     fun endDue(context: Context, atMs: Long, closeAll: Boolean) {
@@ -373,14 +376,18 @@ object PortalRuntime {
                 PortalFiles.writeSession(noBackup, file.copy(closedMs = due.closedMs, outcome = if (running) due.outcome else "lost"))
                 ended++
             }
-            if (ended == 0) return
-            val now = System.currentTimeMillis()
-            val starting = lastStart != 0L && SystemClock.elapsedRealtime() - lastStart < START_GRACE_MS
-            val open = PortalFiles.readSessions(noBackup).any { sessionOpen(it, now, minutes) }
-            if (!starting && !open) endPortal(context)
-            Log.i(LOG_TAG, "ended $ended window(s) from the main process${if (open || starting) ", another still open" else ""}")
-            fold(context)
-            com.kidslauncher.mdm.push.SyncRunner.request(context, "portal_session")
+            if (ended > 0) {
+                val now = System.currentTimeMillis()
+                val starting = lastStart != 0L && SystemClock.elapsedRealtime() - lastStart < START_GRACE_MS
+                val open = PortalFiles.readSessions(noBackup).any { sessionOpen(it, now, minutes) }
+                if (!starting && !open) endPortal(context)
+                Log.i(LOG_TAG, "ended $ended window(s) from the main process${if (open || starting) ", another still open" else ""}")
+                fold(context)
+                com.kidslauncher.mdm.push.SyncRunner.request(context, "portal_session")
+            }
+            PortalFiles.readSessions(noBackup).filter { it.closedMs == null }.minOfOrNull { sessionDueMs(it, minutes) }?.let { dueMs ->
+                armDue(context, SystemClock.elapsedRealtime() + (dueMs - System.currentTimeMillis()).coerceAtLeast(0L) + DUE_GRACE_MS)
+            }
         } catch (e: Exception) {
             Log.w(LOG_TAG, "Couldn't end a due window: ${e.javaClass.simpleName}")
         }
@@ -562,8 +569,11 @@ object PortalRuntime {
         val policy = policy()
         val decision = runCatching { currentPolicyDecision().policy }.getOrNull()
         val pause = RestrictionsPause.isActive()
+        // Both clocks read together: the opening's one start (code QA L2).
+        val openedMs = System.currentTimeMillis()
+        val openedElapsed = SystemClock.elapsedRealtime()
         return PortalSnapshot(
-            openedMs = System.currentTimeMillis(),
+            openedMs = openedMs,
             kind = kind.wire,
             start = start,
             approved = approved,
@@ -577,6 +587,7 @@ object PortalRuntime {
             blocklistPath = File(context.filesDir, "dns_blocklist.tsv").absolutePath,
             spotify = runCatching { com.kidslauncher.mdm.music.musicSpotify(decision?.music) }.getOrDefault(false),
             serverCheckUrl = serverCheckUrl(),
+            openedElapsed = openedElapsed,
         )
     }
 
@@ -593,7 +604,7 @@ object PortalRuntime {
         for (file in PortalFiles.readSessions(noBackup)) {
             if (sessionOpen(file, now, policy.minutes)) continue
             val ended = if (file.closedMs == null) {
-                file.copy(closedMs = file.pauseEndMs ?: (file.openedMs + policy.minutes * 60_000L), outcome = file.outcome ?: "lost")
+                file.copy(closedMs = sessionDueMs(file, policy.minutes), outcome = file.outcome ?: "lost")
             } else {
                 file
             }

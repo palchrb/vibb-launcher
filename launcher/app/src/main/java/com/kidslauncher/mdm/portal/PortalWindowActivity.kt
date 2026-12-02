@@ -90,7 +90,9 @@ class PortalWindowActivity : ComponentActivity() {
     private var portal: CaptivePortal? = null
     private var webView: WebView? = null
     private val handler = Handler(Looper.getMainLooper())
-    private val startedAt = SystemClock.elapsedRealtime()
+    /** Where the window's minutes count from: the opening's `elapsedRealtime` (the snapshot's, the main process's alarm
+     * counts from it too, code QA L2); this instance's creation only for a snapshot without it. */
+    private var since = SystemClock.elapsedRealtime()
 
     /** The navigation state, guarded by itself: `shouldInterceptRequest` runs off the main thread. */
     private val lock = Any()
@@ -146,22 +148,17 @@ class PortalWindowActivity : ComponentActivity() {
         // Code QA L4: no window lives in this process, so a session file still open is a window killed with its process
         // (a backgrounded window, for memory): it ends `lost` now, not at its minutes' end.
         if (liveWindows.get() == 0) closeOrphans()
-        val snap = PortalFiles.readSnapshot(noBackupFilesDir)
         val net = intent.getParcelableExtra(ConnectivityManager.EXTRA_NETWORK, Network::class.java)
-        // A snapshot is for one opening, written right before the start, and taken once by the start that names it
-        // (§6dc's Low 1): a window restored from a dead Recents card carries its own old opening, a recreated one finds
-        // its session written, a stale snapshot opens nothing. Such a window finishes, and its card goes with it.
-        val starts = snap != null && portalWindowStarts(
-            intent.getLongExtra(EXTRA_OPENED_MS, 0L),
-            snap.openedMs,
-            System.currentTimeMillis(),
-            PortalFiles.session(noBackupFilesDir, snap.openedMs).exists(),
-        )
-        if (snap == null || net == null || !starts) {
+        // A snapshot is for one opening, written right before the start, and taken - consumed - once by the start that
+        // names it (§6dc's Low 1): a window restored from a dead Recents card carries its own old opening, a recreated
+        // one finds it taken, a stale one opens nothing. Such a window finishes, and its card goes with it.
+        val snap = if (net == null) null else PortalFiles.takeSnapshot(noBackupFilesDir, intent.getLongExtra(EXTRA_OPENED_MS, 0L), System.currentTimeMillis())
+        if (snap == null || net == null) {
             finish()
             return
         }
         snapshot = snap
+        snap.openedElapsed.takeIf { it in 1..SystemClock.elapsedRealtime() }?.let { since = it }
         kind = PortalKind.of(snap.kind) ?: PortalKind.SIGN_IN
         network = net
         portal = intent.getParcelableExtra(ConnectivityManager.EXTRA_CAPTIVE_PORTAL, CaptivePortal::class.java)
@@ -279,7 +276,7 @@ class PortalWindowActivity : ComponentActivity() {
     private val tick = object : Runnable {
         override fun run() {
             if (ended) return
-            val elapsed = SystemClock.elapsedRealtime() - startedAt
+            val elapsed = SystemClock.elapsedRealtime() - since
             val outcome = portalClose(
                 CloseInput(
                     kind = kind,
@@ -564,6 +561,7 @@ class PortalWindowActivity : ComponentActivity() {
                     approved = snapshot.approved,
                     kind = snapshot.kind,
                     pauseEndMs = snapshot.pauseEndMs,
+                    minutes = snapshot.minutes,
                 ),
             )
         } catch (e: Exception) {
