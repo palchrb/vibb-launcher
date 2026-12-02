@@ -468,9 +468,11 @@ Pure rules in `places/GpsVsPlan.kt` (`GpsVsTest`), store `places/GpsVs.kt`; phon
   design 134's), each judged by a later attempt's fresh fix (`gps|wifi|both|neither`; positions in memory only).
 - D4: a Wi-Fi fix surely outside the connected router's zone counts `router_disagreed` (once an attempt, never
   `wifi_disagreed`).
-- The extras fallback: 20 GPS streams in a row with no counted fix (`uncounted_streams`) switch 145's D1/D3 off
-  (`keepBetter`/`attemptKeep` `extras = false`) until a counted fix; logged `gps extras absent|back`.
-- The passive feed and the kept slot go through 145's keep against a reported link fix the router still holds
-  (`passiveRefusal`, `zones-and-power.md`).
+- The extras fallback: 20 GPS streams in a row in which no fix carries the `satellites` key (`uncounted_streams`; a
+  `0` carries it) switch 145's D1/D3 off (`keepBetter`/`attemptKeep` `extras = false`) until one does; logged
+  `gps extras absent|back`.
+- D4 counts only outside every zone the router links.
+- The passive feed, the kept slot and the last-known fallback go through 145's keep where the router holds the
+  reported fix's zone (`passiveRefusal`, `zones-and-power.md`).
 - Counters in CE prefs `gps_vs`; all of it cleared with the table. Dump: `dumpsys activity service
   me.vibb.launcher/com.kidslauncher.mdm.server.CommandListenerService gps-vs`.

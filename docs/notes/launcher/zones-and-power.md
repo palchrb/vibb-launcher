@@ -211,10 +211,12 @@ Moved from launcher/CLAUDE.md on 2026-11-01.
   64 §4.3). A kept fix logs `ZoneWatch: Passive fix kept provider= sig= age=` (`sig` = `WifiPlaces.signal`; no coordinates; 2026-11-23).
   Design 145 D7: with the network provider off no `fused` fix is kept (GNSS only, its satellite extras stripped), and
   never an echo of our own GPS stream (`WifiPlaces.ownEchoNow`) - logged `Passive fix dropped reason=fused|own`.
-  Design 146 §11: against the reported `link` Wi-Fi fix whose zone the connected router still holds, 145's keep decides
-  (`passiveRefusal` -> `keepBetter`): an uncounted or weak `gps` fix is not kept (`reason=nosat|weak|accuracy sig=`,
-  `passive_held`), and each sync with zones drops a kept fix the rule refuses now before a `KEPT` beat or a crossing
-  could promote it (`WifiPlaces.keptRefused`, `LocateCommands.dropKept`; `Kept fix dropped reason=`).
+  Design 146 §11: where the connected router holds the reported fix's zone, 145's keep decides (`passiveRefusal` ->
+  `keepBetter`; against a reported link fix with its persisted support, `vibb_supported`; against any other reported
+  fix D1; connection unreadable: D1 against a link fix): an uncounted or weak `gps` fix is not kept
+  (`reason=nosat|weak|accuracy sig=`, `passive_held`). Each sync with zones drops a kept fix the rule refuses now
+  before a `KEPT` beat or a crossing could promote it (`WifiPlaces.keptRefused`, `LocateCommands.dropKept`); the
+  last-known fallback (`lastKnownRefused`) and the shutdown's record (`newestKnownChecked`) take the same rule.
 - **The heartbeat** (`heartbeatDue` through `syncLocationAction`, in `currentLocationReport` with zones and no
   command): due when the served interval passed since the last heartbeat (`ZoneWatch.lastBeatMs`, CE prefs
   `last_beat_ms`; the clock set back counts as due); due, it reports the kept slot's fix when it is not yet reported and
