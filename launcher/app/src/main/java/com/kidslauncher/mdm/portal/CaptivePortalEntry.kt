@@ -149,7 +149,7 @@ class CaptivePortalEntry : UIObjectActivity() {
             leaving = true
             // Code QA L2: a window started meanwhile (the auto-open) holds the slot - brought forward instead.
             startActivity(
-                if (opened != null) PortalRuntime.windowIntent(this@CaptivePortalEntry, net, portal) else PortalRuntime.forwardIntent(this@CaptivePortalEntry),
+                if (opened != null) PortalRuntime.windowIntent(this@CaptivePortalEntry, net, portal, opened) else PortalRuntime.forwardIntent(this@CaptivePortalEntry),
             )
             finish()
         }

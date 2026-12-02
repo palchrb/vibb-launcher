@@ -157,6 +157,54 @@ class PortalRulesTest {
         }
     }
 
+    /** §6dc's Low 1 and Low 2: a window takes only its own opening; the main process ends a window that can't. */
+    @Test
+    fun `the window's opening and its end from the main process`() {
+        val t = 1_794_000_000_000L
+        val min = 60_000L
+        // Low 1: the start names the snapshot's opening, fresh; the snapshot is taken once.
+        assertTrue(portalWindowStarts(t, t, t + 500))
+        assertEquals(false, portalWindowStarts(0L, t, t + 500)) // no opening named (a forward's stray)
+        assertEquals(false, portalWindowStarts(t, t, t + 61_000)) // stale
+        val dir = kotlin.io.path.createTempDirectory("portal").toFile()
+        try {
+            val snap = PortalSnapshot(openedMs = t, kind = "sign_in", start = "vibb", approved = "none", url = "http://x", minutes = 10, filterOn = false)
+            PortalFiles.write(PortalFiles.snapshot(dir), PortalJson.encodeToString(PortalSnapshot.serializer(), snap))
+            assertNull(PortalFiles.takeSnapshot(dir, t - 30_000, t + 500)) // a dead card's old opening: left to its own window
+            assertEquals(snap, PortalFiles.takeSnapshot(dir, t, t + 500))
+            assertNull(PortalFiles.takeSnapshot(dir, t, t + 600)) // taken (a restored or recreated window)
+        } finally {
+            dir.deleteRecursively()
+        }
+        // Low 2: when it's due, and the time a late window writes.
+        assertEquals(t + 10 * min, portalDueMs(t, 10, null))
+        assertEquals(t + 30 * min, portalDueMs(t, 10, t + 30 * min))
+        assertEquals(t + 10 * min, portalClosedAt("timeout", t + 12 * min, t, 10, null))
+        assertEquals(t + 20 * min, portalClosedAt("closed_by_vibb", t + 25 * min, t, 10, t + 20 * min))
+        assertEquals(t + 5 * min, portalClosedAt("closed_by_vibb", t + 5 * min, t, 10, t + 20 * min))
+        assertEquals(t + 5 * min, portalClosedAt("passes", t + 5 * min, t, 10, null))
+        fun file(closed: Boolean = false, pauseEnd: Long? = null) = PortalSessionFile(
+            openedMs = t, closedMs = if (closed) t + min else null, start = "vibb", approved = "none", kind = "sign_in", pauseEndMs = pauseEnd,
+        )
+        assertNull(portalDue(file(), t + 9 * min, 10, pauseOn = false, closeAll = false))
+        assertEquals(PortalDue(t + 10 * min, "timeout"), portalDue(file(), t + 10 * min + 5_000, 10, pauseOn = false, closeAll = false))
+        assertNull(portalDue(file(closed = true), t + 20 * min, 10, pauseOn = false, closeAll = true))
+        // A pause window: no minutes while its pause lasts; ends at the pause's end, or when the pause is cleared early.
+        assertNull(portalDue(file(pauseEnd = t + 60 * min), t + 30 * min, 10, pauseOn = true, closeAll = false))
+        assertEquals(PortalDue(t + 30 * min, "closed_by_vibb"), portalDue(file(pauseEnd = t + 60 * min), t + 30 * min, 10, pauseOn = false, closeAll = false))
+        assertEquals(PortalDue(t + 60 * min, "closed_by_vibb"), portalDue(file(pauseEnd = t + 60 * min), t + 61 * min, 10, pauseOn = true, closeAll = false))
+        // Code QA L1: the session's own minutes, whatever the policy says now (the policy's only for a file without them).
+        val own = file().copy(minutes = 30)
+        assertNull(portalDue(own, t + 20 * min, 10, pauseOn = false, closeAll = false))
+        assertEquals(PortalDue(t + 30 * min, "timeout"), portalDue(own, t + 31 * min, 10, pauseOn = false, closeAll = false))
+        assertTrue(sessionOpen(own, t + 20 * min, 10))
+        assertEquals(t + 30 * min, sessionDueMs(own, 10))
+        assertEquals(t + 10 * min, sessionDueMs(file(), 10))
+        // The lock and Part A off: any window opened before the close, at the close.
+        assertEquals(PortalDue(t + 2 * min, "closed_by_vibb"), portalDue(file(), t + 2 * min, 10, pauseOn = false, closeAll = true))
+        assertNull(portalDue(file(), t - 1_000, 10, pauseOn = false, closeAll = true))
+    }
+
     private fun grantsOf(o: JsonObject) = PortalGrants(
         date = o.str("date")!!,
         left = o.getValue("left").jsonPrimitive.int,

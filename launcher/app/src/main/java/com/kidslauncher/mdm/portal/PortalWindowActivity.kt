@@ -79,7 +79,8 @@ private const val LISTS_FAILED = 2
  *   judged at its commit in `onPageStarted`. Not seen by these hooks (§7): a sub-resource's redirect target, WebSockets,
  *   WebRTC, an app-like site's in-page moves, the parent's own DNS upstream. Service workers are off.
  * - Closes ([portalClose]): `validated` (with `reportCaptivePortalDismissed()`) or `passes` for a sign-in, `lost`,
- *   `closed`, `closed_by_vibb` (Vibb One's "close now", a pause's end), `timeout`.
+ *   `closed`, `closed_by_vibb` (Vibb One's "close now", a pause's end), `timeout`. A background window the app freezer
+ *   holds can't: the main process ends it on time ([PortalRuntime.endDue], §6dc's Low 2).
  */
 class PortalWindowActivity : ComponentActivity() {
     private lateinit var binding: ActivityPortalWindowBinding
@@ -89,7 +90,9 @@ class PortalWindowActivity : ComponentActivity() {
     private var portal: CaptivePortal? = null
     private var webView: WebView? = null
     private val handler = Handler(Looper.getMainLooper())
-    private val startedAt = SystemClock.elapsedRealtime()
+    /** Where the window's minutes count from: the opening's `elapsedRealtime` (the snapshot's, the main process's alarm
+     * counts from it too, code QA L2); this instance's creation only for a snapshot without it. */
+    private var since = SystemClock.elapsedRealtime()
 
     /** The navigation state, guarded by itself: `shouldInterceptRequest` runs off the main thread. */
     private val lock = Any()
@@ -145,14 +148,17 @@ class PortalWindowActivity : ComponentActivity() {
         // Code QA L4: no window lives in this process, so a session file still open is a window killed with its process
         // (a backgrounded window, for memory): it ends `lost` now, not at its minutes' end.
         if (liveWindows.get() == 0) closeOrphans()
-        val snap = PortalFiles.readSnapshot(noBackupFilesDir)
         val net = intent.getParcelableExtra(ConnectivityManager.EXTRA_NETWORK, Network::class.java)
-        // A snapshot is for one opening, written right before the start; a stale one (a restarted activity) opens nothing.
-        if (snap == null || net == null || System.currentTimeMillis() - snap.openedMs !in 0..60_000L) {
+        // A snapshot is for one opening, written right before the start, and taken - consumed - once by the start that
+        // names it (§6dc's Low 1): a window restored from a dead Recents card carries its own old opening, a recreated
+        // one finds it taken, a stale one opens nothing. Such a window finishes, and its card goes with it.
+        val snap = if (net == null) null else PortalFiles.takeSnapshot(noBackupFilesDir, intent.getLongExtra(EXTRA_OPENED_MS, 0L), System.currentTimeMillis())
+        if (snap == null || net == null) {
             finish()
             return
         }
         snapshot = snap
+        snap.openedElapsed.takeIf { it in 1..SystemClock.elapsedRealtime() }?.let { since = it }
         kind = PortalKind.of(snap.kind) ?: PortalKind.SIGN_IN
         network = net
         portal = intent.getParcelableExtra(ConnectivityManager.EXTRA_CAPTIVE_PORTAL, CaptivePortal::class.java)
@@ -270,7 +276,7 @@ class PortalWindowActivity : ComponentActivity() {
     private val tick = object : Runnable {
         override fun run() {
             if (ended) return
-            val elapsed = SystemClock.elapsedRealtime() - startedAt
+            val elapsed = SystemClock.elapsedRealtime() - since
             val outcome = portalClose(
                 CloseInput(
                     kind = kind,
@@ -538,7 +544,10 @@ class PortalWindowActivity : ComponentActivity() {
                 noBackupFilesDir,
                 PortalSessionFile(
                     openedMs = snapshot.openedMs,
-                    closedMs = outcome?.let { System.currentTimeMillis() },
+                    // A window the app freezer held past its time ends at that time, not when it ran again (§6dc's Low 2).
+                    closedMs = outcome?.let {
+                        portalClosedAt(it, System.currentTimeMillis(), snapshot.openedMs, snapshot.minutes, snapshot.pauseEndMs)
+                    },
                     network = snapshot.network,
                     firstHost = host,
                     firstSite = first,
@@ -552,6 +561,7 @@ class PortalWindowActivity : ComponentActivity() {
                     approved = snapshot.approved,
                     kind = snapshot.kind,
                     pauseEndMs = snapshot.pauseEndMs,
+                    minutes = snapshot.minutes,
                 ),
             )
         } catch (e: Exception) {

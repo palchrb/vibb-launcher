@@ -348,6 +348,10 @@
         <receiver
             android:name=".portal.PortalSessionReceiver"
             android:exported="false" />
+        <!-- Design 102 rev 6, §6dc's Low 2: an opening's time is up - this app's own alarm, in the main process. -->
+        <receiver
+            android:name=".portal.PortalDueReceiver"
+            android:exported="false" />
         <!-- Kid Settings, a task of its own (design 111, 2026-11-17), as Kalender's, Meldinger's and the phone book's:
              in Recents as "Innstillinger" until Back, with Android's task animation on the tile, the swipe and Home.
              Opaque on the plain night ground (KidSettingsTheme: the window, the splash and the content one colour).
