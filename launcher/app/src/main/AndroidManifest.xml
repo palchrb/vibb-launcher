@@ -332,7 +332,8 @@
              network; Application.onCreate returns early there). Not exported: only the entry and the auto-open start it.
              Rev 6: a task of its own (NEW_TASK, the `.portal` affinity), so Home leaves it open and any way in brings it
              forward; in Recents while it lives (an excludeFromRecents task in the background is removed by Android as
-             unreachable once another task starts), gone from there when it finishes. -->
+             unreachable once another task starts), gone from there when it finishes. The kiosk's default lock-task
+             features keep Overview, so the card shows in everyday use too. -->
         <activity
             android:name=".portal.PortalWindowActivity"
             android:autoRemoveFromRecents="true"

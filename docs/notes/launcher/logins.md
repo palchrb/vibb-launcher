@@ -90,24 +90,34 @@ Part B's link gate and login window are design 119 (`docs/design/119-chrome-only
   when the connected Wi-Fi turns captive, `PortalRuntime` (main process, one decision at a time on its own thread)
   opens the window with no entry and no tap - only while Part A is on (the entry enabled), the screen on
   (`isInteractive`), Android's keyguard gone, no PIN lock, no time rule (`lockReason`, a pause doesn't lift it here),
-  no call (ours, the audio mode in a call, ringing or VoIP, or Telecom's `isInCall` when READ_PHONE_STATE is held -
-  it is self-granted only while calls are managed), no window open, and an approval that needs nobody (`pause`,
-  `none`, `grant` - a grant is taken). With the code required it never opens itself: the line and the notification
-  as before. Vibb's https check runs last; a pass spends the connection and opens nothing. **Once per connection**:
+  no call (ours; the audio mode in a call, ringing, VoIP, call screening or a redirect; Telecom's `isInCall` when
+  READ_PHONE_STATE is held - self-granted only while calls are managed, so without it a system dialer's vibrate-only
+  ring is not seen), no window open, and an approval that needs nobody: `pause` or `none` (code QA M2: a grant is
+  never used by itself, it stays for the kid's tap). With the code required it never opens itself: the line and the
+  notification as before. Vibb's https check runs last; a pass spends the connection and opens nothing. **Once per connection**:
   the prefs key `spent_connection` holds `<Network handle>@<boot count>`, written by every sign-in opening (auto or
   the kid's), so a window closed with Lukk, timed out or ended by the screen never comes back by itself on that
   connection; a reconnect is a new handle. Not met at detection (the screen off, the keyguard up): the next
-  `USER_PRESENT` (EXPORTED, a protected broadcast) or `SCREEN_ON` decides again, while still captive. Its session's
-  `start` is `vibb` (the server's `STARTS` unchanged). A start in the last 5 s counts as an open window
-  (`START_GRACE_MS`), so an auto-open and a tap on the line in the same second start one.
+  `USER_PRESENT` (EXPORTED, a protected broadcast), `SCREEN_ON` or the PIN lock's leave of LOCKED (a mode listener)
+  decides again while still captive, 1 s after it (`UNLOCK_SETTLE_MS`, code QA M1: the lock's Unlocked dispatched and
+  its leave's Home up first, so Home doesn't cover the window). Its session's `start` is `vibb` (the server's `STARTS`
+  unchanged). A start Android refused is silent: with no session of its `openedMs` after 5 s the connection is
+  unspent again ("auto-open not started", code QA L1).
+- **One window, every start** (code QA L2): `PortalRuntime.prepareOpening` (synchronized with the grants) re-reads one
+  window at a time and stamps the start before taking a grant and writing the snapshot; the entry that loses brings
+  the window forward instead. A start in the last 5 s counts as an open window (`START_GRACE_MS`). An open session
+  file counts only while `:portal` runs (`runningAppProcesses`, code QA L4), and a window created with no live window
+  in its process ends every still-open file `lost` (a window killed in the background for memory). The window counts
+  its live instances (`liveWindows`): only the last one unbinds the process from the network and ends `:portal` (code
+  QA L3: an ending window and the next one's new task share the process).
 - **The window's own task** (rev 6, §6db's Low 1 and Low 2): affinity `${applicationId}.portal`, a new opening
   `NEW_TASK | MULTIPLE_TASK` (`PortalRuntime.windowIntent`), every other way in `NEW_TASK` alone
   (`forwardIntent`: Android finds the task by component and brings it forward, no new instance). Home no longer ends
   it (it ends on validation, `passes`, its 10 minutes, Lukk/Back, the screen off, as before); the Wi-Fi page's
   window is reached from Home's line. In Recents as "Logg på Wi-Fi" while it lives (`autoRemoveFromRecents`):
   `excludeFromRecents` was dropped, since Android removes a background excluded task as unreachable when another
-  task starts (`RecentTasks`, "remove-hidden-task"). The kiosk's LOCKED features have no Recents, so the card shows
-  only in a pause. Lock task: Vibb's own package is allowlisted, so its new task starts in LOCKED mode as Kid
+  task starts (`RecentTasks`, "remove-hidden-task"). Overview is in the server's default lock-task features, so the
+  card shows in everyday kiosk use (gone only under the PIN lock, `featuresWhileLocked`). Lock task: Vibb's own package is allowlisted, so its new task starts in LOCKED mode as Kid
   Settings' and Dagen's do. `:portal` is unchanged.
 - **The report**: `captive_portal` (`CaptivePortalReport`: `handler` from `resolveActivity`, `parent_code_set`,
   the last 10 sessions), a full-report field.
@@ -115,7 +125,7 @@ Part B's link gate and login window are design 119 (`docs/design/119-chrome-only
   close, grants, open sessions, wifi rows, revisit; the window's manifest entry and its two intents), `LoginWindowsTest` (the shared `login_windows.json`), `ParentPinStoreTest` (the
   one-shot entry), `ServerTransportTest` (both configs, the tailnet fence, the DoH rule, the source scan).
 - **Checks owed**: `docs/testing/emulator.md` §6ap (E1-E7, E10-E13) with `scripts/fake-portal.py`, and the Jelly Star's
-  D-C1/D-C2; rev 6's rows A1-A8 (design 102, "Revision 6") on 14 and 16.
+  D-C1/D-C2; rev 6's rows A1-A9 (design 102, "Revision 6") on 14 and 16.
 
 ## Part B: Chrome only for logins (`logins/`, `server/BrowserConfig.kt`)
 

@@ -270,8 +270,9 @@ fun portalApprove(input: ApproveInput, pin: PinOutcome?): Approval = when {
  * The window opening by itself (design 102 rev 6; the owner, 2026-12-02: "iPhone og sånn åpner jo innloggingsvinduet
  * automatisk"): the connected Wi-Fi is captive ([captive]: `CAPTIVE_PORTAL`, not `VALIDATED`) and this connection
  * ([spent]: its `Network` handle with the boot count) hasn't had a window yet; the screen on and Android's keyguard
- * gone; no PIN lock, time rule or call; no window open; and the approval needs nobody ([portalApprove] without a code:
- * a pause, the requirement off, a grant). [passes] is Vibb's https check, `null` until it has run.
+ * gone; no PIN lock, time rule or call; no window open; and the approval needs nobody: a pause or the requirement off.
+ * [grantLeft] is read and never used (code QA M2: a grant stays for the kid's own tap). [passes] is Vibb's https
+ * check, `null` until it has run.
  */
 data class AutoOpenInput(
     val partOn: Boolean,
@@ -303,7 +304,7 @@ sealed interface AutoOpen {
     /** The network works: this connection is done, nothing opens. */
     data object Spent : AutoOpen
 
-    /** Open the window now, approved by `pause`, `none` or `grant`. */
+    /** Open the window now, approved by `pause` or `none`. */
     data class Open(val approved: String) : AutoOpen
 }
 
@@ -321,7 +322,7 @@ fun portalAutoOpen(input: AutoOpenInput): AutoOpen {
             windowOpen = false,
             requireCode = input.requireCode,
             pause = input.pause,
-            grantLeft = input.grantLeft,
+            grantLeft = false,
         ),
         null,
     )

@@ -1,5 +1,6 @@
 package com.kidslauncher.mdm.portal
 
+import android.app.ActivityManager
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.ComponentName
@@ -49,6 +50,9 @@ private const val KEY_SPENT = "spent_connection"
 /** Rev 6: a window started this recently counts as open, before its session file is written (an auto-open and a tap
  * on Home's line in the same second start one window). */
 private const val START_GRACE_MS = 5_000L
+
+/** Code QA M1: an unlock's auto-open waits this long, so Vibb's lock has left LOCKED and its leave's Home is up. */
+private const val UNLOCK_SETTLE_MS = 1_000L
 
 /** Android's own probe URL: the binderless start's first load, which the portal intercepts and redirects (§3.2). */
 const val ANDROID_PROBE_URL = "http://connectivitycheck.gstatic.com/generate_204"
@@ -121,17 +125,22 @@ object PortalRuntime {
         } catch (e: Exception) {
             Log.w(LOG_TAG, "Couldn't watch the Wi-Fi: ${e.javaClass.simpleName}")
         }
-        // Rev 6: a captive Wi-Fi found while the screen was off or locked opens its window at the next unlock. USER_PRESENT
-        // is SystemUI's, from its own uid, so EXPORTED (a protected broadcast: no app can send it; design 59's bug 1);
-        // SCREEN_ON covers a phone with no keyguard at all.
+        // Rev 6: a captive Wi-Fi found while the screen was off or locked opens its window at the next unlock - decided
+        // [UNLOCK_SETTLE_MS] after it, so Vibb's own lock has dispatched its Unlocked and its leave has brought Home first
+        // (code QA M1: this receiver is registered before PinLockRuntime's and ran ahead of it). USER_PRESENT is
+        // SystemUI's, from its own uid, so EXPORTED (a protected broadcast: no app can send it; design 59's bug 1);
+        // SCREEN_ON covers a phone with no keyguard at all; the lock's own leave of LOCKED is the third trigger.
         try {
             val wake = object : BroadcastReceiver() {
                 override fun onReceive(context: Context, intent: Intent) {
-                    if (intent.action == Intent.ACTION_USER_PRESENT || intent.action == Intent.ACTION_SCREEN_ON) autoOpenSoon("unlock")
+                    if (intent.action == Intent.ACTION_USER_PRESENT || intent.action == Intent.ACTION_SCREEN_ON) autoOpenAfterUnlock("unlock")
                 }
             }
             app.registerReceiver(wake, IntentFilter(Intent.ACTION_USER_PRESENT), Context.RECEIVER_EXPORTED)
             app.registerReceiver(wake, IntentFilter(Intent.ACTION_SCREEN_ON), Context.RECEIVER_NOT_EXPORTED)
+            com.kidslauncher.mdm.lock.PinLockRuntime.addModeListener {
+                if (!com.kidslauncher.mdm.lock.PinLockRuntime.chromeLocked) autoOpenAfterUnlock("the lock left")
+            }
         } catch (e: Exception) {
             Log.w(LOG_TAG, "Couldn't watch the unlock: ${e.javaClass.simpleName}")
         }
@@ -144,6 +153,8 @@ object PortalRuntime {
         if (now.captive) autoOpenSoon("captive")
     }
 
+    private val main by lazy { Handler(Looper.getMainLooper()) }
+
     /** Rev 6: one auto-open decision at a time, off the main thread (it may run Vibb's https check). */
     private val autoRunner = Executors.newSingleThreadExecutor { r -> Thread(r, "portal-auto").apply { isDaemon = true } }
 
@@ -151,6 +162,12 @@ object PortalRuntime {
         val app = appContext ?: return
         if (!wifiNow.captive) return
         autoRunner.execute { autoOpen(app, why) }
+    }
+
+    /** An unlock's decision, once the lock's leave and Home's start have landed (code QA M1). Main thread. */
+    private fun autoOpenAfterUnlock(why: String) {
+        if (!wifiNow.captive) return
+        main.postDelayed({ autoOpenSoon(why) }, UNLOCK_SETTLE_MS)
     }
 
     /** This Wi-Fi connection's key: the `Network` handle (a reconnect is a new one) with the boot count (netIds restart
@@ -182,12 +199,15 @@ object PortalRuntime {
         )
     }
 
-    /** A call on, ringing or a VoIP call: ours, the audio mode (no permission needed), or any call Telecom knows of
-     * (READ_PHONE_STATE is self-granted only while calls are managed); a refused read is yes. */
+    /**
+     * A call on, ringing or a VoIP call: ours; the audio mode (no permission needed: a call, a ring, VoIP, call
+     * screening, a call or VoIP redirect); and, while READ_PHONE_STATE is held (self-granted only while calls are
+     * managed), any call Telecom knows of - a refused read is yes. Without the permission only the audio mode tells, so
+     * a system dialer's vibrate-only ring is not seen.
+     */
     private fun inCall(context: Context): Boolean {
         if (com.kidslauncher.mdm.calls.OngoingCalls.hasLiveCall) return true
-        val mode = context.getSystemService(AudioManager::class.java)?.mode
-        if (mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_IN_COMMUNICATION || mode == AudioManager.MODE_RINGTONE) return true
+        if (context.getSystemService(AudioManager::class.java)?.mode in CALL_MODES) return true
         if (context.checkSelfPermission(android.Manifest.permission.READ_PHONE_STATE) != PackageManager.PERMISSION_GRANTED) return false
         return try {
             context.getSystemService(TelecomManager::class.java)?.isInCall != false
@@ -195,6 +215,15 @@ object PortalRuntime {
             true
         }
     }
+
+    private val CALL_MODES = setOf(
+        AudioManager.MODE_IN_CALL,
+        AudioManager.MODE_IN_COMMUNICATION,
+        AudioManager.MODE_RINGTONE,
+        AudioManager.MODE_CALL_SCREENING,
+        AudioManager.MODE_CALL_REDIRECT,
+        AudioManager.MODE_COMMUNICATION_REDIRECT,
+    )
 
     /** Rev 6 ([portalAutoOpen]): the captive connection's window, by itself, once. On [autoRunner]. */
     private fun autoOpen(app: Context, why: String) {
@@ -209,14 +238,19 @@ object PortalRuntime {
                 AutoOpen.Spent -> spend(app, net)
                 is AutoOpen.Open -> {
                     val ssid = wifiNow.takeIf { it.network == net }?.ssid
-                    prepareOpening(app, net, PortalKind.SIGN_IN, "vibb", s.approved, ANDROID_PROBE_URL, null, ssid, null)
-                    Handler(Looper.getMainLooper()).post {
+                    val opened = prepareOpening(app, net, PortalKind.SIGN_IN, "vibb", s.approved, ANDROID_PROBE_URL, null, ssid, null)
+                    if (opened == null) {
+                        Log.i(LOG_TAG, "auto-open ($why): a window started meanwhile")
+                        return
+                    }
+                    main.post {
                         try {
                             app.startActivity(windowIntent(app, net, null))
                         } catch (e: Exception) {
                             Log.w(LOG_TAG, "The auto-open's start failed: ${e.javaClass.simpleName}")
                         }
                     }
+                    main.postDelayed({ autoRunner.execute { checkStarted(app, net, opened) } }, START_GRACE_MS)
                 }
                 else -> Unit
             }
@@ -226,8 +260,31 @@ object PortalRuntime {
         }
     }
 
-    /** One opening's main-process half, off the main thread: a grant's opening taken (a killed window has used it), the
-     * snapshot written, a sign-in's connection spent (rev 6), the start stamped. The caller then starts [windowIntent]. */
+    /** Code QA L1: a background start Android refused is silent. No session of [openedMs] after [START_GRACE_MS] (an
+     * open file, or one already folded into the report): the connection isn't spent and no start holds the slot. An
+     * auto-open takes no grant (code QA M2), so nothing else is given back. */
+    private fun checkStarted(app: Context, net: Network, openedMs: Long) {
+        try {
+            val started = PortalFiles.session(app.noBackupFilesDir, openedMs).exists() || sessions(app).any { it.openedMs == openedMs }
+            if (started) return
+            synchronized(this) {
+                if (prefs(app).getString(KEY_SPENT, null) == connectionKey(net)) prefs(app).edit().remove(KEY_SPENT).apply()
+                lastStart = 0L
+            }
+            Log.w(LOG_TAG, "auto-open not started")
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "The auto-open's start check failed: ${e.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * One opening's main-process half, off the main thread, under this object's lock (code QA L2: the entry and the
+     * auto-open never both start a window; [take] and [grants] hold the same lock): one window at a time read again,
+     * the start stamped, a grant's opening taken (a killed window has used it), the snapshot written, a sign-in's
+     * connection spent (rev 6). The snapshot's `openedMs`, or `null` when a window is open or starting - the caller then
+     * brings it forward. The caller starts [windowIntent].
+     */
+    @Synchronized
     fun prepareOpening(
         context: Context,
         net: Network,
@@ -238,11 +295,14 @@ object PortalRuntime {
         recordedSite: String?,
         ssid: String?,
         userAgent: String?,
-    ) {
-        take(context, approved)
-        writeSnapshot(context, snapshotFor(context, kind, start, approved, url, recordedSite, ssid, userAgent))
-        if (kind == PortalKind.SIGN_IN) spend(context, net)
+    ): Long? {
+        if (windowOpen(context)) return null
         lastStart = SystemClock.elapsedRealtime()
+        take(context, approved)
+        val snapshot = snapshotFor(context, kind, start, approved, url, recordedSite, ssid, userAgent)
+        writeSnapshot(context, snapshot)
+        if (kind == PortalKind.SIGN_IN) spend(context, net)
+        return snapshot.openedMs
     }
 
     @Volatile
@@ -305,13 +365,22 @@ object PortalRuntime {
     }
 
     /** One window at a time (R3-L5): read from the session files, not from memory - and a start of the last few
-     * seconds whose window hasn't written its file yet (rev 6). */
+     * seconds whose window hasn't written its file yet (rev 6). An open file counts only while `:portal` runs (code QA
+     * L4: a window killed in the background for memory leaves its file open; the next window closes it as `lost`). */
     fun windowOpen(context: Context): Boolean {
         val started = lastStart
         if (started != 0L && SystemClock.elapsedRealtime() - started < START_GRACE_MS) return true
         val minutes = policy().minutes
         val now = System.currentTimeMillis()
-        return PortalFiles.readSessions(context.noBackupFilesDir).any { sessionOpen(it, now, minutes) }
+        return PortalFiles.readSessions(context.noBackupFilesDir).any { sessionOpen(it, now, minutes) } && portalRunning(context)
+    }
+
+    /** This app's `:portal` process is alive (our own processes are always listed). Can't tell is yes. */
+    private fun portalRunning(context: Context): Boolean = try {
+        context.getSystemService(ActivityManager::class.java)?.runningAppProcesses
+            ?.any { isPortalProcess(it.processName) } ?: true
+    } catch (e: Exception) {
+        true
     }
 
     /** The approval's inputs now (§3.2), but the network's and the check's, which the entry reads itself. */

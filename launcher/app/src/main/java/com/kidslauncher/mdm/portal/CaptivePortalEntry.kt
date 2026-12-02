@@ -142,12 +142,15 @@ class CaptivePortalEntry : UIObjectActivity() {
         val first = url ?: return refuse("network")
         lifecycleScope.launch {
             val ssid = PortalRuntime.wifi().takeIf { it.network == net }?.ssid
-            withContext(Dispatchers.IO) {
+            val opened = withContext(Dispatchers.IO) {
                 PortalRuntime.prepareOpening(applicationContext, net, kind, start, approved, first, record?.site, ssid ?: record?.ssid, userAgent)
             }
             if (isFinishing || isDestroyed) return@launch
             leaving = true
-            startActivity(PortalRuntime.windowIntent(this@CaptivePortalEntry, net, portal))
+            // Code QA L2: a window started meanwhile (the auto-open) holds the slot - brought forward instead.
+            startActivity(
+                if (opened != null) PortalRuntime.windowIntent(this@CaptivePortalEntry, net, portal) else PortalRuntime.forwardIntent(this@CaptivePortalEntry),
+            )
             finish()
         }
     }

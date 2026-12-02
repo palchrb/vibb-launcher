@@ -16,8 +16,9 @@ automatisk, burde ikke vi bare gjøre det og?"), launcher only, no server or con
 
 - **The window opens by itself** (pure `portalAutoOpen`, `login_rules.json`'s `auto_open` rows). When the connected
   Wi-Fi becomes `CAPTIVE_PORTAL`, Vibb opens the window with no tap, only if all of these hold:
-  - the approval needs nobody: `pause`, `none` (the requirement off) or `grant`. With the parent code required,
-    nothing opens by itself and no keypad comes up; Home's line and Android's notification are the ways in, as before;
+  - the approval needs nobody: `pause` or `none` (the requirement off). A grant is never used by itself; it stays
+    for the kid's tap (code QA M2). With the parent code required, nothing opens by itself and no keypad comes up;
+    Home's line and Android's notification are the ways in, as before;
   - the screen is on and Android's keyguard is gone;
   - no PIN lock, no time rule, no call;
   - no window open, and Vibb's https check doesn't pass (a pass opens nothing).
@@ -25,9 +26,15 @@ automatisk, burde ikke vi bare gjøre det og?"), launcher only, no server or con
   It opens once per connection (the `Network` handle with the boot count). Every sign-in opening spends the
   connection, so a window closed with Lukk, timed out or ended by the screen doesn't come back by itself. A new
   connection may open again. If the conditions don't hold when the captive state is found, the next unlock
-  (`USER_PRESENT`, or `SCREEN_ON` with no keyguard) decides again while the connection is still captive. The session
-  reports `start: "vibb"`. The window is started straight from the main process, with no entry; this is allowed
-  because the device owner is exempt from Android's background-start limits.
+  (`USER_PRESENT`, `SCREEN_ON` with no keyguard, or the PIN lock leaving LOCKED) decides again, 1 s later so the
+  lock's leave and its Home come first (code QA M1), while the connection is still captive. The session reports
+  `start: "vibb"`. The window is started straight from the main process, with no entry; this is allowed because the
+  device owner is exempt from Android's background-start limits. A start Android refuses anyway is silent, so with
+  no session after 5 s the connection is unspent again (code QA L1).
+- **One window, every start** (code QA L2-L4): the entry and the auto-open reserve the start under one lock (the
+  grants' too), and the loser brings the window forward. An open session file counts only while `:portal` runs, and
+  a new window closes a file left open by a killed one as `lost`. Only the last live window in `:portal` unbinds the
+  process and ends it.
 - **The window has a task of its own** (emulator §6db, Low 1 and Low 2):
   - the affinity is `${applicationId}.portal`;
   - a new opening is `NEW_TASK | MULTIPLE_TASK`; every other way in is `NEW_TASK` alone, which brings the open window
@@ -36,8 +43,9 @@ automatisk, burde ikke vi bare gjøre det og?"), launcher only, no server or con
     screen going off.
 
   The window shows in Recents ("Logg på Wi-Fi") while it lives. `excludeFromRecents` was dropped because Android
-  removes an excluded task in the background as unreachable once another task starts. The kiosk has no Recents while
-  LOCKED. The `:portal` process is unchanged.
+  removes an excluded task in the background as unreachable once another task starts. Overview is in the kiosk's
+  default lock-task features, so the card shows in everyday use (not under the PIN lock). The `:portal` process is
+  unchanged.
 - **Android 14-17** (checked by reading each version's behaviour, not on a device):
   - no API above 34 is used;
   - lock task: a new task of Vibb's own allowlisted package is allowed in LOCKED mode, as Kid Settings', Dagen's and
@@ -51,14 +59,19 @@ automatisk, burde ikke vi bare gjøre det og?"), launcher only, no server or con
   - A1: the requirement off, the Wi-Fi turns captive with the phone unlocked on Home or in another app. The window
     opens by itself (`approved: none`, `start: vibb`). Lukk returns to where the kid was, and nothing reopens on that
     connection, including after a screen off and unlock.
-  - A2: the same with the screen off, then an unlock: the window opens once.
+  - A2: the same with the screen off, then an unlock (Android's PIN): the window opens once, about 1 s after the
+    unlock, over Home rather than under it.
   - A3: the code required: nothing opens by itself; the line and the notification as before.
-  - A4: a grant, and a pause: the window opens by itself (`grant` taken, `pause`).
+  - A4: a pause: the window opens by itself (`approved: pause`). A grant with the code required: nothing opens by
+    itself, and the grant is still there for the line.
   - A5: a call, a time rule, or a window already open: nothing opens by itself.
   - A6: Wi-Fi off and on (a new connection): the window opens again.
   - A7 (Low 1): a window from the Wi-Fi page, then Home's line, brings it forward. The notification does the same.
   - A8 (Low 2): a window from Home's line, then the Home key and the line again: the same window and session, no
-    keypad. In a pause, Recents shows the card.
+    keypad. Recents (kiosk on) shows the "Logg på Wi-Fi" card, and the card brings the window back.
+  - A9 (code QA L3, L4): a window in the background, `:portal` killed (`am kill`): Home's line opens a new window at
+    once, and the old session is reported `lost`. A window ending on its timeout line while a new one opens: the new
+    one stays bound and alive.
 
 **Revision 5** takes the third design QA (`docs/review/qa-102-design.md`, "Revisions 3-4": 0 High, 4 Medium, 6 Low)
 and two decisions of the user (2026-11-15). What changed:

@@ -142,6 +142,9 @@ class PortalWindowActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Code QA L4: no window lives in this process, so a session file still open is a window killed with its process
+        // (a backgrounded window, for memory): it ends `lost` now, not at its minutes' end.
+        if (liveWindows.get() == 0) closeOrphans()
         val snap = PortalFiles.readSnapshot(noBackupFilesDir)
         val net = intent.getParcelableExtra(ConnectivityManager.EXTRA_NETWORK, Network::class.java)
         // A snapshot is for one opening, written right before the start; a stale one (a restarted activity) opens nothing.
@@ -157,6 +160,7 @@ class PortalWindowActivity : ComponentActivity() {
         cm.bindProcessToNetwork(net)
         writeSession(null)
         owner = true
+        liveWindows.incrementAndGet()
 
         binding = ActivityPortalWindowBinding.inflate(layoutInflater)
         setContentView(binding.root)
@@ -589,6 +593,9 @@ class PortalWindowActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        // Code QA L3: a new opening is a new task (MULTIPLE_TASK), so an ending window can share the process with the
+        // next one; the process's binding and the process itself go only with the last live window.
+        val last = owner && liveWindows.decrementAndGet() == 0
         if (::snapshot.isInitialized) {
             if (!ended) end("closed")
             runCatching { unregisterReceiver(closeReceiver) }
@@ -598,12 +605,31 @@ class PortalWindowActivity : ComponentActivity() {
                 view.destroy()
             }
             webView = null
-            runCatching { getSystemService(ConnectivityManager::class.java).bindProcessToNetwork(null) }
+            if (last) runCatching { getSystemService(ConnectivityManager::class.java).bindProcessToNetwork(null) }
         }
         super.onDestroy()
         // The window's process ends with it: nothing of it stays bound to the portal's network. Only the instance that
-        // owned the session ends it (code QA L6).
-        if (isFinishing && owner) android.os.Process.killProcess(android.os.Process.myPid())
+        // owned the session ends it (code QA L6), and only as the last live window (L3).
+        if (isFinishing && last) android.os.Process.killProcess(android.os.Process.myPid())
+    }
+
+    /** Every session file still open, ended `lost` and handed to the main process (code QA L4). Only while no window
+     * lives in this process. */
+    private fun closeOrphans() {
+        try {
+            val now = System.currentTimeMillis()
+            val orphans = PortalFiles.readSessions(noBackupFilesDir).filter { it.closedMs == null }
+            if (orphans.isEmpty()) return
+            for (file in orphans) PortalFiles.writeSession(noBackupFilesDir, file.copy(closedMs = now, outcome = "lost"))
+            sendBroadcast(Intent(ACTION_SESSION_DONE).setComponent(ComponentName(this, PortalSessionReceiver::class.java)))
+        } catch (e: Exception) {
+            android.util.Log.w("PortalWindow", "Couldn't close the old sessions: ${e.javaClass.simpleName}")
+        }
+    }
+
+    private companion object {
+        /** The windows alive in this process (code QA L3, L4): set in `onCreate` by an owner, gone in `onDestroy`. */
+        val liveWindows = java.util.concurrent.atomic.AtomicInteger(0)
     }
 }
 
