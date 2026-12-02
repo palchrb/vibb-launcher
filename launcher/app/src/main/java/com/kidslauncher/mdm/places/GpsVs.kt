@@ -53,8 +53,10 @@ internal object GpsVs {
     /** One attempt's pairs and their positions, numbered from the ring's next ([build]'s argument), recorded; the pairs
      * come back for the log. */
     fun record(context: Context, nowMin: Int, build: (firstSeq: Int) -> List<Pair<VsPair, VsPending>>): List<VsPair> = synchronized(lock) {
-        val pairs = build(ringLocked(context)?.nextSeq ?: 0)
-        if (pairs.isEmpty()) return emptyList()
+        // Code QA nit: a ring that can't be read now numbers nothing and keeps no positions (no number used twice).
+        val r = ringLocked(context)
+        val pairs = build(r?.nextSeq ?: 0)
+        if (pairs.isEmpty() || r == null) return pairs.map { it.first }
         changeRing(context) { vsRingWith(it, pairs.map { p -> p.first }, nowMin) }
         pending = (pending + pairs.map { it.second }).takeLast(PENDING_MAX)
         pairs.map { it.first }
@@ -71,14 +73,15 @@ internal object GpsVs {
 
     // --- The counters ---
 
-    /** The extras fallback's state: present unless [UNCOUNTED_STREAMS_OFF] streams in a row named no satellite. */
+    /** The extras fallback's state: present unless [UNCOUNTED_STREAMS_OFF] streams in a row carried no `satellites`
+     * extra. */
     fun extras(context: Context): Boolean = extrasPresent(prefs(context).getInt(KEY_UNCOUNTED, 0))
 
-    /** A GPS stream of [fixes] fixes ended ([counted]: any of them named its satellites). */
-    fun noteStream(context: Context, fixes: Int, counted: Boolean): Unit = synchronized(lock) {
+    /** A GPS stream of [fixes] fixes ended ([seen]: any of them carried the `satellites` extra, 0 included). */
+    fun noteStream(context: Context, fixes: Int, seen: Boolean): Unit = synchronized(lock) {
         val p = prefs(context)
         val before = p.getInt(KEY_UNCOUNTED, 0)
-        val after = uncountedAfter(before, fixes, counted)
+        val after = uncountedAfter(before, fixes, seen)
         if (after == before) return
         val edit = p.edit().putInt(KEY_UNCOUNTED, after)
         when {

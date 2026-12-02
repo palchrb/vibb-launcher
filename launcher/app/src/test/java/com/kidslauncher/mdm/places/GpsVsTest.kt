@@ -18,38 +18,63 @@ class GpsVsTest {
     private fun gps(m: Double, acc: Float, sats: Int?, provider: String = "gps") = TeachFix(north(m), 0.0, acc, 0f, 1_000, provider, sats, false)
     private fun wifi(acc: Double, networks: Int = 3, m: Double = 0.0) = LearnedFix(north(m), 0.0, acc, networks, 1_000, true, emptySet())
     private val link = wifi(60.0)
-    private fun refusal(g: TeachFix, holds: Boolean = true, supported: Boolean = true, extras: Boolean = true, check: FixCheck? = FixCheck.LINK, reported: LearnedFix? = link) =
-        passiveRefusal(g, reported, check, holds, supported, extras, release = true)
+    private fun reported(provider: String? = PROVIDER_WIFI, check: String? = "link", acc: Float? = 60f, supported: Boolean = true) =
+        com.kidslauncher.mdm.zones.QueuedFix(0.0, 0.0, acc, 1_000, provider, check = check, supported = supported)
+    private fun refusal(g: TeachFix, holds: RouterHolds = RouterHolds.YES, extras: Boolean = true, q: com.kidslauncher.mdm.zones.QueuedFix? = reported()) =
+        passiveRefusal(g, reportedLink(q), holds, extras, release = true)
 
     @Test
-    fun `passive - 145's keep against the reported link fix the router still holds`() {
-        // The Jelly's row: a passive fix of +-119 m naming no satellite, beside a link fix, connected to its router.
-        assertEquals("nosat", refusal(gps(170.0, 119f, 0)))
-        assertEquals("missing extra", "nosat", refusal(gps(170.0, 119f, null)))
-        assertEquals("D1 holds for the router alone too", "nosat", refusal(gps(170.0, 40f, 0), supported = false))
-        // A strong passive fix is as 145: it wins by accuracy, and far off it overrules.
-        assertNull(refusal(gps(80.0, 12f, 8)))
-        assertNull(refusal(gps(900.0, 14f, 15)))
-        // Weak: held against a supported link fix; against the router alone by accuracy (145's Q4).
-        assertEquals("weak", refusal(gps(170.0, 47f, 10)))
-        assertNull(refusal(gps(170.0, 47f, 10), supported = false))
-        assertEquals("accuracy", refusal(gps(170.0, 119f, 10), supported = false))
-        // Only where the link fix is still in hand: its router connected, a link check, a reported Wi-Fi fix, a gps fix.
-        assertNull("router gone", refusal(gps(170.0, 119f, 0), holds = false))
-        assertNull("unchecked", refusal(gps(170.0, 119f, 0), check = null))
-        assertNull("gnss-checked", refusal(gps(170.0, 119f, 0), check = FixCheck.GNSS))
-        assertNull("no reported Wi-Fi fix", refusal(gps(170.0, 119f, 0), reported = null))
-        assertNull("not gps", refusal(gps(170.0, 119f, 0, provider = "fused")))
-        // The extras fallback: by accuracy.
-        assertNull(refusal(gps(170.0, 40f, 0), extras = false))
-        assertEquals("accuracy", refusal(gps(170.0, 119f, 0), extras = false))
+    fun `the reported fix as the passive rule reads it - a link Wi-Fi fix with its persisted support`() {
+        assertEquals(60.0, reportedLink(reported())!!.accuracyM, 0.0)
+        assertTrue("its support (code QA M3)", reportedLink(reported())!!.neighbours)
+        assertFalse(reportedLink(reported(supported = false))!!.neighbours)
+        assertEquals(PROVIDER_APPLE, reportedLink(reported(provider = PROVIDER_APPLE))!!.provider)
+        assertNull("unchecked", reportedLink(reported(check = null)))
+        assertNull("gnss-checked", reportedLink(reported(check = "gnss")))
+        assertNull("a satellite fix", reportedLink(reported(provider = "gps")))
+        assertNull("no accuracy", reportedLink(reported(acc = null)))
+        assertNull(reportedLink(null))
     }
 
     @Test
-    fun `the extras fallback - 20 streams in a row with no count, one counted fix ends it`() {
-        assertEquals(1, uncountedAfter(0, 6, counted = false))
-        assertEquals("a stream with no fix says nothing", 7, uncountedAfter(7, 0, counted = false))
-        assertEquals(0, uncountedAfter(25, 3, counted = true))
+    fun `passive - 145's keep against the reported fix whose zone the router still holds`() {
+        // The Jelly's row: a passive fix of +-119 m naming no satellite, beside a link fix, connected to its router.
+        assertEquals("nosat", refusal(gps(170.0, 119f, 0)))
+        assertEquals("missing extra", "nosat", refusal(gps(170.0, 119f, null)))
+        assertEquals("D1 holds for the router alone too", "nosat", refusal(gps(170.0, 40f, 0), q = reported(supported = false)))
+        // A strong passive fix is as 145: it wins by accuracy, and far off it overrules.
+        assertNull(refusal(gps(80.0, 12f, 8)))
+        assertNull(refusal(gps(900.0, 14f, 15)))
+        // Weak: held against a supported link fix (the support persisted, code QA M3); against the router alone by accuracy.
+        assertEquals("weak", refusal(gps(170.0, 47f, 10)))
+        assertNull(refusal(gps(170.0, 47f, 10), q = reported(supported = false)))
+        assertEquals("accuracy", refusal(gps(170.0, 119f, 10), q = reported(supported = false)))
+        // Code QA M1: the router holds the zone, the reported fix anything else (a weak GPS fix on arrival) - D1 at least.
+        assertEquals("nosat", refusal(gps(170.0, 119f, 0), q = reported(provider = "gps", check = null)))
+        assertEquals("nosat", refusal(gps(170.0, 119f, 0), q = reported(check = null)))
+        assertNull("counted: by its own merits", refusal(gps(170.0, 119f, 10), q = reported(provider = "gps", check = null)))
+        // Code QA L1: the connection unreadable - against a link fix D1 still holds, nothing more.
+        assertEquals("nosat", refusal(gps(170.0, 119f, 0), holds = RouterHolds.UNREADABLE))
+        assertNull(refusal(gps(170.0, 47f, 10), holds = RouterHolds.UNREADABLE))
+        assertNull(refusal(gps(170.0, 119f, 0), holds = RouterHolds.UNREADABLE, q = reported(provider = "gps", check = null)))
+        // Off the router, or not a gps fix: as before.
+        assertNull("router gone", refusal(gps(170.0, 119f, 0), holds = RouterHolds.NO))
+        assertNull("not gps", refusal(gps(170.0, 119f, 0, provider = "fused")))
+        // The extras fallback: by accuracy; D1 off for any reported fix.
+        assertNull(refusal(gps(170.0, 40f, 0), extras = false))
+        assertEquals("accuracy", refusal(gps(170.0, 119f, 0), extras = false))
+        assertNull(refusal(gps(170.0, 119f, 0), extras = false, q = reported(provider = "gps", check = null)))
+    }
+
+    @Test
+    fun `the extras fallback - 20 streams in a row with no satellites extra, one fix carrying it ends it`() {
+        // Code QA H1: the Jelly's one-fix 0/0/0 stream carries the extra - it never counts.
+        assertTrue(extrasSeen(listOf(gps(0.0, 66f, 0))))
+        assertEquals(0, uncountedAfter(5, 1, extrasSeen(listOf(gps(0.0, 66f, 0)))))
+        assertFalse(extrasSeen(listOf(gps(0.0, 66f, null), gps(0.0, 40f, null))))
+        assertEquals(1, uncountedAfter(0, 6, seen = false))
+        assertEquals("a stream with no fix says nothing", 7, uncountedAfter(7, 0, seen = false))
+        assertEquals(0, uncountedAfter(25, 3, seen = true))
         assertTrue(extrasPresent(19))
         assertFalse(extrasPresent(UNCOUNTED_STREAMS_OFF))
         // Off: D1 and D3 hold nothing, the choice is by accuracy; GPS_FIRST keeps GPS when it came.
@@ -68,6 +93,9 @@ class GpsVsTest {
         assertFalse("not surely outside", routerDisagrees(wifi(60.0, m = 200.0), listOf(zone)))
         assertFalse("no zone the router holds", routerDisagrees(wifi(60.0, m = 300.0), emptyList()))
         assertFalse("the router's own fix", routerDisagrees(wifi(60.0, m = 300.0).copy(router = true), listOf(zone)))
+        // Code QA L4: overlapping zones the router links - only outside them all.
+        assertFalse(routerDisagrees(wifi(60.0, m = 300.0), listOf(zone, PolicyZone(2, north(300.0), 0.0, 150))))
+        assertTrue(routerDisagrees(wifi(60.0, m = 700.0), listOf(zone, PolicyZone(2, north(300.0), 0.0, 150))))
     }
 
     private val at = VsAt(atMin = 1_000_000, atElapsedMs = 50_000_000, boot = 3)
@@ -141,17 +169,26 @@ class GpsVsTest {
         assertTrue(source("server/MdmSyncWorker.kt").contains("val kept = if (zonesOn) LocateCommands.keptUnreported()?.takeUnless { WifiPlaces.keptRefused(context, it, networkOff) } else null"))
         val glue = source("places/WifiPlaces.kt")
         // One rule: 145's keep through the pure passiveRefusal, the router holding the zone the reported fix lies in.
-        assertTrue(glue.contains("return passiveRefusal(g, fix, FixCheck.LINK, holds, supported, GpsVs.extras(context), release)"))
-        assertTrue(glue.contains("onLinkedRouter(context, store) { z -> distanceM(fix.lat, fix.lng, z.zone.latitude, z.zone.longitude) <= z.zone.radiusM }"))
-        assertTrue(glue.contains("if (k.check == FixCheck.LINK) linkReport = LinkReport(it.time, w.supported)"))
+        assertTrue(glue.contains("return passiveRefusal(g, link, holds, GpsVs.extras(context), release)"))
+        assertTrue(glue.contains("store == null || conn.read == LinkRead.UNREADABLE -> RouterHolds.UNREADABLE"))
+        assertTrue(glue.contains("linkedRouter(context, store, conn.connected) { z -> distanceM(reported.latitude, reported.longitude, z.zone.latitude, z.zone.longitude) <= z.zone.radiusM } -> RouterHolds.YES"))
+        // Code QA M3: the support rides on the reported fix itself, across a new process.
+        assertTrue(glue.contains("}.withFixCheck(check?.wire).withFixSupported(supported && check == FixCheck.LINK)"))
+        assertTrue(glue.contains("location(j.fix, check, j.supported).takeIf(accept)"))
+        assertTrue(source("server/LocateCommands.kt").contains("}.withFixCheck(cached.check).withFixSupported(cached.supported)"))
+        assertEquals(2, Regex("""supported = location\.fixSupported\(\),""").findAll(source("server/LocateCommands.kt")).count())
+        // Code QA M2: the last-known fallback; L3: the kept slot's other readers.
+        assertTrue(source("server/LocateCommands.kt").contains(".filter { !WifiPlaces.lastKnownRefused(context, it, networkOff) }"))
+        assertTrue(source("server/PowerEvents.kt").contains("val newest = com.kidslauncher.mdm.places.WifiPlaces.newestKnownChecked(app)"))
+        assertTrue(glue.contains("val known = newestKnownChecked(context)?.let {"))
         // The attempt's keep takes the fallback; D4 counts once an attempt, never as wifi_disagreed.
         assertTrue(glue.contains("gnss?.let(::teachFix), GpsVs.extras(app))"))
         assertTrue(glue.contains("if (routerDisagrees(fix, linked)) ask.routerDisagreed = true"))
         assertTrue(glue.contains("if (ask.routerDisagreed) runCatching { GpsVs.countRouterDisagreed(app) }"))
-        assertTrue(glue.contains("GpsVs.noteStream(context, all.size, all.any { gpsCounted(teachFix(it)) })"))
+        assertTrue(glue.contains("GpsVs.noteStream(context, all.size, extrasSeen(all.map(::teachFix)))"))
         assertTrue(Regex("""StillPrints\.clear\(context, reason\)\s+// Design 146[^\n]*\s+GpsVs\.clear\(context\)""").containsMatchIn(glue))
         // The kept slot carries the satellites the heartbeat weighs.
-        assertTrue(source("server/LocateCommands.kt").contains("kept.bootCount, kept.check, kept.satellites)"))
+        assertTrue(source("server/LocateCommands.kt").contains("kept.bootCount, kept.check, kept.satellites, kept.supported)"))
         // The dump: only with its argument.
         assertTrue(source("server/CommandListenerService.kt").contains("if (args?.contains(\"gps-vs\") == true) return com.kidslauncher.mdm.places.GpsVs.dump(applicationContext, writer)"))
         // No Log line of the new code takes a coordinate, key or name; the dump's lines none either.

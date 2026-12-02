@@ -16,41 +16,64 @@ import java.io.IOException
 
 // --- The extras fallback (§3, QA M4) ---
 
-/** This many GPS streams in a row with no counted fix ([gpsCounted]) and the phone has no satellite extras: 145's
- * satellite rules (D1, D3) switch off and the keep goes by accuracy, until a counted fix comes. */
+/** This many GPS streams in a row in which no fix carried the `satellites` extra at all: the phone's GPS gives no
+ * satellite extras, so 145's satellite rules (D1, D3) switch off and the keep goes by accuracy, until a fix carries it.
+ * A fix with `satellites=0` carries it (the Jelly's first fix of nearly every stream, code QA H1): never counted. */
 const val UNCOUNTED_STREAMS_OFF = 20
 
-/** The streams-in-a-row count after one more stream of [fixes] fixes ([counted]: any of them counted). A stream with
- * no fix says nothing. */
-fun uncountedAfter(n: Int, fixes: Int, counted: Boolean): Int = when {
+/** Whether any of a stream's [fixes] carried the `satellites` extra, 0 included ([TeachFix.satellites] non-null). */
+fun extrasSeen(fixes: List<TeachFix>): Boolean = fixes.any { it.satellites != null }
+
+/** The streams-in-a-row count after one more stream of [fixes] fixes ([seen]: [extrasSeen]). A stream with no fix says
+ * nothing. */
+fun uncountedAfter(n: Int, fixes: Int, seen: Boolean): Int = when {
     fixes == 0 -> n
-    counted -> 0
+    seen -> 0
     else -> minOf(n + 1, Int.MAX_VALUE - 1)
 }
 
-/** The phone's GPS names its satellites: fewer than [UNCOUNTED_STREAMS_OFF] streams in a row without a count. */
+/** The phone's GPS gives satellite extras: fewer than [UNCOUNTED_STREAMS_OFF] streams in a row without one. */
 fun extrasPresent(uncountedStreams: Int): Boolean = uncountedStreams < UNCOUNTED_STREAMS_OFF
 
 // --- D4: the connected router's zone against the Wi-Fi fix, counted only ---
 
-/** D4: the Wi-Fi [fix] lies surely outside (its centre further than its accuracy past the edge) a zone the connected
- * router holds a link to ([linked]). A single-router fix is the router's own and never counts. */
+/** D4: the Wi-Fi [fix] lies surely outside (its centre further than its accuracy past the edge) every zone the
+ * connected router holds a link to ([linked]; code QA L4: overlapping zones count once, and only outside them all). A
+ * single-router fix is the router's own and never counts. */
 fun routerDisagrees(fix: LearnedFix, linked: List<PolicyZone>): Boolean =
-    !fix.router && linked.any { distanceM(fix.lat, fix.lng, it.latitude, it.longitude) - fix.accuracyM > it.radiusM }
+    !fix.router && linked.isNotEmpty() && linked.all { distanceM(fix.lat, fix.lng, it.latitude, it.longitude) - fix.accuracyM > it.radiusM }
 
 // --- 145's keep for the passive feed (the owner's Jelly, 2026-12-01) ---
 
+/** Whether the connected router holds a link to a zone the reported fix's centre lies in: yes, no, or the connection
+ * (or the table's keys) couldn't be read now. */
+enum class RouterHolds { YES, NO, UNREADABLE }
+
+/** The reported (cached) fix [q] as 145's keep weighs it: a Wi-Fi fix (`vibb_wifi`, `vibb_apple`) with a `link` check
+ * and an accuracy, its persisted D3 support as [LearnedFix.neighbours]; `null` for any other. */
+fun reportedLink(q: com.kidslauncher.mdm.zones.QueuedFix?): LearnedFix? {
+    if (q == null || q.check != FixCheck.LINK.wire || q.provider !in PRINT_WIFI_PROVIDERS) return null
+    val acc = q.accuracy?.toDouble() ?: return null
+    return LearnedFix(q.latitude, q.longitude, acc, 0, q.elapsedMs ?: 0L, false, emptySet(), q.provider ?: PROVIDER_WIFI, neighbours = q.supported)
+}
+
 /**
- * A passive (or kept) satellite fix [g] against the reported Wi-Fi fix [reported], judged by 145's own [keepBetter] -
- * only where that fix is still in hand: it carries a `link` [check] and the connected router still holds a link to a
- * zone its centre lies in ([routerHolds]; the connection is now, so the fix still describes where the phone is).
- * [supported]: the reported fix's D3 support, when this process reported it (else none: the router alone's rule).
- * [extras] the fallback above. The reason it is refused (`nosat`, `weak`, `accuracy`), or `null`: kept as before.
+ * A satellite fix [g] no attempt of ours weighed - the passive feed's, the kept slot's, the last-known fallback's -
+ * against the reported fix. Where the connected router holds the reported fix's zone ([holds] YES): against a reported
+ * link fix ([link], [reportedLink]) 145's own [keepBetter] with its persisted support; against any other reported fix
+ * (code QA M1: a weak GPS fix reported on arrival) at least D1 - an uncounted fix is never kept. The connection
+ * unreadable (code QA L1): against a link fix D1 still holds (fail closed). Off the router, as before. [extras] the
+ * fallback above. The reason (`nosat`, `weak`, `accuracy`), or `null`: kept as before.
  */
-fun passiveRefusal(g: TeachFix, reported: LearnedFix?, check: FixCheck?, routerHolds: Boolean, supported: Boolean, extras: Boolean, release: Boolean): String? {
-    if (g.provider != "gps" || reported == null || check != FixCheck.LINK || !routerHolds) return null
-    val k = keepBetter(g, reported, check, release, supported, extras = extras)
-    return if (k.wifi) k.held?.wire ?: "accuracy" else null
+fun passiveRefusal(g: TeachFix, link: LearnedFix?, holds: RouterHolds, extras: Boolean, release: Boolean): String? {
+    if (g.provider != "gps") return null
+    val nosat = Held.NOSAT.wire.takeIf { extras && !gpsCounted(g) }
+    return when {
+        holds == RouterHolds.NO -> null
+        holds == RouterHolds.UNREADABLE -> if (link != null) nosat else null
+        link == null -> nosat
+        else -> keepBetter(g, link, FixCheck.LINK, release, link.neighbours, extras = extras).let { k -> if (k.wifi) k.held?.wire ?: "accuracy" else null }
+    }
 }
 
 // --- §6: the data step ---
@@ -220,7 +243,7 @@ fun vsRingAfterFix(ring: VsRing, pending: List<VsPending>, next: VsNext, askId: 
 const val VS_FORMAT_VERSION = 1
 private val VS_MAGIC = "VGV".toByteArray(Charsets.US_ASCII)
 
-/** The ring (31 bytes a pair, ~15 KB at 500). */
+/** The ring (32 bytes a pair, ~16 KB at 500). */
 fun encodeVsRing(r: VsRing): ByteArray {
     val out = ByteArrayOutputStream()
     DataOutputStream(out).use { o ->

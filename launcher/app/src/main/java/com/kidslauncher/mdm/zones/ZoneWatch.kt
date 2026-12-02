@@ -580,6 +580,7 @@ fun Location.toQueued(provider: String? = this.provider): QueuedFix = QueuedFix(
     } catch (e: Exception) {
         null
     },
+    supported = fixSupported(),
 )
 
 /** This fix's time on the trusted clock ([StillOrigin]'s base, code QA M3): now minus its age by elapsed realtime; now
@@ -605,6 +606,24 @@ fun Location.fixCheck(): String? = try {
 fun Location.withFixCheck(check: String?): Location = apply {
     val bundle = extras ?: android.os.Bundle()
     if (check == null) bundle.remove(FIX_CHECK_EXTRA) else bundle.putString(FIX_CHECK_EXTRA, check)
+    extras = bundle
+}
+
+/** Design 146 (code QA M3): the extra a `link` Wi-Fi fix carries its D3 support in (design 145) to the cached and kept
+ * fix - so the passive feed weighs against it as the attempt did, across a new process. Never sent. */
+const val FIX_SUPPORTED_EXTRA = "vibb_supported"
+
+/** This fix's D3 support ([FIX_SUPPORTED_EXTRA]). */
+fun Location.fixSupported(): Boolean = try {
+    extras?.getBoolean(FIX_SUPPORTED_EXTRA, false) == true
+} catch (e: Exception) {
+    false
+}
+
+/** This fix carrying [supported] (false: the extra removed). */
+fun Location.withFixSupported(supported: Boolean): Location = apply {
+    val bundle = extras ?: android.os.Bundle()
+    if (supported) bundle.putBoolean(FIX_SUPPORTED_EXTRA, true) else bundle.remove(FIX_SUPPORTED_EXTRA)
     extras = bundle
 }
 

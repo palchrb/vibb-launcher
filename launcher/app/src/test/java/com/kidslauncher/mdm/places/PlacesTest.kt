@@ -1209,8 +1209,8 @@ class PlacesTest {
     @Test
     fun `design 131 - source - every re-send keeps the check, a renewal never upgrades it`() {
         val locate = source("server/LocateCommands.kt")
-        assertTrue(locate.contains("QueuedFix(it.latitude, it.longitude, it.accuracy, it.timeMs, it.provider, it.mock, it.elapsedMs, it.bootCount, it.check)"))
-        assertTrue(locate.contains("QueuedFix(kept.latitude, kept.longitude, kept.accuracy, kept.timeMs, kept.provider, kept.mock, kept.elapsedMs, kept.bootCount, kept.check, kept.satellites)"))
+        assertTrue(locate.contains("QueuedFix(it.latitude, it.longitude, it.accuracy, it.timeMs, it.provider, it.mock, it.elapsedMs, it.bootCount, it.check, supported = it.supported)"))
+        assertTrue(locate.contains("QueuedFix(kept.latitude, kept.longitude, kept.accuracy, kept.timeMs, kept.provider, kept.mock, kept.elapsedMs, kept.bootCount, kept.check, kept.satellites, kept.supported)"))
         assertEquals(2, Regex("""check = location\.fixCheck\(\),""").findAll(locate).count())
         assertTrue(locate.contains("}.withFixCheck(cached.check)"))
         val sync = source("server/MdmSyncWorker.kt")

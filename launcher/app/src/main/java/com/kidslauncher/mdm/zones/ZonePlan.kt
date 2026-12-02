@@ -222,6 +222,8 @@ data class QueuedFix(
     val check: String? = null,
     /** A satellite fix's satellites (the fix's extras; `null` unknown): a still vouch needs teaching quality. */
     val satellites: Int? = null,
+    /** Design 146 (code QA M3): a `link` Wi-Fi fix's D3 support (design 145), kept with it - never sent. */
+    val supported: Boolean = false,
 ) {
     fun sameFix(other: QueuedFix) = timeMs == other.timeMs && latitude == other.latitude && longitude == other.longitude
 }
