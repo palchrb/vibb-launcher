@@ -31,7 +31,9 @@ import com.kidslauncher.mdm.places.WifiPlaces
 import com.kidslauncher.mdm.preferences.LauncherPreferences
 import com.kidslauncher.mdm.zones.ZoneWatch
 import com.kidslauncher.mdm.zones.fixCheck
+import com.kidslauncher.mdm.zones.fixSupported
 import com.kidslauncher.mdm.zones.withFixCheck
+import com.kidslauncher.mdm.zones.withFixSupported
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -78,6 +80,10 @@ private data class CachedFix(
     val bootCount: Int = -1,
     /** Design 131: what confirmed a Wi-Fi fix (`gnss`, `link`), kept with it for every re-send. */
     val check: String? = null,
+    /** Design 146 build: a kept satellite fix's `satellites` extra (`null` none) - the heartbeat weighs it again. */
+    val satellites: Int? = null,
+    /** Design 146 (code QA M3): a `link` Wi-Fi fix's D3 support, kept across a new process for the passive feed's keep. */
+    val supported: Boolean = false,
 )
 
 /**
@@ -264,7 +270,12 @@ object LocateCommands {
                 }
                 .filter { !(networkOff && WifiPlaces.ownLastKnown(it.elapsedRealtimeNanos / 1_000_000)) }
                 .filter { ZoneWatch.accept(context, it) && reportable(it) }
+                // Design 146 (code QA M2): never the passive fix 145's keep just refused - another app's last `gps` fix;
+                // after the other filters, so only a candidate that would be taken is judged and counted (verification L3).
+                .filter { !WifiPlaces.lastKnownRefused(context, it, networkOff) }
                 .maxByOrNull { it.time }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.w(LOG_TAG, "Failed to read cached location", e)
             null
@@ -313,13 +324,13 @@ object LocateCommands {
             if (cached.elapsedMs != null && cached.bootCount >= 0 && cached.bootCount == BootClock.bootCount()) {
                 elapsedRealtimeNanos = cached.elapsedMs * 1_000_000L
             }
-        }.withFixCheck(cached.check)
+        }.withFixCheck(cached.check).withFixSupported(cached.supported)
     }
 
     /** The cached fix as the zone queue keeps it (`null` without one) - the moving series compares
      * a check's fix with it. */
     fun cachedQueued(): com.kidslauncher.mdm.zones.QueuedFix? = cachedFix()?.let {
-        com.kidslauncher.mdm.zones.QueuedFix(it.latitude, it.longitude, it.accuracy, it.timeMs, it.provider, it.mock, it.elapsedMs, it.bootCount, it.check)
+        com.kidslauncher.mdm.zones.QueuedFix(it.latitude, it.longitude, it.accuracy, it.timeMs, it.provider, it.mock, it.elapsedMs, it.bootCount, it.check, supported = it.supported)
     }
 
     /**
@@ -420,9 +431,18 @@ object LocateCommands {
             elapsedMs = location.elapsedRealtimeNanos.takeIf { it > 0 }?.let { it / 1_000_000L },
             bootCount = BootClock.bootCount(),
             check = location.fixCheck(),
+            supported = location.fixSupported(),
+            satellites = location.extras?.getInt("satellites", -1)?.takeIf { it >= 0 },
         )
         PreferenceManager.getDefaultSharedPreferences(context).edit()
             .putString(KEPT_FIX_KEY, ServerJson.encodeToString(kept)).commit()
+    }
+
+    /** Design 146 build: the kept fix of [timeMs] goes - a heartbeat found that 145's keep refuses it now
+     * (`WifiPlaces.keptRefused`); a newer one kept meanwhile stays. */
+    @Synchronized
+    fun dropKept(context: Context, timeMs: Long) {
+        if (keptFix()?.timeMs == timeMs) PreferenceManager.getDefaultSharedPreferences(context).edit().remove(KEPT_FIX_KEY).commit()
     }
 
     private fun keptRaw(): String? = try {
@@ -445,7 +465,7 @@ object LocateCommands {
         val kept = keptFix() ?: return null
         val cached = cachedFixTimeMs()
         if (cached != null && kept.timeMs <= cached) return null
-        return com.kidslauncher.mdm.zones.QueuedFix(kept.latitude, kept.longitude, kept.accuracy, kept.timeMs, kept.provider, kept.mock, kept.elapsedMs, kept.bootCount, kept.check)
+        return com.kidslauncher.mdm.zones.QueuedFix(kept.latitude, kept.longitude, kept.accuracy, kept.timeMs, kept.provider, kept.mock, kept.elapsedMs, kept.bootCount, kept.check, kept.satellites, kept.supported)
     }
 
     /** The reported (cached) fix and the kept fix newer than it ([keptUnreported]), read together under the writers'
@@ -499,6 +519,7 @@ object LocateCommands {
                 cachedFix()?.takeIf { it.timeMs == location.time }?.bootCount ?: -1
             },
             check = location.fixCheck(),
+            supported = location.fixSupported(),
         )
         val key = LauncherPreferences.mdm().keys().cachedLocationJson()
         PreferenceManager.getDefaultSharedPreferences(context)

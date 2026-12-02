@@ -96,6 +96,9 @@ object PassiveFixes {
                 timeMs = location.time,
                 acceptMock = BuildConfig.DEBUG,
             )
+            // Design 146 build (the owner's Jelly, 2026-12-01): against the reported link fix the connected router still
+            // holds, 145's keep decides - an uncounted or weak satellite fix never goes to the kept slot over it.
+            if (verdict == FixVerdict.KEEP && com.kidslauncher.mdm.places.WifiPlaces.passiveRefused(context, location, networkOff)) return
             when (verdict) {
                 FixVerdict.MOCK -> ZoneWatch.countMock(context, location)
                 FixVerdict.KEEP -> LocateCommands.keepFix(context, location)

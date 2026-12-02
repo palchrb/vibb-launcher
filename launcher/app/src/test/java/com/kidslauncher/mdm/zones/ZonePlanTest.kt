@@ -1022,7 +1022,8 @@ class ZonePlanTest {
         assertTrue(watch.contains("val since = record?.let { now - it.registeredAtElapsed }"))
         // The late echo: the reported and kept fixes read together, the zone's first broadcast, the gate still since.
         assertTrue(watch.contains("val verdict = fenceVerdict(zoneId, zones, entering, since, reported, kept, first, still)"))
-        assertTrue(watch.contains("val (reported, kept) = LocateCommands.reportedAndKept()"))
+        assertTrue(watch.contains("val (reported, keptRaw) = LocateCommands.reportedAndKept()"))
+        assertTrue(watch.contains("val kept = com.kidslauncher.mdm.places.WifiPlaces.keptChecked(app, keptRaw)"))
         // G5/Q-9: the mock count by the recent fixes' keys.
         assertTrue(watch.contains("mockKeysAfter(recent, mockKey(location.time, location.latitude, location.longitude)) ?: return"))
         // Un-managed releases every fence, the feed, the series, the queue and the kept fix; a new

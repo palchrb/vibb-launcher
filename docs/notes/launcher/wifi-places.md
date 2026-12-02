@@ -459,3 +459,20 @@ Pure rules in `places/PlacesPlan.kt` (`keepBetter`, `attemptKeep`, `streamPick`;
   stream's most accurate fix; against a supported link the pick is strong first. A series check's `fused` fix is a trigger only (D9b,
   `zones-and-power.md`).
 - Logs: `gps held reason=weak|nosat sig= wifi= check= supported=yes|no`, `router fix fix at=.. acc=.. supported=`.
+
+## GPS against Wi-Fi: the data step (design 146 §11, `docs/design/146-location-plausibility.md`)
+
+Pure rules in `places/GpsVsPlan.kt` (`GpsVsTest`), store `places/GpsVs.kt`; phone only, never sent.
+- Every attempt's weighed GPS fix against every Wi-Fi fix it judged: `gps vs=link/fix/n3:d170x,... sig= plan=` (class,
+  rest, networks, distance in 10 m, `x` outside both accuracies). A sealed ring of 500 pairs (`gps_vs_ring_v1`, as
+  design 134's), each judged by a later attempt's fresh fix (`gps|wifi|both|neither`; positions in memory only).
+- D4: a Wi-Fi fix surely outside the connected router's zone counts `router_disagreed` (once an attempt, never
+  `wifi_disagreed`).
+- The extras fallback: 20 GPS streams in a row in which no fix carries the `satellites` key (`uncounted_streams`; a
+  `0` carries it) switch 145's D1/D3 off (`keepBetter`/`attemptKeep` `extras = false`) until one does; logged
+  `gps extras absent|back`.
+- D4 counts only outside every zone the router links.
+- The passive feed, the kept slot and the last-known fallback go through 145's keep where the router holds the
+  reported fix's zone (`passiveRefusal`, `zones-and-power.md`).
+- Counters in CE prefs `gps_vs`; all of it cleared with the table. Dump: `dumpsys activity service
+  me.vibb.launcher/com.kidslauncher.mdm.server.CommandListenerService gps-vs`.

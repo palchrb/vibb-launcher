@@ -478,7 +478,8 @@ object PowerEvents {
         }
         val trustedNow = TrustedClock.nowMs()
         val location = try {
-            val newest = LocateCommands.newestKnown()
+            // Design 146 (code QA L3): never a kept fix 145's keep refuses now.
+            val newest = com.kidslauncher.mdm.places.WifiPlaces.newestKnownChecked(app)
             val age = newest?.let { com.kidslauncher.mdm.zones.fixAgeMs(it, android.os.SystemClock.elapsedRealtime(), BootClock.bootCount()) }
             shutdownLocation(newest, locationPolicy, age?.let { trustedNow - it })
         } catch (e: Exception) {

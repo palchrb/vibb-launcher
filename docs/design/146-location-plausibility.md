@@ -1,7 +1,8 @@
 # 146 - Location plausibility: what is left after 145, and whether to build it
 
-Status: design and assessment rev 2, 2026-11-28 night (PLAN 1s), branch `worktree-agent-adc042243a0edb6b8`. Docs only;
-no code, not gated. The owner (2026-11-28): "ta design og vurdering av den større løsningen i natt". Rev 1 (e556368ee)
+Status: the data step, D4 and the extras fallback, with 145's keep for the passive feed, built 2026-12-02 (§11; not
+gated). Design and assessment rev 2, 2026-11-28 night (PLAN 1s), branch `worktree-agent-adc042243a0edb6b8`, docs
+only. The owner (2026-11-28): "ta design og vurdering av den større løsningen i natt". Rev 1 (e556368ee)
 had a design QA, "needs a revision first" (2H 5M 4L); all of it is taken (§10). Read against `main` b9bc1967c and
 **design 145 rev 1** (`docs/design/145-weak-gps-never-beats-the-router.md`, 8164fdf30), assumed built as written.
 
@@ -304,3 +305,91 @@ About 30 min a version.
 - **L2** D2 (a) is related to D15's learned contradiction and reuses `CONTRADICTION_WINDOW_MS`.
 - **L3** Where the log lines are checked (§6).
 - **L4** "14 and 16 (17 not runnable here)".
+
+## 11. Build rev (2026-12-02, branch `loc-146-data`; code QA taken)
+
+The owner approved Q1 (b), Q2 (a) and Q3 (a) on 2026-11-30. Built: the data step, D4's count and the extras fallback.
+Also built: 145's keep for the satellite fixes no attempt of ours weighs (the passive feed, the kept slot, the
+last-known fallback), after a finding on the owner's Jelly. Launcher only. No server, contract or upload change.
+Nothing new reaches the report or the PWA. No coordinate, name or address is logged or stored.
+
+**What was built**
+- **Data step** (§6). Pure rules are in `places/GpsVsPlan.kt`; the store is `places/GpsVs.kt`.
+  - Each attempt's weighed GPS fix (the keep's pick) is paired with every Wi-Fi fix the attempt judged, logged as its
+    own line: `WifiPlaces: gps vs=link/fix/n3:d170x,apple/n4:d20 sig=.. plan=..`. It is not appended to `gps fixes=`:
+    the Wi-Fi fixes are judged beside the stream and are known only at the keep.
+  - Classes: `link/<rest>`, `router` (`router/fix` when its neighbours made a fix), `own` and `apple` (`/gnss` when
+    gnss-checked). Distances are rounded to 10 m; `x` means outside both accuracies.
+  - The ring holds the last 500 pairs, sealed like design 134's (`gps_vs_ring_v1`, `StillPrints.read`/`write`),
+    cleared with the table, never sent. When the ring can't be read now, nothing is numbered or kept.
+  - A later attempt's fresh fix judges a pair: `gps|wifi|both|neither`, plus whether that fix was GPS. Design 134
+    D11's rule: unjudged after a fire, a boot, 24 h or a fix coarser than 100 m. Pending positions stay in memory only.
+  - Dump: `dumpsys activity service ..CommandListenerService gps-vs`.
+- **D4.** In `judged`, a Wi-Fi fix whose centre lies more than its accuracy outside **every** zone the connected router
+  holds a link to (`zoneLink`; overlapping zones count once) counts `router_disagreed`, once per attempt
+  (`routerDisagrees`). It is never `wifi_disagreed`, and nothing else changes.
+- **Extras fallback.**
+  - A GPS stream with fixes of which **none carries the `satellites` key** adds to `uncounted_streams`; any fix
+    carrying it, `0` included, resets it (`extrasSeen`). The Jelly's 0/0/0 first fix carries the key, so a one-fix
+    indoor stream never counts (code QA H1: counting `0` would have switched 145 off on the Jelly itself).
+  - At 20 (`UNCOUNTED_STREAMS_OFF`), `keepBetter`/`attemptKeep` take `extras = false`: 145's D1 and D3 hold nothing,
+    the choice is by accuracy, GPS_FIRST keeps GPS when it came (145 §8.6's switch). The passive rule reads it too.
+  - The counters live in CE prefs `gps_vs`, are shown in the dump and are cleared with the table. Logged
+    `gps extras absent uncounted_streams=N` / `gps extras back`.
+  - 145's D8 (`teachKeeps`) is not switched: on such a phone the teaching fix never teaches anyway.
+
+**The passive feed bypassed 145 (the owner's Jelly, Android 16, 2026-12-01)**
+- What happened: a passive `gps` fix of ±119 m, `sig=0/0/0`, came while the phone was connected to the home router
+  with a link-checked Wi-Fi fix reported. It was kept, and the next heartbeat reported it (`KEPT`).
+- Cause: `PassiveFixes.offer` judged a passive fix only by `passiveFixWorth` (newer, <= 200 m, mock).
+- Fix: the pure `passiveRefusal`, which calls 145's own `keepBetter` (not a fork). It applies with the network
+  provider off, to a `gps` fix, and reads whether the router connected now holds a link to a zone whose radius
+  contains the reported (cached) fix's centre (`RouterHolds`):
+  - **YES, the reported fix a link Wi-Fi fix** (`vibb_wifi`/`vibb_apple`, `check=link`; `reportedLink`): 145's keep
+    with the link fix's D3 support. An uncounted fix is refused (`nosat`); a weak one against a supported link fix
+    (`weak`); otherwise by accuracy (`accuracy`); a strong one wins, and far off it overrules.
+  - **YES, any other reported fix** (code QA M1: arriving home, a weak GPS fix may be the reported one): D1 at least,
+    an uncounted fix is never kept.
+  - **UNREADABLE** (the connection redacted after the callback, a read that threw, or the table's keys not open; code
+    QA L1): against a link fix D1 still holds - fail closed. Otherwise as before.
+  - **NO**: as before. Off the router the reported fix is a past fix, and a newer fix beats it (AOSP's recency). A phone
+    without a Wi-Fi places key reads NO: the check never makes one (verification L5).
+- **The support persists** (code QA M3): a link fix reported carries it in the `vibb_supported` extra
+  (`withFixSupported`), stored with the cached and kept fix (`CachedFix.supported`, `QueuedFix.supported`, never
+  sent). A new process weighs as the attempt did.
+- Where it runs:
+  - `offer`, after `passiveFixWorth` says KEEP: `ZoneWatch: Passive fix dropped reason=nosat|weak|accuracy sig=..`,
+    counted `passive_held`.
+  - Every sync with zones, before the heartbeat reads the kept slot (`WifiPlaces.keptRefused`): a kept fix refused now
+    is removed (`LocateCommands.dropKept`, only that fix), so neither a `KEPT` beat nor a crossing promotes it. This
+    covers a fix kept before the link fix came (a Wi-Fi fix carries its oldest result's time). The kept slot stores
+    the `satellites` extra for it.
+  - The last-known fallback (code QA M2): another app's last `gps` fix - often the passive fix just refused - goes
+    through the same rule and the same read as the passive feed (`lastKnownRefused`, the callback when redacted) after
+    the mock and reportable filters, before it can be cached.
+  - The kept slot's other readers (code QA L3): the shutdown's record, the router fix's continuity gate and the fence's
+    verdict read it through `keptChecked` / `newestKnownChecked` - the kept fix only when the rule doesn't refuse it
+    now, on the plain read (they can't wait for the callback). Read only; the next sync drops it.
+- Known limit (code QA L2): a mesh node or a band whose BSSID has no link of its own (no confirmation, no learned
+  router row) reads as NO, and the passive feed works as before there. Inherent to the link; the next attempt weighs.
+
+**Decided where the note was open**
+- The `vs=` data is its own line. The ring adds the Wi-Fi accuracy and whether the next fix was GPS.
+- "In hand" for the passive rule is the connection (the router still holds the reported fix's zone), not a time
+  window. An uncounted passive fix against an unchecked Wi-Fi fix off a linked router is still kept.
+- D1 as written in §3 (another app's weak GPS at home) is covered by the rule above with 145's thresholds. D2 is not
+  built.
+
+**Versions.** No API above 34, so there is no SDK gate.
+- `Location.getExtras()` (`satellites`, `maxCn0`), the passive provider, `getLastKnownLocation` and the
+  location-info callback (design 134 D25) behave alike on 14-17 for this use, per 145 §9. The extras fallback covers a
+  vendor or version without the `satellites` key.
+- Unit tests only: no emulator round (not approved), and 17 isn't runnable on this host. The real check is the
+  owner's Jelly (16): `adb logcat -s WifiPlaces ZoneWatch` for `Passive|Kept|Last-known fix dropped` and `gps vs=`,
+  and the `gps-vs` dump after a week.
+
+**Tests.** `GpsVsTest`: `reportedLink` by table; the passive rows (the Jelly's no-sat ±119 refused, a missing extra
+too; strong kept, strong far off overrules; weak refused against a supported link fix, by accuracy against the router
+alone; M1's other reported fix; L1's unreadable connection; router gone, `fused`, the fallback); H1's one-fix 0/0/0
+stream; D4 with overlapping zones; the pairs, the outcome, the ring codec and cap, the dump; by source the glue and a
+log scan of the new files. `PlacesTest` and `PowerEventsTest` pins follow the changed lines.

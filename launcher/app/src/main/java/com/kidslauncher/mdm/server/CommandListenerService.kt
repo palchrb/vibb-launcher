@@ -144,6 +144,8 @@ class CommandListenerService : Service() {
      */
     override fun dump(fd: FileDescriptor?, writer: PrintWriter, args: Array<out String>?) {
         try {
+            // Design 146 §6: `gps-vs` prints the GPS-vs-Wi-Fi record (counts, classes, rounded distances - no position).
+            if (args?.contains("gps-vs") == true) return com.kidslauncher.mdm.places.GpsVs.dump(applicationContext, writer)
             com.kidslauncher.mdm.places.StillPrints.dump(applicationContext, writer, args)
         } catch (e: Exception) {
             writer.println("still-print: not readable now (${e.javaClass.simpleName})")
