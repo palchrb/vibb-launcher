@@ -80,6 +80,161 @@ class SonosTransportTest {
         assertEquals(listOf("seturi", "play", "seek 0:02:00"), spk.commands)
     }
 
+    /** A coordinator and its rooms (vibb AM-129, `sonos_hush.py` 6), every call in one order; unknown uids throw. */
+    private class Group(vararg muted: Boolean) {
+        val shared = mutableListOf<String>()
+        val rooms = muted.mapIndexed { i, m -> FakeSpeaker("RINCON_ROOM${i}01400", muted = m).also { it.shared = shared } }
+        val asked = mutableListOf<String>()
+
+        /** Each resolve's uid and time budget, in order. */
+        val budgets = mutableListOf<Pair<String, Long?>>()
+
+        /** A resolve that throws [SpeakerUnreachable] (uid, budget, how many times the uid was asked before). */
+        var refuse: (String, Long?, Int) -> Boolean = { _, _, _ -> false }
+        val uids get() = rooms.map { it.uid }
+
+        fun resolver(): SpeakerResolver = SpeakerResolver { u, _, b ->
+            val before = asked.count { it == u }
+            asked += u
+            budgets += u to b
+            if (refuse(u, b, before)) throw SpeakerUnreachable("refused")
+            rooms.firstOrNull { it.uid == u } ?: throw UnknownUid(u)
+        }
+    }
+
+    private fun rig(g: Group, left: LeftMuted = LeftMuted()) =
+        SonosTransport(SonosSession({ clock.now }, { logs.add(it) }), g.resolver(), NrkService({ _, _ -> "" }), clock.clock, { wakes.add("wake") }, { logs.add(it) }, leftMuted = left)
+
+    @Test
+    fun `AM-129 hush - a lone room keeps the player mute, no other room asked, no group read`() = runBlocking {
+        val g = Group(false)
+        rig(g).play(body.copy(uid = g.uids[0], startS = 120.0), members = g.uids)!!
+        assertEquals(listOf("mute true", "seturi", "play", "seek 0:02:00", "mute false"), g.rooms[0].commands)
+        assertEquals("only the room itself resolved", listOf(g.uids[0]), g.asked.distinct())
+        assertFalse(g.rooms[0].log.contains("getgroupstate"))
+    }
+
+    @Test
+    fun `AM-129 hush - the coordinator's own group wins - a room gone since the list untouched, one joined since hushed`() = runBlocking {
+        val g = Group(false, false, false, false)
+        val (coord, stays, gone, joined) = g.uids
+        g.rooms[0].liveGroup = listOf(coord, stays, joined)
+        rig(g).play(body.copy(uid = coord, startS = 120.0), members = listOf(coord, stays, gone))!!
+        assertTrue("a room that left (playing its own music now) is never muted", g.rooms[2].log.isEmpty())
+        assertEquals(listOf("mute true", "mute false"), g.rooms[1].commands)
+        assertEquals(listOf("mute true", "mute false"), g.rooms[3].commands)
+        // grouped away (it coordinates no group now): no other room touched; unreadable: the row's list
+        val away = Group(false, false).apply { rooms[0].liveGroup = emptyList() }
+        rig(away).play(body.copy(uid = away.uids[0], startS = 120.0), members = away.uids)!!
+        assertTrue(away.rooms[1].log.isEmpty())
+        val blind = Group(false, false).apply { rooms[0].failOn = mapOf("getgroupstate" to { SpeakerUnreachable("slow") }) }
+        rig(blind).play(body.copy(uid = blind.uids[0], startS = 120.0), members = blind.uids)!!
+        assertEquals(listOf("mute true", "mute false"), blind.rooms[1].commands)
+        assertTrue(logs.any { it.startsWith("hush: the group not read") })
+    }
+
+    @Test
+    fun `AM-129 hush - every room back when Play throws, and when the gate ends the play`() = runBlocking {
+        val g = Group(false, false)
+        g.rooms[0].failOn = mapOf("play" to { UpnpFault(500, null) })
+        try {
+            rig(g).play(body.copy(uid = g.uids[0], startS = 120.0), members = g.uids)
+            fail("play() should have thrown")
+        } catch (_: UpnpFault) {
+        }
+        assertTrue(g.rooms.none { it.muted })
+        assertEquals(listOf("mute true", "mute false"), g.rooms[1].commands)
+        val gated = Group(false, false)
+        assertNull(rig(gated).play(body.copy(uid = gated.uids[0], startS = 120.0), members = gated.uids, gate = { false }))
+        assertTrue(gated.rooms.none { it.muted })
+        assertEquals(listOf("mute true", "mute false"), gated.rooms[1].commands)
+    }
+
+    @Test
+    fun `AM-129 hush - the restore resolves the room again, and once more with the client's own timeouts when that fails`() = runBlocking {
+        val g = Group(false, false)
+        val m = g.uids[1]
+        // the room's second resolve with a budget (the restore's) is refused: the retry, budget null, puts it back
+        g.refuse = { u, b, before -> u == m && b != null && before >= 1 }
+        rig(g).play(body.copy(uid = g.uids[0], startS = 120.0), members = g.uids)!!
+        assertEquals(listOf(m to SonosTransport.MEMBER_CAP_BUDGET_MS, m to SonosTransport.MEMBER_CAP_BUDGET_MS, m to null), g.budgets.filter { it.first == m })
+        assertFalse(g.rooms[1].muted)
+        assertTrue(logs.any { it.startsWith("hush: room $m's mute not put back") && it.endsWith("- once more") })
+        assertTrue(logs.none { it.startsWith("hush: room $m's mute still not put back") })
+    }
+
+    @Test
+    fun `AM-129 hush - a room left muted after both tries is logged, and the next hush puts it back unmuted`() = runBlocking {
+        val left = LeftMuted()
+        val g = Group(false, false)
+        val m = g.uids[1]
+        // the room answers the hush, then refuses every SetMute (set inside the play, after the hush)
+        rig(g, left).play(body.copy(uid = g.uids[0], startS = 120.0), members = g.uids, gate = { g.rooms[1].failOn = mapOf("mute" to { UpnpFault(501, null) }); true })!!
+        assertTrue(g.rooms[1].muted)
+        assertTrue(m in left)
+        assertTrue(logs.any { it.startsWith("hush: room $m's mute still not put back") && it.endsWith("left muted, unmuted at its next hush") })
+        // the next play - another transport of the same process - reads it muted, yet puts it back unmuted
+        g.rooms[1].failOn = emptyMap()
+        rig(g, left).play(body.copy(uid = g.uids[0], startS = 120.0), members = g.uids)!!
+        assertFalse(g.rooms[1].muted)
+        assertFalse(m in left)
+        // a room muted on its own whose restore fails owes nothing: it is muted as it was
+        val own = Group(false, true)
+        rig(own, left).play(body.copy(uid = own.uids[0], startS = 120.0), members = own.uids, gate = { own.rooms[1].failOn = mapOf("mute" to { UpnpFault(501, null) }); true })!!
+        assertFalse(own.uids[1] in left)
+    }
+
+    @Test
+    fun `AM-129 hush - grouped, every room is muted before Play and unmuted after the seek`() = runBlocking {
+        val g = Group(false, false, false)
+        val (coord, a, b) = g.uids
+        rig(g).play(body.copy(uid = coord, startS = 120.0), members = g.uids + coord)!!
+        val sets = g.shared.filter { " mute " in it || it.endsWith(" play") }
+        assertEquals(
+            listOf("$coord mute true", "$a mute true", "$b mute true", "$coord play", "$coord mute false", "$a mute false", "$b mute false"),
+            sets,
+        )
+        assertEquals("the seek inside the hush", listOf("seek 0:02:00", "mute false"), g.rooms[0].commands.takeLast(2))
+        assertTrue(g.rooms.none { it.muted })
+    }
+
+    @Test
+    fun `AM-129 hush - each room gets its own mute back - one muted on its own stays muted, a muted group stays muted`() = runBlocking {
+        val g = Group(false, true, false)
+        rig(g).play(body.copy(uid = g.uids[0], startS = 60.0), members = g.uids)!!
+        assertEquals(listOf(false, true, false), g.rooms.map { it.muted })
+        assertEquals("mute true", g.rooms[1].commands.last())
+        val all = Group(true, true)
+        rig(all).play(body.copy(uid = all.uids[0], startS = 60.0), members = all.uids)!!
+        assertTrue(all.rooms.all { it.muted })
+    }
+
+    @Test
+    fun `AM-129 hush - a room that fails is left out, the play goes on and the rest come back, a silent room isn't capped`() = runBlocking {
+        val g = Group(false, false, false, false)
+        val (coord, unread, unset, fine) = g.uids
+        g.rooms.forEach { it.vol = 80 }
+        g.rooms[1].failOn = mapOf("getmute" to { SpeakerUnreachable("slow") })
+        g.rooms[2].failOn = mapOf("mute" to { UpnpFault(501, null) })
+        val r = rig(g).play(body.copy(uid = coord, startS = 120.0), cap = 40, members = listOf(coord, "RINCON_GONE01400", unread, unset, fine))!!
+        assertTrue(r.sought)
+        assertTrue("an unknown room logged, the play went on", logs.any { it.startsWith("hush: room RINCON_GONE01400 didn't answer") })
+        assertTrue("a room that can't read its mute is never set", g.rooms[1].commands.none { it.startsWith("mute") })
+        assertFalse("nor waited for again by the cap (code QA L2)", g.rooms[1].log.contains("getvolume"))
+        assertEquals("the GONE room's cap isn't tried either", 1, g.asked.count { it == "RINCON_GONE01400" })
+        assertEquals("a room whose SetMute fails: resolved for the hush, the cap, its restore and the retry", 4, g.asked.count { it == unset })
+        assertEquals("a failed restore never stops the next room's", listOf("mute true", "volume 40", "mute false"), g.rooms[3].commands)
+        assertEquals("mute false", g.rooms[0].commands.last())
+    }
+
+    @Test
+    fun `AM-129 hush - a grouped play from the top touches no room's mute`() = runBlocking {
+        val g = Group(false, false)
+        rig(g).play(body.copy(uid = g.uids[0], startS = 0.0), members = g.uids)!!
+        assertTrue(g.shared.none { "mute" in it })
+        assertEquals(listOf(g.uids[0]), g.asked.distinct())
+    }
+
     @Test
     fun `seek settled - 701 retried, then the degrade after three`() = runBlocking {
         val spk = FakeSpeaker("RINCON_X")

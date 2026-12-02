@@ -93,7 +93,7 @@ internal class SonosRenderer(
     // design 53 §2.4: the 1 s display poll reads the player screen's flag and the socket's health, never a call from main
     private val session = SonosSession(clock, SonosHome::log, playerShown = { PlayerHub.playerShown.value }, socketHealthy = { socket.healthy })
     private var poller: SonosPoller? = null
-    private val transport = SonosTransport(session, home.speakers, home.nrk, SonosClock(clock), wake = { poller?.wake() }, log = SonosHome::log, own = home.ownVolumes)
+    private val transport = SonosTransport(session, home.speakers, home.nrk, SonosClock(clock), wake = { poller?.wake() }, log = SonosHome::log, own = home.ownVolumes, leftMuted = home.leftMuted)
     private val actor = SonosActor(actorScope, Dispatchers.IO, post = { block -> handler.post { block() } }, postDelayed = { ms, block -> handler.postDelayed({ block() }, ms) })
     private var released = false
 

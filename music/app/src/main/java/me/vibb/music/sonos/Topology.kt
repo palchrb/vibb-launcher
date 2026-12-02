@@ -54,6 +54,20 @@ object Topology {
             ?.getAttribute("Coordinator")?.takeIf { it.isNotEmpty() }
     }
 
+    /**
+     * The visible rooms of the group [coordinator] coordinates, coordinator first (the resume hush's live check, vibb
+     * AM-129); empty when it coordinates none (grouped away), null when [zoneGroupState] isn't XML. No `Location`
+     * needed: the uids only.
+     */
+    fun membersOf(zoneGroupState: String, coordinator: String): List<String>? {
+        val root = runCatching { parseXml(zoneGroupState).documentElement }.getOrNull() ?: return null
+        val g = zoneGroups(root).firstOrNull { it.getAttribute("Coordinator") == coordinator } ?: return emptyList()
+        val uids = children(g)
+            .filter { (it.localName == "ZoneGroupMember" || it.nodeName == "ZoneGroupMember") && it.getAttribute("Invisible") != "1" }
+            .mapNotNull { it.getAttribute("UUID").takeIf { u -> u.isNotEmpty() } }
+        return listOf(coordinator) + uids.filter { it != coordinator }
+    }
+
     private fun zoneGroups(root: Element): List<Element> {
         val nodes = root.getElementsByTagName("ZoneGroup")
         return (0 until nodes.length).mapNotNull { nodes.item(it) as? Element }

@@ -105,6 +105,14 @@ class FakeSpeaker(
         return coordinator
     }
 
+    /** The group this speaker coordinates, as its GetZoneGroupState says; null: unreadable (the hush uses the row's list). */
+    var liveGroup: List<String>? = null
+
+    override fun groupMembers(): List<String>? {
+        record("getgroupstate")
+        return liveGroup
+    }
+
     override fun volume(): Int {
         record("getvolume")
         return vol
