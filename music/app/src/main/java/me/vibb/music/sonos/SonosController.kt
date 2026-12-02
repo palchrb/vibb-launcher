@@ -252,7 +252,7 @@ class SonosController(
     private val cap: () -> Int? = { null },
     /**
      * The uids that sound when [uid] plays (its row's members, the coordinator first; [uid] alone for a
-     * room on its own): a start caps them all (design 26a §5.3, qa-26a-corrections M2).
+     * room on its own): a start caps them all (design 26a §5.3, qa-26a-corrections M2), a resume hushes them all (AM-129).
      */
     private val members: (String) -> List<String> = { listOf(it) },
     /** A Storytel book's URL, minted inside its play's actor job (design 26b §5.1). */
@@ -1578,7 +1578,8 @@ class SonosController(
         val restore = volume?.let { volumeTarget(it, startCap ?: cap()) }
         val target = uid
         val group = if (why == PlayWhy.START) members(target) else null
-        val room = if (startCap != null) group.orEmpty() else emptyList()
+        // the rooms that sound: a resume hushes each (AM-129), a start caps each (capRow: only with a cap)
+        val room = group ?: members(target)
         // design 53 §2.9: a start's rooms are known (capped now, or no cap in force); a room its list missed (the rows
         // not loaded yet) is a joiner when it first shows, and capped then
         group?.let { baseline(it, accept = false) }
@@ -2580,7 +2581,8 @@ class SonosController(
         val restore = volume?.let { volumeTarget(it, startCap ?: cap()) }
         val target = uid
         val group = if (why == PlayWhy.START) members(target) else null
-        val room = if (startCap != null) group.orEmpty() else emptyList()
+        // the rooms that sound: a resume hushes each (AM-129), a start caps each (capRow: only with a cap)
+        val room = group ?: members(target)
         group?.let { baseline(it, accept = false) }
         val gate: () -> Boolean = { !closed && mayPlay() }
         val timeline = HandOverTiming.play("the play queued for the room's actor [$why, ${Kind.SPOTIFY_SHARELINK.wire}${if (jump) ", a jump" else ""}]")
@@ -2851,7 +2853,8 @@ class SonosController(
         host.log("sonos: share - the start never started at position ${st.position}: one re-jump at ${st.startS.toInt()}s")
         val target = uid
         val g = gen
-        work.submit({ transport.queuePlay(st.position, st.startS, target, gate = { !closed && mayPlay() && generation.get() == g }) }) { r ->
+        val room = members(target)
+        work.submit({ transport.queuePlay(st.position, st.startS, target, members = room, gate = { !closed && mayPlay() && generation.get() == g }) }) { r ->
             r.exceptionOrNull()?.let { host.log("sonos: share - the re-jump failed (${failureReason(it)})") }
             host.changed()
         }
@@ -3033,7 +3036,8 @@ class SonosController(
         ctxStepping = true
         val g = gen
         val target = uid
-        work.submit({ transport.queuePlay(want, startS, target, gate = { !closed && mayPlay() }) }) { r ->
+        val room = members(target)
+        work.submit({ transport.queuePlay(want, startS, target, members = room, gate = { !closed && mayPlay() }) }) { r ->
             try {
                 val res = r.getOrNull()
                 if (!closed && g == gen) {

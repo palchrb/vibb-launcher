@@ -1111,9 +1111,13 @@ class SonosControllerTest {
         work.drain()
         assertEquals(
             listOf(
-                "${coord.uid} getmute", "${coord.uid} mute true", "${coord.uid} getvolume", "${coord.uid} volume 40",
+                // AM-129: every room of the row hushed first, each its own mute back after the seek
+                "${coord.uid} getmute", "${coord.uid} mute true", "${stua.uid} getmute", "${stua.uid} mute true",
+                "${bad.uid} getmute", "${bad.uid} mute true", "${sleepy.uid} getmute", "${sleepy.uid} mute true",
+                "${coord.uid} getvolume", "${coord.uid} volume 40",
                 "${stua.uid} getvolume", "${stua.uid} volume 40", "${bad.uid} getvolume", "${coord.uid} clearqueue", "${coord.uid} seturi",
                 "${coord.uid} play", "${coord.uid} gettransport", "${coord.uid} mute false",
+                "${stua.uid} mute false", "${bad.uid} mute false", "${sleepy.uid} mute false",
             ),
             shared,
         )
@@ -2780,7 +2784,7 @@ class SonosControllerTest {
         r.membersOf = { listOf(r.uid, kitchen) }
         r.c.playTile()
         r.work.drain()
-        assertEquals(listOf("volume 40"), k.commands)
+        assertEquals("hushed with the row (AM-129), capped inside the hush", listOf("mute true", "volume 40", "mute false"), k.commands)
         assertTrue(r.c.accepted.isEmpty())
         // ... while a session plays, a joiner is accepted (Q4) and capped
         val b = room(bath, 90)
