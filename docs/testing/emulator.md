@@ -4978,3 +4978,76 @@ keyboards, and whether Android 16 greys HeliBoard's switch on the keyboard page 
 
 Each emulator was shut down (`sync`, `emu kill`) right after its last row (16 at 18:33:58, 14 at 18:41:27 UTC), the lock
 released, the server stopped, and the AVD copies and the cargo target dir deleted.
+
+## 6db. The Wi-Fi sign-in window on today's main: §6ap's rows again, and N1-N4 - run 2026-12-02
+
+**Design 102 Part A still holds on Android 14 and 16 after designs 119, 119b, 129b, 132 phase D and 154. No High or
+Medium finding; two Lows (one window at a time across tasks; Home ends a window in Home's task).** Last run
+2026-11-15 (§6ap); since then Vibb became the browser and Chrome is hidden outside login windows, Vibb's own PIN lock
+went (Android's lock only), the enrolment needs a key and HeliBoard became the keyboard.
+
+`main` at `b520d7d7e7c8499b40b87a8a707f934f30843d52`. With the owner's OK for the day, one emulator at a time on port
+5556 under `/home/palchrb/heavy.lock`: a wiped copy of `compat34` (Android 14, google_apis; 11:10:46-11:38:15 UTC) and a
+wiped copy of `jelly36` (Android 16, Play image, `-feature -Vulkan`; 11:38:23-11:56:22), both `wm density 240`. The
+debug launcher of that commit (`assembleDebug -PwarningsAsErrors=true`), §4's adb lines, enrolled with a typed code
+(Telefon14, Telefon16) on its debug server (`--features emulator_keys`, a fresh data directory, the debug signer's
+`LAUNCHER_DEBUG_SIGNATURE_CHECKSUM`, phones on `10.0.2.2:3261`); the setup flow skipped, kiosk on
+(`mLockTaskModeState=LOCKED`), a Parent PIN (a test value), no Child PIN until N3. The phones ran in English: the words
+below are the en strings. HeliBoard 4.2 from F-Droid through the catalog (wait 0 h), ticked on each phone: the default
+keyboard (`helium314.keyboard/.latin.LatinIME`) before the first window on both. The PWA by script.
+
+**The rig** as §6ap's run: the fake portal (a copy of `scripts/fake-portal.py` with a text field "Room number" in the
+login form and two links, to `https://example.com/` and, `target=_blank`, to `https://example.org/`; kept outside the
+repo), Android's probe at `http://10-0-2-2.nip.io:8105/generate_204` (`captive_portal_use_https 0`), mobile data off,
+and the emulator on `-http-proxy` through a scratchpad proxy playing the captive network (`captive`: 443 refused and
+port 80 sent to the login page until Accept; `hold`: 443 refused; `open`). Always by hostname. Logs: `logcat` whole and
+`-b events` (`wm_finish_activity`); the report's `captive_portal` read from the server's database after a nudged sync.
+Android 17 not run (no API 37 image).
+
+| Row | Android 14 | Android 16 |
+|---|---|---|
+| E1 the notification | **Pass**: "Sign in to Wi-Fi network · AndroidWifi" in the Silent bundle, under the kiosk; the tap (the group expanded first) `START … act=android.net.conn.CAPTIVE_PORTAL … cmp=…/CaptivePortalEntry … from uid 1000`, no violation; "Parent code for Wi-Fi sign-in", then the window in `me.vibb.launcher.debug:portal` on `10-0-2-2.nip.io`; Accept: the window finished about 2 s after the tap, `:portal` gone, Wi-Fi `IS_VALIDATED`; the session `validated`, `approved: code`, `start: system`, `handler: vibb` | **Pass**, the same: Accept 11:44:17.8, `validation passed` 18.0, the window finished 18.7 |
+| E2 the guard | **Pass**: `resolve-activity -a android.net.conn.CAPTIVE_PORTAL` names `CaptivePortalEntry`; a start from the shell (uid 2000) `Permission Denial … requires android.permission.NETWORK_STACK`. Not from a second ordinary app (none built this time) | **Pass**, the same |
+| E4 passes | **Pass**: `--mode soft` and `--mode hotspot` with https open: the entry "The network already works", no code asked. The window's own close: opened with 443 held, then let through - finished 5.4 s later (Vibb's 5 s check), `Forcing reevaluation` 3 ms before. `walled` not run | **Pass**, the same (finished 4.3 s after) |
+| E5 the page's limits | **Pass** for `meta` and `script` (through the notification: the login page), `redirector` (`/out` answered 302, the other site never asked, "This link leaves the sign-in page"), `iframe` (our page in the frame, `blocked_frames: ["10.0.2.2.sslip.io"]`), `formpost` (the POST's 302 to the other site's `/welcome` loaded). Not re-run: `/away` after `formpost` (on this rig the Accept validates and closes the window first) and `leafpost` (the settling tap's timing; its fix of 2026-11-15 not re-checked) | **Pass** for `meta` and `iframe` (`blocked_frames` the same) |
+| E6 the requirement | **Pass**: "Require the parent code" off -> an opening without the keypad (`approved: none`); on again and "Allow one more sign-in now" -> one opening without it (`approved: grant`), the next asks again | **Pass**, the same |
+| E7 the kid's ways in | **Pass**: Home's line "This Wi-Fi wants you to sign in" and the Wi-Fi page's "Sign in" ("Connected – sign-in needed" on the network's row) open the entry; the window loads `http://connectivitycheck.gstatic.com/generate_204` and follows the 302 to the login page. Low 1 below | **Pass**, the same; Low 1 the same |
+| E9 the pause | **Pass**: a pause from the PWA (kiosk off, Chrome unhidden, as a pause does): Home's line opens the window without the keypad (`approved: pause`); the pause ended from the PWA -> the window finished within 1 s (`closed_by_vibb`), the kiosk `LOCKED` again, Chrome hidden again. In the pause a `target=_blank` link loaded in the window itself, no Chrome | **Pass**, the same (finished 2.6 s after the end) |
+| E11 cleartext | **Pass**: Vibb One's Settings (the parent code) › Server URL `http://example.org`: "The phone only uses a server address that starts with https:// …", the address unchanged, the reports kept coming | **Pass**, the same |
+| E12 a wrong code | **Pass**: "That code didn't match. Try again.", a `wrong` `wifi_signin` PIN event (`failures` 1) at the server; the right code then opens | **Pass**, the same |
+| One window at a time | **Pass** for "never two": no second window beside an open one. Low 1: a second entry doesn't bring the open window forward from another task. Low 2: Home ends a window in Home's task | the same |
+| N1 HeliBoard | **Pass**: a tap on the portal's text field shows HeliBoard (`mCurId=helium314.keyboard/.latin.LatinIME`, `mInputShown=true`); its keys typed "Room" into the field, posted as `room=Room` with Accept | **Pass**: typed "RoomsV" (the shift tapped on purpose), posted as typed |
+| N2 Chrome hidden | **Pass**: Chrome `hidden=true suspended=true` before, between and after the windows (unhidden only in the pause, by design); "Another site", "Another site in a new window", the https link to example.com and the `target=_blank` one to example.org: each "This link leaves the sign-in page" at the window's foot, the window stays in front, no request left (neither the portal's nor the proxy's log), no `START` of Chrome in the whole run | **Pass**, the same |
+| N3 locked | **Pass**: the Child PIN (Android's PIN) set, the screen off, the Wi-Fi made captive; woken: Vibb's glance over the keyguard (`deviceLocked=1`); `cmd statusbar expand-notifications` and a swipe from the top open nothing (`mDisabled1=0x7260000`), so the notification can't be reached and no window opens. A window open when the screen goes off ends at once (`closed_by_vibb`, `:portal` gone) | **Pass**, the same |
+| N4 the link gate after | **Pass**: after the windows, `am start -a VIEW -d https://example.com/…` -> `LinkGateActivity` "This link can't be opened here."; the browser role Vibb One's. From the shell, not from another app: an SMS with a link from an unknown number didn't show in Messages (not chased) | **Pass**, the same |
+
+Not run: E3 (Bare Vibb's sink, the no-list case: these AVDs have a SIM), E10 and E13 (the reopen, its next day, a second
+SSID), E4 `walled`, the parts of E5 named above.
+
+**Low 1 (fix S) - a second entry doesn't bring the open window forward from another task (reproduced on 14 and 16).**
+A window opened from the Wi-Fi page's "Sign in" lives in the Settings task (affinity `…kidsettings`; on 14 `t10`:
+KidSettings, WifiNetworks, the window). Back on Home, the line "This Wi-Fi wants you to sign in" starts the entry, which
+forwards (`Approval.Forward`) with `startActivity(… PortalWindowActivity … FLAG_ACTIVITY_REORDER_TO_FRONT)`
+(`launcher/app/src/main/java/com/kidslauncher/mdm/portal/CaptivePortalEntry.kt:104`). `REORDER_TO_FRONT` finds an
+instance only in the caller's own task, so a new window is made in Home's task, has no network extra and finishes at
+once (`PortalWindowActivity.kt:146-148`): Home stays in front and nothing seems to happen (`START {flg=0x20000
+cmp=…/PortalWindowActivity}`, then its CLOSE transition). The open window is still there (Settings' icon or Recents
+brings it back) and no second one opens, so the one-window rule holds; only the kid's tap does nothing. The
+notification's start goes through the same forward. Fix: bring the owning task to the front (the `appTasks` entry
+holding the window, `moveToFront()`), or give the window a task of its own (`taskAffinity` + `NEW_TASK`, checked
+against the kiosk's lock task).
+
+**Low 2 (owner's choice, XS or none) - Home ends a window that lives in Home's task (14 and 16).** A window opened from
+Home's line or the notification sits above `HomeActivity` (`singleTask`) in Home's task; the Home key clears it
+(`:portal` gone, the session `closed`), and the next tap asks the parent code again. A window opened from the Wi-Fi
+page survives Home (Low 1's task). Whether Home may end a sign-in is design 102's call; if not, Low 1's own task for
+the window fixes both.
+
+Seen, not findings:
+- On 14 a session opened in a pause, where the kid tapped a `target=_blank` link to `example.org` (allowed in a pause),
+  reported `first_host: "example.org"` though the first page was the portal's. A reopen record comes only from
+  `validated`/`passes`, so only the report's field reads it; not chased.
+
+Each emulator was shut down (`sync`, `emu kill`) right after its last row (14 at 11:38:15, 16 at 11:56:22 UTC), the lock
+released, the server, the fake portal and the proxy stopped, and the AVD copies and the cargo target dir deleted.
+Scripts, logs and screenshots outside the repo.
