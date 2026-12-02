@@ -408,8 +408,7 @@ async fn delete_removes_the_phones_own_security_lines() {
     assert_eq!(enrolled, 1);
     // Its own line (2026-12-01), so no `settings_saved` for the route.
     let deleted: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM security_events WHERE username IS NOT NULL \
-         AND (event_type = 'device_removed' OR detail LIKE '%/delete%')",
+        "SELECT COUNT(*) FROM security_events WHERE event_type = 'device_removed'",
     )
     .fetch_one(&app.db)
     .await

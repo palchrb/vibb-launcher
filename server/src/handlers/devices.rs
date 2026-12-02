@@ -4122,7 +4122,8 @@ pub async fn update_screen_timeout(
 /// PIN and Erase Phone do (`admin_auth::confirm`; three wrong in a row end the sessions). 404 for an unknown phone,
 /// before any password is checked; a refusal renders Advanced (400) with the confirm open and the reason under the
 /// field. Removed: the phone's rows, token, streams and files go, `device_removed` is logged with the phone's name and
-/// every parent is told at once ([crate::parent_events::phone_removed]), then the phone list.
+/// every parent is told at once ([crate::parent_events::phone_removed]), then the phone list. Only the request whose
+/// `DELETE` took the row logs and tells: a second Remove at the same time is a 404, a failed one a 500 - neither tells.
 pub async fn delete_device(
     State(state): State<AppState>,
     lang: Lang,
@@ -4172,37 +4173,48 @@ pub async fn delete_device(
     let logos = crate::app_logos::hashes_of(&state.db, id).await;
     // The row and the phone's own security-log lines in one transaction
     // (`security::delete_phone_lines`); the parents' lines about the phone stay.
+    // Whether this request removed the row: a second Remove at the same time finds it gone and tells nothing.
     let deleted = async {
         let mut tx = state.db.begin().await?;
-        sqlx::query("DELETE FROM devices WHERE id = ?")
+        let removed = sqlx::query("DELETE FROM devices WHERE id = ?")
             .bind(id)
             .execute(&mut *tx)
-            .await?;
+            .await?
+            .rows_affected()
+            == 1;
+        if !removed {
+            return Ok(false);
+        }
         crate::security::delete_phone_lines(&mut tx, id).await?;
-        tx.commit().await
+        tx.commit().await?;
+        Ok::<_, sqlx::Error>(true)
     }
     .await;
     match deleted {
-        Ok(()) => {
-            // The parent's line names the phone and stays (`security::delete_phone_lines` takes only the phone's own).
-            security::record_security_event(
-                &state.db,
-                "device_removed",
-                Some(&who.admin.username),
-                None,
-                Some(security::Detail::facts(name.as_str())),
-            )
-            .await;
-            let told = crate::parent_events::phone_removed(
-                id,
-                &name,
-                who.admin.name(),
-                chrono::Utc::now(),
-            );
-            crate::parent_events::raise_logged(&state, &told).await;
+        Ok(true) => {}
+        Ok(false) => {
+            return crate::i18n::error(lang, StatusCode::NOT_FOUND, "error.device_not_found");
         }
-        Err(err) => tracing::error!(device_id = id, %err, "couldn't delete the phone"),
+        Err(err) => {
+            tracing::error!(device_id = id, %err, "couldn't delete the phone");
+            return crate::i18n::error(
+                lang,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "error.save_failed_log",
+            );
+        }
     }
+    // The parent's line names the phone and stays (`security::delete_phone_lines` takes only the phone's own).
+    security::record_security_event(
+        &state.db,
+        "device_removed",
+        Some(&who.admin.username),
+        None,
+        Some(security::Detail::facts(name.as_str())),
+    )
+    .await;
+    let told = crate::parent_events::phone_removed(id, &name, who.admin.name(), chrono::Utc::now());
+    crate::parent_events::raise_logged(&state, &told).await;
     // Its token stops working and its open command streams end (design 22 QA d: auth is checked
     // only when a stream opens).
     state.tokens.refresh(&state.db, id, None).await;

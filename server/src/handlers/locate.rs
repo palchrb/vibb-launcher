@@ -3129,7 +3129,8 @@ pub async fn update_location_policy(
 /// Show Child PIN and a backup's Restore do (`admin_auth::confirm`; three wrong in a row end the sessions). An erase
 /// is irreversible and a phone that erases never answers, so this is the only safety net there is. A wrong name is
 /// checked first (no password counted); either refusal renders Find Phone (400) with the confirm open and the reason
-/// under its field (the form's action ends in `#erase`, so the answer lands there); 404 for an unknown phone, before
+/// under its field (the form's action ends in `#erase`, so the answer lands there; after a refused re-auth the name it
+/// matched stays in its field); 404 for an unknown phone, before
 /// any password is checked. Sent: `device_wipe_queued` logged and every parent told at once
 /// ([crate::parent_events::erase_sent]).
 pub async fn wipe(

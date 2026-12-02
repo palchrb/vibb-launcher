@@ -208,7 +208,8 @@ impl<'a> Proof<'a> {
 
 /// The one re-auth check (design 59 §2.2, qa-59-design Q59-11) for every form that asks a
 /// signed-in parent for the password again - Show Child PIN, the password change (both forms), the
-/// 2FA reset, Withdraw/Remove, a passkey's add and removal: the gated Argon2, or a passkey's
+/// 2FA reset, Withdraw/Remove, a passkey's add and removal, a backup's Download, Restore and Upload, Erase Phone and
+/// Remove Phone ([confirm]): the gated Argon2, or a passkey's
 /// assertion (design 74 D1.6, `passkeys::reauth`; a bad one is logged and counts as a wrong
 /// password), then [record_reauth].
 pub async fn reauth(

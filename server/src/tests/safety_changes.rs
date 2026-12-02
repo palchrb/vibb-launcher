@@ -507,7 +507,23 @@ async fn an_erase_asks_for_the_password_and_is_told() {
         );
         assert!(confirm.contains("id=\"erase\" open>"), "{confirm}");
         assert!(confirm.contains("Wrong password."), "{confirm}");
+        // The name matched: it stays typed.
+        assert!(
+            confirm.contains("name=\"confirm_name\" value=\"Anna\""),
+            "{confirm}"
+        );
     }
+    // A wrong name is not kept.
+    let res = app
+        .request_form(
+            Method::POST,
+            &url,
+            Some(&cookie),
+            &[("confirm_name", "Ann")],
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::BAD_REQUEST);
+    assert!(!res.text().contains("value=\"Ann\""));
     assert_eq!(wipes().await, 0, "nothing queued");
     assert!(lines(&app, "device_wipe_queued").await.is_empty());
     assert!(events(&app, "erase_sent").await.is_empty());
@@ -590,4 +606,26 @@ async fn a_removal_asks_for_the_password_and_is_told() {
         .request_form(Method::POST, &url, Some(&cookie), &[("password", PASSWORD)])
         .await;
     assert_eq!(res.status, StatusCode::NOT_FOUND);
+
+    // Code QA L2: two Removes at once - one removes and tells, the other is a 404 and tells nothing.
+    let (ola, _) = app.enrolled_device("Ola").await;
+    let url = format!("/devices/{ola}/delete");
+    let fields = [("password", PASSWORD)];
+    let (a, b) = tokio::join!(
+        app.request_form(Method::POST, &url, Some(&cookie), &fields),
+        app.request_form(Method::POST, &url, Some(&cookie), &fields),
+    );
+    let mut statuses = [a.status.as_u16(), b.status.as_u16()];
+    statuses.sort();
+    assert_eq!(statuses, [303, 404]);
+    assert_eq!(
+        lines(&app, "device_removed").await.len(),
+        2,
+        "Anna's and Ola's"
+    );
+    assert_eq!(
+        events(&app, "phone_removed").await.len(),
+        2,
+        "Anna's and Ola's"
+    );
 }
