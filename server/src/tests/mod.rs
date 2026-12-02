@@ -123,6 +123,9 @@ use tower_sessions_sqlx_store::SqliteStore;
 use crate::config::ForkConfig;
 use crate::{AppState, build_admin_router, connect_db, dns_engine, security};
 
+/// The password of every account [TestApp::admin_cookie] and [TestApp::admin_cookie_as] sign in (a re-auth form's).
+pub const ADMIN_PASSWORD: &str = "correct horse battery staple";
+
 pub struct TestApp {
     pub router: Router,
     /// The same state the router was built with - lets tests call an admin handler directly
@@ -525,7 +528,7 @@ impl TestApp {
     }
 
     async fn signed_in_as(&self, username: &str, name: Option<&str>) -> String {
-        const PASSWORD: &str = "correct horse battery staple";
+        const PASSWORD: &str = ADMIN_PASSWORD;
         const TOTP_SECRET: &str = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
         sqlx::query(
             "INSERT OR IGNORE INTO admin_users \

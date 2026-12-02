@@ -88,8 +88,7 @@ fn leaves_the_page(action: &str) -> bool {
             | ["music", "spotify", "login"]
     ) || matches!(
         path.as_slice(),
-        ["devices", n, "delete"]
-            | ["apps", "tracked", n, "delete"]
+        ["apps", "tracked", n, "delete"]
             | ["music", "entries", n, "delete"]
             | ["schedules", "rules", n, "delete"] if number(n)
     ) || matches!(

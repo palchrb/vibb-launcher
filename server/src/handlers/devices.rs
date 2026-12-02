@@ -4118,28 +4118,103 @@ pub async fn update_screen_timeout(
     }
 }
 
+/// Remove Phone… (`POST /devices/{id}/delete`, Advanced's `#remove`): the password again (or a passkey), as Show Child
+/// PIN and Erase Phone do (`admin_auth::confirm`; three wrong in a row end the sessions). 404 for an unknown phone,
+/// before any password is checked; a refusal renders Advanced (400) with the confirm open and the reason under the
+/// field. Removed: the phone's rows, token, streams and files go, `device_removed` is logged with the phone's name and
+/// every parent is told at once ([crate::parent_events::phone_removed]), then the phone list. Only the request whose
+/// `DELETE` took the row logs and tells: a second Remove at the same time is a 404, a failed one a 500 - neither tells.
 pub async fn delete_device(
     State(state): State<AppState>,
+    lang: Lang,
     Path(id): Path<i64>,
-    Extension(_admin): Extension<CurrentAdmin>,
-) -> impl IntoResponse {
+    who: crate::admin_auth::Who,
+    Form(form): Form<std::collections::HashMap<String, String>>,
+) -> Response {
+    use crate::admin_auth::Confirmed;
+    let name: Option<String> = match sqlx::query_scalar("SELECT name FROM devices WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&state.db)
+        .await
+    {
+        Ok(name) => name,
+        Err(err) => {
+            tracing::error!(device_id = id, %err, "couldn't read the phone to remove");
+            return crate::i18n::error(
+                lang,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "error.save_failed_log",
+            );
+        }
+    };
+    let Some(name) = name else {
+        return crate::i18n::error(lang, StatusCode::NOT_FOUND, "error.device_not_found");
+    };
+    let field = |key: &str| form.get(key).map(String::as_str).unwrap_or_default();
+    match crate::admin_auth::confirm(&state, &who, field("password"), field("assertion"), lang)
+        .await
+    {
+        Confirmed::Yes => {}
+        Confirmed::Answer(answer) => return answer,
+        Confirmed::No(why) => {
+            return crate::handlers::device_pages::advanced_page(
+                &state,
+                lang,
+                id,
+                &std::collections::HashMap::new(),
+                StatusCode::BAD_REQUEST,
+                crate::handlers::device_pages::Refusal::Delete(why),
+                &who,
+            )
+            .await;
+        }
+    }
     // Design 87: the logos its rows name, read before the rows go with it.
     let logos = crate::app_logos::hashes_of(&state.db, id).await;
     // The row and the phone's own security-log lines in one transaction
     // (`security::delete_phone_lines`); the parents' lines about the phone stay.
+    // Whether this request removed the row: a second Remove at the same time finds it gone and tells nothing.
     let deleted = async {
         let mut tx = state.db.begin().await?;
-        sqlx::query("DELETE FROM devices WHERE id = ?")
+        let removed = sqlx::query("DELETE FROM devices WHERE id = ?")
             .bind(id)
             .execute(&mut *tx)
-            .await?;
+            .await?
+            .rows_affected()
+            == 1;
+        if !removed {
+            return Ok(false);
+        }
         crate::security::delete_phone_lines(&mut tx, id).await?;
-        tx.commit().await
+        tx.commit().await?;
+        Ok::<_, sqlx::Error>(true)
     }
     .await;
-    if let Err(err) = deleted {
-        tracing::error!(device_id = id, %err, "couldn't delete the phone");
+    match deleted {
+        Ok(true) => {}
+        Ok(false) => {
+            return crate::i18n::error(lang, StatusCode::NOT_FOUND, "error.device_not_found");
+        }
+        Err(err) => {
+            tracing::error!(device_id = id, %err, "couldn't delete the phone");
+            return crate::i18n::error(
+                lang,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "error.save_failed_log",
+            );
+        }
     }
+    // The parent's line names the phone and stays (`security::delete_phone_lines` takes only the phone's own).
+    security::record_security_event(
+        &state.db,
+        "device_removed",
+        Some(&who.admin.username),
+        None,
+        Some(security::Detail::facts(name.as_str())),
+    )
+    .await;
+    let told = crate::parent_events::phone_removed(id, &name, who.admin.name(), chrono::Utc::now());
+    crate::parent_events::raise_logged(&state, &told).await;
     // Its token stops working and its open command streams end (design 22 QA d: auth is checked
     // only when a stream opens).
     state.tokens.refresh(&state.db, id, None).await;
@@ -4176,7 +4251,7 @@ pub async fn delete_device(
         .prune(&state, crate::integrations::Prune::DeviceDeleted)
         .await;
 
-    Redirect::to("/devices")
+    Redirect::to("/devices").into_response()
 }
 
 /// The summary's zones (design 64 §3.5): the zones the phone is in now ([Zone::here_now]: inside,

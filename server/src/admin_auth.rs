@@ -208,7 +208,8 @@ impl<'a> Proof<'a> {
 
 /// The one re-auth check (design 59 §2.2, qa-59-design Q59-11) for every form that asks a
 /// signed-in parent for the password again - Show Child PIN, the password change (both forms), the
-/// 2FA reset, Withdraw/Remove, a passkey's add and removal: the gated Argon2, or a passkey's
+/// 2FA reset, Withdraw/Remove, a passkey's add and removal, a backup's Download, Restore and Upload, Erase Phone and
+/// Remove Phone ([confirm]): the gated Argon2, or a passkey's
 /// assertion (design 74 D1.6, `passkeys::reauth`; a bad one is logged and counts as a wrong
 /// password), then [record_reauth].
 pub async fn reauth(
@@ -373,6 +374,92 @@ pub async fn record_reauth(
 /// `security::log_sign_in_redirects`).
 pub fn signed_out_response() -> Response {
     crate::security::sign_in_redirect(crate::security::SignInWhy::Reauth)
+}
+
+/// The signed-in parent of a form that asks for the password again (or a passkey): the account, the session and the
+/// request's [crate::passkeys::Ceremony] - for the page's "Confirm with passkey" and [confirm]. Backups' Download,
+/// Restore and Upload (privacy review 2026-11-17 M1), Erase Phone and Remove Phone.
+pub struct Who {
+    pub admin: crate::models::AdminUser,
+    pub ceremony: crate::passkeys::Ceremony,
+    pub session: tower_sessions::Session,
+}
+
+impl axum::extract::FromRequestParts<AppState> for Who {
+    type Rejection = Response;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let Some(crate::security::CurrentAdmin(admin)) = parts
+            .extensions
+            .get::<crate::security::CurrentAdmin>()
+            .cloned()
+        else {
+            return Err(StatusCode::UNAUTHORIZED.into_response());
+        };
+        let session = <tower_sessions::Session as axum::extract::FromRequestParts<AppState>>::from_request_parts(
+            parts, state,
+        )
+        .await
+        .map_err(IntoResponse::into_response)?;
+        Ok(Who {
+            admin,
+            ceremony: crate::passkeys::Ceremony::of(parts, state),
+            session,
+        })
+    }
+}
+
+impl Who {
+    /// The re-auth fields' two flags (`partials/reauth_passkey.html`): a passkey for this host, and passkey-only.
+    pub async fn passkey_flags(&self, db: &sqlx::SqlitePool) -> (bool, bool) {
+        (
+            crate::passkeys::has_here(db, self.admin.id, &self.ceremony).await,
+            self.admin.passkey_only,
+        )
+    }
+}
+
+/// [confirm]'s outcome.
+pub enum Confirmed {
+    Yes,
+    /// Busy (429) or signed out: answered as is.
+    Answer(Response),
+    /// Wrong, or a passkey-only parent's password: the reason, worded.
+    No(String),
+}
+
+/// A form's re-auth, as Show Child PIN's: the password or a passkey's assertion (`assertion`), through [reauth], with
+/// a refusal worded for the field.
+pub async fn confirm(
+    state: &AppState,
+    who: &Who,
+    password: &str,
+    assertion: &str,
+    lang: crate::i18n::Lang,
+) -> Confirmed {
+    use crate::i18n::t;
+    let proof = Proof::of(password, assertion, &who.ceremony);
+    match reauth(state, &who.session, &who.admin, proof).await {
+        Reauth::Right => Confirmed::Yes,
+        Reauth::Busy => Confirmed::Answer(busy_response(lang)),
+        Reauth::SignedOut => Confirmed::Answer(signed_out_response()),
+        Reauth::NeedsPasskey => Confirmed::No(t(lang, "passkeys.only.needs_passkey").to_string()),
+        Reauth::Wrong { left } => Confirmed::No(
+            t(
+                lang,
+                match (left, proof.is_passkey()) {
+                    (1, true) => "passkeys.reauth.failed_last",
+                    (_, true) => "passkeys.reauth.failed",
+                    (1, false) => "device.lock.wrong_last",
+                    _ => "device.lock.wrong",
+                },
+            )
+            .to_string(),
+        ),
+    }
 }
 
 /// The result of a TOTP check.

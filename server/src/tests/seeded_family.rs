@@ -429,6 +429,9 @@ pub async fn seed(app: &TestApp, lang: crate::i18n::Lang) -> Family {
         phone.filter_down("5:120000", ago(131)),
         // The phone's storage full, once a day.
         phone.storage_full(),
+        // 2026-12-01: Erase sent to a phone, and a phone removed.
+        parent_events::erase_sent(anna, &phone.name, "Mamma", ago(132)),
+        parent_events::phone_removed(anna + 100, "Lily", "Mamma", ago(133)),
     ];
     let kinds: std::collections::BTreeSet<&str> = events.iter().map(|e| e.kind.wire()).collect();
     assert_eq!(kinds.len(), parent_events::Kind::ALL.len(), "every kind");

@@ -330,7 +330,10 @@ async fn the_device_page_says_a_pause_expired_or_was_cancelled() {
 
 async fn press(app: &TestApp, cookie: &str, device: i64, path: &str) {
     let fields: &[(&str, &str)] = if path == "wipe" {
-        &[("confirm_name", "phone")]
+        &[
+            ("confirm_name", "phone"),
+            ("password", super::ADMIN_PASSWORD),
+        ]
     } else {
         &[]
     };

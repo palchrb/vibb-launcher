@@ -196,7 +196,7 @@ async fn a_phone_not_set_up_has_little_to_say_and_can_still_be_removed() {
         .text();
     // Restrictions can be set before setup; the rest needs a phone.
     assert!(advanced.contains(&format!("action=\"/devices/{id}/hardening#restrictions\"")));
-    assert!(advanced.contains(&format!("action=\"/devices/{id}/delete\"")));
+    assert!(advanced.contains(&format!("action=\"/devices/{id}/delete#remove\"")));
     for missing in [
         "/kiosk-block",
         "/kiosk-escapes",
@@ -319,7 +319,12 @@ async fn advanced_forms_return_to_their_groups() {
                 Some("connection"),
             )),
         ),
-        ("delete", &[], Some(("/devices".to_string(), None))),
+        // The password again (2026-12-01); the answer leaves for the list.
+        (
+            "delete#remove",
+            &[("password", super::ADMIN_PASSWORD)],
+            Some(("/devices".to_string(), None)),
+        ),
     ];
     let found = forms(&html);
     let actions: Vec<&str> = found.iter().map(|(a, _)| a.as_str()).collect();

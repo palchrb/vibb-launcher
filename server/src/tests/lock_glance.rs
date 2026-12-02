@@ -312,7 +312,7 @@ async fn a_new_device_gets_element_x_by_the_trigger_and_a_delete_cascades() {
             Method::POST,
             &format!("/devices/{helper}/delete"),
             Some(&cookie),
-            &[],
+            &[("password", super::ADMIN_PASSWORD)],
         )
         .await;
     assert!(res.status.is_redirection(), "{}", res.text());

@@ -474,6 +474,9 @@ pub fn reauth_route(route: &str) -> bool {
         || matches!(parts.as_slice(), ["devices", n, "lock"] if number(n))
         // Design 129b D7: the key exception's confirm.
         || matches!(parts.as_slice(), ["devices", n, "key-exception"] if number(n))
+        // Erase Phone and Remove Phone (2026-12-01).
+        || matches!(parts.as_slice(), ["devices", n, "delete"] if number(n))
+        || matches!(parts.as_slice(), ["devices", n, "command", "wipe"] if number(n))
         // Privacy review 2026-11-17 M1: a backup's Download and Restore, and Upload.
         || matches!(parts.as_slice(), ["backups", "upload"])
         || matches!(parts.as_slice(), ["backups", file, "download" | "restore"]
@@ -1461,6 +1464,8 @@ mod tests {
             "/account/passkeys/options",
             "/account/passkeys/12/remove",
             "/devices/4/lock",
+            "/devices/4/delete",
+            "/devices/4/command/wipe",
             "/backups/upload",
             "/backups/backup-20261118-020000.zip/download",
             "/backups/backup-20261118-020000.zip/restore",
@@ -1474,6 +1479,8 @@ mod tests {
             "/account/parents/x/reset",
             "/devices/4/lock/extra",
             "/devices//lock",
+            "/devices/x/delete",
+            "/devices/4/command/ring",
             "/logout",
             "/backups/backup-x.zip/delete",
             "/backups/notes.txt/download",

@@ -1,6 +1,7 @@
 //! Privacy review 2026-11-17 M1 and M2: a backup's Download, Upload and Restore ask for the password again, are logged
 //! and told to every parent; a parent's change that matters to the kid's safety - an app allowed on a phone, a new
 //! contact, the family's own DNS server, location set to Regularly - is told to every parent once per real change.
+//! Erase Phone and Remove Phone (2026-12-01) ask for the password again too, are logged and told to every parent.
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
@@ -460,5 +461,171 @@ async fn an_upload_the_migrations_dont_make_is_refused() {
     assert!(
         logged[0].1.as_deref().is_some_and(|d| d.contains("schema")),
         "{logged:?}"
+    );
+}
+
+/// Erase Phone (2026-12-01): the right name and the password again (or a passkey). A wrong or missing password answers
+/// Find Phone (400) with the confirm open and the reason under its field, queues nothing, logs and tells nothing; the
+/// right one queues the erase, logs `device_wipe_queued` with the parent and tells every parent at once (no switch).
+#[tokio::test]
+async fn an_erase_asks_for_the_password_and_is_told() {
+    let app = TestApp::new().await;
+    let cookie = app.admin_cookie().await;
+    subscribe(&app).await;
+    let (id, _) = app.enrolled_device("Anna").await;
+    let wipes = || async {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM device_commands WHERE device_id = ? AND command = 'wipe'",
+        )
+        .bind(id)
+        .fetch_one(&app.db)
+        .await
+        .unwrap()
+    };
+    let url = format!("/devices/{id}/command/wipe");
+
+    let page = app
+        .get_page(&format!("/devices/{id}/find"), &cookie)
+        .await
+        .text();
+    let form = super::settings_pages::part(&page, &format!("action=\"{url}#erase\""), "</form>");
+    assert!(form.contains("name=\"password\""), "{form}");
+
+    for sent in [
+        &[("confirm_name", "Anna")][..],
+        &[("confirm_name", "Anna"), ("password", "not it")][..],
+    ] {
+        let res = app
+            .request_form(Method::POST, &url, Some(&cookie), sent)
+            .await;
+        assert_eq!(res.status, StatusCode::BAD_REQUEST, "{sent:?}");
+        let html = res.text();
+        let confirm = super::settings_pages::part(
+            &html,
+            "<details class=\"confirm cell\" id=\"erase\"",
+            "</details>",
+        );
+        assert!(confirm.contains("id=\"erase\" open>"), "{confirm}");
+        assert!(confirm.contains("Wrong password."), "{confirm}");
+        // The name matched: it stays typed.
+        assert!(
+            confirm.contains("name=\"confirm_name\" value=\"Anna\""),
+            "{confirm}"
+        );
+    }
+    // A wrong name is not kept.
+    let res = app
+        .request_form(
+            Method::POST,
+            &url,
+            Some(&cookie),
+            &[("confirm_name", "Ann")],
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::BAD_REQUEST);
+    assert!(!res.text().contains("value=\"Ann\""));
+    assert_eq!(wipes().await, 0, "nothing queued");
+    assert!(lines(&app, "device_wipe_queued").await.is_empty());
+    assert!(events(&app, "erase_sent").await.is_empty());
+
+    let res = app
+        .request_form(
+            Method::POST,
+            &url,
+            Some(&cookie),
+            &[("confirm_name", "Anna"), ("password", PASSWORD)],
+        )
+        .await;
+    assert_redirect(&res, &format!("/devices/{id}/find"), Some("actions"));
+    assert_eq!(wipes().await, 1);
+    assert_eq!(
+        lines(&app, "device_wipe_queued").await,
+        [(Some("parent".to_string()), Some("Anna".to_string()))]
+    );
+    let told = events(&app, "erase_sent").await;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0].0, Some(id));
+    assert!(told[0].1.contains("\"phone\":\"Anna\""), "{told:?}");
+    assert_eq!(pushes(&app, "erase_sent").await, 1, "pushed");
+    assert_eq!(crate::parent_events::Kind::EraseSent.switch(), None);
+}
+
+/// Remove Phone (2026-12-01): the password again (or a passkey). A wrong or missing one answers Advanced (400) with the
+/// confirm open and the reason, keeps the phone, logs and tells nothing; the right one removes it, logs
+/// `device_removed` with the parent and the phone's name (kept past the phone) and tells every parent at once.
+#[tokio::test]
+async fn a_removal_asks_for_the_password_and_is_told() {
+    let app = TestApp::new().await;
+    let cookie = app.admin_cookie().await;
+    subscribe(&app).await;
+    let (id, _) = app.enrolled_device("Anna").await;
+    let phones = || async {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM devices WHERE id = ?")
+            .bind(id)
+            .fetch_one(&app.db)
+            .await
+            .unwrap()
+    };
+    let url = format!("/devices/{id}/delete");
+
+    for sent in [&[][..], &[("password", "not it")][..]] {
+        let res = app
+            .request_form(Method::POST, &url, Some(&cookie), sent)
+            .await;
+        assert_eq!(res.status, StatusCode::BAD_REQUEST, "{sent:?}");
+        let html = res.text();
+        let group = super::settings_pages::part(&html, "<section id=\"remove\"", "</section>");
+        assert!(
+            group.contains("<details class=\"confirm cell\" open>"),
+            "{group}"
+        );
+        assert!(group.contains("Wrong password."), "{group}");
+    }
+    assert_eq!(phones().await, 1, "still there");
+    assert!(lines(&app, "device_removed").await.is_empty());
+    assert!(events(&app, "phone_removed").await.is_empty());
+
+    let res = app
+        .request_form(Method::POST, &url, Some(&cookie), &[("password", PASSWORD)])
+        .await;
+    assert_redirect(&res, "/devices", None);
+    assert_eq!(phones().await, 0, "removed");
+    assert_eq!(
+        lines(&app, "device_removed").await,
+        [(Some("parent".to_string()), Some("Anna".to_string()))]
+    );
+    let told = events(&app, "phone_removed").await;
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0].0, None, "no phone row any more");
+    assert!(told[0].1.contains("\"phone\":\"Anna\""), "{told:?}");
+    assert_eq!(pushes(&app, "phone_removed").await, 1, "pushed");
+    assert_eq!(crate::parent_events::Kind::PhoneRemoved.switch(), None);
+
+    // An unknown phone is a 404 before any password is checked.
+    let res = app
+        .request_form(Method::POST, &url, Some(&cookie), &[("password", PASSWORD)])
+        .await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND);
+
+    // Code QA L2: two Removes at once - one removes and tells, the other is a 404 and tells nothing.
+    let (ola, _) = app.enrolled_device("Ola").await;
+    let url = format!("/devices/{ola}/delete");
+    let fields = [("password", PASSWORD)];
+    let (a, b) = tokio::join!(
+        app.request_form(Method::POST, &url, Some(&cookie), &fields),
+        app.request_form(Method::POST, &url, Some(&cookie), &fields),
+    );
+    let mut statuses = [a.status.as_u16(), b.status.as_u16()];
+    statuses.sort();
+    assert_eq!(statuses, [303, 404]);
+    assert_eq!(
+        lines(&app, "device_removed").await.len(),
+        2,
+        "Anna's and Ola's"
+    );
+    assert_eq!(
+        events(&app, "phone_removed").await.len(),
+        2,
+        "Anna's and Ola's"
     );
 }
