@@ -18,6 +18,10 @@ import com.kidslauncher.mdm.server.systemPageIntent
 /** The package whose links design 110's step 15 takes back from Play services. */
 private const val PLAY_SERVICES = "com.google.android.gms"
 
+/** Play services' phone number verification page (`ConstellationConsentSettingActivity`'s VIEW filter, the Jelly Star
+ *  2026-12-03); sent to Play services alone, never to the browser. */
+private const val NUMBER_VERIFICATION_LINK = "https://account.google.com/939230913671/devicesettings/start"
+
 /**
  * Row 5's pages in the order "Åpne" tries them. Android 16's SIM page has no Mobile data switch (the emulator gate of
  * 2026-11-19: "Use this SIM", Mobile network, Roaming, no Mobile data); the Internet panel has it on 14 and 16 alike, so
@@ -94,7 +98,11 @@ object SetupPages {
             SetupStep.FINGERPRINT -> FingerprintEnrol.pageIntents(context)
             SetupStep.MEDIA_ON_LOCK -> MediaLockScreen.pageIntents(context)
             // Design 126 B1-B4: Play services' page when it resolves to an unsuspended system package, then Android's.
-            SetupStep.NUMBER_VERIFICATION, SetupStep.AD_ID, SetupStep.DIAGNOSTICS, SetupStep.PLAY_PROTECT_UPLOAD ->
+            SetupStep.NUMBER_VERIFICATION -> listOfNotNull(
+                page(context, Intent(actions[0], Uri.parse(NUMBER_VERIFICATION_LINK)).setPackage(PLAY_SERVICES)),
+                page(context, Intent(actions[1])),
+            )
+            SetupStep.AD_ID, SetupStep.DIAGNOSTICS, SetupStep.PLAY_PROTECT_UPLOAD ->
                 actions.mapNotNull { page(context, Intent(it)) }
             SetupStep.DEFAULT_APPS, SetupStep.LOCATION_PRIVATE, SetupStep.VIBRATION, SetupStep.TOUCH_FEEDBACK,
             SetupStep.LOCK_CLOCK, SetupStep.MESSAGE_BANNERS,

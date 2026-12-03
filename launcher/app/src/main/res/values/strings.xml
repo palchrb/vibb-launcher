@@ -1075,7 +1075,7 @@
     <string name="setup_how_location_private">Vibb learns places itself, without Google. First in the parent app: Advanced › Restrictions › Keep location on: off. Then Location services › Google Location Accuracy › Improve Location Accuracy: off. Last, Keep location on: on again.</string>
     <string name="setup_how_number_verification">Google › All services › Phone number verification: off. Best before the SIM goes in.</string>
     <string name="setup_how_ad_id">Google › All services › Ads › Delete advertising ID.</string>
-    <string name="setup_how_diagnostics">Google › ⋮ › Usage &amp; diagnostics: off.</string>
+    <string name="setup_how_diagnostics">Usage &amp; diagnostics: off.</string>
     <string name="setup_how_play_protect_upload">Play Store › profile picture › Play Protect › ⚙ › Improve harmful app detection: off.</string>
     <string name="setup_how_vibb_browser">Choose Vibb One.</string>
     <string name="setup_how_default_apps">Choose them back.</string>

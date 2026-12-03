@@ -38,10 +38,10 @@
 - Google's four switches (design 126 B1-B4: `NUMBER_VERIFICATION`, `AD_ID`, `DIAGNOSTICS`, `PLAY_PROTECT_UPLOAD`):
   optional parent steps the phone can't read (Play services' own state), so "Gjort"/"Hopp over" as every parent step.
   "Åpne" tries each `phone_page` action in order through `systemPageIntent` - Play services' own settings action first
-  (`com.google.android.gms.settings.GOOGLE_SETTINGS`, `.ADS_PRIVACY`, `.VERIFY_APPS_SETTINGS`), then Android's public
-  page. The Play-services actions are **not yet verified** on a Play image (design 126 §5.2's "[verify]"): the emulator
-  gate keeps only those that resolve to an exported activity of `com.google.android.gms`, and the paths in
-  `setup_how_*` follow what the gate and the Jelly Star show.
+  (`gms.usagereporting.GOOGLE_SETTINGS`, `gms.settings.ADS_PRIVACY`, `gms.settings.VERIFY_APPS_SETTINGS`; number
+  verification a VIEW of `https://account.google.com/939230913671/devicesettings/start` sent to Play services alone),
+  then Android's public page. All four resolve on the Jelly Star (Android 16, 2026-12-03); `gms.settings.GOOGLE_SETTINGS`,
+  used before, does not exist there.
 - `location_private` (2026-11-22, design 125: "Posisjon uten Google"): optional, `when` `location_interval` (the cached
   policy's `location_policy.mode` is `interval`, `SetupInputs.locationInterval`). Done when Android's `network` provider
   is off while Location is on (`LocationManager.isProviderEnabled(NETWORK_PROVIDER)` false - Google Location Accuracy
