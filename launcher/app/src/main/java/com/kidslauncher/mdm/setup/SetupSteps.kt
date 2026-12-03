@@ -190,10 +190,11 @@ enum class SetupStep(
         R.string.setup_step_location_private, R.string.setup_how_location_private,
     ),
     // Design 126 B1-B4: four of Google's switches the phone can't set or read - optional, ticked by the parent. "Åpne"
-    // tries Play services' own page, then Android's.
+    // tries Play services' own page, then Android's. Number verification's page is a VIEW of Play services' own link
+    // ([SetupPages]); the Jelly Star (Android 16, 2026-12-03) has no `gms.settings.GOOGLE_SETTINGS`.
     NUMBER_VERIFICATION(
         "number_verification", StepNeed.OPTIONAL, StepReadBy.PARENT, StepWhen.ALWAYS, StepSummary.COUNT, StepLevel.ACTION,
-        emptyList(), listOf("com.google.android.gms.settings.GOOGLE_SETTINGS", "android.settings.SETTINGS"),
+        emptyList(), listOf("android.intent.action.VIEW", "android.settings.SETTINGS"),
         R.string.setup_step_number_verification, R.string.setup_how_number_verification,
     ),
     AD_ID(
@@ -203,7 +204,7 @@ enum class SetupStep(
     ),
     DIAGNOSTICS(
         "diagnostics", StepNeed.OPTIONAL, StepReadBy.PARENT, StepWhen.ALWAYS, StepSummary.COUNT, StepLevel.ACTION,
-        emptyList(), listOf("com.google.android.gms.settings.GOOGLE_SETTINGS", "android.settings.SETTINGS"),
+        emptyList(), listOf("com.google.android.gms.usagereporting.GOOGLE_SETTINGS", "android.settings.SETTINGS"),
         R.string.setup_step_diagnostics, R.string.setup_how_diagnostics,
     ),
     PLAY_PROTECT_UPLOAD(

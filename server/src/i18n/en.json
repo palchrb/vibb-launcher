@@ -4868,7 +4868,7 @@
   "setup.how.location_private": "First Advanced › Restrictions › Keep location on: off. Then on the phone: Location services › Google Location Accuracy › Improve Location Accuracy: off. Leave Wi-Fi scanning on; Bluetooth scanning can go off. Last, Keep location on: on again.",
   "setup.how.number_verification": "Google › All services › Phone number verification: off. Best before the SIM goes in.",
   "setup.how.ad_id": "Google › All services › Ads › Delete advertising ID.",
-  "setup.how.diagnostics": "Google › ⋮ › Usage & diagnostics: off.",
+  "setup.how.diagnostics": "Usage & diagnostics: off.",
   "setup.how.play_protect_upload": "Play Store › profile picture › Play Protect › ⚙ › Improve harmful app detection: off.",
   "setup.how.vibration": "Sound & vibration › Vibration & haptics: ring and notification vibration on.",
   "setup.how.touch_feedback": "Sound & vibration › Vibration & haptics: touch feedback on.",
