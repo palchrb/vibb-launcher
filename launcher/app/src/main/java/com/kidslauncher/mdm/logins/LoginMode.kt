@@ -80,13 +80,14 @@ fun loginModeStep(
         loginModeCheck(record, nowElapsed, boot, process)?.let { return ModeStep.End(it) }
         if (ruleEnds) return ModeStep.End("rule")
         if (grant == null) return ModeStep.End("revoked")
-        if (grant.grant != record.grant && grant.grant != spentGrant) {
+        // Code QA nit: the server's ids only grow - a grant at or below the spent one is never newer.
+        if (grant.grant != record.grant && (spentGrant == null || grant.grant > spentGrant)) {
             val ends = modeEndsElapsed(grant, nowElapsed, trustedNowMs) ?: return ModeStep.End("revoked")
             return ModeStep.Extend(record.copy(grant = grant.grant, endsElapsed = ends))
         }
         return ModeStep.None
     }
-    if (grant == null || grant.grant == spentGrant || !allowed) return ModeStep.None
+    if (grant == null || (spentGrant != null && grant.grant <= spentGrant) || !allowed) return ModeStep.None
     val ends = modeEndsElapsed(grant, nowElapsed, trustedNowMs) ?: return ModeStep.None
     return ModeStep.Open(ModeRecord(grant.grant, nowElapsed, nowMs, ends, boot, process))
 }

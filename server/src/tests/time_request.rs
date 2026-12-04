@@ -2053,3 +2053,61 @@ async fn open_now_and_end_on_the_innlogging_page() {
         json!(false)
     );
 }
+
+/// Code QA L3: asks turned off (or the role off) closes the open login ask - no card, its row `superseded`. L4: a
+/// login ask's "Nei" logs its own security line. Nit c: "Åpne nå" refused (no site) lands on `#logins-apps`, and with
+/// no ready report on the group's heading - anchors the answer renders.
+#[tokio::test]
+async fn asks_off_closes_the_login_ask_and_its_no_has_its_own_line() {
+    let app = TestApp::new().await;
+    steady_zone(&app).await;
+    let cookie = app.admin_cookie_as("pappa", "Pappa").await;
+    let (id, token) = app.enrolled_device("Anna").await;
+    login_role(&app, &cookie, id, &token).await;
+    post(&app, &token, login_request()).await;
+    logins_save(&app, &cookie, id, &[("section", "asks")]).await;
+    assert_eq!(
+        answer_row(&app, id, LRID).await,
+        Some(("superseded".to_string(), None))
+    );
+    logins_save(&app, &cookie, id, &[("section", "asks"), ("asks", "on")]).await;
+    post(&app, &token, login_body(7, 0)).await;
+    let no = format!("{:032x}", 7);
+    assert!(
+        answer(&app, &cookie, id, &no, "no")
+            .await
+            .status
+            .is_redirection()
+    );
+    let lines: Vec<String> =
+        sqlx::query_scalar("SELECT event_type FROM security_events ORDER BY id")
+            .fetch_all(&app.db)
+            .await
+            .unwrap();
+    assert!(lines.iter().any(|l| l == "login_request_no"), "{lines:?}");
+    assert!(!lines.iter().any(|l| l == "time_request_no"), "{lines:?}");
+
+    let app = TestApp::new().await;
+    let cookie = app.admin_cookie().await;
+    let (id, _token) = app.enrolled_device("Anna").await;
+    let page = format!("/devices/{id}/logins");
+    logins_save(&app, &cookie, id, &[("section", "apps"), ("on", "on")]).await;
+    let open = [("section", "mode"), ("action", "open")];
+    let res = logins_save(&app, &cookie, id, &open).await;
+    assert_redirect(&res, &page, Some("logins-apps"));
+    app.assert_lands(&res, &cookie).await;
+    logins_save(
+        &app,
+        &cookie,
+        id,
+        &[
+            ("section", "site"),
+            ("action", "add"),
+            ("entry", "login.example"),
+        ],
+    )
+    .await;
+    let res = logins_save(&app, &cookie, id, &open).await;
+    assert_redirect(&res, &page, Some("logins-child"));
+    app.assert_lands(&res, &cookie).await;
+}

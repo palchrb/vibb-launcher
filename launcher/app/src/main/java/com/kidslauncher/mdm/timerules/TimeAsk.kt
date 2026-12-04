@@ -97,8 +97,10 @@ object TimeAsk {
         val snap = TimeRulesRuntime.snapshot(app, currentPolicyDecision().policy)
         val state = TimeRequests.loginState(app, snap.ledger?.day, snap.policy)
         val note = askNote(state, snap.policy, snap.clocks.wallMs, NoteSurface.SCREEN, dayStart(snap), AskSource.Login)
+        val full = currentPolicyDecision().policy
         val card = com.kidslauncher.mdm.logins.loginCard(
             loginOffered(app, snap), com.kidslauncher.mdm.logins.LoginWindow.modeEndsMs(app), state,
+            asksOpen = com.kidslauncher.mdm.logins.loginAsksOpen(full?.loginBrowser, full?.allowlist),
         )
         LoginCardNow(card, note)
     } catch (e: Exception) {

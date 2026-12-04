@@ -70,11 +70,14 @@ sealed interface LoginCard {
  * The card for [state] (the login ask's, `TimeRequests.loginState`) with the mode ending at [modeEndsMs] (wall clock,
  * `null` while no mode is open): the mode open wins; a request on its way or answered shows its note - "Spør igjen"
  * while [offered] and under the three, the cap's line once they are used; Idle shows the pill only while offered;
- * Capped (no record of today) shows the cap's line only while offered. Nothing else: no card.
+ * Capped (no record of today) shows the cap's line only while offered. Nothing else: no card. Code QA L3: an ask on
+ * its way or waiting shows only while the policy still takes one ([asksOpen], [loginAsksOpen]) - the parent turning asks
+ * or the role off closes it on the server, so "venter på svar" would wait for nothing until midnight.
  */
-fun loginCard(offered: Boolean, modeEndsMs: Long?, state: RequestState): LoginCard? = when {
+fun loginCard(offered: Boolean, modeEndsMs: Long?, state: RequestState, asksOpen: Boolean = true): LoginCard? = when {
     modeEndsMs != null -> LoginCard.Open(modeEndsMs)
-    state is RequestState.Pending || state is RequestState.Waiting -> LoginCard.Note(state, again = false, capped = false)
+    state is RequestState.Pending || state is RequestState.Waiting ->
+        if (asksOpen) LoginCard.Note(state, again = false, capped = false) else null
     state is RequestState.Answered -> LoginCard.Note(state, again = offered && state.canAskAgain, capped = !state.canAskAgain)
     state == RequestState.Capped -> if (offered) LoginCard.Note(state, again = false, capped = true) else null
     else -> if (offered) LoginCard.Ask else null

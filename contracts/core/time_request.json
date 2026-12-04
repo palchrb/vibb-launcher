@@ -1352,6 +1352,59 @@
       "minutes": null
     },
     {
+      "name": "taken, then the parent turned asks off: no card (code QA L3)",
+      "inputs": {
+        "role_on": true,
+        "role_ready": true,
+        "hosts": [
+          "login.example"
+        ],
+        "asks": false,
+        "gate_on": true,
+        "role_held": true,
+        "lifted": false,
+        "time_locked": false,
+        "update_window": false,
+        "window_open": false,
+        "enrolled": true
+      },
+      "offered": false,
+      "record": {
+        "id": "abcdef0123456789abcdef0123456789",
+        "asked_at_ms": 1793034120000,
+        "day": "2026-10-26",
+        "state": "ASKED",
+        "login": true
+      },
+      "count": {
+        "day": "2026-10-26",
+        "accepted": 1
+      },
+      "others": [],
+      "policy": {
+        "rules": [],
+        "daily_budget_minutes": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "lifts": [],
+        "request_answers": true,
+        "login_answer": null
+      },
+      "day": "2026-10-26",
+      "mode_ends_ms": null,
+      "state": "waiting",
+      "card": "none",
+      "again": false,
+      "capped": false,
+      "minutes": null
+    },
+    {
       "name": "a yes, the mode open: open until",
       "inputs": {
         "role_on": true,

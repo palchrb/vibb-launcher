@@ -50,7 +50,10 @@ class LoginAskTest {
         assertTrue(rows.size >= 15)
         for (row in rows) {
             val name = row.getValue("name").jsonPrimitive.content
-            val offered = loginAskOffered(inputs(row.getValue("inputs").jsonObject))
+            val inputs = inputs(row.getValue("inputs").jsonObject)
+            val offered = loginAskOffered(inputs)
+            // The policy still takes an ask (loginAsksOpen's rule, from the row's inputs).
+            val asksOpen = inputs.roleOn && inputs.hosts.isNotEmpty() && inputs.asks
             assertEquals(name, row.bool("offered"), offered)
             val record = row.getValue("record").orNull()?.let { ServerJson.decodeFromJsonElement(TimeRequestRecord.serializer(), it) }
             val count = row.getValue("count").orNull()?.let { ServerJson.decodeFromJsonElement(TimeRequestCount.serializer(), it) }
@@ -63,7 +66,7 @@ class LoginAskTest {
             assertEquals(name, row.getValue("state").jsonPrimitive.content, stateWord(state))
             val minutes = row.getValue("minutes").orNull()?.jsonPrimitive?.long?.toInt()
             if (state is RequestState.Answered) assertEquals(name, minutes, state.minutes)
-            val card = loginCard(offered, row.getValue("mode_ends_ms").orNull()?.jsonPrimitive?.long, state)
+            val card = loginCard(offered, row.getValue("mode_ends_ms").orNull()?.jsonPrimitive?.long, state, asksOpen)
             val word = when (card) {
                 null -> "none"
                 LoginCard.Ask -> "ask"

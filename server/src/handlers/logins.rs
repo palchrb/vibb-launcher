@@ -578,10 +578,21 @@ pub async fn save(
                 return Ok(crate::i18n::error(lang, StatusCode::BAD_REQUEST, "error.out_of_date"));
             }
         };
-        let done = sql.bind(id).execute(&state.db).await?;
+        // Design 156 (code QA L3): the kid's asks or the login role turned off closes an open login ask with it.
+        let closes_asks = match section {
+            "asks" => form.get("asks").map(String::as_str) != Some("on"),
+            "apps" => !on(&form),
+            _ => false,
+        };
+        let mut tx = state.db.begin().await?;
+        let done = sql.bind(id).execute(&mut *tx).await?;
         if done.rows_affected() == 0 {
             return Ok(crate::i18n::error(lang, StatusCode::NOT_FOUND, "error.device_not_found"));
         }
+        if closes_asks {
+            crate::time_answers::close_login_requests(&mut tx, id).await?;
+        }
+        tx.commit().await?;
         let _ = state.command_notify.send(id);
         Ok(Redirect::to(&anchor).into_response())
     }
@@ -608,17 +619,26 @@ async fn save_mode(
     page: &str,
     lang: Lang,
 ) -> Result<Response, sqlx::Error> {
-    let back = format!("{page}#logins-mode");
     let policy = match load_policy(state, id).await {
         Ok(policy) => policy,
         Err((status, key)) => return Ok(crate::i18n::error(lang, status, key)),
     };
+    // Code QA nit: back to an anchor the answer renders - the role's own group when the mode's group isn't shown, the
+    // mode's row only while the phone reports the role ready (else the group's heading).
     if !logins::browser_policy(&state.db, &policy)
         .await?
         .is_some_and(|b| !b.hosts.is_empty())
     {
-        return Ok(crate::settings_log::refused(Redirect::to(&back)));
+        return Ok(crate::settings_log::refused(Redirect::to(&format!(
+            "{page}#logins-apps"
+        ))));
     }
+    let ready =
+        browser_report(load_latest(state, id).await?.as_ref()).is_some_and(|b| b.state == "on");
+    let back = format!(
+        "{page}#{}",
+        if ready { "logins-mode" } else { "logins-child" }
+    );
     let now = Utc::now();
     match form.get("action").map(String::as_str) {
         Some("open") => {

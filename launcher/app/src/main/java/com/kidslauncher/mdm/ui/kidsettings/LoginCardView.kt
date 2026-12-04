@@ -21,19 +21,28 @@ import com.kidslauncher.mdm.ui.ClockFormat
  * answer's line with the ringed "Spør igjen"; or the day's cap line alone. No card when nothing is offered or open.
  */
 class LoginCardView(private val activity: Activity, private val section: View, private val line: TextView, private val pill: TextView) {
-    @Volatile
+    /** Main thread only: a read is running, and (code QA nit) another was asked for meanwhile - read again when done. */
     private var loading = false
+    private var again = false
 
-    /** Reads the card off the main thread, then binds it. */
+    /** Reads the card off the main thread, then binds it (main thread). */
     fun load() {
-        if (loading) return
+        if (loading) {
+            again = true
+            return
+        }
         loading = true
         val app = activity.applicationContext
         Thread {
             val now = TimeAsk.loginCardFor(app)
             activity.runOnUiThread {
                 loading = false
-                if (!activity.isFinishing && !activity.isDestroyed) bind(now)
+                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                bind(now)
+                if (again) {
+                    again = false
+                    load()
+                }
             }
         }.start()
     }

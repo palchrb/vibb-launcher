@@ -552,3 +552,8 @@ Server and launcher in one commit with their contracts. Where the build differs 
   takes the source.
 - **Not built**: `kid_login_reopen` (D11, J1 decides). The "Åpne nå" row needs the phone's report of the role `on`
   (§4's Klar); with an older report the group shows the asks switch alone.
+- **Code QA of the build** (0H 0M 5L 4 nits, all taken): the policy-free mode end decided under the window's lock (L1); the
+  alarm's end applies inside the receiver's `goAsync` (L2); asks or the role turned off close an open login ask on the
+  server, and the kid's card hides an ask on its way or waiting while asks aren't open (L3); a login ask's "Nei" has its
+  own security line `login_request_no` (L4); the card reloads after a load that raced it, a grant id at or below the
+  spent one never opens, and "Åpne nå"'s saves land on an anchor the answer renders (nits).

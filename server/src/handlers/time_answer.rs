@@ -19,19 +19,22 @@ use crate::models::AdminUser;
 use crate::security::{self, CurrentAdmin};
 use crate::time_answers::{self, Given, Need, Standing, Target};
 
-/// The security log's line for a parent's "Nei" (after its commit); a yes is the lift's own line.
-async fn no_line(state: &AppState, admin: &AdminUser, id: i64) {
+/// The security log's line for a parent's "Nei" (after its commit); a yes is the lift's own line. Design 156 (code QA
+/// L4): a login ask's "Nei" is `login_request_no`.
+async fn no_line(state: &AppState, admin: &AdminUser, id: i64, login: bool) {
+    let (event, words) = if login {
+        ("login_request_no", "security.detail.login_request_no")
+    } else {
+        ("time_request_no", "security.detail.time_request_no")
+    };
     security::record_security_event(
         &state.db,
-        "time_request_no",
+        event,
         Some(&admin.username),
         None,
         Some(
-            security::Detail::words(
-                "security.detail.time_request_no",
-                &[("device", &id.to_string())],
-            )
-            .with_facts(format!("device {id}")),
+            security::Detail::words(words, &[("device", &id.to_string())])
+                .with_facts(format!("device {id}")),
         ),
     )
     .await;
@@ -187,6 +190,8 @@ pub async fn answer(
                 .await?;
                 (Given::Yes { lift_id, minutes }, target)
             }
+            // Design 156 (code QA L4): a login ask's "Nei" has its own security line.
+            (None, Target::Login) => (Given::No, "login"),
             (None, _) => (Given::No, ""),
         };
         if !time_answers::write_answer(&mut tx, id, request, given, &admin).await? {
@@ -222,8 +227,8 @@ pub async fn answer(
         Outcome::Bad => {
             return crate::i18n::error(lang, StatusCode::BAD_REQUEST, "error.unknown_lift");
         }
-        Outcome::Done(Given::No, _, _) => {
-            no_line(&state, &admin, id).await;
+        Outcome::Done(Given::No, target, _) => {
+            no_line(&state, &admin, id, target == "login").await;
             let _ = state.command_notify.send(id);
             // §14.7: the launcher shows "Nei" and the name.
             "answer_no_seen"

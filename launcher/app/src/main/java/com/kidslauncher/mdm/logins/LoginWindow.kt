@@ -192,13 +192,11 @@ object LoginWindow {
         }
     }
 
-    /** The checks with no policy (the mode's tick, its alarm, the screen-on, the process start): `stale`, `timeout`. */
-    private fun modeCheck(context: Context) {
-        val end = synchronized(lock) {
-            val mode = readMode(context) ?: return
-            loginModeCheck(mode, SystemClock.elapsedRealtime(), BootClock.bootCount(), processToken())
-        }
-        if (end != null) endMode(context, end, fromApply = false) else scheduleMode(context)
+    /** The checks with no policy (the mode's tick, its alarm, the screen-on, the process start): `stale`, `timeout` -
+     * decided under the lock by [endMode] itself (code QA L1: an extension written between a check and its end is never
+     * ended). [applyInline] (the alarm, code QA L2): the apply after an end runs on the caller's thread. */
+    private fun modeCheck(context: Context, applyInline: Boolean = false) {
+        if (!endMode(context, null, fromApply = false, applyInline = applyInline)) scheduleMode(context)
     }
 
     /** Design 156 §5: the screen-on steps the mode (a mode past its end never shows Chrome after a wake). */
@@ -217,11 +215,16 @@ object LoginWindow {
     /**
      * The mode's end (119's shape): the record deleted, Chrome hidden unless the link record is open (or a pause has
      * every app out), the spent record `ended`, a sync asked. Outside the apply ([fromApply] false) the stub comes back
-     * ([stubAfterWindow]) and an offline apply runs (D13: Play services off the kiosk list at once), after the lock.
+     * ([stubAfterWindow]) and an offline apply runs (D13: Play services off the kiosk list at once), after the lock - on
+     * the caller's thread with [applyInline] (code QA L2: the alarm's receiver, before its `finish()`), else on its own.
+     * [end] `null`: the policy-free checks ([loginModeCheck]) decide under the lock, so a record extended meanwhile is
+     * kept (code QA L1). True when the mode ended.
      */
-    private fun endMode(context: Context, end: String, fromApply: Boolean) {
+    private fun endMode(context: Context, end: String?, fromApply: Boolean, applyInline: Boolean = false): Boolean {
         val ended = synchronized(lock) {
             val mode = readMode(context) ?: return@synchronized null
+            val why = end ?: loginModeCheck(mode, SystemClock.elapsedRealtime(), BootClock.bootCount(), processToken())
+                ?: return@synchronized null
             prefs(context).edit().remove(KEY_MODE).commit()
             writeSpent(context, ModeSpent(mode.grant, ended = true))
             if (chromeHiddenAtEnd(linkOpenLocked(context), liftedNow())) {
@@ -231,24 +234,26 @@ object LoginWindow {
                     Log.w(LOG_TAG, "Couldn't hide Chrome at the mode's end: ${e.javaClass.simpleName}")
                 }
             }
-            mode
-        } ?: return
-        Log.i(LOG_TAG, "The login mode ended: $end")
+            why
+        } ?: return false
+        Log.i(LOG_TAG, "The login mode ended: $ended")
         main.removeCallbacks(modeTick)
         cancelModeAlarm(context)
         LoginAskEvents.changed()
         com.kidslauncher.mdm.push.SyncRunner.request(context, "login_mode")
         if (!fromApply) {
             stubAfterWindow(context)
-            // Its own thread: the apply may wait for a running pass, and the window's worker steps the link window.
-            Thread {
+            val apply = Runnable {
                 try {
                     com.kidslauncher.mdm.server.AppEnforcer.applyCurrent(context)
                 } catch (e: Exception) {
                     Log.w(LOG_TAG, "The apply after the mode's end failed: ${e.javaClass.simpleName}")
                 }
-            }.start()
+            }
+            // Else its own thread: the apply may wait for a running pass, and the window's worker steps the link window.
+            if (applyInline) apply.run() else Thread(apply).start()
         }
+        return true
     }
 
     private fun scheduleMode(context: Context) {
@@ -279,10 +284,11 @@ object LoginWindow {
         }
     }
 
-    /** The mode's alarm: checked now (a `timeout` ends it). */
+    /** The mode's alarm: checked now (a `timeout` ends it), the apply that takes Play services off the kiosk list run
+     * here, inside the receiver's `goAsync` (code QA L2: never on a bare thread after `finish()` in a dozing process). */
     internal fun onModeAlarm(context: Context) {
         appContext = context.applicationContext
-        modeCheck(context.applicationContext)
+        modeCheck(context.applicationContext, applyInline = true)
     }
 
     private fun dpm(context: Context) = context.getSystemService(DevicePolicyManager::class.java)

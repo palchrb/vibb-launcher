@@ -519,6 +519,26 @@ pub async fn close_group_request(
     Ok(())
 }
 
+/// Design 156 (code QA L3): the phone's unanswered login asks are closed (`superseded`) - the parent turned the kid's
+/// asks or the login role off -, so the card goes and the phone's "venter på svar" doesn't wait for nothing.
+pub async fn close_login_requests(
+    conn: &mut SqliteConnection,
+    device_id: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT OR IGNORE INTO time_request_answers (device_id, request_id, answer) \
+         SELECT e.device_id, e.dedup_key, 'superseded' FROM parent_events e \
+         WHERE e.device_id = ? AND e.kind = ? \
+         AND NOT EXISTS (SELECT 1 FROM time_request_answers a \
+                         WHERE a.device_id = e.device_id AND a.request_id = e.dedup_key)",
+    )
+    .bind(device_id)
+    .bind(Kind::LoginRequest.wire())
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
 /// The policy's `time_policy.answer` (§14.2): the newest answered request (yes or no, never `superseded`) asked in
 /// the phone's day (QA R2-L5: a request of yesterday answered after midnight is not today's), with the lift's minutes
 /// for a yes (QA R2-L1: the note never depends on the lift's delivery). Code QA L8: a yes whose lift a parent ended
