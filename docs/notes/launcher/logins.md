@@ -314,3 +314,25 @@ when the login is done (the user, 2026-11-19).
   and code QA M1's: Chrome's `version_name` moves after a night with the role on. Design 119b's E1-E6 and J1 (E6: the stub off in a window, §10; E6 h: the close grace, §11) - E1 (no chooser for a Play or map link sent to Vibb One by
   package) before any release with the stub.
 
+
+## Design 156: the login mode on request (`logins/LoginMode.kt`, `LoginAsk.kt`, `LoginWindow`'s mode half)
+
+- **Two records** in `LoginWindow`: the link window's (`record`) and the mode's (`mode`, [ModeRecord]) with its spent
+  grant (`mode_spent`, the report's). "Open" (`isOpen`, `underLock`, `chromeStep`, `chromeAppeared`, the stub) is either
+  record; each end hides Chrome only while the other isn't open (`chromeHiddenAtEnd`). The screen watch and the
+  anchors stay the link window's: the screen lock never ends a mode.
+- **The steps**: `AppEnforcer.applyHeld` calls `LoginWindow.syncMode` right after `duringApply` - pure `loginModeStep`
+  opens the policy's grant (`login_browser.mode`) while `loginModeAllowed` (D9's level conditions) holds and its id
+  isn't the spent one (written with `commit()` before the unhide), extends to a newer grant, and ends `rule` (the link
+  window's `loginWindowRuleEnds`), `revoked` (no grant), `timeout`, `stale`; `eventNow`'s `rule`/`tightened` end it
+  too. Its own tick, its own `setAndAllowWhileIdle` alarm (`LOGIN_MODE_CHECK`, code 9902), the screen-on step
+  (`PinLockRuntime` → `modeScreenOn`) and the process start's check end it on time. An end outside the apply runs
+  `AppEnforcer.applyCurrent` on its own thread (D13: Play services off the kiosk list at once).
+- **Passkeys (D13)**: `computeEnforcementPlan(loginModeOpen)` adds Play services to the kiosk list while the mode record
+  is open, the app block is on and no lock (`loginModePlayServicesPin`); the Play Store never.
+- **The kid's ask**: `AskSource.Login` (153's readers; `time_policy.login_answer`), the record `login_record_v1` with its
+  own count `login_count_v1` (`pendingElsewhere` counts only the same cap's records), uploaded with the others
+  (`TimeRequestBody.login`), dropped unsent while `loginAsksOpen` is false. Kid Settings' last card "Innlogging"
+  (never "Nettleser") is `ui/kidsettings/LoginCardView.kt` over pure `loginCard` and `loginAskOffered` (D6), following
+  `LoginAskEvents`. Tests: `LoginAskTest` (`time_request.json`'s `login_states`), `LoginBrowserTest`'s `mode` and
+  `plans` rows, `TimeRequestsTest`'s login rows.

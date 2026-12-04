@@ -65,14 +65,25 @@ pub struct OpenRequest {
 pub enum Target {
     Screen,
     Group(i64),
+    /// Design 156 D5: the kid's login ask - its own event kind (`login_request`), so no screen-time or group query
+    /// ever reads it as theirs.
+    Login,
 }
 
 impl Target {
-    /// The bind for a `{group_of} IS ?` match: `NULL` for screen time, else the group's id.
+    /// The bind for a `{group_of} IS ?` match: `NULL` for screen time and a login ask, else the group's id.
     fn bind(self) -> Option<i64> {
         match self {
-            Target::Screen => None,
+            Target::Screen | Target::Login => None,
             Target::Group(gid) => Some(gid),
+        }
+    }
+
+    /// The target's event kind: `login_request` for a login ask, else `extra_time_request`.
+    pub fn kind(self) -> Kind {
+        match self {
+            Target::Login => Kind::LoginRequest,
+            Target::Screen | Target::Group(_) => Kind::ExtraTimeRequest,
         }
     }
 }
@@ -103,7 +114,7 @@ pub async fn open_request(
         group_of("n")
     ))
     .bind(device_id)
-    .bind(Kind::ExtraTimeRequest.wire())
+    .bind(target.kind().wire())
     .bind(crate::push::db_time(day_start))
     .bind(target.bind())
     .fetch_optional(&mut *conn)
@@ -173,19 +184,26 @@ pub async fn standing(
     request_id: &str,
     day_start: DateTime<Utc>,
 ) -> Result<Standing, sqlx::Error> {
-    let asked: Option<(i64, String, Option<i64>)> = sqlx::query_as(&format!(
-        "SELECT e.id, e.happened_at, {} FROM parent_events e WHERE e.device_id = ? AND e.kind = ? AND e.dedup_key = ?",
+    // Design 156 L3: the request is looked up in both kinds, and its target derived from the row's own kind.
+    let asked: Option<(i64, String, Option<i64>, String)> = sqlx::query_as(&format!(
+        "SELECT e.id, e.happened_at, {}, e.kind FROM parent_events e WHERE e.device_id = ? AND e.kind IN (?, ?) \
+         AND e.dedup_key = ? ORDER BY e.id DESC LIMIT 1",
         group_of("e")
     ))
     .bind(device_id)
     .bind(Kind::ExtraTimeRequest.wire())
+    .bind(Kind::LoginRequest.wire())
     .bind(request_id)
     .fetch_optional(&mut *conn)
     .await?;
-    let Some((event_id, asked, group)) = asked else {
+    let Some((event_id, asked, group, kind)) = asked else {
         return Ok(Standing::Unknown);
     };
-    let target = group.map_or(Target::Screen, Target::Group);
+    let target = if kind == Kind::LoginRequest.wire() {
+        Target::Login
+    } else {
+        group.map_or(Target::Screen, Target::Group)
+    };
     let answer: Option<String> = sqlx::query_scalar(
         "SELECT answer FROM time_request_answers WHERE device_id = ? AND request_id = ?",
     )
@@ -202,7 +220,7 @@ pub async fn standing(
                 group_of("n")
             ))
             .bind(device_id)
-            .bind(Kind::ExtraTimeRequest.wire())
+            .bind(target.kind().wire())
             .bind(event_id)
             .bind(target.bind())
             .fetch_one(&mut *conn)
@@ -293,6 +311,10 @@ pub enum Given {
         lift_id: i64,
         minutes: i64,
     },
+    /// Design 156 §6: a login ask's yes - a grant of the login mode, no lift.
+    Grant {
+        minutes: i64,
+    },
     No,
 }
 
@@ -315,6 +337,7 @@ pub async fn write_answer(
         .filter(|n| !n.is_empty());
     let (answer, lift_id, minutes) = match given {
         Given::Yes { lift_id, minutes } => ("yes", Some(lift_id), Some(minutes)),
+        Given::Grant { minutes } => ("yes", None, Some(minutes)),
         Given::No => ("no", None, None),
     };
     let written = sqlx::query(
@@ -335,21 +358,23 @@ pub async fn write_answer(
     let words = match minutes {
         Some(minutes) => sqlx::query(
             "UPDATE parent_events SET params = json_set(COALESCE(params, '{}'), \
-             '$.answer', ?, '$.by', ?, '$.minutes', ?) WHERE device_id = ? AND kind = ? AND dedup_key = ?",
+             '$.answer', ?, '$.by', ?, '$.minutes', ?) WHERE device_id = ? AND kind IN (?, ?) AND dedup_key = ?",
         )
         .bind(answer)
         .bind(admin.name())
         .bind(minutes),
         None => sqlx::query(
             "UPDATE parent_events SET params = json_set(COALESCE(params, '{}'), '$.answer', ?, '$.by', ?) \
-             WHERE device_id = ? AND kind = ? AND dedup_key = ?",
+             WHERE device_id = ? AND kind IN (?, ?) AND dedup_key = ?",
         )
         .bind(answer)
         .bind(admin.name()),
     };
+    // Design 156 L3: the request's own event, whichever kind it is (a request id is the phone's own random one).
     words
         .bind(device_id)
         .bind(Kind::ExtraTimeRequest.wire())
+        .bind(Kind::LoginRequest.wire())
         .bind(request_id)
         .execute(&mut *conn)
         .await?;
@@ -462,7 +487,7 @@ pub async fn supersede(
         group_of("e")
     ))
     .bind(device_id)
-    .bind(Kind::ExtraTimeRequest.wire())
+    .bind(target.kind().wire())
     .bind(request_id)
     .bind(crate::push::db_time(day_start))
     .bind(target.bind())
@@ -599,6 +624,45 @@ pub async fn policy_group_answers(
             },
         )
         .collect())
+}
+
+/// The policy's `time_policy.login_answer` (design 156 §6): the newest answered login ask (yes or no) asked in the
+/// phone's day, worded as [policy_answer]; a yes's minutes are its grant's (`login_grants.request_id`), dropped once the
+/// parent ended that grant or a later one (Avslutt, an `ended_at`) - as 153's "ended early" (code QA L8). Never a lift.
+pub async fn policy_login_answer(
+    db: &SqlitePool,
+    device_id: i64,
+    day_start: DateTime<Utc>,
+) -> Result<Option<crate::time_rules::PolicyAnswer>, sqlx::Error> {
+    type Row = (String, String, Option<String>, i64, Option<i64>);
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT a.request_id, a.answer, a.by_name, \
+                CAST(strftime('%s', a.answered_at) AS INTEGER) * 1000, \
+                (SELECT g.minutes FROM login_grants g WHERE g.device_id = a.device_id \
+                 AND g.request_id = a.request_id \
+                 AND NOT EXISTS (SELECT 1 FROM login_grants x WHERE x.device_id = g.device_id \
+                                 AND x.id >= g.id AND x.ended_at IS NOT NULL) \
+                 ORDER BY g.id DESC LIMIT 1) \
+         FROM time_request_answers a \
+         JOIN parent_events e ON e.device_id = a.device_id AND e.kind = ? AND e.dedup_key = a.request_id \
+         WHERE a.device_id = ? AND a.answer IN ('yes', 'no') AND datetime(e.happened_at) >= datetime(?) \
+         ORDER BY datetime(a.answered_at) DESC, e.id DESC LIMIT 1",
+    )
+    .bind(Kind::LoginRequest.wire())
+    .bind(device_id)
+    .bind(crate::push::db_time(day_start))
+    .fetch_optional(db)
+    .await?;
+    Ok(row.map(
+        |(request_id, answer, by, at_ms, minutes)| crate::time_rules::PolicyAnswer {
+            request_id,
+            by: by.filter(|b| !b.trim().is_empty()),
+            at_ms,
+            lift_id: None,
+            minutes: minutes.filter(|_| answer == "yes"),
+            answer,
+        },
+    ))
 }
 
 /// The phone's today (design 153 D6): the date in the zone its report names, else Phone Setup's - the day the intake

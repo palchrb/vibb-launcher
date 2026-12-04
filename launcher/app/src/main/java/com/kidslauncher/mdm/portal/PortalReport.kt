@@ -55,4 +55,6 @@ data class LoginBrowserReport(
     val refused: List<com.kidslauncher.mdm.logins.RefusedHost>,
     /** The last login window: its end and whether Vibb's session held, no host. */
     val lastWindow: com.kidslauncher.mdm.logins.LastWindow?,
+    /** Design 156 §5: the login mode's spent grant and whether it ended, `null` before the first. */
+    val modeSpent: com.kidslauncher.mdm.logins.ModeSpent?,
 )

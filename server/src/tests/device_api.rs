@@ -588,10 +588,14 @@ async fn policy_json_keys_snapshot() {
             "group_answers",
             "groups",
             "lifts",
+            "login_answer",
             "request_answers",
             "rules"
         ]
     );
+    // Design 156 §6: `login_answer` always (`null` without an answered login ask today); its keys are pinned by
+    // `time_request.json`'s `policy_login_*` rows (`time_request::the_login_card_and_its_answers`).
+    assert_eq!(time_policy["login_answer"], serde_json::json!(null));
     assert_eq!(time_policy["groups"], serde_json::json!([]));
     assert_eq!(time_policy["group_answers"], serde_json::json!([]));
     assert_eq!(time_policy["request_answers"], serde_json::json!(true));

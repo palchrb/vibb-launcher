@@ -532,3 +532,23 @@ row also checks `dumpsys role` (`ROLE_BROWSER` Vibb One's) where it says so.
 - **An ask on the gate's note** (rev 1): never where a login is needed (D7).
 - **A heads-up to the kid at the yes**: Vibb's look is calm; the card and the parent's word are enough.
 - **"Åpne nå" on Quick actions**: the button lives where the thing lives.
+
+## 15. Build notes (branch `build-156`, 2026-12-04)
+
+Server and launcher in one commit with their contracts. Where the build differs from §3-§6, and why:
+
+- **The owner's mockups (2026-12-04)** set the look: the kid's card is "Innlogging" above one thing at a time (the
+  accent pill; the dim note pill; "Åpen til 14:13" with an accent dot; the answer's line with the ringed "Spør igjen";
+  the cap's line alone, also for an answered ask once the three are used), in `ui/kidsettings/LoginCardView.kt`. The
+  PWA's ask card has a key icon and a two-column "10 min · Nei". Device › Innlogging's controls are their own group
+  under the sites, "Når barnet trenger det" (`#logins-child`): "Forespørsler" as a segmented "På"/"Av" (`asks=on|off`,
+  `#logins-asks`) and "Åpne nå" with a "10 min" button, or "Åpen til 14:13" with a red "Avslutt" (`#logins-mode`).
+- **Avslutt and the answer's minutes**: `login_answer` loses its minutes once a parent's Avslutt came after the grant
+  that answered it (a second "Åpne nå" in between cuts the first grant's `until_at`, so "that grant's `ended_at`" alone
+  would have missed it).
+- **The mode's opening instant** (`openedMs`, for the kid's "Åpen til") is the trusted clock's, never the wall clock
+  (`TrustedClockScanTest`).
+- **The ask's own record and count** (`login_record_v1`, `login_count_v1`); the upload's `TimeRequestStore.count` now
+  takes the source.
+- **Not built**: `kid_login_reopen` (D11, J1 decides). The "Åpne nå" row needs the phone's report of the role `on`
+  (§4's Klar); with an older report the group shows the asks switch alone.

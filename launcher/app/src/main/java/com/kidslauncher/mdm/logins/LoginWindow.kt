@@ -27,7 +27,11 @@ private const val PREFS = "login_window"
 private const val KEY_RECORD = "record"
 private const val KEY_LAST = "last_window"
 private const val KEY_REFUSED = "refused"
+/** Design 156 D1: the login mode's record ([ModeRecord]) and its spent grant ([ModeSpent]). */
+private const val KEY_MODE = "mode"
+private const val KEY_MODE_SPENT = "mode_spent"
 const val ACTION_LOGIN_WINDOW_CHECK = "me.vibb.launcher.action.LOGIN_WINDOW_CHECK"
+const val ACTION_LOGIN_MODE_CHECK = "me.vibb.launcher.action.LOGIN_MODE_CHECK"
 
 /**
  * Design 119 §4.4: the login window - Chrome unhidden for one login, the anchor ([LinkGateActivity]) under its tab, and
@@ -83,10 +87,202 @@ object LoginWindow {
      * between the read and the switch. */
     fun <T> underLock(context: Context, block: (open: Boolean) -> T): T = synchronized(lock) { block(openLocked(context)) }
 
-    private fun openLocked(context: Context): Boolean {
+    /** Design 156 D1: "open" is either record - the link window's or the login mode's. */
+    private fun openLocked(context: Context): Boolean = linkOpenLocked(context) || modeOpenLocked(context)
+
+    /** The link window's record alone counts open. */
+    private fun linkOpenLocked(context: Context): Boolean {
         val record = readRecord(context) ?: return false
         val step = loginWindowStep(record, graceSince, WindowEvent.CHECK, SystemClock.elapsedRealtime(), BootClock.bootCount(), processToken(), closedSince)
         return loginWindowCountsOpen(step.end)
+    }
+
+    // --- design 156: the login mode ---
+
+    private fun readMode(context: Context): ModeRecord? = try {
+        prefs(context).getString(KEY_MODE, null)?.let { ServerJson.decodeFromString(ModeRecord.serializer(), it) }
+    } catch (e: Exception) {
+        null
+    }
+
+    /** The mode's record alone counts open (no end due). */
+    private fun modeOpenLocked(context: Context): Boolean {
+        val mode = readMode(context) ?: return false
+        return loginModeCheck(mode, SystemClock.elapsedRealtime(), BootClock.bootCount(), processToken()) == null
+    }
+
+    /** The mode is open now (the plan's Play services pin, D13; the kid's card). */
+    fun modeOpen(context: Context): Boolean = synchronized(lock) { modeOpenLocked(context) }
+
+    /** The open mode's end on the wall clock (the kid's "Åpen til 14:12"), `null` while none is open. */
+    fun modeEndsMs(context: Context): Long? = synchronized(lock) {
+        val mode = readMode(context)?.takeIf { modeOpenLocked(context) } ?: return@synchronized null
+        mode.openedMs + (mode.endsElapsed - mode.openedElapsed)
+    }
+
+    /** The report's `mode_spent` (§5). */
+    fun modeSpent(context: Context): ModeSpent? = try {
+        prefs(context).getString(KEY_MODE_SPENT, null)?.let { ServerJson.decodeFromString(ModeSpent.serializer(), it) }
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun writeSpent(context: Context, spent: ModeSpent) {
+        prefs(context).edit().putString(KEY_MODE_SPENT, ServerJson.encodeToString(ModeSpent.serializer(), spent)).commit()
+    }
+
+    private val modeTick = Runnable { worker.execute { appContext?.let { modeCheck(it) } } }
+
+    private fun trustedNowMs(): Long? = try {
+        com.kidslauncher.mdm.server.TrustedClock.read().takeIf { it.trust != com.kidslauncher.mdm.server.ClockTrust.NONE }?.ms
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
+     * §5, from `AppEnforcer.applyHeld` right after [duringApply] (so the plan reads the mode): [loginModeStep] over the
+     * policy's [grant] under the window's lock - an opening writes the spent record first (`commit()`, so a crash or a
+     * reboot never opens the same grant twice), then the record, then unhides Chrome (a refused unhide removes the record
+     * and marks the grant ended); the stub is left to the same apply's `afterLoop`. [allowed] is D9's, [ruleEnds] the
+     * link window's own rule ([loginWindowRuleEnds]).
+     */
+    fun syncMode(context: Context, grant: ModeGrant?, allowed: Boolean, ruleEnds: Boolean) {
+        appContext = context.applicationContext
+        var end: String? = null
+        var scheduled = false
+        synchronized(lock) {
+            val now = SystemClock.elapsedRealtime()
+            val step = loginModeStep(
+                readMode(context), grant, modeSpent(context)?.grant, allowed, ruleEnds, now, com.kidslauncher.mdm.server.TrustedClock.nowMs(),
+                trustedNowMs(), BootClock.bootCount(), processToken(),
+            )
+            when (step) {
+                ModeStep.None -> Unit
+                is ModeStep.End -> end = step.end
+                is ModeStep.Extend -> {
+                    writeSpent(context, ModeSpent(step.record.grant, ended = false))
+                    prefs(context).edit().putString(KEY_MODE, ServerJson.encodeToString(ModeRecord.serializer(), step.record)).commit()
+                    Log.i(LOG_TAG, "The login mode extended to a newer grant")
+                    scheduled = true
+                }
+                is ModeStep.Open -> {
+                    writeSpent(context, ModeSpent(step.record.grant, ended = false))
+                    prefs(context).edit().putString(KEY_MODE, ServerJson.encodeToString(ModeRecord.serializer(), step.record)).commit()
+                    val ok = try {
+                        dpm(context).setApplicationHidden(admin(context), CHROME_PACKAGE, false) ||
+                            !dpm(context).isApplicationHidden(admin(context), CHROME_PACKAGE)
+                    } catch (e: Exception) {
+                        Log.w(LOG_TAG, "Couldn't unhide Chrome for the login mode: ${e.javaClass.simpleName}")
+                        false
+                    }
+                    if (ok) {
+                        Log.i(LOG_TAG, "The login mode is open")
+                        scheduled = true
+                    } else {
+                        prefs(context).edit().remove(KEY_MODE).commit()
+                        writeSpent(context, ModeSpent(step.record.grant, ended = true))
+                    }
+                }
+            }
+        }
+        end?.let { endMode(context.applicationContext, it, fromApply = true) }
+        if (scheduled) {
+            scheduleMode(context)
+            LoginAskEvents.changed()
+        }
+    }
+
+    /** The checks with no policy (the mode's tick, its alarm, the screen-on, the process start): `stale`, `timeout`. */
+    private fun modeCheck(context: Context) {
+        val end = synchronized(lock) {
+            val mode = readMode(context) ?: return
+            loginModeCheck(mode, SystemClock.elapsedRealtime(), BootClock.bootCount(), processToken())
+        }
+        if (end != null) endMode(context, end, fromApply = false) else scheduleMode(context)
+    }
+
+    /** Design 156 §5: the screen-on steps the mode (a mode past its end never shows Chrome after a wake). */
+    fun modeScreenOn(context: Context) {
+        val app = context.applicationContext
+        appContext = app
+        worker.execute {
+            try {
+                modeCheck(app)
+            } catch (e: Exception) {
+                Log.w(LOG_TAG, "The screen-on's mode check failed: ${e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    /**
+     * The mode's end (119's shape): the record deleted, Chrome hidden unless the link record is open (or a pause has
+     * every app out), the spent record `ended`, a sync asked. Outside the apply ([fromApply] false) the stub comes back
+     * ([stubAfterWindow]) and an offline apply runs (D13: Play services off the kiosk list at once), after the lock.
+     */
+    private fun endMode(context: Context, end: String, fromApply: Boolean) {
+        val ended = synchronized(lock) {
+            val mode = readMode(context) ?: return@synchronized null
+            prefs(context).edit().remove(KEY_MODE).commit()
+            writeSpent(context, ModeSpent(mode.grant, ended = true))
+            if (chromeHiddenAtEnd(linkOpenLocked(context), liftedNow())) {
+                try {
+                    dpm(context).setApplicationHidden(admin(context), CHROME_PACKAGE, true)
+                } catch (e: Exception) {
+                    Log.w(LOG_TAG, "Couldn't hide Chrome at the mode's end: ${e.javaClass.simpleName}")
+                }
+            }
+            mode
+        } ?: return
+        Log.i(LOG_TAG, "The login mode ended: $end")
+        main.removeCallbacks(modeTick)
+        cancelModeAlarm(context)
+        LoginAskEvents.changed()
+        com.kidslauncher.mdm.push.SyncRunner.request(context, "login_mode")
+        if (!fromApply) {
+            stubAfterWindow(context)
+            // Its own thread: the apply may wait for a running pass, and the window's worker steps the link window.
+            Thread {
+                try {
+                    com.kidslauncher.mdm.server.AppEnforcer.applyCurrent(context)
+                } catch (e: Exception) {
+                    Log.w(LOG_TAG, "The apply after the mode's end failed: ${e.javaClass.simpleName}")
+                }
+            }.start()
+        }
+    }
+
+    private fun scheduleMode(context: Context) {
+        val mode = synchronized(lock) { readMode(context) } ?: return
+        main.removeCallbacks(modeTick)
+        main.postDelayed(modeTick, (mode.endsElapsed - SystemClock.elapsedRealtime()).coerceAtLeast(0L) + 50L)
+        try {
+            val am = context.getSystemService(AlarmManager::class.java) ?: return
+            // Inexact, no exact-alarm permission (§5): the handler is the timer, this wakes a dozing or dead process;
+            // the screen-on step backs it.
+            am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, mode.endsElapsed + 1_000L, modeAlarm(context))
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "Couldn't set the mode's alarm: ${e.javaClass.simpleName}")
+        }
+    }
+
+    private fun modeAlarm(context: Context): PendingIntent = PendingIntent.getBroadcast(
+        context, 9902,
+        Intent(context, LoginWindowReceiver::class.java).setAction(ACTION_LOGIN_MODE_CHECK),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+    )
+
+    private fun cancelModeAlarm(context: Context) {
+        try {
+            context.getSystemService(AlarmManager::class.java)?.cancel(modeAlarm(context))
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "Couldn't cancel the mode's alarm: ${e.javaClass.simpleName}")
+        }
+    }
+
+    /** The mode's alarm: checked now (a `timeout` ends it). */
+    internal fun onModeAlarm(context: Context) {
+        appContext = context.applicationContext
+        modeCheck(context.applicationContext)
     }
 
     private fun dpm(context: Context) = context.getSystemService(DevicePolicyManager::class.java)
@@ -158,8 +354,16 @@ object LoginWindow {
         worker.execute { step(app, event) }
     }
 
-    /** [event] now, on the caller's thread (the apply's `rule`/`tightened`, before it hides Chrome itself). */
-    fun eventNow(context: Context, event: WindowEvent) = step(context.applicationContext, event, fromApply = true)
+    /** [event] now, on the caller's thread (the apply's `rule`/`tightened`, before it hides Chrome itself). Design 156:
+     * the login mode ends with them too (`rule`, `tightened`). */
+    fun eventNow(context: Context, event: WindowEvent) {
+        step(context.applicationContext, event, fromApply = true)
+        when (event) {
+            WindowEvent.RULE -> endMode(context.applicationContext, "rule", fromApply = true)
+            WindowEvent.TIGHTENED -> endMode(context.applicationContext, "tightened", fromApply = true)
+            else -> Unit
+        }
+    }
 
     private fun check(context: Context) = step(context, WindowEvent.CHECK)
 
@@ -195,7 +399,8 @@ object LoginWindow {
                 prefs(context).edit().remove(KEY_RECORD).commit()
                 graceSince = null
                 closedSince = null
-                if (!liftedNow()) {
+                // Design 156 D1: Chrome stays out while the login mode is open.
+                if (chromeHiddenAtEnd(modeOpenLocked(context), liftedNow())) {
                     try {
                         dpm(context).setApplicationHidden(admin(context), CHROME_PACKAGE, true)
                     } catch (e: Exception) {
@@ -271,8 +476,9 @@ object LoginWindow {
      * 5 minutes bound a window without the watch.
      */
     private fun syncScreenWatch(context: Context) {
+        // Design 156 D4: the link window's watch alone - the screen lock never ends the login mode.
         val open = try {
-            isOpen(context)
+            synchronized(lock) { linkOpenLocked(context) }
         } catch (e: Exception) {
             false
         }
@@ -348,6 +554,9 @@ object LoginWindow {
         worker.execute {
             try {
                 if (synchronized(lock) { readRecord(app) } != null) check(app)
+                // Design 156 §5: a mode of an earlier process or boot ends `stale` here (never reopened: its grant is
+                // spent).
+                modeCheck(app)
             } catch (e: Exception) {
                 Log.w(LOG_TAG, "The start's window check failed: ${e.javaClass.simpleName}")
             }
@@ -447,11 +656,12 @@ object LoginWindow {
 /** The window's backstop alarm (L5): checked in the main process, which the alarm starts if it is gone. */
 class LoginWindowReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != ACTION_LOGIN_WINDOW_CHECK) return
+        val mode = intent.action == ACTION_LOGIN_MODE_CHECK
+        if (intent.action != ACTION_LOGIN_WINDOW_CHECK && !mode) return
         val pending = goAsync()
         Thread {
             try {
-                LoginWindow.onAlarm(context.applicationContext)
+                if (mode) LoginWindow.onModeAlarm(context.applicationContext) else LoginWindow.onAlarm(context.applicationContext)
             } finally {
                 pending.finish()
             }

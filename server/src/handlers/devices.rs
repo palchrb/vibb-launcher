@@ -1202,6 +1202,8 @@ struct AskCard {
     pauses: bool,
     adds: bool,
     locked: bool,
+    /// Design 156 §4: the login ask's card (`#ask-login`): "… ber om innlogging", "10 min · Nei".
+    login: bool,
 }
 
 #[derive(Template)]
@@ -2402,8 +2404,29 @@ async fn ask_cards(
     let screen =
         crate::time_answers::open_request(&mut conn, device.id, day_start, Target::Screen).await?;
     let groups = crate::time_answers::open_group_requests(&mut conn, device.id, day_start).await?;
+    let login =
+        crate::time_answers::open_request(&mut conn, device.id, day_start, Target::Login).await?;
     drop(conn);
-    if screen.is_none() && groups.is_empty() {
+    // Design 156 §4: the login ask's card only while the role is on with sites and the kid's asks on (L4, D14).
+    let login = match login {
+        Some(open) => {
+            let policy = sqlx::query_as::<_, crate::models::DevicePolicy>(
+                "SELECT * FROM device_policy WHERE device_id = ?",
+            )
+            .bind(device.id)
+            .fetch_optional(&state.db)
+            .await?;
+            let shown = match policy {
+                Some(policy) => crate::logins::browser_policy(&state.db, &policy)
+                    .await?
+                    .is_some_and(|b| b.asks && !b.hosts.is_empty()),
+                None => false,
+            };
+            shown.then_some(open)
+        }
+        None => None,
+    };
+    if screen.is_none() && groups.is_empty() && login.is_none() {
         return Ok(Vec::new());
     }
     let fresh = crate::time_answers::fresh_report(state, device, zone, now).await?;
@@ -2439,6 +2462,7 @@ async fn ask_cards(
             pauses,
             adds,
             locked: false,
+            login: false,
         });
     }
     // QA M3: a yes while the phone is locked adds minutes that count only if it opens again today.
@@ -2457,6 +2481,20 @@ async fn ask_cards(
             pauses: false,
             adds: false,
             locked,
+            login: false,
+        });
+    }
+    // Design 156 §4: the login ask's card last - its sub-line the clock, its buttons "10 min · Nei".
+    if let Some(open) = login {
+        cards.push(AskCard {
+            anchor: "ask-login".to_string(),
+            group: None,
+            sub: zone.clock(open.at),
+            request: open.id,
+            pauses: false,
+            adds: false,
+            locked: false,
+            login: true,
         });
     }
     Ok(cards)

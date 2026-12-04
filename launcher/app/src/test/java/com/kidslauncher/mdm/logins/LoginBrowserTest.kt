@@ -70,11 +70,55 @@ class LoginBrowserTest {
                 playState = PlayState(updateWindow = row["update_window"]?.jsonPrimitive?.boolean == true),
                 loginBrowser = CHROME_PACKAGE.takeIf { row.getValue("role_ready").jsonPrimitive.boolean },
                 loginWindowOpen = row.getValue("window_open").jsonPrimitive.boolean,
+                blockActivityStart = row["block"]?.jsonPrimitive?.boolean == true,
+                loginModeOpen = row["mode_open"]?.jsonPrimitive?.boolean == true,
             )
             assertEquals(row.name(), row.getValue("hidden").jsonPrimitive.boolean, CHROME_PACKAGE in plan.hide)
             assertEquals(row.name(), row.getValue("suspended").jsonPrimitive.boolean, CHROME_PACKAGE in plan.suspend)
             assertEquals(row.name(), row.getValue("pinned").jsonPrimitive.boolean, CHROME_PACKAGE in plan.kioskPackages.orEmpty())
+            // Design 156 D13: Play services for the mode's minutes only; the Play Store never.
+            row["gms_pinned"]?.let { assertEquals(row.name(), it.jsonPrimitive.boolean, "com.google.android.gms" in plan.kioskPackages.orEmpty()) }
+            assertFalse(row.name(), "com.android.vending" in plan.kioskPackages.orEmpty())
         }
+    }
+
+    /** Design 156 §5: every `mode` row through [loginModeStep] (open, the late delivery, the belt, the spent grant, D9's
+     * wait, extend, revoked, timeout, rule, stale). */
+    @Test
+    fun `the login mode's steps`() {
+        for (row in rows("mode")) {
+            val record = row["record"]?.takeIf { it !is JsonNull }?.jsonObject?.let {
+                ModeRecord(it.long("grant"), it.long("opened"), 1_793_999_000_000L, it.long("ends"), it.getValue("boot").jsonPrimitive.int, it.getValue("process").jsonPrimitive.content)
+            }
+            val grant = row["grant"]?.takeIf { it !is JsonNull }?.let { ServerJson.decodeFromJsonElement(ModeGrant.serializer(), it) }
+            val step = loginModeStep(
+                record, grant, row["spent"]?.takeIf { it !is JsonNull }?.jsonPrimitive?.long,
+                row.getValue("allowed").jsonPrimitive.boolean, row.getValue("rule_ends").jsonPrimitive.boolean,
+                1_000_000L, 1_794_000_000_000L, row["trusted_ms"]?.takeIf { it !is JsonNull }?.jsonPrimitive?.long,
+                row.getValue("boot").jsonPrimitive.int, row.getValue("process").jsonPrimitive.content,
+            )
+            val (word, ends) = when (step) {
+                ModeStep.None -> "none" to null
+                is ModeStep.Open -> "open" to step.record.endsElapsed
+                is ModeStep.Extend -> "extend" to step.record.endsElapsed
+                is ModeStep.End -> "end:${step.end}" to null
+            }
+            assertEquals(row.name(), row.getValue("step").jsonPrimitive.content, word)
+            row["ends"]?.let { assertEquals(row.name(), it.jsonPrimitive.long, ends) }
+        }
+    }
+
+    /** Design 156 D1: two records - an end hides Chrome only while the other isn't open (and no pause has every app
+     * out); either record keeps the Custom Tabs stub off. */
+    @Test
+    fun `two records - each end leaves Chrome out while the other is open`() {
+        assertTrue(chromeHiddenAtEnd(otherOpen = false, lifted = false))
+        assertFalse("a link end inside the mode", chromeHiddenAtEnd(otherOpen = true, lifted = false))
+        assertFalse("a pause has every app out", chromeHiddenAtEnd(otherOpen = false, lifted = true))
+        assertFalse(customTabsStubOn(gateLock = true, LoginRole.On(listOf("login.example")), windowOpen = true))
+        assertTrue(loginModeAllowed(false, true, true, false, false, true))
+        assertFalse("a pause", loginModeAllowed(false, true, true, false, true, true))
+        assertFalse("Vibb One not the browser", loginModeAllowed(false, true, true, false, false, false))
     }
 
     /**
@@ -306,7 +350,7 @@ class LoginBrowserTest {
     fun `the Custom Tabs stub is on with the gate's lock and the login role, off in a window`() {
         for (row in rows("stub")) {
             val role = when (val r = row.getValue("role").jsonPrimitive.content) {
-                "on" -> LoginRole.On(listOf("vipps.no"))
+                "on" -> LoginRole.On(listOf("login.example"))
                 "off" -> LoginRole.Off
                 "package" -> LoginRole.WrongPackage
                 else -> error(r)
@@ -358,7 +402,10 @@ class LoginBrowserTest {
         val switch = runtime.substringAfter("fun switchStub(").substringBefore("\n    }\n")
         assertTrue(switch.contains("val state = if (on && enabled(context)) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED"))
         assertTrue(window.contains("step(context.applicationContext, if (ruleEnds) WindowEvent.RULE else WindowEvent.CHECK, fromApply = true)"))
-        assertTrue(window.contains("fun eventNow(context: Context, event: WindowEvent) = step(context.applicationContext, event, fromApply = true)"))
+        // Design 156: the apply's own end steps the link window from the apply, then ends the mode from it too.
+        val eventNow = window.substringAfter("fun eventNow(context: Context, event: WindowEvent) {").substringBefore("\n    }\n")
+        assertTrue(eventNow.contains("step(context.applicationContext, event, fromApply = true)"))
+        assertTrue(eventNow.contains("endMode(context.applicationContext, \"rule\", fromApply = true)"))
         // The gate's tab starts only after open() returned (the stub is off by then).
         val gate = java.io.File(src, "com/kidslauncher/mdm/logins/LinkGateActivity.kt").readText()
         val openWindow = gate.substringAfter("private fun openWindow(")

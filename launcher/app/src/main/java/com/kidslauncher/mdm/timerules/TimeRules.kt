@@ -93,6 +93,9 @@ data class TimePolicy(
     /** Design 153 §5.6: per app group, the newest answered request of the phone's day ([TimeAnswer.groupId] set).
      * Absent reads as none. */
     val groupAnswers: List<TimeAnswer> = emptyList(),
+    /** Design 156 §6: the newest answered login ask of the phone's day (`null` without one): a yes's minutes are the
+     * grant's, none after the parent's Avslutt; never a lift. */
+    val loginAnswer: TimeAnswer? = null,
     /** Design 139: the phone's app groups, each with one daily limit for its apps together. Absent reads as none. */
     val groups: List<AppGroup> = emptyList(),
 )

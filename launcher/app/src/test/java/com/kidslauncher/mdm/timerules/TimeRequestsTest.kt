@@ -243,20 +243,29 @@ class TimeRequestsTest {
         assertNull("no count for the record that went", store.count)
     }
 
-    /** An in-memory [TimeRequestStore]: screen time's record, the groups', the count. */
+    /** An in-memory [TimeRequestStore]: screen time's record, the groups', the shared count; (design 156) the login
+     * ask's record and its own count. */
     private class FakeStore(
         var screen: TimeRequestRecord? = null,
         var groups: List<TimeRequestRecord> = emptyList(),
         var count: TimeRequestCount? = null,
+        var login: TimeRequestRecord? = null,
+        var loginCount: TimeRequestCount? = null,
     ) : TimeRequestStore {
-        override fun records() = listOfNotNull(screen) + groups
+        override fun records() = listOfNotNull(screen) + groups + listOfNotNull(login)
 
-        override fun count() = count
+        override fun count(source: AskSource) = if (source == AskSource.Login) loginCount else count
 
         override fun update(
             source: AskSource,
             change: (TimeRequestRecord?, TimeRequestCount?) -> Pair<TimeRequestRecord?, TimeRequestCount?>?,
         ): Boolean {
+            if (source == AskSource.Login) {
+                val (next, c) = change(login, loginCount) ?: return false
+                login = next
+                loginCount = c
+                return true
+            }
             val current = if (source == AskSource.Screen) screen else groups.firstOrNull { it.source == source }
             val (next, c) = change(current, count) ?: return false
             if (source == AskSource.Screen) screen = next else groups = groups.filter { it.source != source } + listOfNotNull(next)
@@ -349,5 +358,47 @@ class TimeRequestsTest {
         // A screen-time record's encoding is as before (no `group_id`), a group's names it.
         assertEquals(false, ServerJson.encodeToString(TimeRequestRecord.serializer(), record()).contains("group_id"))
         assertEquals(true, ServerJson.encodeToString(TimeRequestRecord.serializer(), groupRecord()).contains("\"group_id\":1"))
+    }
+
+    private fun loginRecord(phase: TimeRequestPhase = TimeRequestPhase.PENDING) =
+        TimeRequestRecord(id = "abcdef0123456789abcdef0123456789", askedAtMs = now, day = day, state = phase, login = true)
+
+    /** Design 156 §6: the login ask encodes to exactly the contract's `request_login`; screen time's stays as before. */
+    @Test
+    fun `the login request encodes to exactly the contract's`() {
+        val body = TimeRequestBody(id = "abcdef0123456789abcdef0123456789", askedAtMs = 1_793_034_120_000, login = true)
+        assertEquals(parsed.getValue("request_login").toString(), ServerJson.encodeToString(TimeRequestBody.serializer(), body))
+        assertEquals(false, ServerJson.encodeToString(TimeRequestRecord.serializer(), record()).contains("login"))
+        // The policy rows: a login yes with the grant's minutes, a no, a yes after Avslutt without; never `answer`.
+        assertEquals(10, policy("policy_login_yes").loginAnswer!!.minutes)
+        assertNull(policy("policy_login_yes").answer)
+        assertEquals("no", policy("policy_login_no").loginAnswer!!.answer)
+        assertNull(policy("policy_login_ended").loginAnswer!!.minutes)
+    }
+
+    /** Design 156 D5: a login record reads as [AskSource.Login]; a login-only PENDING record is uploaded with `login`,
+     * its write-back lands in the login record and its own count; a login ask while the policy takes none (D14) is
+     * dropped unsent; a screen-time record is never counted toward the login's three, nor the reverse. */
+    @Test
+    fun `the login ask is its own source with its own count`() {
+        assertEquals(AskSource.Login, loginRecord().source)
+        val sent = mutableListOf<TimeRequestBody>()
+        val store = FakeStore(login = loginRecord(), count = TimeRequestCount(day, 3))
+        kotlinx.coroutines.runBlocking { uploadRequests(store, day, TimePolicy()) { sent += it; 200 to """{"accepted":true}""" } }
+        assertEquals(listOf(TimeRequestBody("abcdef0123456789abcdef0123456789", now, login = true)), sent)
+        assertEquals(TimeRequestPhase.ASKED, store.login!!.state)
+        assertEquals(TimeRequestCount(day, 1), store.loginCount)
+        assertEquals("screen time's count untouched", TimeRequestCount(day, 3), store.count)
+        val closed = FakeStore(login = loginRecord())
+        kotlinx.coroutines.runBlocking { uploadRequests(closed, day, TimePolicy(), loginOpen = false) { error("nothing sent") } }
+        assertNull(closed.login)
+        // pendingElsewhere: the other cap's records never count.
+        val all = listOf(record(), groupRecord(), loginRecord())
+        assertEquals(1, pendingElsewhere(all, day, AskSource.Screen))
+        assertEquals(0, pendingElsewhere(all, day, AskSource.Login))
+        // A screen-time answer is never the login's, nor the reverse.
+        val asked = loginRecord(TimeRequestPhase.ASKED)
+        assertEquals(RequestState.Waiting(now), requestState(asked, null, day, policy("policy_yes"), AskSource.Login))
+        assertEquals(RequestState.Waiting(now), requestState(record(TimeRequestPhase.ASKED), null, day, policy("policy_login_no"), AskSource.Screen))
     }
 }

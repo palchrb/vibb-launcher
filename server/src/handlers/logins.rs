@@ -89,6 +89,14 @@ struct LoginsTemplate {
     role_missing: bool,
     /// Design 119 §7 (ASK 4): "Stoppet nylig" - the hosts the phone's link gate stopped, newest first, not yet listed.
     stopped: Vec<String>,
+    /// Design 156 §4: the mode's group (`#logins-mode`, `#logins-asks`) - shown while the role is on with sites.
+    mode_shown: bool,
+    /// The "Åpne nå" row: only while the role's state is ready on the phone.
+    mode_ready: bool,
+    /// "Åpen til 14:12" while the live grant counts open ([logins::mode_row_open]), else `None` ("Åpne nå").
+    mode_until: Option<String>,
+    /// D14: the kid's login asks on.
+    asks_on: bool,
 }
 crate::i18n::words!(LoginsTemplate);
 
@@ -396,6 +404,21 @@ pub async fn view(
         Vec::new()
     };
     let role_missing = apps_on && browser.as_ref().and_then(|b| b.browser_role) == Some(false);
+    // Design 156 §4: the mode's row from the live grant and the phone's spent record.
+    let mode_shown = apps_on && !listed.is_empty();
+    let live = match logins::live_grant(&state.db, id, now).await {
+        Ok(live) => live,
+        Err(err) => {
+            tracing::error!(device_id = id, %err, "can't read the login grant");
+            return crate::i18n::error(lang, StatusCode::INTERNAL_SERVER_ERROR, "error.read_phone");
+        }
+    };
+    let mode_until = live
+        .as_ref()
+        .filter(|g| logins::mode_row_open(Some(g), browser.as_ref().and_then(|b| b.mode_spent)))
+        .and_then(|g| DateTime::<Utc>::from_timestamp_millis(g.until_ms))
+        .map(|until| zone.clock(until));
+    let mode_ready = browser.as_ref().is_some_and(|b| b.state == "on");
     Html(
         LoginsTemplate {
             lang,
@@ -435,6 +458,10 @@ pub async fn view(
             blocked_presets,
             role_missing,
             stopped,
+            mode_shown,
+            mode_ready,
+            mode_until,
+            asks_on: policy.login_asks,
             device,
         }
         .render()
@@ -460,6 +487,9 @@ pub async fn save(
     State(state): State<AppState>,
     lang: Lang,
     Path(id): Path<i64>,
+    axum::Extension(crate::security::CurrentAdmin(admin)): axum::Extension<
+        crate::security::CurrentAdmin,
+    >,
     Form(form): Form<HashMap<String, String>>,
 ) -> Response {
     if let Err((status, key)) = load_device(&state, id).await {
@@ -535,6 +565,15 @@ pub async fn save(
                 )
             }
             "site" => return save_site(&state, id, &form, &page).await,
+            "mode" => return save_mode(&state, id, &admin, &form, &page, lang).await,
+            // Design 156 D14: the kid's login asks on or off (the segmented "På"/"Av": `asks=on|off`; missing is off).
+            "asks" => (
+                sqlx::query(
+                    "UPDATE device_policy SET login_asks = ?, updated_at = datetime('now') WHERE device_id = ?",
+                )
+                .bind(form.get("asks").map(String::as_str) == Some("on")),
+                format!("{page}#logins-asks"),
+            ),
             _ => {
                 return Ok(crate::i18n::error(lang, StatusCode::BAD_REQUEST, "error.out_of_date"));
             }
@@ -555,6 +594,94 @@ pub async fn save(
             "error.save_failed_log",
         )
     })
+}
+
+/// Design 156 §6: `section=mode` - `action=open` gives a grant of 10 minutes and answers the open login ask `yes` in the
+/// same transaction (a `false` from that answer - another parent answered first - keeps the grant: the parent's own
+/// tap stands), `action=end` is Avslutt. Refused while the role is off or has no sites (the row isn't shown then).
+/// Back to `#logins-mode`, the phone nudged.
+async fn save_mode(
+    state: &AppState,
+    id: i64,
+    admin: &crate::models::AdminUser,
+    form: &HashMap<String, String>,
+    page: &str,
+    lang: Lang,
+) -> Result<Response, sqlx::Error> {
+    let back = format!("{page}#logins-mode");
+    let policy = match load_policy(state, id).await {
+        Ok(policy) => policy,
+        Err((status, key)) => return Ok(crate::i18n::error(lang, status, key)),
+    };
+    if !logins::browser_policy(&state.db, &policy)
+        .await?
+        .is_some_and(|b| !b.hosts.is_empty())
+    {
+        return Ok(crate::settings_log::refused(Redirect::to(&back)));
+    }
+    let now = Utc::now();
+    match form.get("action").map(String::as_str) {
+        Some("open") => {
+            let day_start = crate::time_answers::phone_day_start(&state.db, id, now).await?;
+            let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+            let open = crate::time_answers::open_request(
+                &mut tx,
+                id,
+                day_start,
+                crate::time_answers::Target::Login,
+            )
+            .await?;
+            let grant = logins::give(
+                &mut tx,
+                id,
+                open.as_ref().map(|o| o.id.as_str()),
+                admin,
+                now,
+            )
+            .await?;
+            if let Some(open) = open {
+                let answered = crate::time_answers::write_answer(
+                    &mut tx,
+                    id,
+                    &open.id,
+                    crate::time_answers::Given::Grant {
+                        minutes: logins::MODE_MINUTES,
+                    },
+                    admin,
+                )
+                .await?;
+                if !answered {
+                    // Another parent answered the ask first: the grant stands, naming no ask.
+                    sqlx::query("UPDATE login_grants SET request_id = NULL WHERE id = ?")
+                        .bind(grant)
+                        .execute(&mut *tx)
+                        .await?;
+                }
+            }
+            tx.commit().await?;
+            crate::handlers::time_answer::login_mode_line(
+                state,
+                admin,
+                id,
+                Some(logins::MODE_MINUTES),
+            )
+            .await;
+        }
+        Some("end") => {
+            if logins::end_grant(&state.db, id, now).await? {
+                crate::handlers::time_answer::login_mode_line(state, admin, id, None).await;
+            }
+        }
+        _ => {
+            return Ok(crate::i18n::error(
+                lang,
+                StatusCode::BAD_REQUEST,
+                "error.out_of_date",
+            ));
+        }
+    }
+    let _ = state.command_notify.send(id);
+    Ok(Redirect::to(&back).into_response())
 }
 
 /// `section=site`: add an own entry (with its note) or remove one. A refused entry goes back with its reason.

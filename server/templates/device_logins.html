@@ -186,6 +186,47 @@
         {% endif %}
     </section>
 
+    {#- Design 156 §4 (the owner's mockup, 2026-12-04): "Når barnet trenger det" under the sites - the kid's asks on or
+        off (D14: the parent's choice, never a warning) and "Åpne nå" (10 minutes), or "Åpen til 14:13 · Avslutt" while
+        the grant is open. Only with the role on and a site listed; "Åpne nå" only while the phone's role is ready. -#}
+    {% if mode_shown %}
+    <section id="logins-child" aria-labelledby="logins-child-title">
+        <h2 class="group-header" id="logins-child-title">{{ self.t("logins.child.header") }}</h2>
+        <div class="group">
+            <form method="post" action="/devices/{{ device.id }}/logins#logins-asks" class="cell" id="logins-asks">
+                <input type="hidden" name="section" value="asks">
+                <div class="row row-stacked">
+                    <span class="row-label" id="logins-asks-label">{{ self.t("logins.asks.label") }}</span>
+                    <div class="segmented" role="radiogroup" aria-labelledby="logins-asks-label">
+                        <label class="segment"><input type="radio" name="asks" value="on"{% if asks_on %} checked{% endif %} data-autosave><span class="segment-face">{{ self.t("common.on") }}</span></label>
+                        <label class="segment"><input type="radio" name="asks" value="off"{% if !asks_on %} checked{% endif %} data-autosave><span class="segment-face">{{ self.t("common.off") }}</span></label>
+                    </div>
+                </div>
+                <noscript><button type="submit" class="row row-button">{{ self.t("common.save") }}</button></noscript>
+            </form>
+            {% if mode_ready %}
+            <div class="row" id="logins-mode" data-row="{% if mode_until.is_some() %}mode-open{% else %}mode-closed{% endif %}">
+                {% if let Some(until) = mode_until %}
+                <span class="row-label">{{ self.tp("logins.mode.until", [("time", until.as_str())]) }}</span>
+                <form method="post" action="/devices/{{ device.id }}/logins#logins-mode" class="row-end">
+                    <input type="hidden" name="section" value="mode">
+                    <input type="hidden" name="action" value="end">
+                    <button type="submit" class="row-action row-danger">{{ self.t("logins.mode.end") }}</button>
+                </form>
+                {% else %}
+                <span class="row-label">{{ self.t("logins.mode.open") }}</span>
+                <form method="post" action="/devices/{{ device.id }}/logins#logins-mode" class="row-end">
+                    <input type="hidden" name="section" value="mode">
+                    <input type="hidden" name="action" value="open">
+                    <button type="submit" class="row-action" data-mode-open>{{ self.tp("logins.mode.minutes", [("n", "10")]) }}</button>
+                </form>
+                {% endif %}
+            </div>
+            {% endif %}
+        </div>
+    </section>
+    {% endif %}
+
     </div>
 </main>
 </body>

@@ -926,5 +926,834 @@
       "note": "none",
       "ask": "none"
     }
+  ],
+  "request_login": {
+    "id": "abcdef0123456789abcdef0123456789",
+    "asked_at_ms": 1793034120000,
+    "login": true
+  },
+  "policy_login_yes": {
+    "time_policy": {
+      "login_answer": {
+        "request_id": "abcdef0123456789abcdef0123456789",
+        "answer": "yes",
+        "by": "Mamma",
+        "at_ms": 1793034600000,
+        "minutes": 10
+      }
+    }
+  },
+  "policy_login_no": {
+    "time_policy": {
+      "login_answer": {
+        "request_id": "abcdef0123456789abcdef0123456789",
+        "answer": "no",
+        "by": "Pappa",
+        "at_ms": 1793034600000
+      }
+    }
+  },
+  "policy_login_ended": {
+    "time_policy": {
+      "login_answer": {
+        "request_id": "abcdef0123456789abcdef0123456789",
+        "answer": "yes",
+        "by": "Mamma",
+        "at_ms": 1793034600000
+      }
+    }
+  },
+  "login_states": [
+    {
+      "name": "offered, nothing asked: the pill",
+      "inputs": {
+        "role_on": true,
+        "role_ready": true,
+        "hosts": [
+          "login.example"
+        ],
+        "asks": true,
+        "gate_on": true,
+        "role_held": true,
+        "lifted": false,
+        "time_locked": false,
+        "update_window": false,
+        "window_open": false,
+        "enrolled": true
+      },
+      "offered": true,
+      "record": null,
+      "count": null,
+      "others": [],
+      "policy": null,
+      "day": "2026-10-26",
+      "mode_ends_ms": null,
+      "state": "idle",
+      "card": "ask",
+      "again": false,
+      "capped": false,
+      "minutes": null
+    },
+    {
+      "name": "no sites listed: no card",
+      "inputs": {
+        "role_on": true,
+        "role_ready": true,
+        "hosts": [],
+        "asks": true,
+        "gate_on": true,
+        "role_held": true,
+        "lifted": false,
+        "time_locked": false,
+        "update_window": false,
+        "window_open": false,
+        "enrolled": true
+      },
+      "offered": false,
+      "record": null,
+      "count": null,
+      "others": [],
+      "policy": null,
+      "day": "2026-10-26",
+      "mode_ends_ms": null,
+      "state": "idle",
+      "card": "none",
+      "again": false,
+      "capped": false,
+      "minutes": null
+    },
+    {
+      "name": "asks turned off by the parent: no card",
+      "inputs": {
+        "role_on": true,
+        "role_ready": true,
+        "hosts": [
+          "login.example"
+        ],
+        "asks": false,
+        "gate_on": true,
+        "role_held": true,
+        "lifted": false,
+        "time_locked": false,
+        "update_window": false,
+        "window_open": false,
+        "enrolled": true
+      },
+      "offered": false,
+      "record": null,
+      "count": null,
+      "others": [],
+      "policy": null,
+      "day": "2026-10-26",
+      "mode_ends_ms": null,
+      "state": "idle",
+      "card": "none",
+      "again": false,
+      "capped": false,
+      "minutes": null
+    },
+    {
+      "name": "the role off (Chrome ticked): no card",
+      "inputs": {
+        "role_on": false,
+        "role_ready": true,
+        "hosts": [
+          "login.example"
+        ],
+        "asks": true,
+        "gate_on": true,
+        "role_held": true,
+        "lifted": false,
+        "time_locked": false,
+        "update_window": false,
+        "window_open": false,
+        "enrolled": true
+      },
+      "offered": false,
+      "record": null,
+      "count": null,
+      "others": [],
+      "policy": null,
+      "day": "2026-10-26",
+      "mode_ends_ms": null,
+      "state": "idle",
+      "card": "none",
+      "again": false,
+      "capped": false,
+      "minutes": null
+    },
+    {
+      "name": "the role not ready: no card",
+      "inputs": {
+        "role_on": true,
+        "role_ready": false,
+        "hosts": [
+          "login.example"
+        ],
+        "asks": true,
+        "gate_on": true,
+        "role_held": true,
+        "lifted": false,
+        "time_locked": false,
+        "update_window": false,
+        "window_open": false,
+        "enrolled": true
+      },
+      "offered": false,
+      "record": null,
+      "count": null,
+      "others": [],
+      "policy": null,
+      "day": "2026-10-26",
+      "mode_ends_ms": null,
+      "state": "idle",
+      "card": "none",
+      "again": false,
+      "capped": false,
+      "minutes": null
+    },
+    {
+      "name": "a pause: no card",
+      "inputs": {
+        "role_on": true,
+        "role_ready": true,
+        "hosts": [
+          "login.example"
+        ],
+        "asks": true,
+        "gate_on": true,
+        "role_held": true,
+        "lifted": true,
+        "time_locked": false,
+        "update_window": false,
+        "window_open": false,
+        "enrolled": true
+      },
+      "offered": false,
+      "record": null,
+      "count": null,
+      "others": [],
+      "policy": null,
+      "day": "2026-10-26",
+      "mode_ends_ms": null,
+      "state": "idle",
+      "card": "none",
+      "again": false,
+      "capped": false,
+      "minutes": null
+    },
+    {
+      "name": "a time rule: no card",
+      "inputs": {
+        "role_on": true,
+        "role_ready": true,
+        "hosts": [
+          "login.example"
+        ],
+        "asks": true,
+        "gate_on": true,
+        "role_held": true,
+        "lifted": false,
+        "time_locked": true,
+        "update_window": false,
+        "window_open": false,
+        "enrolled": true
+      },
+      "offered": false,
+      "record": null,
+      "count": null,
+      "others": [],
+      "policy": null,
+      "day": "2026-10-26",
+      "mode_ends_ms": null,
+      "state": "idle",
+      "card": "none",
+      "again": false,
+      "capped": false,
+      "minutes": null
+    },
+    {
+      "name": "Vibb One not the browser: no card",
+      "inputs": {
+        "role_on": true,
+        "role_ready": true,
+        "hosts": [
+          "login.example"
+        ],
+        "asks": true,
+        "gate_on": true,
+        "role_held": false,
+        "lifted": false,
+        "time_locked": false,
+        "update_window": false,
+        "window_open": false,
+        "enrolled": true
+      },
+      "offered": false,
+      "record": null,
+      "count": null,
+      "others": [],
+      "policy": null,
+      "day": "2026-10-26",
+      "mode_ends_ms": null,
+      "state": "idle",
+      "card": "none",
+      "again": false,
+      "capped": false,
+      "minutes": null
+    },
+    {
+      "name": "a link window open: no pill",
+      "inputs": {
+        "role_on": true,
+        "role_ready": true,
+        "hosts": [
+          "login.example"
+        ],
+        "asks": true,
+        "gate_on": true,
+        "role_held": true,
+        "lifted": false,
+        "time_locked": false,
+        "update_window": false,
+        "window_open": true,
+        "enrolled": true
+      },
+      "offered": false,
+      "record": null,
+      "count": null,
+      "others": [],
+      "policy": null,
+      "day": "2026-10-26",
+      "mode_ends_ms": null,
+      "state": "idle",
+      "card": "none",
+      "again": false,
+      "capped": false,
+      "minutes": null
+    },
+    {
+      "name": "not enrolled: no card",
+      "inputs": {
+        "role_on": true,
+        "role_ready": true,
+        "hosts": [
+          "login.example"
+        ],
+        "asks": true,
+        "gate_on": true,
+        "role_held": true,
+        "lifted": false,
+        "time_locked": false,
+        "update_window": false,
+        "window_open": false,
+        "enrolled": false
+      },
+      "offered": false,
+      "record": null,
+      "count": null,
+      "others": [],
+      "policy": null,
+      "day": "2026-10-26",
+      "mode_ends_ms": null,
+      "state": "idle",
+      "card": "none",
+      "again": false,
+      "capped": false,
+      "minutes": null
+    },
+    {
+      "name": "just tapped: the note",
+      "inputs": {
+        "role_on": true,
+        "role_ready": true,
+        "hosts": [
+          "login.example"
+        ],
+        "asks": true,
+        "gate_on": true,
+        "role_held": true,
+        "lifted": false,
+        "time_locked": false,
+        "update_window": false,
+        "window_open": false,
+        "enrolled": true
+      },
+      "offered": true,
+      "record": {
+        "id": "abcdef0123456789abcdef0123456789",
+        "asked_at_ms": 1793034120000,
+        "day": "2026-10-26",
+        "state": "PENDING",
+        "login": true
+      },
+      "count": null,
+      "others": [],
+      "policy": null,
+      "day": "2026-10-26",
+      "mode_ends_ms": null,
+      "state": "pending",
+      "card": "note",
+      "again": false,
+      "capped": false,
+      "minutes": null
+    },
+    {
+      "name": "taken, no answer yet: the note",
+      "inputs": {
+        "role_on": true,
+        "role_ready": true,
+        "hosts": [
+          "login.example"
+        ],
+        "asks": true,
+        "gate_on": true,
+        "role_held": true,
+        "lifted": false,
+        "time_locked": false,
+        "update_window": false,
+        "window_open": false,
+        "enrolled": true
+      },
+      "offered": true,
+      "record": {
+        "id": "abcdef0123456789abcdef0123456789",
+        "asked_at_ms": 1793034120000,
+        "day": "2026-10-26",
+        "state": "ASKED",
+        "login": true
+      },
+      "count": {
+        "day": "2026-10-26",
+        "accepted": 1
+      },
+      "others": [],
+      "policy": {
+        "rules": [],
+        "daily_budget_minutes": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "lifts": [],
+        "request_answers": true,
+        "login_answer": null
+      },
+      "day": "2026-10-26",
+      "mode_ends_ms": null,
+      "state": "waiting",
+      "card": "note",
+      "again": false,
+      "capped": false,
+      "minutes": null
+    },
+    {
+      "name": "a yes, the mode open: open until",
+      "inputs": {
+        "role_on": true,
+        "role_ready": true,
+        "hosts": [
+          "login.example"
+        ],
+        "asks": true,
+        "gate_on": true,
+        "role_held": true,
+        "lifted": false,
+        "time_locked": false,
+        "update_window": false,
+        "window_open": true,
+        "enrolled": true
+      },
+      "offered": false,
+      "record": {
+        "id": "abcdef0123456789abcdef0123456789",
+        "asked_at_ms": 1793034120000,
+        "day": "2026-10-26",
+        "state": "ASKED",
+        "login": true
+      },
+      "count": {
+        "day": "2026-10-26",
+        "accepted": 1
+      },
+      "others": [],
+      "policy": {
+        "rules": [],
+        "daily_budget_minutes": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "lifts": [],
+        "request_answers": true,
+        "login_answer": {
+          "request_id": "abcdef0123456789abcdef0123456789",
+          "answer": "yes",
+          "by": "Mamma",
+          "at_ms": 1793034600000,
+          "minutes": 10
+        }
+      },
+      "day": "2026-10-26",
+      "mode_ends_ms": 1793035200000,
+      "state": "answered",
+      "card": "open",
+      "again": false,
+      "capped": false,
+      "minutes": 10
+    },
+    {
+      "name": "a yes, the mode over: the note and ask again",
+      "inputs": {
+        "role_on": true,
+        "role_ready": true,
+        "hosts": [
+          "login.example"
+        ],
+        "asks": true,
+        "gate_on": true,
+        "role_held": true,
+        "lifted": false,
+        "time_locked": false,
+        "update_window": false,
+        "window_open": false,
+        "enrolled": true
+      },
+      "offered": true,
+      "record": {
+        "id": "abcdef0123456789abcdef0123456789",
+        "asked_at_ms": 1793034120000,
+        "day": "2026-10-26",
+        "state": "ASKED",
+        "login": true
+      },
+      "count": {
+        "day": "2026-10-26",
+        "accepted": 1
+      },
+      "others": [],
+      "policy": {
+        "rules": [],
+        "daily_budget_minutes": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "lifts": [],
+        "request_answers": true,
+        "login_answer": {
+          "request_id": "abcdef0123456789abcdef0123456789",
+          "answer": "yes",
+          "by": "Mamma",
+          "at_ms": 1793034600000,
+          "minutes": 10
+        }
+      },
+      "day": "2026-10-26",
+      "mode_ends_ms": null,
+      "state": "answered",
+      "card": "note",
+      "again": true,
+      "capped": false,
+      "minutes": 10
+    },
+    {
+      "name": "a yes after Avslutt: no minutes",
+      "inputs": {
+        "role_on": true,
+        "role_ready": true,
+        "hosts": [
+          "login.example"
+        ],
+        "asks": true,
+        "gate_on": true,
+        "role_held": true,
+        "lifted": false,
+        "time_locked": false,
+        "update_window": false,
+        "window_open": false,
+        "enrolled": true
+      },
+      "offered": true,
+      "record": {
+        "id": "abcdef0123456789abcdef0123456789",
+        "asked_at_ms": 1793034120000,
+        "day": "2026-10-26",
+        "state": "ASKED",
+        "login": true
+      },
+      "count": {
+        "day": "2026-10-26",
+        "accepted": 1
+      },
+      "others": [],
+      "policy": {
+        "rules": [],
+        "daily_budget_minutes": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "lifts": [],
+        "request_answers": true,
+        "login_answer": {
+          "request_id": "abcdef0123456789abcdef0123456789",
+          "answer": "yes",
+          "by": "Mamma",
+          "at_ms": 1793034600000
+        }
+      },
+      "day": "2026-10-26",
+      "mode_ends_ms": null,
+      "state": "answered",
+      "card": "note",
+      "again": true,
+      "capped": false,
+      "minutes": null
+    },
+    {
+      "name": "a no: the note and ask again",
+      "inputs": {
+        "role_on": true,
+        "role_ready": true,
+        "hosts": [
+          "login.example"
+        ],
+        "asks": true,
+        "gate_on": true,
+        "role_held": true,
+        "lifted": false,
+        "time_locked": false,
+        "update_window": false,
+        "window_open": false,
+        "enrolled": true
+      },
+      "offered": true,
+      "record": {
+        "id": "abcdef0123456789abcdef0123456789",
+        "asked_at_ms": 1793034120000,
+        "day": "2026-10-26",
+        "state": "ASKED",
+        "login": true
+      },
+      "count": {
+        "day": "2026-10-26",
+        "accepted": 1
+      },
+      "others": [],
+      "policy": {
+        "rules": [],
+        "daily_budget_minutes": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "lifts": [],
+        "request_answers": true,
+        "login_answer": {
+          "request_id": "abcdef0123456789abcdef0123456789",
+          "answer": "no",
+          "by": "Pappa",
+          "at_ms": 1793034600000
+        }
+      },
+      "day": "2026-10-26",
+      "mode_ends_ms": null,
+      "state": "answered",
+      "card": "note",
+      "again": true,
+      "capped": false,
+      "minutes": null
+    },
+    {
+      "name": "three login asks taken: capped",
+      "inputs": {
+        "role_on": true,
+        "role_ready": true,
+        "hosts": [
+          "login.example"
+        ],
+        "asks": true,
+        "gate_on": true,
+        "role_held": true,
+        "lifted": false,
+        "time_locked": false,
+        "update_window": false,
+        "window_open": false,
+        "enrolled": true
+      },
+      "offered": true,
+      "record": null,
+      "count": {
+        "day": "2026-10-26",
+        "accepted": 3
+      },
+      "others": [],
+      "policy": {
+        "rules": [],
+        "daily_budget_minutes": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "lifts": [],
+        "request_answers": true,
+        "login_answer": null
+      },
+      "day": "2026-10-26",
+      "mode_ends_ms": null,
+      "state": "capped",
+      "card": "note",
+      "again": false,
+      "capped": true,
+      "minutes": null
+    },
+    {
+      "name": "three screen-time asks on their way don't count: the pill",
+      "inputs": {
+        "role_on": true,
+        "role_ready": true,
+        "hosts": [
+          "login.example"
+        ],
+        "asks": true,
+        "gate_on": true,
+        "role_held": true,
+        "lifted": false,
+        "time_locked": false,
+        "update_window": false,
+        "window_open": false,
+        "enrolled": true
+      },
+      "offered": true,
+      "record": null,
+      "count": null,
+      "others": [
+        {
+          "id": "0123456789abcdef0123456789abcdef",
+          "asked_at_ms": 1793034120000,
+          "day": "2026-10-26",
+          "state": "PENDING"
+        },
+        {
+          "id": "0123456789abcdef0123456789abcdef",
+          "asked_at_ms": 1793034120000,
+          "day": "2026-10-26",
+          "state": "PENDING"
+        },
+        {
+          "id": "0123456789abcdef0123456789abcdef",
+          "asked_at_ms": 1793034120000,
+          "day": "2026-10-26",
+          "state": "PENDING"
+        }
+      ],
+      "policy": {
+        "rules": [],
+        "daily_budget_minutes": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "lifts": [],
+        "request_answers": true,
+        "login_answer": null
+      },
+      "day": "2026-10-26",
+      "mode_ends_ms": null,
+      "state": "idle",
+      "card": "ask",
+      "again": false,
+      "capped": false,
+      "minutes": null
+    },
+    {
+      "name": "a screen-time answer is never the login's",
+      "inputs": {
+        "role_on": true,
+        "role_ready": true,
+        "hosts": [
+          "login.example"
+        ],
+        "asks": true,
+        "gate_on": true,
+        "role_held": true,
+        "lifted": false,
+        "time_locked": false,
+        "update_window": false,
+        "window_open": false,
+        "enrolled": true
+      },
+      "offered": true,
+      "record": {
+        "id": "abcdef0123456789abcdef0123456789",
+        "asked_at_ms": 1793034120000,
+        "day": "2026-10-26",
+        "state": "ASKED",
+        "login": true
+      },
+      "count": {
+        "day": "2026-10-26",
+        "accepted": 1
+      },
+      "others": [],
+      "policy": {
+        "rules": [],
+        "daily_budget_minutes": [
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ],
+        "lifts": [],
+        "request_answers": true,
+        "answer": {
+          "request_id": "0123456789abcdef0123456789abcdef",
+          "answer": "yes",
+          "by": "Mamma",
+          "at_ms": 1793034600000,
+          "minutes": 30
+        },
+        "login_answer": null
+      },
+      "day": "2026-10-26",
+      "mode_ends_ms": null,
+      "state": "waiting",
+      "card": "note",
+      "again": false,
+      "capped": false,
+      "minutes": null
+    }
   ]
 }

@@ -119,6 +119,7 @@ fn switch_key(column: &str) -> &'static str {
         "push_phone_on" => "settings.notifications.switch.phone_on",
         "push_zones" => "settings.notifications.switch.zones",
         "push_extra_time" => "settings.notifications.switch.extra_time",
+        "push_login_request" => "settings.notifications.switch.login_request",
         "push_sms_held" => "settings.notifications.switch.sms_held",
         "push_contact_request" => "settings.notifications.switch.contact_request",
         "push_roaming" => "settings.notifications.switch.roaming",

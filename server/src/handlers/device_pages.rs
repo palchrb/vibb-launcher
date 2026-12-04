@@ -427,6 +427,8 @@ pub(crate) async fn load_policy(
             captive_portal_require_code: true,
             // Design 144 §7.14: migration 0189's default.
             lock_front_reads: true,
+            // Design 156 D14: migration 0191's default.
+            login_asks: true,
             ..Default::default()
         })),
         Err(err) => {

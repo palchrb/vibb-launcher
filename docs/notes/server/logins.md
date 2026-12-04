@@ -61,3 +61,24 @@ The launcher's side is `docs/notes/launcher/logins.md`.
   saves, the reports - the stopped hosts' instants moved to the last minutes -, `clean`, `entries`, the pages and their
   anchors, the Apps page's line, the events, the PIN entry, `the_stopped_hosts_and_the_browser_role`);
   `policy_json_keys_snapshot` pins `captive_portal` (non-null) and `login_browser` (nullable).
+
+## The login mode on request (design 156)
+
+- **The grant** (migration 0191, `logins::live_grant`, `give`, `end_grant`, `MODE_MINUTES` = 10): the parent's yes to
+  the kid's login ask, or Device › Innlogging's "Åpne nå", writes a `login_grants` row of 10 minutes; one live grant a
+  phone (a new one cuts the old one's `until_at` to its start; `ended_at` is Avslutt's alone). The policy carries it as
+  `login_browser.mode` `{grant, minutes, until_ms}` (null without one) and the parent's switch as `login_browser.asks`.
+- **The ask** (`device_api::time_request` with `login: true`): its own event kind `login_request` (`Kind::LoginRequest`,
+  words from `ExtraTimeParams` with `state` `login`, its own push switch `push_login_request`), its own three a day,
+  `gone` while `browser_policy` is none, has no hosts or `asks` is off. `time_answers::Target::Login` takes its kind
+  from the target; `standing` looks a request up in both kinds and takes the target from the row's kind;
+  `write_answer`'s params update matches either kind. `policy_login_answer` serves `time_policy.login_answer` (always the
+  key): a yes's minutes from its grant, none once a parent's Avslutt came after it.
+- **The pages**: the summary's card `#ask-login` (`devices::ask_cards`, "10 min · Nei", its answer `#quick` with
+  `done=login_opened`, a 400 for any other minutes, `Gone` while asks aren't open); Device › Innlogging's group
+  "Når barnet trenger det" (`#logins-child`, under the sites, only with the role on and a site): "Forespørsler"
+  (`section=asks`, `asks=on|off`, `#logins-asks`) and "Åpne nå" / "Åpen til 14:13 · Avslutt" (`section=mode`,
+  `action=open|end`, `#logins-mode`, the row only while the phone reports the role `on`; the report's
+  `login_browser.mode_spent` `{grant, ended}` turns an ended grant back into "Åpne nå"). The security log's
+  `login_mode` lines. Tests: `tests::time_request` (the login half), `tests::logins::the_contract`'s
+  `mode_open_asks_off` row.

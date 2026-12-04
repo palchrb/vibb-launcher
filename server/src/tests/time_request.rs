@@ -1761,3 +1761,295 @@ async fn two_cards_keep_the_pages_rules() {
     assert!(html.contains(&format!("/time-request/answer#ask-g{gid}\"")));
     super::settings_pages::check_forms(&page, &html);
 }
+
+// ---- Design 156: the login mode on request ----
+
+/// The contract's login request id (`time_request.json`'s `request_login.id`).
+const LRID: &str = "abcdef0123456789abcdef0123456789";
+
+/// A login ask `minutes_ago`, with an id made from `n`.
+fn login_body(n: u32, minutes_ago: i64) -> Value {
+    let mut body = body(n, minutes_ago);
+    body["login"] = json!(true);
+    body
+}
+
+/// A save on Device › Innlogging.
+async fn logins_save(
+    app: &TestApp,
+    cookie: &str,
+    id: i64,
+    fields: &[(&str, &str)],
+) -> super::TestResponse {
+    app.request_form(
+        Method::POST,
+        &format!("/devices/{id}/logins"),
+        Some(cookie),
+        fields,
+    )
+    .await
+}
+
+/// The role on with one own site, and the phone's role reported ready.
+async fn login_role(app: &TestApp, cookie: &str, id: i64, token: &str) {
+    for fields in [
+        vec![("section", "apps"), ("on", "on")],
+        vec![
+            ("section", "site"),
+            ("action", "add"),
+            ("entry", "login.example"),
+        ],
+    ] {
+        let res = logins_save(app, cookie, id, &fields).await;
+        assert!(res.status.is_redirection(), "{fields:?}: {}", res.text());
+    }
+    app.post_status(
+        token,
+        json!({"login_browser": {"package": "com.android.chrome", "state": "on"}}),
+    )
+    .await;
+}
+
+/// The contract's login request, asked a minute ago.
+fn login_request() -> Value {
+    let mut request = contract()["request_login"].clone();
+    request["asked_at_ms"] = json!((Utc::now() - Duration::minutes(1)).timestamp_millis());
+    request
+}
+
+/// The policy's `time_policy.login_answer` is the contract's `row` (its instant the run's own).
+#[track_caller]
+fn assert_login_served(contract: &Value, row: &str, served: &Value) {
+    let expected = &contract[row]["time_policy"]["login_answer"];
+    let mut served = served["login_answer"].clone();
+    let at = served["at_ms"].as_i64().unwrap();
+    assert!(
+        (Utc::now().timestamp_millis() - at).abs() < 120_000,
+        "{row}: {at}"
+    );
+    served["at_ms"] = expected["at_ms"].clone();
+    assert_eq!(&served, expected, "{row}");
+}
+
+/// D6/D14 at the intake: a login ask is taken only with the role on, a site listed and the asks on, else `gone`;
+/// `login` with `group_id` is a 400; the login asks have their own three a day beside screen time's (rev 3, Q2).
+#[tokio::test]
+async fn a_login_ask_is_taken_only_while_asks_are_open_and_has_its_own_cap() {
+    let app = TestApp::new().await;
+    steady_zone(&app).await;
+    let cookie = app.admin_cookie().await;
+    let (id, token) = app.enrolled_device("Anna").await;
+    let gone = json!({"accepted": false, "reason": "gone"});
+    assert_eq!(
+        post(&app, &token, login_body(1, 0)).await.1,
+        gone,
+        "the role off"
+    );
+    logins_save(&app, &cookie, id, &[("section", "apps"), ("on", "on")]).await;
+    assert_eq!(
+        post(&app, &token, login_body(1, 0)).await.1,
+        gone,
+        "no sites"
+    );
+    login_role(&app, &cookie, id, &token).await;
+    logins_save(&app, &cookie, id, &[("section", "asks")]).await;
+    assert_eq!(
+        post(&app, &token, login_body(1, 0)).await.1,
+        gone,
+        "asks off"
+    );
+    logins_save(&app, &cookie, id, &[("section", "asks"), ("asks", "on")]).await;
+    let mut both = login_body(2, 0);
+    both["group_id"] = json!(1);
+    assert_eq!(post(&app, &token, both).await.0, StatusCode::BAD_REQUEST);
+    let taken = json!({"accepted": true});
+    for n in 10..13 {
+        assert_eq!(
+            post(&app, &token, body(n, 0)).await.1,
+            taken,
+            "screen time {n}"
+        );
+    }
+    assert_eq!(post(&app, &token, login_request()).await.1, taken);
+    for n in 20..22 {
+        assert_eq!(
+            post(&app, &token, login_body(n, 0)).await.1,
+            taken,
+            "login {n}"
+        );
+    }
+    let capped = json!({"accepted": false, "reason": "capped"});
+    assert_eq!(post(&app, &token, login_body(30, 0)).await.1, capped);
+    assert_eq!(post(&app, &token, body(31, 0)).await.1, capped);
+    assert_eq!(count(&app, id).await, 3, "screen time's three");
+}
+
+/// §4, §6: the card (`#ask-login`, "10 min · Nei") beside screen time's; "10 min" is a grant and a `yes` row in one
+/// go (the event's params name the answer), landing on #quick; the policy's `mode` and `login_answer`
+/// (`policy_login_yes`); 30 minutes is a 400, and 10 isn't screen time's; "Nei" is `policy_login_no`; with asks off the
+/// card is gone and a stale card's post is "no longer open".
+#[tokio::test]
+async fn the_login_card_and_its_answers() {
+    let contract = contract();
+    let app = TestApp::new().await;
+    steady_zone(&app).await;
+    let cookie = app.admin_cookie_as("mamma", "Mamma").await;
+    let (id, token) = app.enrolled_device("Anna").await;
+    login_role(&app, &cookie, id, &token).await;
+    post(&app, &token, login_request()).await;
+    post(&app, &token, body(1, 0)).await;
+    let page = format!("/devices/{id}");
+    let html = app.get_page(&page, &cookie).await.text();
+    assert_eq!(html.matches("class=\"ask-card\"").count(), 2);
+    let card = &html[html.find("<section id=\"ask-login\"").expect("#ask-login")..];
+    let card = &card[..card.find("</section>").unwrap()];
+    assert!(card.contains("Anna asks to log in"), "{card}");
+    assert!(
+        card.contains("value=\"10\"")
+            && card.contains("value=\"no\"")
+            && !card.contains("value=\"30\""),
+        "{card}"
+    );
+    super::settings_pages::check_forms(&page, &html);
+    assert_eq!(
+        answer(&app, &cookie, id, LRID, "30").await.status,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(
+        answer(&app, &cookie, id, &format!("{:032x}", 1), "10")
+            .await
+            .status,
+        StatusCode::BAD_REQUEST
+    );
+    let res = answer(&app, &cookie, id, LRID, "10").await;
+    assert_redirect(
+        &res,
+        &format!("/devices/{id}?done=login_opened"),
+        Some("quick"),
+    );
+    assert_eq!(
+        answer_row(&app, id, LRID).await,
+        Some(("yes".to_string(), None))
+    );
+    let params = params_of(&app, LRID).await;
+    assert_eq!(
+        (params["answer"].as_str(), params["minutes"].as_i64()),
+        (Some("yes"), Some(10))
+    );
+    let policy = app.policy(&token).await;
+    assert_login_served(&contract, "policy_login_yes", &policy["time_policy"]);
+    assert_eq!(policy["login_browser"]["mode"]["minutes"], json!(10));
+    assert!(
+        policy["time_policy"].get("answer").is_none(),
+        "screen time's stays open"
+    );
+
+    let app = TestApp::new().await;
+    steady_zone(&app).await;
+    let cookie = app.admin_cookie_as("pappa", "Pappa").await;
+    let (id, token) = app.enrolled_device("Anna").await;
+    login_role(&app, &cookie, id, &token).await;
+    post(&app, &token, login_request()).await;
+    assert!(
+        answer(&app, &cookie, id, LRID, "no")
+            .await
+            .status
+            .is_redirection()
+    );
+    let policy = app.policy(&token).await;
+    assert_login_served(&contract, "policy_login_no", &policy["time_policy"]);
+    assert_eq!(policy["login_browser"]["mode"], Value::Null);
+    // Asks off: no card, and a stale card's post is "no longer open".
+    post(&app, &token, login_body(5, 0)).await;
+    logins_save(&app, &cookie, id, &[("section", "asks")]).await;
+    let html = app
+        .get_page(&format!("/devices/{id}"), &cookie)
+        .await
+        .text();
+    assert!(!html.contains("id=\"ask-login\""));
+    let res = answer(&app, &cookie, id, &format!("{:032x}", 5), "10").await;
+    assert_redirect(
+        &res,
+        &format!("/devices/{id}?done=request_gone"),
+        Some("quick"),
+    );
+}
+
+/// §4, §6: no group without a site; "Åpne nå" answers the open login ask (`yes`, the grant's minutes) and lands on
+/// `#logins-mode`; the row turns "Open until"; a second open leaves one live grant; the row is "Åpne nå" again once the
+/// phone reports the grant spent and ended; Avslutt ends it and the answer loses its minutes (`policy_login_ended`);
+/// the asks switch lands on its anchor and reaches the policy.
+#[tokio::test]
+async fn open_now_and_end_on_the_innlogging_page() {
+    let contract = contract();
+    let app = TestApp::new().await;
+    steady_zone(&app).await;
+    let cookie = app.admin_cookie_as("mamma", "Mamma").await;
+    let (id, token) = app.enrolled_device("Anna").await;
+    let page = format!("/devices/{id}/logins");
+    logins_save(&app, &cookie, id, &[("section", "apps"), ("on", "on")]).await;
+    let html = app.get_page(&page, &cookie).await.text();
+    assert!(!html.contains("id=\"logins-mode\""), "no site, no group");
+    login_role(&app, &cookie, id, &token).await;
+    post(&app, &token, login_request()).await;
+    let html = app.get_page(&page, &cookie).await.text();
+    assert!(
+        html.contains("data-mode-open") && html.contains("id=\"logins-asks\""),
+        "{html}"
+    );
+    super::settings_pages::check_forms(&page, &html);
+    let open = [("section", "mode"), ("action", "open")];
+    let res = logins_save(&app, &cookie, id, &open).await;
+    assert_redirect(&res, &page, Some("logins-mode"));
+    app.assert_lands(&res, &cookie).await;
+    assert_login_served(
+        &contract,
+        "policy_login_yes",
+        &app.policy(&token).await["time_policy"],
+    );
+    let html = app.get_page(&page, &cookie).await.text();
+    assert!(
+        html.contains("data-row=\"mode-open\"") && html.contains("Open until"),
+        "{html}"
+    );
+    // A second open: one live grant, the newest.
+    logins_save(&app, &cookie, id, &open).await;
+    let live: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM login_grants WHERE device_id = ? \
+         AND datetime(until_at) > datetime('now')",
+    )
+    .bind(id)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(live, 1);
+    assert_eq!(
+        app.policy(&token).await["login_browser"]["mode"]["grant"],
+        json!(2)
+    );
+    // The phone reports grant 2 spent and ended (a reboot, say): "Åpne nå" again.
+    app.post_status(
+        &token,
+        json!({"login_browser": {"package": "com.android.chrome", "state": "on",
+               "mode_spent": {"grant": 2, "ended": true}}}),
+    )
+    .await;
+    assert!(
+        app.get_page(&page, &cookie)
+            .await
+            .text()
+            .contains("data-mode-open")
+    );
+    let res = logins_save(&app, &cookie, id, &[("section", "mode"), ("action", "end")]).await;
+    assert_redirect(&res, &page, Some("logins-mode"));
+    let policy = app.policy(&token).await;
+    assert_eq!(policy["login_browser"]["mode"], Value::Null);
+    assert_login_served(&contract, "policy_login_ended", &policy["time_policy"]);
+    let res = logins_save(&app, &cookie, id, &[("section", "asks")]).await;
+    assert_redirect(&res, &page, Some("logins-asks"));
+    app.assert_lands(&res, &cookie).await;
+    assert_eq!(
+        app.policy(&token).await["login_browser"]["asks"],
+        json!(false)
+    );
+}

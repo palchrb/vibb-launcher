@@ -7,6 +7,7 @@ import com.kidslauncher.mdm.calls.smsMode
 import com.kidslauncher.mdm.play.AURORA_STORE
 import com.kidslauncher.mdm.play.PLAY_CORE
 import com.kidslauncher.mdm.play.PLAY_NEVER_RESTRICT
+import com.kidslauncher.mdm.play.PLAY_SERVICES
 import com.kidslauncher.mdm.play.PLAY_STORE
 import com.kidslauncher.mdm.play.PlayState
 import com.kidslauncher.mdm.play.playStoreSuspended
@@ -230,6 +231,10 @@ fun computeEnforcementPlan(
      * [loginBrowser]'s Chrome unhidden (it stays pinned while ready, and is never suspended for the role: a window
      * unhides it alone). */
     loginWindowOpen: Boolean = false,
+    /** Design 156 D13: the login mode's record is open (never a link window alone): with the app block on and no time-rule
+     * lock, Play services joins the kiosk's list for its minutes, so Android's passkey sheet can show
+     * ([com.kidslauncher.mdm.logins.loginModePlayServicesPin]). The Play Store and GSF stay out. */
+    loginModeOpen: Boolean = false,
     /** Design 105 §2.1: the lock in force has a time rule (`lock.rules.isNotEmpty()`), not only the used-up budget. */
     ruleLocked: Boolean = false,
     /** The phone's HOME candidates: the ones [otherHomes] picks are suspended while apps are managed. */
@@ -351,7 +356,9 @@ fun computeEnforcementPlan(
         // it a non-pinned package's new task is a lock-task violation, and the five presses would
         // do nothing in kiosk (with it: "App is not available" over the lock).
         (withoutDialer - PLAY_CORE - AURORA_STORE) + helpers + (setOfNotNull(emergencySos) - PLAY_CORE) +
-            setOfNotNull(PLAY_STORE.takeIf { installModePin }) + auroraPins
+            setOfNotNull(PLAY_STORE.takeIf { installModePin }) + auroraPins +
+            // Design 156 D13: the mode's minutes only - its end (or a lock) takes Play services off the list again.
+            setOfNotNull(PLAY_SERVICES.takeIf { com.kidslauncher.mdm.logins.loginModePlayServicesPin(loginModeOpen, blockActivityStart, locked) })
     } else {
         null
     }

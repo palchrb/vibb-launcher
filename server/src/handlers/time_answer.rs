@@ -37,12 +37,39 @@ async fn no_line(state: &AppState, admin: &AdminUser, id: i64) {
     .await;
 }
 
+/// Design 156: the security log's line for the login mode - opened for `minutes` (`Some`), or ended (`None`).
+pub(crate) async fn login_mode_line(
+    state: &AppState,
+    admin: &AdminUser,
+    id: i64,
+    minutes: Option<i64>,
+) {
+    let device = id.to_string();
+    let detail = match minutes {
+        Some(minutes) => security::Detail::words(
+            "security.detail.login_mode.opened",
+            &[("device", &device), ("minutes", &minutes.to_string())],
+        ),
+        None => security::Detail::words("security.detail.login_mode.ended", &[("device", &device)]),
+    };
+    security::record_security_event(
+        &state.db,
+        "login_mode",
+        Some(&admin.username),
+        None,
+        Some(detail.with_facts(format!("device {id}"))),
+    )
+    .await;
+}
+
 /// What the answer did.
 enum Outcome {
     /// Written: the lift's target for a yes, and the group's name for a group's (design 153).
     Done(Given, &'static str, Option<String>),
     /// Nothing written: why.
     Stale(Standing),
+    /// Design 156 rev 3: minutes the request's target doesn't take (a login ask takes 10 alone, a time ask never 10).
+    Bad,
 }
 
 /// `POST /devices/{id}/time-request/answer`: form `request` (the phone's request id) and `answer` (`15`, `30`, `60`
@@ -62,6 +89,8 @@ pub async fn answer(
 ) -> Response {
     let request = form.get("request").map(|r| r.trim()).unwrap_or("");
     let minutes = match form.get("answer").map(String::as_str) {
+        // Design 156: a login ask's yes (its target alone takes it).
+        Some("10") => Some(10),
         Some("15") => Some(15),
         Some("30") => Some(30),
         Some("60") => Some(60),
@@ -86,6 +115,14 @@ pub async fn answer(
         Ok(read) => read,
         Err(err) => return server_error(lang, err),
     };
+    // Design 156 §4: a login ask is answerable only while the role is on with sites and the kid's asks on (D14).
+    let login_open = match crate::handlers::device_pages::load_policy(&state, id).await {
+        Ok(policy) => match crate::logins::browser_policy(&state.db, &policy).await {
+            Ok(browser) => browser.is_some_and(|b| b.asks && !b.hosts.is_empty()),
+            Err(err) => return server_error(lang, err),
+        },
+        Err((status, key)) => return crate::i18n::error(lang, status, key),
+    };
     let written = async {
         let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
         let (open, asked_for) =
@@ -98,6 +135,24 @@ pub async fn answer(
             };
         let mut group_name = None;
         let (given, target) = match (minutes, asked_for) {
+            // Design 156 §6: a login ask's yes is a grant of the login mode, in this transaction (a `false` from
+            // `write_answer` below rolls it back with the answer).
+            (_, Target::Login) if !login_open => {
+                tx.rollback().await?;
+                return Ok(Outcome::Stale(Standing::Gone));
+            }
+            (Some(minutes), Target::Login) if minutes == crate::logins::MODE_MINUTES => {
+                crate::logins::give(&mut tx, id, Some(request), &admin, now).await?;
+                (Given::Grant { minutes }, "login")
+            }
+            (Some(_), Target::Login) => {
+                tx.rollback().await?;
+                return Ok(Outcome::Bad);
+            }
+            (Some(10), _) => {
+                tx.rollback().await?;
+                return Ok(Outcome::Bad);
+            }
             (Some(minutes), Target::Group(gid)) => {
                 let Some((lift_id, name)) = crate::handlers::lifts::insert_group_lift(
                     &mut tx,
@@ -158,6 +213,14 @@ pub async fn answer(
             .await;
             let _ = state.command_notify.send(id);
             if target == "rule" { "pause" } else { "extra" }
+        }
+        Outcome::Done(Given::Grant { minutes }, _, _) => {
+            login_mode_line(&state, &admin, id, Some(minutes)).await;
+            let _ = state.command_notify.send(id);
+            "login_opened"
+        }
+        Outcome::Bad => {
+            return crate::i18n::error(lang, StatusCode::BAD_REQUEST, "error.unknown_lift");
         }
         Outcome::Done(Given::No, _, _) => {
             no_line(&state, &admin, id).await;

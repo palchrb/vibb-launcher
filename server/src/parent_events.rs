@@ -126,6 +126,10 @@ pub enum Kind {
     /// their parameters ([ChangeParams]); a removed phone's has no phone id (its rows went with it).
     EraseSent,
     PhoneRemoved,
+    /// Design 156 D5: the kid's login ask (`POST /api/devices/time-request` with `login`), keyed by the phone's request
+    /// id; its own kind, so no screen-time or group query reads it, and its own switch. Told from [ExtraTimeParams]
+    /// (`state` `login`).
+    LoginRequest,
 }
 
 /// A kind's own push rate (design 77 §7, QA R2-M3), beside [EVENTS_AN_HOUR] and [URGENT_PUSHES_AN_HOUR]: a phone's
@@ -139,7 +143,7 @@ pub struct PushBudget {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 33] = [
+    pub const ALL: [Kind; 34] = [
         Kind::EmergencyCall,
         Kind::PinUsed,
         Kind::PinLockout,
@@ -173,6 +177,7 @@ impl Kind {
         Kind::StorageFull,
         Kind::EraseSent,
         Kind::PhoneRemoved,
+        Kind::LoginRequest,
     ];
 
     pub fn wire(self) -> &'static str {
@@ -210,6 +215,7 @@ impl Kind {
             Kind::StorageFull => "storage_full",
             Kind::EraseSent => "erase_sent",
             Kind::PhoneRemoved => "phone_removed",
+            Kind::LoginRequest => "login_request",
         }
     }
 
@@ -234,7 +240,11 @@ impl Kind {
         match self {
             // Design 77: a held message waits on the phone for 24 hours at most.
             Kind::EmergencyCall | Kind::SmsHeld => 86_400,
-            Kind::LowBattery | Kind::ZoneArrived | Kind::ZoneLeft | Kind::ExtraTimeRequest => 3_600,
+            Kind::LowBattery
+            | Kind::ZoneArrived
+            | Kind::ZoneLeft
+            | Kind::ExtraTimeRequest
+            | Kind::LoginRequest => 3_600,
             _ => 43_200,
         }
     }
@@ -290,6 +300,8 @@ impl Kind {
             Kind::ZoneArrived | Kind::ZoneLeft => Some(("push_zones", "Zones: arrived and left")),
             // Design r13 §2.6 (the user, 2026-10-25): its own switch, on by default.
             Kind::ExtraTimeRequest => Some(("push_extra_time", "Asks for more time")),
+            // Design 156 §4: on by default (migration 0191).
+            Kind::LoginRequest => Some(("push_login_request", "Asks to log in")),
             // App update notices (2026-10-25): one switch for both, off by default.
             Kind::AppUpdateAvailable | Kind::AppUpdated => {
                 Some((APP_UPDATES_SWITCH, "App updates"))
@@ -2093,6 +2105,40 @@ pub fn extra_time_request_group(
     )
 }
 
+/// Design 156 D5: the kid's login ask, keyed by its request `id` as [extra_time_request], `state` `login`. Target: its
+/// card on the summary (`#ask-login`).
+pub fn login_request(
+    device_id: i64,
+    phone: &str,
+    id: &str,
+    at: DateTime<Utc>,
+    push: Push,
+) -> NewEvent {
+    let params = ExtraTimeParams {
+        phone: phone.to_string(),
+        at: instant(at),
+        state: "login".to_string(),
+        left_minutes: None,
+        rule: None,
+        answer: None,
+        by: None,
+        minutes: None,
+        group_id: None,
+        group: None,
+    };
+    NewEvent {
+        kind: Kind::LoginRequest,
+        ..extra_time_event(
+            device_id,
+            id,
+            at,
+            &params,
+            format!("/devices/{device_id}#ask-login"),
+            push,
+        )
+    }
+}
+
 fn extra_time_event(
     device_id: i64,
     id: &str,
@@ -2143,8 +2189,14 @@ fn extra_time_told(
                 )
             })
     };
-    // Design 153 §5.5: a group's request names the group ("Anna asks for more time for Spill").
+    // Design 153 §5.5: a group's request names the group ("Anna asks for more time for Spill"). Design 156: a login
+    // ask has its own title ("Anna asks to log in"), and a yes's minutes as screen time's.
     let title = match p.group.as_deref() {
+        _ if p.state == "login" => titled(
+            lang,
+            &format!("events.login_request.{}.title", form.key()),
+            &p.phone,
+        ),
         Some(group) => titled_group(
             lang,
             &format!("events.extra_time_request.group.{}.title", form.key()),
@@ -3316,7 +3368,7 @@ pub fn told_as(
         return (title, summary);
     };
     let worded = match kind {
-        Kind::ExtraTimeRequest => params
+        Kind::ExtraTimeRequest | Kind::LoginRequest => params
             .and_then(|p| serde_json::from_str::<ExtraTimeParams>(p).ok())
             .map(|p| extra_time_told(form, &p, zone, now)),
         Kind::AppUpdateAvailable | Kind::AppUpdated => params
@@ -4624,6 +4676,13 @@ mod tests {
                 "14:02",
                 "/devices",
             ),
+            // Design 156: the kid's login ask.
+            (
+                login_request(3, "Anna", "ab19", two, Push::Now),
+                "Anna asks to log in",
+                "14:02",
+                "/devices/3#ask-login",
+            ),
         ];
         for (event, title, summary, target) in &rows {
             // Nothing is stored as words any more (design 70 §4): every kind is told from its
@@ -5429,7 +5488,7 @@ mod tests {
         assert_eq!(zones.count(), 1);
         assert_eq!(
             switches.len(),
-            16,
+            17,
             "every switch once; the emergency call has none"
         );
         // "App updates": one switch for both kinds, the only one off by default.
@@ -5698,6 +5757,7 @@ mod tests {
             phone.storage_full(),
             erase_sent(3, &phone.name, "Mamma", two),
             phone_removed(3, &phone.name, "Mamma", two),
+            login_request(3, &phone.name, "ab19", two, Push::Now),
         ];
         let kinds: std::collections::BTreeSet<&str> =
             events.iter().map(|e| e.kind.wire()).collect();

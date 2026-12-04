@@ -65,16 +65,21 @@ sealed interface AskSource {
 
     data class Group(val id: Long) : AskSource
 
+    /** Design 156 D5: the kid's login ask - `time_policy.login_answer`, no lift ever; its own three a day. */
+    data object Login : AskSource
+
     /** The answer this source reads from [policy]. */
     fun answer(policy: TimePolicy?): TimeAnswer? = when (this) {
         Screen -> policy?.answer
         is Group -> policy?.groupAnswers?.firstOrNull { it.groupId == id }
+        Login -> policy?.loginAnswer
     }
 
-    /** A lift of this source's own: a `budget` lift for screen time, a `group` lift of this group. */
+    /** A lift of this source's own: a `budget` lift for screen time, a `group` lift of this group; none for a login. */
     fun owns(lift: Lift): Boolean = when (this) {
         Screen -> lift.target == TARGET_BUDGET
         is Group -> lift.target == TARGET_GROUP && lift.groupId == id
+        Login -> false
     }
 }
 

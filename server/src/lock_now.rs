@@ -977,6 +977,7 @@ mod tests {
                 request_answers: true,
                 answer: None,
                 group_answers: Vec::new(),
+                login_answer: None,
                 groups: Vec::new(),
             })
             .unwrap()
@@ -1077,6 +1078,7 @@ mod tests {
                 request_answers: true,
                 answer: None,
                 group_answers: Vec::new(),
+                login_answer: None,
                 groups: Vec::new(),
             })
             .unwrap()

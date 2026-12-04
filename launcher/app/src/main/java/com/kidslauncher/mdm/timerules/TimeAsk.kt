@@ -67,6 +67,63 @@ object TimeAsk {
         }
     }
 
+    /** Design 156 D6: whether "Be om innlogging" is offered now - every input read fresh. */
+    private fun loginOffered(context: Context, snap: TimeRulesRuntime.Snapshot): Boolean {
+        val policy = currentPolicyDecision().policy
+        val role = com.kidslauncher.mdm.logins.loginRoleOf(policy?.loginBrowser, policy?.allowlist)
+        return com.kidslauncher.mdm.logins.loginAskOffered(
+            com.kidslauncher.mdm.logins.LoginAskInputs(
+                roleOn = role is com.kidslauncher.mdm.logins.LoginRole.On,
+                roleReady = com.kidslauncher.mdm.server.BrowserConfig.roleReady(context, role),
+                hosts = (role as? com.kidslauncher.mdm.logins.LoginRole.On)?.hosts.orEmpty(),
+                asks = policy?.loginBrowser?.asks == true,
+                gateOn = com.kidslauncher.mdm.logins.LinkGateRuntime.enabled(context),
+                roleHeld = com.kidslauncher.mdm.logins.LinkGateRuntime.roleHeld(context),
+                lifted = windowOpen(),
+                timeLocked = snap.lock.locked,
+                updateWindow = com.kidslauncher.mdm.play.PlayRuntime.updateWindowActive(context),
+                windowOpen = com.kidslauncher.mdm.logins.LoginWindow.isOpen(context),
+                enrolled = LauncherPreferences.mdm().enrolled(),
+            ),
+        )
+    }
+
+    /** Design 156 §3: the Kid Settings card now - [card] (`null`: no card) and its note's words source. */
+    data class LoginCardNow(val card: com.kidslauncher.mdm.logins.LoginCard?, val note: AskNote)
+
+    /** The Kid Settings login card for a fresh snapshot (the note the screen's, today's answer). Never throws. */
+    fun loginCardFor(context: Context): LoginCardNow = try {
+        val app = context.applicationContext
+        val snap = TimeRulesRuntime.snapshot(app, currentPolicyDecision().policy)
+        val state = TimeRequests.loginState(app, snap.ledger?.day, snap.policy)
+        val note = askNote(state, snap.policy, snap.clocks.wallMs, NoteSurface.SCREEN, dayStart(snap), AskSource.Login)
+        val card = com.kidslauncher.mdm.logins.loginCard(
+            loginOffered(app, snap), com.kidslauncher.mdm.logins.LoginWindow.modeEndsMs(app), state,
+        )
+        LoginCardNow(card, note)
+    } catch (e: Exception) {
+        Log.w(LOG_TAG, "The login card couldn't be read: ${e.javaClass.simpleName}")
+        LoginCardNow(null, AskNote.None)
+    }
+
+    /**
+     * Design 156 §3: the card's tap ("Be om innlogging", "Spør igjen") - a fresh snapshot, D6 read again, a PENDING login
+     * record when [com.kidslauncher.mdm.logins.loginAskStep] says so (the card's listeners told), then a sync that posts
+     * it. Any thread; never throws. True when a request was made.
+     */
+    fun askLoginNow(context: Context): Boolean {
+        val app = context.applicationContext
+        return try {
+            val snap = TimeRulesRuntime.snapshot(app, currentPolicyDecision().policy)
+            val asked = TimeRequests.askLogin(app, loginOffered(app, snap), snap.ledger?.day, snap.clocks.wallMs, snap.policy)
+            if (asked) SyncRunner.request(app, "login_request")
+            asked
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "The login ask failed: ${e.javaClass.simpleName}")
+            false
+        }
+    }
+
     /** Design 153 §4.3: what a group's sheet shows - the [group] now, its [ask] block ([groupAsk]) and its [note] (the
      * screen's, no time limit, for the group's own answer and gifts), at the snapshot's [nowMs]. */
     data class GroupSheet(val group: GroupState, val ask: LockAsk?, val note: AskNote, val nowMs: Long)
