@@ -2108,6 +2108,9 @@ Rows:
   server whose clock is past midnight too, or the real midnight.
 - §6cy G8: no push for a request that reaches the server over 30 min old - not run.
 - §6cy - Android 17.
+- §6de M16: the Bitwarden passkey in a mode and blocked in a link window - Jelly Star (J1); the lock-task half passed.
+- §6de M12: "Åpne nå" under a rule lifted past `until_ms` - not run.
+- §6de J1 (Vipps + BankID, the Recents swipe) - Jelly Star; §6de - Android 17.
 
 ## 6s. The plain series cover, skip 15/15, the one "Favoritter" tile (design r12)
 
@@ -5157,7 +5160,7 @@ Each emulator was shut down (`sync`, `emu kill`) right after its last row (14 at
 released, the server, the fake portal and the proxy stopped, and the AVD copies, the cargo target dir and the worktree
 deleted. Scripts, logs and screenshots outside the repo.
 
-## 6de. Design 156: the login mode on request (M1-M17, J1) - not run
+## 6de. Design 156: the login mode on request (M1-M17, J1) - run 2026-12-04/05
 
 Branch `build-156`. The rows are the design's §11 table (`docs/design/156-login-mode-on-request.md`), on `compat34` and
 `jelly36` (17 when an image is at hand); the owner's OK first. The rig: the role on with a listed test page, a probe app
@@ -5183,3 +5186,59 @@ rig on `jelly36` (Google's overlay, the app block on, Bitwarden ticked) and read
 | M16 | A passkey on the listed page: blocked in a link window, the sheet and Bitwarden in the mode; off the list after |
 | M17 | "Forespørsler" off: no card on the phone, a PENDING ask dropped unsent, no ask card; "Åpne nå" still opens |
 | J1 | The owner's Jelly: Vipps + BankID cold and warm, the Recents swipe, a Bitwarden passkey (design §10's old step 1) |
+
+### Results, run 2026-12-04/05
+
+**Every row run passes on Android 14 and 16; no finding above Low.** M16's Bitwarden passkey is owed to J1 (no
+passkey provider on the images within the row's time); its lock-task half passes. J1 is the owner's.
+
+`main` at `536c9ec71f133b80aee4a27a6fc72579acd928e0` (the merged `build-156`). With the owner's OK, one emulator at a time
+on port 5556 under `/home/palchrb/heavy.lock`: a wiped copy of `compat34` (Android 14, google_apis, Chrome 113;
+22:38-23:16 UTC) and of `jelly36` (Android 16, Play image, `-feature -Vulkan`; 23:17-23:51), both `wm density 240`, the
+phone in nb (English removed before provisioning), the clock in UTC. The debug launcher of that commit
+(`assembleDebug -PwarningsAsErrors=true`), §4's adb lines, enrolled with a typed code (Telefon 1, Telefon 2) on its debug
+server (`--features emulator_keys`, fresh data); the setup flow skipped, kiosk `LOCKED`, a Child PIN (Android's PIN). The
+rig is §6cw's: the login role on, the listed site `10-0-2-2.nip.io` (pages from a local server), the probe app
+`probe.target` (an https App Link forced verified) allowed with "Allow these apps". The PWA by script (`section=mode`,
+`section=asks`, `time-request/answer`, `rules-now` with a bedtime rule out of force tonight, `start-pause`/`end-windows`).
+Decisions read from logcat (`LoginWindow`, `LinkGate`, `TimeRequests`), `dumpsys package`/`role`/`activity activities`
+(the lock-task list), `cmd package query-services` and the report's `login_browser.mode_spent` in the server's database.
+Android 17 not run (no API 37 image). Probe, pages and scripts stayed outside the repo.
+
+| Row | Android 14 | Android 16 |
+|---|---|---|
+| M1 | **Pass**: the card "Be om innlogging" -> "Spurt kl. 22:42 · venter på svar"; the PWA's ask card `10`/`no`; "10" -> `The login mode is open` 0.2 s later, `the Custom Tabs stub off`; Chrome unhidden, `query-services` Chrome only, the role Vibb One's; the card "Åpen til 22:53", no pill | **Pass**, the same (`Login ask: ACCEPTED`, open 0.2 s after the answer) |
+| M4 | **Pass**: the probe's tab (bound to Chrome) on `example.com`: Chrome's "example.com er blokkert" (`ERR_BLOCKED_BY_ADMINISTRATOR`); a plain `VIEW`: the gate's "Denne lenken kan ikke åpnes her." | **Pass**, the same (Chrome 133's "Organisasjonen din tillater deg ikke ...") |
+| M5 | **Pass**: `ended: timeout` at 10:00 (22:53:02.8), Chrome hidden, its task gone, the stub on 0.08 s later; Play services off the lock-task list; `mode_spent {grant 1, ended true}` in the next report; the PWA row "Åpne nå"; the card "Du fikk 10 min mer" + "Spør igjen" (no parent name set, so the unnamed form) | **Pass**, the same (23:32:00.1) |
+| M6 | **Pass**: "Åpne nå" -> open 0.2 s after the save; Avslutt -> `revoked` 0.2 s after, Chrome hidden, the stub on; the row "Åpne nå" with `mode_spent` ended; the card's answer line gone, "Spør igjen" alone (no minutes) | **Pass**, the same |
+| M7 | **Pass**: a listed link (plain `VIEW`) in the mode -> `A login window is open`, Chrome's tab; ✕ -> `The login window ended: closed` 2:00.2 later; Chrome stays unhidden, `query-services` Chrome only; the mode then ended by its own `timeout` (M5) | **Pass**: `closed` 2:02 after ✕, the same |
+| M8 | **Pass**: a rule on now -> `rule` (0.24 s); a pause start -> `rule`; the listed site removed -> `tightened` (0.7 s), not reopened when re-added; the main process killed (`kill -9`) -> the new process ends it `stale` 0.5 s after the kill, not reopened; the role Vibb One's throughout | **Pass**, the same |
+| M9 | **Pass**: `adb reboot` 60 s into a mode; `ended: stale` at the unlocked start, 3.7 s after the Child PIN's Enter (below); not reopened; `mode_spent` ended in the first report, the row "Åpne nå" | **Pass**, the same (4.1 s after Enter) |
+| M10 | **Pass**: the screen off 65 s with the PIN, unlocked: the mode kept, Chrome's tab still in its task | **Pass**, the same (a tab opened before the screen off kept) |
+| M11 | **Pass**: Chrome ticked -> the role Chrome's, no card on the phone, no `#logins-mode`/`#logins-asks` group in the PWA; the site list emptied -> no card, no group (back with the site); a mode open -> "Åpen til ..." with no pill (M1). In a pause the kid's "Innstillinger" opens Android's Settings, so no card; the PWA's row stays in a pause (§4, D9; M12 uses it) | **Pass**, the same (the pause seen in M8/M12) |
+| M12 | **Pass**: "Åpne nå" under a rule turned on now: nothing opens (Chrome hidden and suspended); the rule lifted -> open 0.2 s later. "Åpne nå" in a pause, the pause ended -> open 0.3 s later, Play services on the list. Past `until_ms` **not run** (time) | **Pass**, the same; past `until_ms` not run |
+| M13 | **Pass**: a zero screen-time budget, three "Be om mer tid" asks each answered "no" -> "Du har spurt tre ganger i dag." (screen time's count 3); then login asks taken (the login count 1 -> 3, its own record), the third answered "no" -> the card "Du har spurt tre ganger i dag." | **Pass**, the same |
+| M15 | **Pass**: a mode, the screen off, unplugged, `deviceidle force-idle` (deep `IDLE`): the mode's alarm (`ELAPSED_WAKEUP`, window +7:30) fired on time in Doze, `ended: timeout` at 10:00 (23:08:00.0), Chrome hidden and Play services off the list before the wake; nothing more at the screen-on | **Pass**, the same (23:45:30.1, still deep `IDLE`) |
+| M16 | **Lock-task half: pass** (google_apis: no Play Store): `com.google.android.gms` on the lock-task list during each mode, off after; `am start` of Play services' settings after the end -> `BlockedAppActivity`. Bitwarden: **owed to J1** | **Lock-task half: pass**: Play services on the list only during the mode, `com.android.vending` never; after the end -> `BlockedAppActivity`. Bitwarden: **owed to J1** |
+| M17 | **Pass**: an ask made offline (`Login ask: RETRY`, the card "Spurt kl. 23:11 · sender …"), "Forespørsler" off, the phone back online: the card gone at the next apply, the PENDING record dropped unsent (no `login_record_v1`, the count unchanged), no ask card; "Åpne nå" then opens (and Avslutt ends `revoked`) | **Pass**, the same |
+
+Seen, not findings:
+- **M9, the minutes after a reboot (Low at most).** Android keeps Chrome's `hidden=false` across the reboot, and the mode's
+  record is in credential-encrypted prefs (`login_window`), so the end comes at the unlocked start, not before: Chrome
+  read `hidden=false` until 3.7 s (14) / 4.1 s (16) after the PIN's Enter. Chrome can't run before the unlock (not
+  direct-boot aware), isn't on Home, and the role stays Vibb One's, so the gap is a few seconds after the unlock with
+  no way in seen; the same shape as 119's link window at a reboot. A device-protected marker would let the direct-boot
+  start hide Chrome first, if wanted (`launcher/app/src/main/java/com/kidslauncher/mdm/logins/LoginWindow.kt:557`).
+- **Copy (nit):** with no parent name the answer's line is the screen-time form "Du fikk 10 min mer"; for a login,
+  "mer" reads oddly (`ask_note_given_unnamed`, `launcher/app/src/main/res/values-nb/strings.xml:30`). The named form
+  ("Mamma ga deg 10 min") wasn't seen: the gate's admin had no name.
+- **Design note (nit):** §11's M11 says "no row ... in a pause", but §4 (D9) allows "Åpne nå" in a pause and M12 uses it;
+  the build follows §4.
+- The PWA's row shows the server's zone (CET) beside the phone's UTC clock: the emulator's zone, not the build's. On 16
+  the row read "Åpen til" for a moment after a pause ended the mode, until the next report - the row reads
+  `mode_spent`, as designed.
+- Not checked: the card's offline line "sendes når telefonen er på nett" (the card wasn't reopened while offline);
+  M12's past-`until_ms` case.
+
+Each emulator was shut down (`sync`, `emu kill`) right after its last row (14 at 23:16:40, 16 at 23:51:16 UTC), the lock
+released, the server and the page server stopped, and the AVD copies, the cargo target dir and the worktree deleted.
