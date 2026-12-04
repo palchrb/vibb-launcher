@@ -284,7 +284,16 @@ class KidSettingsActivity : UIObjectActivity() {
         }
         ContextCompat.registerReceiver(this, soundReceiver, soundChanges, ContextCompat.RECEIVER_NOT_EXPORTED)
         AirplaneRuntime.addListener(airplaneChanged)
+        com.kidslauncher.mdm.logins.LoginAskEvents.add(loginChanged)
     }
+
+    /** Design 156 §3: the login card, bound by its own view alone. */
+    private val loginCard by lazy {
+        LoginCardView(this, binding.kidSettingsLoginSection, binding.kidSettingsLoginLine, binding.kidSettingsLoginPill)
+    }
+
+    /** The login record or the mode changed: the card again. */
+    private val loginChanged: () -> Unit = { loginCard.load() }
 
     override fun onResume() {
         super.onResume()
@@ -306,6 +315,7 @@ class KidSettingsActivity : UIObjectActivity() {
         WallpaperStore.removeThumbnailListener(thumbnailListener)
         runCatching { unregisterReceiver(soundReceiver) }
         AirplaneRuntime.removeListener(airplaneChanged)
+        com.kidslauncher.mdm.logins.LoginAskEvents.remove(loginChanged)
         binding.root.removeCallbacks(airplaneRedraw)
         super.onStop()
     }
@@ -351,6 +361,7 @@ class KidSettingsActivity : UIObjectActivity() {
         renderShortcuts()
         binding.kidSettingsLocationLine.visibility = if (model.sharesLocation) View.VISIBLE else View.GONE
         renderHidden()
+        loginCard.load()
     }
 
     /**

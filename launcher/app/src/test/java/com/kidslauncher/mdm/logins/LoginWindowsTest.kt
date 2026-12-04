@@ -44,6 +44,14 @@ class LoginWindowsTest {
                 val hosts = browser.jsonObject.getValue("hosts").jsonArray.map { it.jsonPrimitive.content }
                 assertEquals(name, hosts, policy.loginBrowser!!.hosts)
                 assertEquals(name, hosts, loginHostsOf(policy.loginBrowser))
+                // Design 156: the asks switch and the mode's grant, every key the server sends.
+                assertEquals(name, browser.jsonObject.getValue("asks").jsonPrimitive.content.toBoolean(), policy.loginBrowser!!.asks)
+                val mode = browser.jsonObject.getValue("mode")
+                assertEquals(
+                    name,
+                    if (mode is JsonNull) null else ServerJson.decodeFromJsonElement(ModeGrant.serializer(), mode),
+                    policy.loginBrowser!!.mode,
+                )
             }
         }
         val older = contract.getValue("older_server").jsonObject

@@ -959,6 +959,8 @@ object PinLockRuntime {
                     // Design 75: the lock's weather pulled now when its answer is stale (in the background).
                     com.kidslauncher.mdm.weather.WeatherPull.atScreenOn(app)
                     PlayRuntime.suspendStoreAtScreenOn(app)
+                    // Design 156 §5: a login mode past its end never shows Chrome after a wake (its alarm is inexact).
+                    com.kidslauncher.mdm.logins.LoginWindow.modeScreenOn(app)
                     // Design 150 §2.4: outside Aurora's window, what is open (the install restrictions, Aurora) closes
                     // here - read first, so nothing is written in the usual case.
                     com.kidslauncher.mdm.play.AuroraStore.closeNow(app)

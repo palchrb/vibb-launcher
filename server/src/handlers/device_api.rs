@@ -1155,6 +1155,9 @@ async fn build_time_policy(
     // Design 153 §5.6: the groups' answers of the same day.
     let group_answers =
         crate::time_answers::policy_group_answers(&state.db, policy.device_id, day_start).await?;
+    // Design 156 §6: the login ask's answer of the same day.
+    let login_answer =
+        crate::time_answers::policy_login_answer(&state.db, policy.device_id, day_start).await?;
     // Design 139 §5.2: a stored group that doesn't read is a 500, never fewer groups.
     let groups = crate::app_groups::policy_groups(
         &crate::app_groups::of_device(&state.db, policy.device_id).await?,
@@ -1167,6 +1170,7 @@ async fn build_time_policy(
         request_answers: true,
         answer,
         group_answers,
+        login_answer,
         groups,
     })
 }
@@ -3571,6 +3575,9 @@ pub struct TimeRequestBody {
     pub asked_at_ms: i64,
     #[serde(default)]
     pub group_id: Option<i64>,
+    /// Design 156 D5: the kid's login ask (`request_login`) - its own kind and its own three a day.
+    #[serde(default)]
+    pub login: bool,
 }
 
 /// The answer (`time_request.json`'s `answers`): taken, or not with why - `capped` (the day's
@@ -3668,8 +3675,26 @@ pub async fn time_request(
     let Ok(request) = serde_json::from_slice::<TimeRequestBody>(&body) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
-    if !time_request_id_ok(&request.id) {
+    if !time_request_id_ok(&request.id) || (request.login && request.group_id.is_some()) {
         return StatusCode::BAD_REQUEST.into_response();
+    }
+    // Design 156 §6: a login ask only while the role is on with sites and the parent's asks on (D14), else `gone`.
+    if request.login {
+        let policy = match crate::handlers::device_pages::load_policy(&state, device.id).await {
+            Ok(policy) => policy,
+            Err((status, _)) => return status.into_response(),
+        };
+        match crate::logins::browser_policy(&state.db, &policy).await {
+            Ok(Some(browser)) if browser.asks && !browser.hosts.is_empty() => {}
+            Ok(_) => {
+                tracing::info!(device_id = device.id, "a login ask while asks aren't open");
+                return Json(TimeRequestAnswer::GONE).into_response();
+            }
+            Err(err) => {
+                tracing::error!(device_id = device.id, %err, "couldn't read the login role");
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+        }
     }
     let Some(asked) = chrono::DateTime::from_timestamp_millis(request.asked_at_ms) else {
         return StatusCode::BAD_REQUEST.into_response();
@@ -3713,11 +3738,18 @@ pub async fn time_request(
         .unwrap_or(parent_events::TimeAsk::Unknown);
     let result = async {
         let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+        // Design 156 (the owner's Q2, rev 3): a login ask has its own three a day, screen time and the groups theirs.
+        let kind = if request.login {
+            parent_events::Kind::LoginRequest
+        } else {
+            parent_events::Kind::ExtraTimeRequest
+        };
         let earlier: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM parent_events WHERE device_id = ? AND kind = 'extra_time_request' \
+            "SELECT COUNT(*) FROM parent_events WHERE device_id = ? AND kind = ? \
              AND dedup_key != ? AND datetime(happened_at) >= datetime(?)",
         )
         .bind(device.id)
+        .bind(kind.wire())
         .bind(&request.id)
         .bind(crate::push::db_time(start_of_day))
         .fetch_one(&mut *tx)
@@ -3750,6 +3782,10 @@ pub async fn time_request(
             Push::No
         };
         let (event, target) = match &group {
+            None if request.login => (
+                parent_events::login_request(device.id, &phone.name, &request.id, asked, push),
+                crate::time_answers::Target::Login,
+            ),
             None => (
                 parent_events::extra_time_request(
                     device.id,

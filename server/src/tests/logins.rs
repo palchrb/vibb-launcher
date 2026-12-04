@@ -104,6 +104,24 @@ async fn the_contract() {
         pick(&app.policy(&token).await),
         row(&contract, "preset_unticked")
     );
+    // Design 156: "Åpne nå" and the asks switch off; the grant's instant is the run's own (10 minutes from now).
+    for fields in [
+        vec![("section", "mode"), ("action", "open")],
+        vec![("section", "asks")],
+    ] {
+        let res = save(&app, &cookie, id, &fields).await;
+        assert!(res.status.is_redirection(), "{fields:?}: {}", res.status);
+    }
+    let mut served = pick(&app.policy(&token).await);
+    let until = served["login_browser"]["mode"]["until_ms"]
+        .as_i64()
+        .unwrap();
+    let ten = chrono::Utc::now().timestamp_millis() + 600_000;
+    assert!((until - ten).abs() < 120_000, "until {until}");
+    let expected = row(&contract, "mode_open_asks_off");
+    served["login_browser"]["mode"]["until_ms"] =
+        expected["login_browser"]["mode"]["until_ms"].clone();
+    assert_eq!(served, expected);
     sqlx::query(
         "UPDATE device_policy SET allowlist_json = '[\"com.android.chrome\"]' WHERE device_id = ?",
     )

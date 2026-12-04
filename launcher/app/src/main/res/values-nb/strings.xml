@@ -31,6 +31,10 @@
     <!-- Design 100 §8.3: the time-rule screen's ask block ("Be om mer tid" is anchor_ask_more_time). -->
     <string name="lock_ask_again">Spør igjen</string>
     <string name="lock_ask_capped">Du har spurt tre ganger i dag.</string>
+    <!-- Design 156 §3: Kid Settings' login card - the kid asks for a login, never "a browser". -->
+    <string name="kid_login_title">Innlogging</string>
+    <string name="kid_login_ask">Be om innlogging</string>
+    <string name="kid_login_open">Åpen til %1$s</string>
     <string name="lock_calls_emergency_only">Du kan bare ringe nødnumre nå.</string>
     <string name="lock_calls_allowed">Du kan fortsatt ringe kontaktene dine.</string>
     <string name="lock_alarm_stop">Slå av alarmen</string>

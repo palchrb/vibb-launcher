@@ -59,6 +59,20 @@
         The request's push opens #ask. Design 153 §5.5: one card per open request - screen time's (#ask) first, then
         each app group's (#ask-g{gid}, "… asks for more time for Spill"), its quiet (i) only while the phone is locked. -#}
     {% for ask in asks %}
+    {% if ask.login %}
+    {#- Design 156 §4: the login ask - the title and the clock, "10 min · Nei", no (i). -#}
+    <section id="{{ ask.anchor }}" class="ask-card" aria-label="{{ self.t("device.summary.ask.login_label") }}" data-ask data-ask-login>
+        <div class="ask-head">
+            <span class="ask-tile" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" focusable="false"><circle cx="8" cy="15" r="4" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M11 12l8-8M16 7l2.5 2.5M18.5 4.5L21 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            <div class="ask-text"><strong class="ask-title">{{ self.tp("device.summary.ask.login_title", [("name", device.name.as_str())]) }}</strong><span class="ask-sub">{{ ask.sub }}</span></div>
+        </div>
+        <form method="post" action="/devices/{{ device.id }}/time-request/answer#{{ ask.anchor }}" class="ask-form ask-form-two">
+            <input type="hidden" name="request" value="{{ ask.request }}">
+            <button type="submit" name="answer" value="10" class="ask-button">{{ self.tp("device.summary.ask.login_min", [("n", "10")]) }}</button>
+            <button type="submit" name="answer" value="no" class="ask-button ask-no">{{ self.t("device.summary.ask.no") }}</button>
+        </form>
+    </section>
+    {% else %}
     {% if let Some(group) = ask.group %}
     <section id="{{ ask.anchor }}" class="ask-card" aria-label="{{ self.tp("device.summary.ask.group_label", [("group", group.as_str())]) }}" data-ask data-ask-group>
     {% else %}
@@ -79,6 +93,7 @@
             <button type="submit" name="answer" value="no" class="ask-button ask-no">{{ self.t("device.summary.ask.no") }}</button>
         </form>
     </section>
+    {% endif %}
     {% endfor %}
 
     {% include "partials/key_wait.html" %}

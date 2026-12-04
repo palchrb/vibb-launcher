@@ -1494,6 +1494,21 @@ class PolicyResponseCompatTest {
         ) as CachedPolicy.Ok).policy
         assertEquals(com.kidslauncher.mdm.logins.CaptivePortalPolicy(requireCode = false, grant = 3), counted.captivePortal)
         assertEquals(listOf("idp.feide.no"), policy.loginBrowser!!.hosts)
+        // Design 156: `asks` and `mode` (the server always sends both); `login_answer` null or an answer.
+        val mode = (decodeCached(
+            """{"login_browser": {"package": "com.android.chrome", "hosts": ["login.example"], "asks": false,
+                "mode": {"grant": 12, "minutes": 10, "until_ms": 1796212320000}},
+                "time_policy": {"rules": [], "daily_budget_minutes": [], "lifts": [], "login_answer":
+                {"request_id": "abcdef0123456789abcdef0123456789", "answer": "yes", "by": "Mamma", "at_ms": 1796211720000, "minutes": 10}}}""",
+        ) as CachedPolicy.Ok).policy
+        assertEquals(false, mode.loginBrowser!!.asks)
+        assertEquals(com.kidslauncher.mdm.logins.ModeGrant(12, 10, 1796212320000L), mode.loginBrowser!!.mode)
+        assertEquals(10, mode.timePolicy!!.loginAnswer!!.minutes)
+        assertNull(mode.timePolicy!!.answer)
+        val none = (decodeCached("""{"login_browser": {"package": "com.android.chrome", "hosts": [], "asks": true, "mode": null},
+            "time_policy": {"login_answer": null}}""") as CachedPolicy.Ok).policy
+        assertNull(none.loginBrowser!!.mode)
+        assertNull(none.timePolicy!!.loginAnswer)
         val nullRole = (decodeCached("""{"login_browser": null}""") as CachedPolicy.Ok).policy
         assertNull(nullRole.loginBrowser)
         val older = (decodeCached(serverResponse) as CachedPolicy.Ok).policy

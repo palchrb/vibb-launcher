@@ -247,6 +247,105 @@ pub struct LoginBrowserPolicy {
     pub package: &'static str,
     /// The ticked presets' hosts and the parent's own entries, sorted, each once.
     pub hosts: Vec<String>,
+    /// Design 156 D14: the kid may ask for a login (Device › Innlogging's "Forespørsler", `device_policy.login_asks`).
+    pub asks: bool,
+    /// Design 156 §6: the live grant of the login mode ([live_grant]), `null` without one.
+    pub mode: Option<ModeGrant>,
+}
+
+/// Design 156 §6: the policy's `login_browser.mode` - the parent's grant, which the phone opens once (its id spent).
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+pub struct ModeGrant {
+    pub grant: i64,
+    pub minutes: i64,
+    pub until_ms: i64,
+}
+
+/// Design 156 rev 3: a grant's only length (the owner: "10 min burde holde for login"); the migration's CHECK is the
+/// belt.
+pub const MODE_MINUTES: i64 = 10;
+
+/// Design 156 §6: the phone's live grant - the newest with no `ended_at` (the parent's Avslutt) and `until_at` still
+/// ahead of `now`; `None` without one.
+pub async fn live_grant<'e, E: sqlx::SqliteExecutor<'e>>(
+    db: E,
+    device_id: i64,
+    now: DateTime<Utc>,
+) -> Result<Option<ModeGrant>, sqlx::Error> {
+    let row: Option<(i64, i64, String)> = sqlx::query_as(
+        "SELECT id, minutes, until_at FROM login_grants WHERE device_id = ? AND ended_at IS NULL \
+         AND datetime(until_at) > datetime(?) ORDER BY id DESC LIMIT 1",
+    )
+    .bind(device_id)
+    .bind(crate::push::db_time(now))
+    .fetch_optional(db)
+    .await?;
+    Ok(row.and_then(|(grant, minutes, until)| {
+        Some(ModeGrant {
+            grant,
+            minutes,
+            until_ms: crate::display_time::parse_db_utc(&until)?.timestamp_millis(),
+        })
+    }))
+}
+
+/// Design 156 §6: a new grant of [MODE_MINUTES] in the caller's transaction - a live one ends first (its `until_at`
+/// cut to now: one live grant a phone; `ended_at` is Avslutt's alone) - naming `request_id` when it answers a login
+/// ask. Returns the new grant's id.
+pub async fn give(
+    conn: &mut sqlx::SqliteConnection,
+    device_id: i64,
+    request_id: Option<&str>,
+    admin: &crate::models::AdminUser,
+    now: DateTime<Utc>,
+) -> Result<i64, sqlx::Error> {
+    let at = crate::push::db_time(now);
+    sqlx::query(
+        "UPDATE login_grants SET until_at = ? WHERE device_id = ? AND ended_at IS NULL \
+         AND datetime(until_at) > datetime(?)",
+    )
+    .bind(&at)
+    .bind(device_id)
+    .bind(&at)
+    .execute(&mut *conn)
+    .await?;
+    let by_name = admin
+        .display_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty());
+    sqlx::query_scalar(
+        "INSERT INTO login_grants (device_id, minutes, given_at, until_at, request_id, given_by, by_name) \
+         VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
+    )
+    .bind(device_id)
+    .bind(MODE_MINUTES)
+    .bind(&at)
+    .bind(crate::push::db_time(now + Duration::minutes(MODE_MINUTES)))
+    .bind(request_id)
+    .bind(admin.id)
+    .bind(by_name)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+/// Design 156 §6: the parent's Avslutt - the live grant ended (`ended_at`); `false` when none was live.
+pub async fn end_grant(
+    db: &sqlx::SqlitePool,
+    device_id: i64,
+    now: DateTime<Utc>,
+) -> Result<bool, sqlx::Error> {
+    let at = crate::push::db_time(now);
+    let done = sqlx::query(
+        "UPDATE login_grants SET ended_at = ? WHERE device_id = ? AND ended_at IS NULL \
+         AND datetime(until_at) > datetime(?)",
+    )
+    .bind(&at)
+    .bind(device_id)
+    .bind(&at)
+    .execute(db)
+    .await?;
+    Ok(done.rows_affected() > 0)
 }
 
 /// The policy's `captive_portal` from the phone's settings.
@@ -315,6 +414,8 @@ pub async fn browser_policy(
     Ok(Some(LoginBrowserPolicy {
         package: CHROME,
         hosts: hosts_of(&presets_of(&policy.login_browser_presets), &own),
+        asks: policy.login_asks,
+        mode: live_grant(db, policy.device_id, Utc::now()).await?,
     }))
 }
 
@@ -438,7 +539,18 @@ pub fn clean_browser(value: &Value, now_ms: i64) -> Option<Value> {
         "browser_role": object.get("browser_role").and_then(Value::as_bool),
         "refused": clean_refused(object.get("refused"), now_ms),
         "last_window": object.get("last_window").and_then(clean_last_window),
+        "mode_spent": object.get("mode_spent").and_then(clean_mode_spent),
     }))
+}
+
+/// Design 156 §5: the phone's spent grant - `{grant, ended}`, a positive id and a boolean - else `None`.
+fn clean_mode_spent(value: &Value) -> Option<Value> {
+    let object = value.as_object()?;
+    let grant = object
+        .get("grant")
+        .and_then(Value::as_i64)
+        .filter(|g| *g > 0)?;
+    Some(json!({"grant": grant, "ended": object.get("ended").and_then(Value::as_bool)?}))
 }
 
 /// The stopped hosts (design 119 §7, L9): each `{at_ms, host}` with a plausible instant and a host (a path or a query
@@ -523,6 +635,25 @@ pub struct BrowserReport {
     pub browser_role: Option<bool>,
     /// The hosts the link gate stopped (the PWA's "Stoppet nylig").
     pub refused: Vec<RefusedHost>,
+    /// Design 156 §5: the phone's spent grant of the login mode, and whether its mode ended.
+    pub mode_spent: Option<ModeSpent>,
+}
+
+/// Design 156 §5: the report's `mode_spent`.
+#[derive(Debug, Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct ModeSpent {
+    pub grant: i64,
+    pub ended: bool,
+}
+
+/// Design 156 §4: Device › Innlogging's mode row shows the live grant as open unless the phone reported that very grant
+/// ended (a refused unhide, a reboot, a rule): then "Åpne nå" again.
+pub fn mode_row_open(live: Option<&ModeGrant>, spent: Option<ModeSpent>) -> bool {
+    match live {
+        None => false,
+        Some(live) => !spent.is_some_and(|s| s.grant == live.grant && s.ended),
+    }
 }
 
 /// One stopped host.

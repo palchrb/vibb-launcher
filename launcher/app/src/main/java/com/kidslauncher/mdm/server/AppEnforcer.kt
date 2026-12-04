@@ -635,12 +635,22 @@ object AppEnforcer {
         // Design 119 §4.4: a window that is over ends here (stale, timeout, left), and one whose rule no longer holds -
         // a time rule, the role off or not ready, the gate off, Play's update window, a pause's start (code QA M2: its
         // hide before the loop unhides every app) or end - ends `rule`; then the plan reads it.
-        com.kidslauncher.mdm.logins.LoginWindow.duringApply(
+        val loginRuleEnds = com.kidslauncher.mdm.logins.loginWindowRuleEnds(
+            timeLocked = scheduleLocked, roleReady = browser.ready, gateOn = gateOn, updateWindow = playState.updateWindow,
+            overrideNow = overrideActive, overrideBefore = lastEnforcedOverride,
+        )
+        com.kidslauncher.mdm.logins.LoginWindow.duringApply(context, ruleEnds = loginRuleEnds)
+        // Design 156 §5: the login mode right after - the parent's grant opens (D9's level conditions), extends or
+        // ends with the link window's rules, a grant gone from the policy `revoked`; then the plan reads it.
+        com.kidslauncher.mdm.logins.LoginWindow.syncMode(
             context,
-            ruleEnds = com.kidslauncher.mdm.logins.loginWindowRuleEnds(
-                timeLocked = scheduleLocked, roleReady = browser.ready, gateOn = gateOn, updateWindow = playState.updateWindow,
-                overrideNow = overrideActive, overrideBefore = lastEnforcedOverride,
+            grant = policy?.loginBrowser?.mode,
+            allowed = com.kidslauncher.mdm.logins.loginModeAllowed(
+                scheduleLocked = scheduleLocked, roleReady = browser.ready, gateOn = gateOn,
+                updateWindow = playState.updateWindow, overrideActive = overrideActive,
+                roleHeld = com.kidslauncher.mdm.logins.LinkGateRuntime.roleHeld(context),
             ),
+            ruleEnds = loginRuleEnds,
         )
         // Design 122: a Bluetooth pairing window that is over closes, and every one under a time rule, a pause or the
         // override.
@@ -684,6 +694,8 @@ object AppEnforcer {
             webViewProvider = webViewProviderPackage(),
             loginBrowser = com.kidslauncher.mdm.logins.CHROME_PACKAGE.takeIf { browser.ready },
             loginWindowOpen = loginWindowOpen,
+            // Design 156 D13: Play services pinned for the login mode's minutes (the passkey sheet).
+            loginModeOpen = com.kidslauncher.mdm.logins.LoginWindow.modeOpen(context),
             homeCandidates = UpdateFence.homeCandidates(pm),
             androidAutoInstalled = installedEvenHidden(pm, ANDROID_AUTO),
             allowAndroidAuto = policy?.allowAndroidAuto == true,

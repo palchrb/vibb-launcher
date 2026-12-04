@@ -477,6 +477,16 @@ pub async fn prune(db: &SqlitePool) -> Pruned {
         .await,
     ) + rows(
         failed,
+        "login_grants",
+        // Design 156 §6: the login mode's grants go with the lifts.
+        sqlx::query(
+            "DELETE FROM login_grants WHERE until_at < datetime('now', '-' || ? || ' days')",
+        )
+        .bind(LIFT_DAYS)
+        .execute(db)
+        .await,
+    ) + rows(
+        failed,
         "time_lock_now",
         // Design 93 §3: a rule turned on now goes with the lifts.
         sqlx::query(

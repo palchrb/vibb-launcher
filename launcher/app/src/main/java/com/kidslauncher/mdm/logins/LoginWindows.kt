@@ -28,7 +28,21 @@ data class CaptivePortalPolicy(
 data class LoginBrowserPolicy(
     @SerialName("package") val packageName: String = "",
     val hosts: List<String> = emptyList(),
+    /** Design 156 D14: the parent's "Forespørsler" - the kid may ask for a login. */
+    val asks: Boolean = true,
+    /** Design 156 §6: the parent's live grant of the login mode, `null` without one. */
+    val mode: ModeGrant? = null,
 )
+
+/** Design 156 §6: the policy's `login_browser.mode` - opened once per [grant] id (the spent record), for [minutes]
+ * and never past [untilMs] on the trusted clock. */
+@Serializable
+data class ModeGrant(val grant: Long, val minutes: Int, val untilMs: Long)
+
+/** Design 156 §5: the report's `login_browser.mode_spent` - the last grant the phone opened, and whether its mode
+ * ended. */
+@Serializable
+data class ModeSpent(val grant: Long, val ended: Boolean)
 
 /** The phone's `captive_portal`, the server's or the defaults. */
 fun portalPolicyOf(policy: PolicyResponse?): CaptivePortalPolicy = policy?.captivePortal ?: CaptivePortalPolicy()

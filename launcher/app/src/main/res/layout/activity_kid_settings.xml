@@ -719,6 +719,57 @@
                 android:visibility="gone" />
         </LinearLayout>
 
+        <!-- Design 156 §3 (the owner's mockup, 2026-12-04): the kid's login ask, the last card - "Innlogging" above one
+             thing at a time: the accent pill "Be om innlogging", the dim note pill, "Åpen til 14:13" with a dot, the
+             answer's line with "Spør igjen", or the day's cap. Bound by ui/kidsettings/LoginCardView.kt alone. -->
+        <LinearLayout
+            android:id="@+id/kid_settings_login_section"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <TextView
+                style="@style/KidSettingsHeading"
+                android:text="@string/kid_login_title" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:background="@drawable/bg_kid_card"
+                android:orientation="vertical"
+                android:padding="12dp">
+
+                <TextView
+                    android:id="@+id/kid_settings_login_line"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:accessibilityLiveRegion="polite"
+                    android:gravity="center"
+                    android:minHeight="32dp"
+                    android:textColor="@color/kid_core"
+                    android:textSize="16sp"
+                    android:visibility="gone" />
+
+                <TextView
+                    android:id="@+id/kid_settings_login_pill"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:accessibilityLiveRegion="polite"
+                    android:fontFamily="@font/nunito_extrabold"
+                    android:gravity="center"
+                    android:minHeight="52dp"
+                    android:paddingStart="20dp"
+                    android:paddingTop="10dp"
+                    android:paddingEnd="20dp"
+                    android:paddingBottom="10dp"
+                    android:textSize="17sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+        </LinearLayout>
+
         <!-- Design 64 step 2 (the user's decision 6): one calm line, no control, while the phone
              shares its location (sharesLocation) - the wallpaper caption's look. -->
         <TextView

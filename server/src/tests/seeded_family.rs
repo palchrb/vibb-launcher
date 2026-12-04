@@ -432,6 +432,14 @@ pub async fn seed(app: &TestApp, lang: crate::i18n::Lang) -> Family {
         // 2026-12-01: Erase sent to a phone, and a phone removed.
         parent_events::erase_sent(anna, &phone.name, "Mamma", ago(132)),
         parent_events::phone_removed(anna + 100, "Lily", "Mamma", ago(133)),
+        // Design 156: the kid's login ask.
+        parent_events::login_request(
+            anna,
+            &phone.name,
+            "c0ffee00c0ffee00c0ffee00c0ffee00",
+            ago(134),
+            parent_events::Push::No,
+        ),
     ];
     let kinds: std::collections::BTreeSet<&str> = events.iter().map(|e| e.kind.wire()).collect();
     assert_eq!(kinds.len(), parent_events::Kind::ALL.len(), "every kind");
@@ -451,6 +459,18 @@ pub async fn seed(app: &TestApp, lang: crate::i18n::Lang) -> Family {
     .execute(&app.db)
     .await
     .unwrap();
+    // Design 156: Anna's login role on with a site, so the Innlogging page's mode group and the login ask's card (when
+    // the ask above is of the phone's today) are read in Norwegian too.
+    sqlx::query("UPDATE device_policy SET login_browser_enabled = 1 WHERE device_id = ?")
+        .bind(anna)
+        .execute(&app.db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO login_role_sites (device_id, entry, note, added_ms) VALUES (?, 'login.example', NULL, 0)")
+        .bind(anna)
+        .execute(&app.db)
+        .await
+        .unwrap();
     // Design 80: Mormor, a contact whose directions differ ("Tilpasset", her Avansert drawn open) and whose Message
     // button opens Element X without a Matrix ID ("Mangler Matrix-ID").
     let mormor: i64 = sqlx::query_scalar(

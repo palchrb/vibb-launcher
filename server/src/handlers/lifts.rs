@@ -482,6 +482,8 @@ pub(crate) fn done_flash(code: &str) -> Option<(&'static str, &'static str, bool
         // Design 100 §14.4: the answer card's answers - "Nei" (the kid sees it on the phone), and a stale card's three
         // reasons, nothing written.
         "answer_no_seen" => ("extra", "device.summary.flash.answer_no_seen", false),
+        // Design 156: a login ask's yes.
+        "login_opened" => ("extra", "device.summary.flash.login_opened", false),
         "answered_already" => ("extra", "device.summary.flash.answered_already", true),
         "asked_again" => ("extra", "device.summary.flash.asked_again", true),
         "request_gone" => ("extra", "device.summary.flash.request_gone", true),

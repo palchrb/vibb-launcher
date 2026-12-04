@@ -198,6 +198,7 @@ object BrowserConfig {
             // Code QA L8: the stopped hosts only while the role is on - the PWA shows them only then.
             refused = if (stored == "on") com.kidslauncher.mdm.logins.LoginWindow.refused(context) else emptyList(),
             lastWindow = com.kidslauncher.mdm.logins.LoginWindow.lastWindow(context),
+            modeSpent = com.kidslauncher.mdm.logins.LoginWindow.modeSpent(context),
         )
     }
 

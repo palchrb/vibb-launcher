@@ -195,6 +195,9 @@ pub struct TimePolicy {
     pub answer: Option<PolicyAnswer>,
     /// Design 153 §5.6: the groups' answers ([PolicyGroupAnswer]), always sent (`[]` when none).
     pub group_answers: Vec<PolicyGroupAnswer>,
+    /// Design 156 §6: the newest answer of the phone's day to a login ask (`null` when none): a yes's minutes from its
+    /// grant, none once the parent ended that grant (Avslutt); never a lift.
+    pub login_answer: Option<PolicyAnswer>,
     /// Design 139 §5.2: the phone's app groups, always sent (`[]` when none).
     pub groups: Vec<crate::app_groups::PolicyGroup>,
 }

@@ -159,6 +159,9 @@ pub struct DevicePolicy {
     /// Design 102 D11: the ticked presets, a JSON array of `logins::PRESETS` keys (expanded at policy build).
     #[sqlx(default)]
     pub login_browser_presets: String,
+    /// Design 156 D14 (0191, on by default): the kid may ask for a login (Device › Innlogging's "Forespørsler").
+    #[sqlx(default)]
+    pub login_asks: bool,
     /// Device › Time Rules' "Own limit" switch: when set, this device uses its own
     /// `daily_budget_json` instead of the global one. Until migration 0115 it also swapped
     /// everyone's rules for the phone's own; since then each rule has its own switch

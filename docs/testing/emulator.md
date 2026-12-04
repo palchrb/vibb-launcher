@@ -5156,3 +5156,30 @@ the alarm is one for all windows, so a new opening moves it to the new window's 
 Each emulator was shut down (`sync`, `emu kill`) right after its last row (14 at 17:12:29, 16 at 17:19:36 and 22:00:59 UTC), the lock
 released, the server, the fake portal and the proxy stopped, and the AVD copies, the cargo target dir and the worktree
 deleted. Scripts, logs and screenshots outside the repo.
+
+## 6de. Design 156: the login mode on request (M1-M17, J1) - not run
+
+Branch `build-156`. The rows are the design's §11 table (`docs/design/156-login-mode-on-request.md`), on `compat34` and
+`jelly36` (17 when an image is at hand); the owner's OK first. The rig: the role on with a listed test page, a probe app
+with an https App Link forced verified (as design 119b's E0), the PWA by script. Each row checks `dumpsys role`
+(`ROLE_BROWSER` Vibb One's) where it says so; the passkey row (M16) reuses `docs/testing/2026-11-20-passkeys-kiosk.md`'s
+rig on `jelly36` (Google's overlay, the app block on, Bitwarden ticked) and reads `dumpsys activity lock-tasks` for
+`com.google.android.gms` during the mode only, never `com.android.vending`.
+
+| # | In short |
+|---|---|
+| M1 | The kid's "Be om innlogging" (Kid Settings' "Innlogging" card), the PWA card's "10 min": the mode opens, the stub off |
+| M4 | An unlisted site in the probe's tab and a plain `VIEW`: Chrome's blocked page; Vibb's note |
+| M5 | The 10 minutes out: `timeout`, Chrome hidden, the stub on, "Mamma ga deg 10 min", `mode_spent` ended |
+| M6 | "Åpne nå", then Avslutt: open and `revoked` within a sync, the row "Åpne nå" again |
+| M7 | A link window inside the mode, ✕: the link window ends, Chrome stays out |
+| M8 | A rule now, a pause, a site removed, the main process killed: `rule`, `rule`, `tightened`, `stale`, never reopened |
+| M9 | A clean reboot 60 s into a mode: Chrome hidden at the start, the PWA row "Åpne nå" once the report says ended |
+| M10 | The screen off with a PIN a minute: the mode kept |
+| M11 | Chrome ticked, a pause, no sites, a mode open: no card / no row / no ask card / no pill |
+| M12 | "Åpne nå" under a rule and in a pause: opens at the lift or the pause's end within its time; not past `until_ms` |
+| M13 | Three screen-time asks, then three login asks, then a fourth of each: the login asks have their own three |
+| M15 | A mode, Doze forced, past its end, then wake: ended by its alarm or at the screen-on; Play services off the list |
+| M16 | A passkey on the listed page: blocked in a link window, the sheet and Bitwarden in the mode; off the list after |
+| M17 | "Forespørsler" off: no card on the phone, a PENDING ask dropped unsent, no ask card; "Åpne nå" still opens |
+| J1 | The owner's Jelly: Vipps + BankID cold and warm, the Recents swipe, a Bitwarden passkey (design §10's old step 1) |

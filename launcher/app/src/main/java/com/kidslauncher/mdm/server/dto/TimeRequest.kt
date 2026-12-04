@@ -11,7 +11,14 @@ import kotlinx.serialization.Serializable
  * (in `contracts/core/`, `TimeRequestsTest`).
  */
 @Serializable
-data class TimeRequestBody(val id: String, val askedAtMs: Long, val groupId: Long? = null)
+data class TimeRequestBody(
+    val id: String,
+    val askedAtMs: Long,
+    val groupId: Long? = null,
+    /** Design 156 D5: the kid's login ask (`request_login`); `false` is never encoded, so a screen-time body is as
+     * before. */
+    val login: Boolean = false,
+)
 
 /**
  * The server's 200 answer (`time_request.json`'s `answers`): [accepted], or not with [reason]
