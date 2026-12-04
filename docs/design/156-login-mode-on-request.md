@@ -18,7 +18,7 @@ Marks: **[code]** this repo at 313d8f6f4; **[meas]** a measurement in the repo (
 ## 0. In plain words
 
 - **What the kid does.** When an app (Vipps, say) says it finds no browser, the kid opens Innstillinger and taps
-  "Be om innlogging" on the "Nettleser" card. That is the only place to ask.
+  "Be om innlogging" on the "Innlogging" card. That is the only place to ask.
 - **What the parent does.** A card on the phone's page: "Telefon 1 ber om innlogging" with "10 min · Nei". The
   parent can also open it without being asked, on the phone's Innlogging page, and end it there. A switch there,
   "Forespørsler", turns the kid's asks off for that phone ("Åpne nå" still works).
@@ -117,7 +117,7 @@ Marks: **[code]** this repo at 313d8f6f4; **[meas]** a measurement in the repo (
   (`login_browser.asks`, D14), the gate on, Vibb One holding `ROLE_BROWSER`, no pause or override, no time-rule lock,
   not Play's update window, no window or mode open, enrolled. Chrome ticked (the role is `null` then), the role off,
   `failed` or `absent`, no sites, asks off, a pause: no card.
-- **D7 - One way in for the kid**: Kid Settings' "Nettleser" card (§3). The gate's note gets nothing: a link it stops
+- **D7 - One way in for the kid**: Kid Settings' "Innlogging" card (§3). The gate's note gets nothing: a link it stops
   is never a listed site (a listed one opens a window), and an app like Vipps gives up before sending a link, so the
   note is never where a login is needed.
 - **D8 - Two ways in for the parent** (§4): the ask card, and "Åpne nå" on Device › Innlogging. Both write one grant
@@ -156,13 +156,13 @@ Marks: **[code]** this repo at 313d8f6f4; **[meas]** a measurement in the repo (
 
 ## 3. The kid
 
-**Kid Settings' "Nettleser" card** (`ui/kidsettings/`, its own card at the end, outside the quick-control mask). Pure
+**Kid Settings' "Innlogging" card** (`ui/kidsettings/`, its own card at the end, outside the quick-control mask). Pure
 `loginCard(offered, modeEndsMs, state, note) -> LoginCard?`:
 
 | State | The card |
 |---|---|
 | Not offered and nothing open, asked or answered today | no card |
-| Offered, Idle | "Nettleser", the accent pill "Be om innlogging" |
+| Offered, Idle | "Innlogging", the accent pill "Be om innlogging" |
 | Pending (sending, waiting, offline) | the note line: "Spurt kl. 14:02 · venter på svar" (153's `ask_note_*`) |
 | Mode open | "Åpen til 14:12" (no further line, D11) |
 | Answered yes, the mode over | "Mamma ga deg 10 min", then "Spør igjen" while offered; after Avslutt the answer has no minutes, so the note is 153's for a yes without them (153 code QA L8) |
@@ -178,13 +178,16 @@ Marks: **[code]** this repo at 313d8f6f4; **[meas]** a measurement in the repo (
 
 | Where | nb | en | Key |
 |---|---|---|---|
-| Card heading | Nettleser | Browser | `kid_login_title` (new) |
+| Card heading | Innlogging | Log in | `kid_login_title` (new) |
 | Pill | Be om innlogging | Ask to log in | `kid_login_ask` (new) |
 | Open | Åpen til 14:12 | Open until 14:12 | `kid_login_open` (new) |
 | Notes, again, cap | as 153 | as 153 | `ask_note_*`, `lock_ask_again`, `lock_ask_capped` (exist) |
 
-Checked: the heading names what the app said is missing; the pill is the owner's own words; the open state is the
-state; no sub-line explains anything; nothing tells the kid a parent can open it.
+Checked: the heading names what the kid asks for - a login, never a browser (the owner, rev 3: the word
+"Nettleser"/"browser" is never shown to the kid in this feature); the pill is the owner's own words; the open state is
+the state; no sub-line explains anything; nothing tells the kid a parent can open it. The card's look is held loosely
+(the owner is reviewing mockups): its view code is one small binder (`ui/kidsettings/LoginCardView.kt`) over the pure
+`loginCard`, so the layout can change without touching the logic.
 
 **What shows when Chrome is already available: nothing.** No card.
 
@@ -499,6 +502,8 @@ row also checks `dumpsys role` (`ROLE_BROWSER` Vibb One's) where it says so.
 4. **Passkeys: yes**, for the mode's minutes: Play services in the kiosk's lock-task list while the mode record is
    open with the app block on, back at every end; the Play Store stays out (D13, §7, §8, M16).
 5. **New: a PWA switch per phone that turns login asks off** ("Forespørsler", D14, §4, §6, M17).
+6. **The kid's card is "Innlogging" / "Log in"** (a correction after rev 3's first commit): the kid asks for a login,
+   not a browser; "Nettleser" is never shown to the kid. The card's final layout may still change (mockups in review).
 
 **Rev 2's questions, as asked:**
 
