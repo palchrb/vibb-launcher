@@ -126,8 +126,9 @@ object PassiveFixes {
  *   ([afterTry]); the heartbeat skips its fix while it hasn't fired (`STILL`, at most 4 h after the
  *   last fresh fix) and backs off after a failed try while it hasn't (`QUIET`). A new process, a
  *   refused registration, a stopped anchor and Off count as moved.
- * - **Since when it is still** ([StillOrigin], kept in `ZoneWatch`'s prefs): every fire, arm, mark and disarm moves it,
- *   and our fresh fixes after [afterTry] ([afterFreshFix]); the report's `still_since_age_ms` ([reportedStillSinceAge]).
+ * - **Since when it is still** ([StillOrigin], kept in `ZoneWatch`'s prefs): every fire, arm, mark and disarm moves it
+ *   (a fence crossing while still only waits for the next fresh fix), and our fresh fixes after [afterTry]
+ *   ([afterFreshFix]); the report's `still_since_age_ms` ([reportedStillSinceAge]).
  * - **The moving series**: while the policy has zones ([watch] with `zones`) the trigger is kept
  *   armed - re-armed at every fire - and each fire starts or feeds [ZoneSeries]. Without zones a
  *   fire only marks the flags; the next try arms it again.
@@ -296,13 +297,14 @@ object MotionGate {
 
     /** Evidence the phone moved that the sensor may have missed - a fence crossing, a series' side
      * change (F-3) - or that nothing watched: Off, the anchor stopped (D2, D4). No `still` until the
-     * next fresh fix. */
+     * next fresh fix. [stillFence]: a fence crossing while the trigger watched still (`stillSinceRegistration`) - the
+     * flags as any crossing's, but the still time waits for the next fresh fix ([StillOrigin.crossed]). */
     @Synchronized
-    fun markMoved() {
+    fun markMoved(stillFence: Boolean = false) {
         flags = flags.moved(SystemClock.elapsedRealtime())
         val now = TrustedClock.nowMs()
         val a = app
-        if (a != null) moveOrigin(a) { it.marked(now) } else markedBeforeLoad = now
+        if (a != null) moveOrigin(a) { it.crossed(now, stillFence) } else markedBeforeLoad = now
     }
 
     /** Regularly ended: disarmed, and moved. */

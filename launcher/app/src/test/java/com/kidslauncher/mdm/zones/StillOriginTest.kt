@@ -8,7 +8,8 @@ import org.junit.Test
 /**
  * The owner's report (2026-11-27): still from the last motion fire at 22:26, fresh fixes at 22:54 and 02:58, Locate said
  * "Hasn't moved since 02:58". [StillOrigin] says since when the phone is still - the fire, through fresh fixes, a fix on
- * the move or elsewhere, no trusted sensor, a process restart and a gap nothing watched - and the report sends its age.
+ * the move or elsewhere, no trusted sensor, a process restart, a fence crossing while still and a gap nothing watched -
+ * and the report sends its age.
  */
 class StillOriginTest {
     private val minute = 60_000L
@@ -102,6 +103,31 @@ class StillOriginTest {
         assertEquals(late, alive.afterRestart(late).armed(late).since())
         // An origin that wasn't watching when the process ended starts at the next arm.
         assertEquals(atFix, StillOrigin().fired(fire).alive(fire).afterRestart(fire + minute).armed(atFix).since())
+    }
+
+    @Test
+    fun `a fence crossing while still waits for the next fresh fix`() {
+        // The owner's Jelly (2026-12-05): still since the evening, a stray network fix made the fence send an exit at
+        // 04:04, and the series' fresh fix at 04:06 was at home.
+        val night = capFix + 66 * minute // 04:04
+        // Read at 08:00, after every time below.
+        fun StillOrigin.seen() = reportedAgeMs(still = true, nowMs = night + 236 * minute)?.let { night + 236 * minute - it }
+        val crossed = stillFromFire().crossed(night, still = true)
+        assertNull("nothing sent while it waits", crossed.reportedAgeMs(still = true, nowMs = night + minute))
+        assertEquals(fire, crossed.afterFreshFix(night + 2 * minute, false, Place.SAME, noSensor = false).seen())
+        assertEquals(night + 2 * minute, crossed.afterFreshFix(night + 2 * minute, false, Place.APART, noSensor = false).seen())
+        assertEquals(night + 2 * minute, crossed.afterFreshFix(night + 2 * minute, false, Place.UNKNOWN, noSensor = false).seen())
+        // A fire while it waits is the new start.
+        assertEquals(night + minute, crossed.fired(night + minute).armed(night + minute).seen())
+        // The process ends while it waits: within the gap the wait is kept, after it the next arm starts the time.
+        val alive = crossed.alive(night)
+        assertEquals(fire, alive.afterRestart(night + 10 * minute).armed(night + 10 * minute)
+            .afterFreshFix(night + 11 * minute, false, Place.SAME, noSensor = false).seen())
+        val late = night + STILL_RESTART_GAP_MAX_MS + 1
+        assertEquals(late, alive.afterRestart(late).armed(late).seen())
+        // A crossing that isn't still, or with nothing watching, marks as before.
+        assertEquals(night, stillFromFire().crossed(night, still = false).seen())
+        assertEquals(night, stillFromFire().unwatched().crossed(night, still = true).sinceMs)
     }
 
     @Test

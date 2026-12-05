@@ -222,8 +222,9 @@ object ZoneWatch {
         Log.i(LOG_TAG, "Fence of zone $zoneId (entering=$entering, first=$first, still=$still): $verdict")
         if (verdict != FenceVerdict.CROSSING) return
         // The fence says the phone moved, whatever the sensor saw (F-3); and a crossing starts the
-        // moving series at once, cooldown or not (F-2).
-        MotionGate.markMoved()
+        // moving series at once, cooldown or not (F-2). While the trigger watched still the still time waits for the
+        // next fresh fix instead of starting now (the owner's Jelly, 2026-12-05: a stray network fix's exit at 04:04).
+        MotionGate.markMoved(stillFence = still)
         ZoneSeries.launch { ZoneSeries.onMotion(app, fromFence = true) }
         crossingFix(app, "zone")
     }

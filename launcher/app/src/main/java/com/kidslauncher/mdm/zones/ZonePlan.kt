@@ -534,8 +534,9 @@ fun placeAgainst(previous: QueuedFix?, fresh: QueuedFix): Place {
  *   [STILL_REARM_SLACK_MS] of the fire (the zones' series) keeps the fire's time, a later one starts the time at the arm
  *   (without zones the trigger waits for the next sync: the phone may have moved on unheard, so such a phone shows
  *   the first sync after the fire, not the fire).
- * - [restarted]: a new process kept a watching origin seen alive within [STILL_RESTART_GAP_MAX_MS]; the first fresh fix
- *   decides ([afterFreshFix]: at the last fresh fix's place it stands, else the time starts at that fix).
+ * - [unconfirmed]: the kept time waits for the next fresh fix, which decides ([afterFreshFix]: at the last fresh fix's
+ *   place it stands, else the time starts at that fix) - after a new process kept a watching origin seen alive within
+ *   [STILL_RESTART_GAP_MAX_MS] ([afterRestart]), or a fence crossing while the trigger watched still ([crossed]).
  * - [settle]: a fix on the move, or a scan mismatch ([mismatched]), said the phone moved without a fire; the next fresh
  *   fix at rest starts the time, whatever fires and arms come first (code QA M2).
  * - [aliveMs]: when a report last read it ([alive]), what a new process measures its gap from.
@@ -544,51 +545,58 @@ fun placeAgainst(previous: QueuedFix?, fresh: QueuedFix): Place {
 data class StillOrigin(
     val sinceMs: Long = 0,
     val watching: Boolean = false,
-    val restarted: Boolean = false,
+    val unconfirmed: Boolean = false,
     val settle: Boolean = false,
     val aliveMs: Long = 0,
 ) {
     /** The trigger fired at [nowMs] (and disarmed itself). */
-    fun fired(nowMs: Long): StillOrigin = copy(sinceMs = nowMs, watching = false, restarted = false)
+    fun fired(nowMs: Long): StillOrigin = copy(sinceMs = nowMs, watching = false, unconfirmed = false)
 
     /** Evidence of a move the sensor may have missed (a crossing, a side change, Off) at [nowMs]; the trigger as it was. */
-    fun marked(nowMs: Long): StillOrigin = copy(sinceMs = nowMs, restarted = false)
+    fun marked(nowMs: Long): StillOrigin = copy(sinceMs = nowMs, unconfirmed = false)
+
+    /** A fence crossing at [nowMs]. With [still] (`stillSinceRegistration`: the trusted trigger watched with no fire since
+     * the registration) a watching origin is only [unconfirmed] - the owner's Jelly (2026-12-05): a stray network fix
+     * made the fence send an exit at 04:04 while the phone lay at home, and Locate said "Hasn't moved since 04:04" all
+     * day; else it is [marked]. */
+    fun crossed(nowMs: Long, still: Boolean): StillOrigin =
+        if (still && watching && sinceMs > 0) copy(unconfirmed = true) else marked(nowMs)
 
     /** Nothing watches any more (disarmed, the registration refused, the anchor stopped): the next arm starts the time. */
-    fun unwatched(): StillOrigin = copy(watching = false, restarted = false)
+    fun unwatched(): StillOrigin = copy(watching = false, unconfirmed = false)
 
     /** The trigger armed at [nowMs]. */
     fun armed(nowMs: Long): StillOrigin = when {
         watching -> this
-        restarted -> copy(watching = true)
+        unconfirmed -> copy(watching = true)
         sinceMs > 0 && nowMs - sinceMs in 0..STILL_REARM_SLACK_MS -> copy(watching = true)
-        else -> copy(sinceMs = nowMs, watching = true, restarted = false)
+        else -> copy(sinceMs = nowMs, watching = true, unconfirmed = false)
     }
 
     /** A scan mismatch ended `STILL` at [nowMs] (design 134 D16): moved at some time unheard. */
-    fun mismatched(nowMs: Long): StillOrigin = copy(sinceMs = nowMs, restarted = false, settle = true)
+    fun mismatched(nowMs: Long): StillOrigin = copy(sinceMs = nowMs, unconfirmed = false, settle = true)
 
     /**
      * A genuinely fresh fix of ours at [fixMs] (trusted clock) with no fire during its attempt, whatever the gate said
      * (code QA H1): [moving] ([fixMoving]) waits for one at rest; [noSensor] - the gate had no sensor it trusts (none,
      * or distrusted by D7), so nothing watched - starts the time at the fix; so does a fix that isn't at the last fresh
      * fix's place ([place] not [Place.SAME]: apart, or unknown, code QA H2), before or after a fire (code QA M1: the
-     * owner's evening - all at home - keeps the fire's time). After a restart the same: at the same place the kept time
+     * owner's evening - all at home - keeps the fire's time). [unconfirmed] the same: at the same place the kept time
      * stands.
      */
     fun afterFreshFix(fixMs: Long, moving: Boolean, place: Place, noSensor: Boolean): StillOrigin = when {
-        moving -> copy(sinceMs = fixMs, restarted = false, settle = true)
-        settle || noSensor || place != Place.SAME -> copy(sinceMs = fixMs, restarted = false, settle = false)
-        else -> copy(restarted = false)
+        moving -> copy(sinceMs = fixMs, unconfirmed = false, settle = true)
+        settle || noSensor || place != Place.SAME -> copy(sinceMs = fixMs, unconfirmed = false, settle = false)
+        else -> copy(unconfirmed = false)
     }
 
     /** As a new process reads it at [nowMs]: a watching origin last seen alive within [STILL_RESTART_GAP_MAX_MS] waits for
      * the first fresh fix; any other starts at the next arm (code QA L2). */
     fun afterRestart(nowMs: Long): StillOrigin =
         if (watching && sinceMs > 0 && nowMs - aliveMs in 0..STILL_RESTART_GAP_MAX_MS) {
-            copy(watching = false, restarted = true)
+            copy(watching = false, unconfirmed = true)
         } else {
-            copy(watching = false, restarted = false)
+            copy(watching = false, unconfirmed = false)
         }
 
     /** Read by a report at [nowMs]: the restart's gap counts from here. */
@@ -598,7 +606,7 @@ data class StillOrigin(
      * nothing waits for a fix; `null` otherwise (the server then reads the fix's own time, as before). An age, so the
      * server reads it on its own clock as it reads a fix's `age_ms` (code QA M3). */
     fun reportedAgeMs(still: Boolean, nowMs: Long): Long? =
-        sinceMs.takeIf { still && it > 0 && watching && !restarted && !settle }?.let { (nowMs - it).coerceAtLeast(0) }
+        sinceMs.takeIf { still && it > 0 && watching && !unconfirmed && !settle }?.let { (nowMs - it).coerceAtLeast(0) }
 }
 
 /** A fresh fix this fast is on the move (design 124, the moving car): walking pace is about 1.4 m/s. */
