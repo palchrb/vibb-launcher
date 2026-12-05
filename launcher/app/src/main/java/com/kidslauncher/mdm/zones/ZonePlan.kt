@@ -536,7 +536,8 @@ fun placeAgainst(previous: QueuedFix?, fresh: QueuedFix): Place {
  *   the first sync after the fire, not the fire).
  * - [unconfirmed]: the kept time waits for the next fresh fix, which decides ([afterFreshFix]: at the last fresh fix's
  *   place it stands, else the time starts at that fix) - after a new process kept a watching origin seen alive within
- *   [STILL_RESTART_GAP_MAX_MS] ([afterRestart]), or a fence crossing while the trigger watched still ([crossed]).
+ *   [STILL_RESTART_GAP_MAX_MS] ([afterRestart]), or a fence crossing while the trigger watched still ([crossed]); a
+ *   renewal of the still vouch ([renewed]) ends it as a fix at the same place would.
  * - [settle]: a fix on the move, or a scan mismatch ([mismatched]), said the phone moved without a fire; the next fresh
  *   fix at rest starts the time, whatever fires and arms come first (code QA M2).
  * - [aliveMs]: when a report last read it ([alive]), what a new process measures its gap from.
@@ -589,6 +590,11 @@ data class StillOrigin(
         settle || noSensor || place != Place.SAME -> copy(sinceMs = fixMs, unconfirmed = false, settle = false)
         else -> copy(unconfirmed = false)
     }
+
+    /** The still vouch - the last fresh fix - was renewed at its place (a zone link, an Apple fix within it, the
+     * connected AP): a watching origin's wait ends as at [Place.SAME] - the kept time stands. Never starts or moves the
+     * time, and leaves [settle] (it waits for a fresh fix at rest) and an origin not yet armed again as they are. */
+    fun renewed(): StillOrigin = if (unconfirmed && watching) copy(unconfirmed = false) else this
 
     /** As a new process reads it at [nowMs]: a watching origin last seen alive within [STILL_RESTART_GAP_MAX_MS] waits for
      * the first fresh fix; any other starts at the next arm (code QA L2). */

@@ -193,6 +193,14 @@ object MotionGate {
         moveOrigin(context.applicationContext) { it.afterFreshFix(fixMs, moving, place, noSensor) }
     }
 
+    /** The sync's attempt renewed the still vouch at its place ([StillOrigin.renewed]); with a fire or a crossing during
+     * the attempt (the count moved from [firesAtStart]) nothing changes. */
+    @Synchronized
+    fun afterRenewal(context: Context, firesAtStart: Int) {
+        if (flags.fires != firesAtStart) return
+        moveOrigin(context.applicationContext) { it.renewed() }
+    }
+
     private fun sensor(context: Context): Sensor? =
         context.getSystemService(SensorManager::class.java)?.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION)
 

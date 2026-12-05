@@ -932,6 +932,8 @@ class ZonePlanTest {
         assertTrue(Regex("""val previousFresh = ZoneWatch\.lastFreshFix\(context\)[\s\S]{0,400}if \(fresh != null\) ZoneWatch\.stampFreshFix\(""").containsMatchIn(sync))
         assertTrue(Regex("""val held = MotionGate\.afterTry\([^\n]*\n(\s*//[^\n]*\n)*\s*if \(held && fresh != null\) \{\s+MotionGate\.afterFreshFix\(context, motionNow\.fires, fresh\.trustedTimeMs\(\), moving, placeAgainst\(previousFresh, fresh\.toQueued\(\)\), noSensor = motion == Motion\.NO_SENSOR\)\s+\}""").containsMatchIn(sync))
         assertEquals(1, Regex("""MotionGate\.afterFreshFix\(""").findAll(sync).count())
+        // A renewal of the still vouch ends the still origin's wait, against the fire count read before the attempt.
+        assertTrue(Regex("""if \(places\.renewed\) \{[^}]*motionNow\?\.let \{ MotionGate\.afterRenewal\(context, it\.fires\) \}""").containsMatchIn(sync))
         // The moving car: a series check's fix on the move vouches for nothing either.
         assertTrue(seriesSource.contains("val moving = fixMoving(if (location.hasSpeed()) location.speed else null, fix, lastFresh, CHECK_MAX_DELAY_MS)"))
         assertTrue(Regex("""val lastFresh = previous\?\.takeIf \{ it\.timeMs == ZoneWatch\.lastFreshFixMs\(context\) \}\s+if \(fresh\) ZoneWatch\.stampFreshFix""").containsMatchIn(seriesSource))

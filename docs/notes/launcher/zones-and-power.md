@@ -379,11 +379,12 @@ Moved from launcher/CLAUDE.md on 2026-11-01.
   and 200 m is apart, a missing accuracy or no previous fix is unknown - both count as elsewhere), and keeps it at the
   same place - the owner's evening, all at home, keeps 22:26. A new process keeps a watching origin a report read
   within `STILL_RESTART_GAP_MAX_MS` (45 min: the backstop's 30 and Doze) until the first fresh fix, which keeps it at
-  the same place and else starts it (a crossing's wait the same); after a longer gap the next arm starts it. The
-  report sends its age as `zone_watch.still_since_age_ms` only beside `still: true` and only while nothing waits
-  (`StillOrigin.reportedAgeMs`); the server reads it on its own clock and takes the earlier of it and the fix's time,
-  never before a stored fix that lies apart (`docs/notes/server/zones.md`), the contract
-  `contracts/core/zone_status_report.json`.
+  the same place and else starts it (a crossing's wait the same; a renewal of the still vouch - a zone link, an Apple
+  fix within it, the connected AP - ends either wait as a fix at the same place, `StillOrigin.renewed`, never starting
+  the time); after a longer gap the next arm starts it. The report sends its age as `zone_watch.still_since_age_ms`
+  only beside `still: true` and only while nothing waits (`StillOrigin.reportedAgeMs`); the server reads it on its own
+  clock and takes the earlier of it and the fix's time, never before a stored fix that lies apart
+  (`docs/notes/server/zones.md`), the contract `contracts/core/zone_status_report.json`.
 - **Unchanged**: `locate`, the low-battery fix, crossings, P-L3's age limit (a `still` re-send has none), no new
   report field but `still_since_age_ms` (above). The server takes a `still` re-send of any age (2026-11-25, `docs/notes/server/zones.md`:
   `intake` stamps the row's `resent_at`; the fix's age is bounded only by `MAX_FIX_AGE_MS`, 400 days), so the amended

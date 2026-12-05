@@ -1066,6 +1066,9 @@ private suspend fun currentLocationReport(
     if (places.renewed) {
         ZoneWatch.stampVouchRenewed(context, now, movesCeiling = places.renewedBy != com.kidslauncher.mdm.places.Renewal.CONNECTED)
         Log.i(ZONE_LOG_TAG, "Location heartbeat: STILL renewed by " + places.renewedBy.phrase)
+        // Since when the phone is still: a renewal at the vouch's place ends a wait for the next fresh fix (after a
+        // still fence crossing or a restart) as a fix at the same place would; it never starts the time.
+        motionNow?.let { MotionGate.afterRenewal(context, it.fires) }
     }
     if (motionNow != null && action.fresh) {
         // The last fresh fix before this attempt's: where a new one lies against it moves since when the phone is still.

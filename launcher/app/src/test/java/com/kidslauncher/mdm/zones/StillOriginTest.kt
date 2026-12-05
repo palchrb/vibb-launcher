@@ -131,6 +131,25 @@ class StillOriginTest {
     }
 
     @Test
+    fun `a renewal of the still vouch ends the wait and never moves the time`() {
+        val night = capFix + 66 * minute // 04:04
+        val crossed = stillFromFire().crossed(night, still = true)
+        // The still crossing, then a renewal (an Apple fix within the vouch): the evening's time, nothing else changed.
+        assertEquals(stillFromFire(), crossed.renewed())
+        // A restart's wait the same, once the trigger watches again; before the arm it waits on.
+        val restarted = stillFromFire().alive(atFix).afterRestart(atFix + 10 * minute)
+        assertEquals(restarted, restarted.renewed())
+        assertEquals(fire, restarted.armed(atFix + 10 * minute).renewed().since())
+        // Nothing waiting: no change - never a start, never a move.
+        assertEquals(stillFromFire(), stillFromFire().renewed())
+        val unwatched = stillFromFire().unwatched()
+        assertEquals(unwatched, unwatched.renewed())
+        // A fix on the move or a scan mismatch waits for a fresh fix at rest: a renewal isn't one.
+        val mismatch = stillFromFire().mismatched(atFix)
+        assertEquals(mismatch, mismatch.renewed())
+    }
+
+    @Test
     fun `the place against the last fresh fix`() {
         assertEquals(Place.SAME, placeAgainst(home, fix(59.9141, timeMs = capFix)))
         assertEquals(Place.APART, placeAgainst(home, away))
