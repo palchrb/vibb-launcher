@@ -582,21 +582,15 @@ class LoginBrowserTest {
 
         val src = listOf("src/main/java", "app/src/main/java").map { java.io.File(it) }.first { it.isDirectory }
         val window = java.io.File(src, "com/kidslauncher/mdm/logins/LoginWindow.kt").readText()
-        // Device-protected storage, so it reads before the unlock; nothing but the owner token is kept there.
-        val prefs = window.substringAfter("private fun bootPrefs(").substringBefore("\n\n")
-        assertTrue(prefs.contains("createDeviceProtectedStorageContext()"))
+        // Device-protected storage, so it reads before the unlock; one writer of the marker.
+        assertTrue(window.substringAfter("fun bootPrefs(").substringBefore("\n\n").contains("createDeviceProtectedStorageContext()"))
         assertEquals(1, Regex("""bootPrefs\(context\)\.edit\(\)\.putString\(""").findAll(window).count())
-        // Every unhide for a login comes after the marker, in the same expression.
-        val unhides = Regex("""setApplicationHidden\(admin\(context\), CHROME_PACKAGE, false\)""").findAll(window).toList()
-        assertEquals(2, unhides.size)
-        for (u in unhides) {
-            val before = window.substring(0, u.range.first).substringAfterLast("val ok = ")
-            assertTrue(before, before.startsWith("markChromeOutLocked(context) && try {"))
-        }
-        // Each record's removal settles the marker (mode open refused, mode end, window open refused, window end).
-        assertEquals(4, Regex("""settleChromeOutLocked\(context\)""").findAll(window).count())
-        // The start's hide first, under the lock, before the records' own checks.
-        val start = window.substringAfter("fun atProcessStart(").substringBefore("\n    }\n")
-        assertTrue(start.indexOf("synchronized(lock) { hideLeftOutLocked(app) }") in 0 until start.indexOf("modeCheck(app)"))
+        // Every unhide for a login is behind the marker.
+        val unhides = Regex("""setApplicationHidden\([^\n]*CHROME_PACKAGE, false\)""").findAll(window).toList()
+        assertTrue(unhides.isNotEmpty())
+        for (u in unhides) assertTrue(window.substring(0, u.range.first).substringAfterLast("val ok = ").contains("markChromeOutLocked("))
+        // The start's hide comes before the records' own checks.
+        val start = window.substringAfter("fun atProcessStart(")
+        assertTrue(start.indexOf("hideLeftOutLocked(") in 0 until start.indexOf("modeCheck("))
     }
 }

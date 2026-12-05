@@ -56,7 +56,8 @@ sealed interface AskNote {
 }
 
 /** Which words a yes ([AskNote.Given]) takes: screen time's ("Mamma ga deg 30 min", "Du fikk 30 min mer") or, for a
- * login ask (design 156 §15 (b)), the login's ("Mamma åpnet innlogging i 10 min", "Innlogging åpen i 10 min"). */
+ * login ask (design 156 §15 (b)), the login's ("Mamma sa ja til innlogging i 10 min", "Du fikk innlogging i 10 min") -
+ * true while the grant waits and after the mode ended, the two times the card shows the note. */
 enum class GivenWords { GIVEN, GIVEN_UNNAMED, LOGIN, LOGIN_UNNAMED }
 
 fun givenWords(named: Boolean, login: Boolean): GivenWords = when {

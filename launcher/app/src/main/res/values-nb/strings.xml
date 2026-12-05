@@ -35,9 +35,9 @@
     <string name="kid_login_title">Innlogging</string>
     <string name="kid_login_ask">Be om innlogging</string>
     <string name="kid_login_open">Åpen til %1$s</string>
-    <!-- Design 156 §15 (b): the login yes's note line - its own words, never screen time's "ga deg"/"mer". -->
-    <string name="kid_login_given">%1$s åpnet innlogging i %2$s</string>
-    <string name="kid_login_given_unnamed">Innlogging åpen i %1$s</string>
+    <!-- Design 156 §15 (b): the login yes's note line - its own words, true before the mode opens and after it ends. -->
+    <string name="kid_login_given">%1$s sa ja til innlogging i %2$s</string>
+    <string name="kid_login_given_unnamed">Du fikk innlogging i %1$s</string>
     <string name="lock_calls_emergency_only">Du kan bare ringe nødnumre nå.</string>
     <string name="lock_calls_allowed">Du kan fortsatt ringe kontaktene dine.</string>
     <string name="lock_alarm_stop">Slå av alarmen</string>

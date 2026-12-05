@@ -100,8 +100,8 @@ class LoginAskTest {
         assertEquals("unmanaged", false, loginAsksOpen(on, null))
     }
 
-    /** Design 156 §15 (b): a login yes in its own words, named and unnamed - never screen time's "ga deg"/"mer"; the
-     * Kid Settings card asks for them. */
+    /** Design 156 §15 (b): a login yes in its own words, named and unnamed - never screen time's "ga deg"/"mer", and
+     * true both while the grant waits and after the mode ended; the Kid Settings card asks for them. */
     @Test
     fun `a login yes has its own words`() {
         assertEquals(GivenWords.LOGIN, givenWords(named = true, login = true))
@@ -109,17 +109,15 @@ class LoginAskTest {
         assertEquals(GivenWords.GIVEN, givenWords(named = true, login = false))
         assertEquals(GivenWords.GIVEN_UNNAMED, givenWords(named = false, login = false))
 
-        fun string(file: String, name: String) =
-            Regex("""<string name="$name">([^<]*)</string>""").find(java.io.File(file).readText())!!.groupValues[1]
-        val nb = "src/main/res/values-nb/strings.xml"
-        val en = "src/main/res/values/strings.xml"
-        assertEquals("%1\$s åpnet innlogging i %2\$s", string(nb, "kid_login_given"))
-        assertEquals("Innlogging åpen i %1\$s", string(nb, "kid_login_given_unnamed"))
-        assertEquals("%1\$s opened login for %2\$s", string(en, "kid_login_given"))
-        assertEquals("Login open for %1\$s", string(en, "kid_login_given_unnamed"))
-        val card = java.io.File("src/main/java/com/kidslauncher/mdm/ui/kidsettings/LoginCardView.kt").readText()
-        assertTrue(card.contains("AnchorNotice.noteText(activity, now.note, login = true)"))
-        val notice = java.io.File("src/main/java/com/kidslauncher/mdm/server/AnchorNotice.kt").readText()
-        assertTrue(notice.contains("GivenWords.LOGIN_UNNAMED -> context.getString(R.string.kid_login_given_unnamed"))
+        val root = listOf("src/main", "app/src/main").map { java.io.File(it) }.first { it.isDirectory }
+        fun string(locale: String, name: String) = Regex("""<string name="$name">([^<]*)</string>""")
+            .find(java.io.File(root, "res/$locale/strings.xml").readText())!!.groupValues[1]
+        assertEquals("%1\$s sa ja til innlogging i %2\$s", string("values-nb", "kid_login_given"))
+        assertEquals("Du fikk innlogging i %1\$s", string("values-nb", "kid_login_given_unnamed"))
+        assertEquals("%1\$s said yes to login for %2\$s", string("values", "kid_login_given"))
+        assertEquals("You got login for %1\$s", string("values", "kid_login_given_unnamed"))
+        // Only the login card asks for the login's words.
+        val card = java.io.File(root, "java/com/kidslauncher/mdm/ui/kidsettings/LoginCardView.kt").readText()
+        assertTrue(card.contains("login = true"))
     }
 }

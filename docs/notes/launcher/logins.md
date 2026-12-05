@@ -329,8 +329,10 @@ when the login is done (the user, 2026-11-19).
   (`settleChromeOutLocked` after each removal). `atProcessStart` - the main process's start, which `LOCKED_BOOT_COMPLETED`
   (`BootCallReceiver`) brings up before the PIN - first reads it under the lock: pure `chromeHiddenAtStart` hides Chrome
   for a marker of another process or boot (every record is its own process's, so it is over) or an unreadable one,
-  never in a pause (`liftedNow`, unreadable before the unlock: hidden); the marker goes once the hide holds, the
-  records end `stale` once they can be read. Owed: the BFU hide on the emulator (14 and 16, §6de's reboot row).
+  never in a pause (`liftedNow`, unreadable early in a start: hidden); the marker goes once the hide holds, the
+  records end `stale` once they can be read. The owner is computed once per process (code QA L2); an end whose hide
+  failed keeps the marker (`settleChromeOutLocked` clears it only with Chrome hidden or a pause, code QA L1).
+  Owed: the BFU hide on the emulator (14 and 16, §6de's reboot row).
 - **The steps**: `AppEnforcer.applyHeld` calls `LoginWindow.syncMode` right after `duringApply` - pure `loginModeStep`
   opens the policy's grant (`login_browser.mode`) while `loginModeAllowed` (D9's level conditions) holds and its id
   isn't the spent one (written with `commit()` before the unhide), extends to a newer grant, and ends `rule` (the link
@@ -345,6 +347,7 @@ when the login is done (the user, 2026-11-19).
   (`TimeRequestBody.login`), dropped unsent while `loginAsksOpen` is false. Kid Settings' last card "Innlogging"
   (never "Nettleser") is `ui/kidsettings/LoginCardView.kt` over pure `loginCard` and `loginAskOffered` (D6), following
   `LoginAskEvents`. Its answer's note: a yes in the login's own words (§15 (b), `givenWords(named, login = true)`,
-  `kid_login_given` "%1$s åpnet innlogging i %2$s" / "%1$s opened login for %2$s", `kid_login_given_unnamed`
-  "Innlogging åpen i %1$s" / "Login open for %1$s"), never screen time's "ga deg"/"Du fikk … mer". Tests: `LoginAskTest` (`time_request.json`'s `login_states`), `LoginBrowserTest`'s `mode` and
+  `kid_login_given` "%1$s sa ja til innlogging i %2$s" / "%1$s said yes to login for %2$s", `kid_login_given_unnamed`
+  "Du fikk innlogging i %1$s" / "You got login for %1$s"), never screen time's "ga deg"/"… mer"; true both while
+  the grant waits and after the mode ended, when the card shows it. Tests: `LoginAskTest` (`time_request.json`'s `login_states`), `LoginBrowserTest`'s `mode` and
   `plans` rows, `TimeRequestsTest`'s login rows.

@@ -111,7 +111,8 @@ fun chromeHiddenAtEnd(otherOpen: Boolean, lifted: Boolean): Boolean = !otherOpen
  * credential-encrypted storage can't be read - Chrome is hidden when the device-protected marker names a process other
  * than this one ([owner], "boot:pid:start"): every record is its own process's, so a window or mode an earlier process
  * or boot let Chrome out for is over. [marker] `null`: none (Chrome never let out, or put back since); [unreadable]
- * hides too (fail closed). [lifted]: a pause or the override has every app out (unreadable before the unlock: hidden).
+ * hides too (fail closed). [lifted]: a pause or the override has every app out (unreadable early in a start, before the unlock
+ * or before the preferences load: hidden).
  */
 fun chromeHiddenAtStart(marker: String?, unreadable: Boolean, owner: String, lifted: Boolean): Boolean = when {
     lifted -> false

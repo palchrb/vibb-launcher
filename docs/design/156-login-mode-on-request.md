@@ -562,8 +562,11 @@ Server and launcher in one commit with their contracts. Where the build differs 
 - (a) Chrome stayed out ~4 s after the PIN unlock following a reboot mid-mode: the records are in CE storage. Now a
   device-protected marker (the owner `boot:pid:start`) is written before each unhide for a login and cleared once neither
   record is left; the main process's start (before the PIN, via `LOCKED_BOOT_COMPLETED`) hides Chrome for a marker of
-  another process or boot, or an unreadable one, unless a pause is readable (`chromeHiddenAtStart`). Covers the link
-  window too. No new API (DE storage and `setApplicationHidden` on 14-17 alike); the BFU hide is owed on the emulator.
+  another process or boot, or an unreadable one, unless a pause is readable (`chromeHiddenAtStart`; early in a start it
+  may not be: hidden). The owner is fixed once per process; an end whose hide failed keeps the marker. Covers the link
+  window too. No new API (DE storage and `setApplicationHidden` on 14-17 alike); the BFU hide is owed on the emulator
+  (14 and 16).
 - (b) The login yes had screen time's words ("Du fikk 10 min mer", and named "Mamma ga deg 10 min"). The card's note now
-  takes `kid_login_given` / `kid_login_given_unnamed`: "Mamma åpnet innlogging i 10 min" / "Innlogging åpen i 10 min",
-  en "Mum opened login for 10 min" / "Login open for 10 min" (the card's "Innlogging"/"Åpen til" wording).
+  takes `kid_login_given` / `kid_login_given_unnamed`: "Mamma sa ja til innlogging i 10 min" / "Du fikk innlogging i
+  10 min", en "Mum said yes to login for 10 min" / "You got login for 10 min" - true while the grant waits and after the
+  mode ended, the two times the card shows the note (code QA L4).

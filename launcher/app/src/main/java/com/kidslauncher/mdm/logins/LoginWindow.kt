@@ -82,31 +82,39 @@ object LoginWindow {
     private fun bootPrefs(context: Context) =
         context.applicationContext.createDeviceProtectedStorageContext().getSharedPreferences(BOOT_PREFS, Context.MODE_PRIVATE)
 
-    private fun chromeOutOwner(): String = "${BootClock.bootCount()}:${processToken()}"
+    /** Code QA L2: once per process (its first use is after `BootClock.init`), so a boot count read that fails later
+     * can't make this process miss its own marker. */
+    private val chromeOutOwner: String by lazy { "${BootClock.bootCount()}:${processToken()}" }
 
     /** Under the lock, before every unhide for a login: this process named as the one Chrome is out for (`commit()`, so
      * a reboot right after finds it). False when it couldn't be written - the unhide doesn't happen then. */
     private fun markChromeOutLocked(context: Context): Boolean = try {
-        bootPrefs(context).edit().putString(KEY_CHROME_OUT, chromeOutOwner()).commit()
+        bootPrefs(context).edit().putString(KEY_CHROME_OUT, chromeOutOwner).commit()
     } catch (e: Exception) {
         Log.w(LOG_TAG, "Couldn't mark Chrome out: ${e.javaClass.simpleName}")
         false
     }
 
-    /** Under the lock, after a record's removal: the marker goes once neither record is left (each end hid Chrome, or a
-     * pause kept every app out). */
+    /** Under the lock, after a record's removal: the marker goes once neither record is left and Chrome is hidden again
+     * (or a pause keeps every app out) - code QA L1: an end whose hide failed keeps it, so the next start hides. */
     private fun settleChromeOutLocked(context: Context) {
         if (readRecord(context) != null || readMode(context) != null) return
         try {
+            if (!liftedNow() && !dpm(context).isApplicationHidden(admin(context), CHROME_PACKAGE)) {
+                Log.w(LOG_TAG, "Chrome is still out after a login's end: the marker stays for the next start")
+                return
+            }
             bootPrefs(context).edit().remove(KEY_CHROME_OUT).commit()
         } catch (e: Exception) {
-            Log.w(LOG_TAG, "Couldn't clear the Chrome-out marker: ${e.javaClass.simpleName}")
+            Log.w(LOG_TAG, "Couldn't settle the Chrome-out marker: ${e.javaClass.simpleName}")
         }
     }
 
     /** At the main process's start, before anything can open a window ([chromeHiddenAtStart]): Chrome hidden when an
      * earlier process or boot left it out - before the first unlock too (`LOCKED_BOOT_COMPLETED` starts the process).
-     * The marker goes once the hide holds; the records themselves end `stale` once they can be read. */
+     * The marker goes once the hide holds; the records themselves end `stale` once they can be read. A pause is
+     * unreadable early in a start (before the unlock, or before the preferences load on a same-boot restart): Chrome is
+     * hidden then, and the next apply in a pause unhides it (code QA L3). */
     private fun hideLeftOutLocked(context: Context) {
         var unreadable = false
         val marker = try {
@@ -115,7 +123,7 @@ object LoginWindow {
             unreadable = true
             null
         }
-        if (!chromeHiddenAtStart(marker, unreadable, chromeOutOwner(), liftedNow())) return
+        if (!chromeHiddenAtStart(marker, unreadable, chromeOutOwner, liftedNow())) return
         val hidden = try {
             dpm(context).setApplicationHidden(admin(context), CHROME_PACKAGE, true) ||
                 dpm(context).isApplicationHidden(admin(context), CHROME_PACKAGE)
