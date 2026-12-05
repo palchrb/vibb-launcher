@@ -43,6 +43,9 @@
     <string name="kid_login_title">Log in</string>
     <string name="kid_login_ask">Ask to log in</string>
     <string name="kid_login_open">Open until %1$s</string>
+    <!-- Design 156 §15 (b): the login yes's note line - its own words, never screen time's "gave you"/"more". -->
+    <string name="kid_login_given">%1$s opened login for %2$s</string>
+    <string name="kid_login_given_unnamed">Login open for %1$s</string>
     <!-- E7's L7: about calls only - the card's rows (Calendar, an allowed app) still work beside it. -->
     <string name="lock_calls_emergency_only">You can only call emergency numbers now.</string>
     <string name="lock_calls_allowed">You can still call your contacts.</string>

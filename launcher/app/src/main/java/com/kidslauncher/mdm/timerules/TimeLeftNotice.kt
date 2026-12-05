@@ -55,6 +55,17 @@ sealed interface AskNote {
     data object None : AskNote
 }
 
+/** Which words a yes ([AskNote.Given]) takes: screen time's ("Mamma ga deg 30 min", "Du fikk 30 min mer") or, for a
+ * login ask (design 156 §15 (b)), the login's ("Mamma åpnet innlogging i 10 min", "Innlogging åpen i 10 min"). */
+enum class GivenWords { GIVEN, GIVEN_UNNAMED, LOGIN, LOGIN_UNNAMED }
+
+fun givenWords(named: Boolean, login: Boolean): GivenWords = when {
+    login && named -> GivenWords.LOGIN
+    login -> GivenWords.LOGIN_UNNAMED
+    named -> GivenWords.GIVEN
+    else -> GivenWords.GIVEN_UNNAMED
+}
+
 /**
  * Design 153 (QA M1): whose request a note speaks of - screen time ([Screen]: `time_policy.answer`, the `budget` lifts)
  * or one app group ([Group]: its `group_answers` entry, its own `group` lifts). Every reader of an answer or a gift

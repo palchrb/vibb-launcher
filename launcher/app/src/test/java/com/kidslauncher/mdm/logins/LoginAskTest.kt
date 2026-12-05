@@ -3,10 +3,12 @@ package com.kidslauncher.mdm.logins
 import com.kidslauncher.mdm.server.ServerJson
 import com.kidslauncher.mdm.timerules.AskSource
 import com.kidslauncher.mdm.timerules.AskStep
+import com.kidslauncher.mdm.timerules.GivenWords
 import com.kidslauncher.mdm.timerules.RequestState
 import com.kidslauncher.mdm.timerules.TimePolicy
 import com.kidslauncher.mdm.timerules.TimeRequestCount
 import com.kidslauncher.mdm.timerules.TimeRequestRecord
+import com.kidslauncher.mdm.timerules.givenWords
 import com.kidslauncher.mdm.timerules.pendingElsewhere
 import com.kidslauncher.mdm.timerules.requestState
 import kotlinx.serialization.json.JsonElement
@@ -96,5 +98,28 @@ class LoginAskTest {
         assertEquals(false, loginAsksOpen(on.copy(hosts = emptyList()), listOf("org.example.game")))
         assertEquals("Chrome ticked", false, loginAsksOpen(on, listOf(CHROME_PACKAGE)))
         assertEquals("unmanaged", false, loginAsksOpen(on, null))
+    }
+
+    /** Design 156 §15 (b): a login yes in its own words, named and unnamed - never screen time's "ga deg"/"mer"; the
+     * Kid Settings card asks for them. */
+    @Test
+    fun `a login yes has its own words`() {
+        assertEquals(GivenWords.LOGIN, givenWords(named = true, login = true))
+        assertEquals(GivenWords.LOGIN_UNNAMED, givenWords(named = false, login = true))
+        assertEquals(GivenWords.GIVEN, givenWords(named = true, login = false))
+        assertEquals(GivenWords.GIVEN_UNNAMED, givenWords(named = false, login = false))
+
+        fun string(file: String, name: String) =
+            Regex("""<string name="$name">([^<]*)</string>""").find(java.io.File(file).readText())!!.groupValues[1]
+        val nb = "src/main/res/values-nb/strings.xml"
+        val en = "src/main/res/values/strings.xml"
+        assertEquals("%1\$s åpnet innlogging i %2\$s", string(nb, "kid_login_given"))
+        assertEquals("Innlogging åpen i %1\$s", string(nb, "kid_login_given_unnamed"))
+        assertEquals("%1\$s opened login for %2\$s", string(en, "kid_login_given"))
+        assertEquals("Login open for %1\$s", string(en, "kid_login_given_unnamed"))
+        val card = java.io.File("src/main/java/com/kidslauncher/mdm/ui/kidsettings/LoginCardView.kt").readText()
+        assertTrue(card.contains("AnchorNotice.noteText(activity, now.note, login = true)"))
+        val notice = java.io.File("src/main/java/com/kidslauncher/mdm/server/AnchorNotice.kt").readText()
+        assertTrue(notice.contains("GivenWords.LOGIN_UNNAMED -> context.getString(R.string.kid_login_given_unnamed"))
     }
 }

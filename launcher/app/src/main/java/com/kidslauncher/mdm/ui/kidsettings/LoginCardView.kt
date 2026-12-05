@@ -54,7 +54,7 @@ class LoginCardView(private val activity: Activity, private val section: View, p
             return
         }
         section.visibility = View.VISIBLE
-        val note = AnchorNotice.noteText(activity, now.note)
+        val note = AnchorNotice.noteText(activity, now.note, login = true)
         when (card) {
             LoginCard.Ask -> {
                 showLine(null)

@@ -106,6 +106,20 @@ fun loginModeAllowed(
 /** D1: Chrome is hidden at a record's end only while the other record isn't open; the stub comes back only then. */
 fun chromeHiddenAtEnd(otherOpen: Boolean, lifted: Boolean): Boolean = !otherOpen && !lifted
 
+/**
+ * Design 156 §15, leftover (a): at the main process's start - before the first unlock too, where the records in
+ * credential-encrypted storage can't be read - Chrome is hidden when the device-protected marker names a process other
+ * than this one ([owner], "boot:pid:start"): every record is its own process's, so a window or mode an earlier process
+ * or boot let Chrome out for is over. [marker] `null`: none (Chrome never let out, or put back since); [unreadable]
+ * hides too (fail closed). [lifted]: a pause or the override has every app out (unreadable before the unlock: hidden).
+ */
+fun chromeHiddenAtStart(marker: String?, unreadable: Boolean, owner: String, lifted: Boolean): Boolean = when {
+    lifted -> false
+    unreadable -> true
+    marker == null -> false
+    else -> marker != owner
+}
+
 /** D13: the kiosk pins Play services for the mode's minutes only - the mode open, the kiosk's app block on (without it
  * the sheet starts in the caller's task, which lock task allows), no time-rule lock. */
 fun loginModePlayServicesPin(modeOpen: Boolean, blockActivityStart: Boolean, locked: Boolean): Boolean =

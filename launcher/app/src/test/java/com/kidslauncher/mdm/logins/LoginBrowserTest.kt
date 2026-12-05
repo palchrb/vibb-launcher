@@ -565,4 +565,38 @@ class LoginBrowserTest {
         assertTrue(loginChromeHidden(roleReady = true, windowOpen = false))
         assertFalse(loginChromeHidden(roleReady = true, windowOpen = true))
     }
+
+    /** Design 156 §15 (a): Chrome hidden at the main process's start - before the first unlock too - when the
+     * device-protected marker names another process or boot; the marker written before every unhide for a login, and
+     * cleared only once neither record is left. */
+    @Test
+    fun `Chrome left out by an earlier process or boot is hidden at the start`() {
+        val me = "7:1234:5000"
+        assertFalse("never let out", chromeHiddenAtStart(null, unreadable = false, owner = me, lifted = false))
+        assertFalse("this process's own", chromeHiddenAtStart(me, unreadable = false, owner = me, lifted = false))
+        assertTrue("an earlier boot", chromeHiddenAtStart("6:1234:5000", unreadable = false, owner = me, lifted = false))
+        assertTrue("an earlier process", chromeHiddenAtStart("7:999:4000", unreadable = false, owner = me, lifted = false))
+        assertTrue("the boot count unknown", chromeHiddenAtStart("-1:999:4000", unreadable = false, owner = me, lifted = false))
+        assertTrue("unreadable: fail closed", chromeHiddenAtStart(null, unreadable = true, owner = me, lifted = false))
+        assertFalse("a pause has every app out", chromeHiddenAtStart("6:1:1", unreadable = false, owner = me, lifted = true))
+
+        val src = listOf("src/main/java", "app/src/main/java").map { java.io.File(it) }.first { it.isDirectory }
+        val window = java.io.File(src, "com/kidslauncher/mdm/logins/LoginWindow.kt").readText()
+        // Device-protected storage, so it reads before the unlock; nothing but the owner token is kept there.
+        val prefs = window.substringAfter("private fun bootPrefs(").substringBefore("\n\n")
+        assertTrue(prefs.contains("createDeviceProtectedStorageContext()"))
+        assertEquals(1, Regex("""bootPrefs\(context\)\.edit\(\)\.putString\(""").findAll(window).count())
+        // Every unhide for a login comes after the marker, in the same expression.
+        val unhides = Regex("""setApplicationHidden\(admin\(context\), CHROME_PACKAGE, false\)""").findAll(window).toList()
+        assertEquals(2, unhides.size)
+        for (u in unhides) {
+            val before = window.substring(0, u.range.first).substringAfterLast("val ok = ")
+            assertTrue(before, before.startsWith("markChromeOutLocked(context) && try {"))
+        }
+        // Each record's removal settles the marker (mode open refused, mode end, window open refused, window end).
+        assertEquals(4, Regex("""settleChromeOutLocked\(context\)""").findAll(window).count())
+        // The start's hide first, under the lock, before the records' own checks.
+        val start = window.substringAfter("fun atProcessStart(").substringBefore("\n    }\n")
+        assertTrue(start.indexOf("synchronized(lock) { hideLeftOutLocked(app) }") in 0 until start.indexOf("modeCheck(app)"))
+    }
 }

@@ -11,6 +11,7 @@ import com.kidslauncher.mdm.timerules.ACTION_ASK_TIME
 import com.kidslauncher.mdm.timerules.AskNote
 import com.kidslauncher.mdm.timerules.AskPart
 import com.kidslauncher.mdm.timerules.BudgetUse
+import com.kidslauncher.mdm.timerules.GivenWords
 import com.kidslauncher.mdm.timerules.PLAIN_NOTICE
 import com.kidslauncher.mdm.timerules.RequestState
 import com.kidslauncher.mdm.timerules.TimeAskReceiver
@@ -19,6 +20,7 @@ import com.kidslauncher.mdm.timerules.TimePart
 import com.kidslauncher.mdm.timerules.TimePolicy
 import com.kidslauncher.mdm.timerules.TimeRequests
 import com.kidslauncher.mdm.timerules.TimeRulesRuntime
+import com.kidslauncher.mdm.timerules.givenWords
 import com.kidslauncher.mdm.timerules.timePart
 import com.kidslauncher.mdm.ui.ClockFormat
 import com.kidslauncher.mdm.ui.durationText
@@ -59,8 +61,9 @@ object AnchorNotice {
 
     /** The note line's words (design 100 §8.4, §14.3): "Spurt kl. 14:02 · venter på svar", "Pappa svarte nei kl.
      * 14:10", "Mamma ga deg 30 min" (D11: "Svaret ble nei kl. 14:10", "Du fikk 30 min mer" without a display name);
-     * `null` for none. The panel's note line, the plain notice's text and the time-rule screen's block. */
-    fun noteText(context: Context, note: AskNote): String? {
+     * `null` for none. The panel's note line, the plain notice's text and the time-rule screen's block. [login]: Kid
+     * Settings' login card - a yes in the login's own words ([givenWords], design 156 §15 (b)). */
+    fun noteText(context: Context, note: AskNote, login: Boolean = false): String? {
         // A time in a line of text: with AM/PM in 12 h ("Spurt kl. 7:35" alone is either half of the day; 2026-11-15).
         fun clock(atMs: Long) = ClockFormat.formatClock(context, atMs)
         fun minutes(m: Int) =
@@ -70,8 +73,12 @@ object AnchorNotice {
             is AskNote.Waiting -> context.getString(R.string.ask_note_waiting, clock(note.atMs))
             is AskNote.No -> note.by?.let { context.getString(R.string.ask_note_no, it, clock(note.atMs)) }
                 ?: context.getString(R.string.ask_note_no_unnamed, clock(note.atMs))
-            is AskNote.Given -> note.by?.let { context.getString(R.string.ask_note_given, it, minutes(note.minutes)) }
-                ?: context.getString(R.string.ask_note_given_unnamed, minutes(note.minutes))
+            is AskNote.Given -> when (givenWords(note.by != null, login)) {
+                GivenWords.GIVEN -> context.getString(R.string.ask_note_given, note.by.orEmpty(), minutes(note.minutes))
+                GivenWords.GIVEN_UNNAMED -> context.getString(R.string.ask_note_given_unnamed, minutes(note.minutes))
+                GivenWords.LOGIN -> context.getString(R.string.kid_login_given, note.by.orEmpty(), minutes(note.minutes))
+                GivenWords.LOGIN_UNNAMED -> context.getString(R.string.kid_login_given_unnamed, minutes(note.minutes))
+            }
             AskNote.None -> null
         }
     }

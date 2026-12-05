@@ -30,6 +30,10 @@ private const val KEY_REFUSED = "refused"
 /** Design 156 D1: the login mode's record ([ModeRecord]) and its spent grant ([ModeSpent]). */
 private const val KEY_MODE = "mode"
 private const val KEY_MODE_SPENT = "mode_spent"
+/** Design 156 §15 (a): device-protected, readable before the first unlock - the process that let Chrome out for a
+ * login ("boot:pid:start", nothing secret), while a record may still hold it. */
+private const val BOOT_PREFS = "login_window_boot"
+private const val KEY_CHROME_OUT = "chrome_out"
 const val ACTION_LOGIN_WINDOW_CHECK = "me.vibb.launcher.action.LOGIN_WINDOW_CHECK"
 const val ACTION_LOGIN_MODE_CHECK = "me.vibb.launcher.action.LOGIN_MODE_CHECK"
 
@@ -72,6 +76,62 @@ object LoginWindow {
 
     /** This main process: its pid and start, so a record of an earlier process is told apart. */
     fun processToken(): String = "${Process.myPid()}:${Process.getStartElapsedRealtime()}"
+
+    // --- design 156 §15 (a): Chrome out, known before the first unlock ---
+
+    private fun bootPrefs(context: Context) =
+        context.applicationContext.createDeviceProtectedStorageContext().getSharedPreferences(BOOT_PREFS, Context.MODE_PRIVATE)
+
+    private fun chromeOutOwner(): String = "${BootClock.bootCount()}:${processToken()}"
+
+    /** Under the lock, before every unhide for a login: this process named as the one Chrome is out for (`commit()`, so
+     * a reboot right after finds it). False when it couldn't be written - the unhide doesn't happen then. */
+    private fun markChromeOutLocked(context: Context): Boolean = try {
+        bootPrefs(context).edit().putString(KEY_CHROME_OUT, chromeOutOwner()).commit()
+    } catch (e: Exception) {
+        Log.w(LOG_TAG, "Couldn't mark Chrome out: ${e.javaClass.simpleName}")
+        false
+    }
+
+    /** Under the lock, after a record's removal: the marker goes once neither record is left (each end hid Chrome, or a
+     * pause kept every app out). */
+    private fun settleChromeOutLocked(context: Context) {
+        if (readRecord(context) != null || readMode(context) != null) return
+        try {
+            bootPrefs(context).edit().remove(KEY_CHROME_OUT).commit()
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "Couldn't clear the Chrome-out marker: ${e.javaClass.simpleName}")
+        }
+    }
+
+    /** At the main process's start, before anything can open a window ([chromeHiddenAtStart]): Chrome hidden when an
+     * earlier process or boot left it out - before the first unlock too (`LOCKED_BOOT_COMPLETED` starts the process).
+     * The marker goes once the hide holds; the records themselves end `stale` once they can be read. */
+    private fun hideLeftOutLocked(context: Context) {
+        var unreadable = false
+        val marker = try {
+            bootPrefs(context).getString(KEY_CHROME_OUT, null)
+        } catch (e: Exception) {
+            unreadable = true
+            null
+        }
+        if (!chromeHiddenAtStart(marker, unreadable, chromeOutOwner(), liftedNow())) return
+        val hidden = try {
+            dpm(context).setApplicationHidden(admin(context), CHROME_PACKAGE, true) ||
+                dpm(context).isApplicationHidden(admin(context), CHROME_PACKAGE)
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "Couldn't hide Chrome at the start: ${e.javaClass.simpleName}")
+            false
+        }
+        Log.i(LOG_TAG, "Chrome was left out for a login by an earlier process: hidden $hidden")
+        if (hidden && marker != null) {
+            try {
+                bootPrefs(context).edit().remove(KEY_CHROME_OUT).commit()
+            } catch (e: Exception) {
+                Log.w(LOG_TAG, "Couldn't clear the Chrome-out marker: ${e.javaClass.simpleName}")
+            }
+        }
+    }
 
     private fun readRecord(context: Context): WindowRecord? = try {
         prefs(context).getString(KEY_RECORD, null)?.let { ServerJson.decodeFromString(WindowRecord.serializer(), it) }
@@ -168,7 +228,8 @@ object LoginWindow {
                 is ModeStep.Open -> {
                     writeSpent(context, ModeSpent(step.record.grant, ended = false))
                     prefs(context).edit().putString(KEY_MODE, ServerJson.encodeToString(ModeRecord.serializer(), step.record)).commit()
-                    val ok = try {
+                    // §15 (a): the device-protected marker first, so a reboot finds Chrome out before the unlock.
+                    val ok = markChromeOutLocked(context) && try {
                         dpm(context).setApplicationHidden(admin(context), CHROME_PACKAGE, false) ||
                             !dpm(context).isApplicationHidden(admin(context), CHROME_PACKAGE)
                     } catch (e: Exception) {
@@ -181,6 +242,7 @@ object LoginWindow {
                     } else {
                         prefs(context).edit().remove(KEY_MODE).commit()
                         writeSpent(context, ModeSpent(step.record.grant, ended = true))
+                        settleChromeOutLocked(context)
                     }
                 }
             }
@@ -234,6 +296,7 @@ object LoginWindow {
                     Log.w(LOG_TAG, "Couldn't hide Chrome at the mode's end: ${e.javaClass.simpleName}")
                 }
             }
+            settleChromeOutLocked(context)
             why
         } ?: return false
         Log.i(LOG_TAG, "The login mode ended: $ended")
@@ -316,7 +379,8 @@ object LoginWindow {
             val existing = readRecord(context)
             val record = windowOpenRecord(existing, now, System.currentTimeMillis(), BootClock.bootCount(), processToken(), session)
             prefs(context).edit().putString(KEY_RECORD, ServerJson.encodeToString(WindowRecord.serializer(), record)).commit()
-            val ok = try {
+            // Design 156 §15 (a): the device-protected marker first, so a reboot finds Chrome out before the unlock.
+            val ok = markChromeOutLocked(context) && try {
                 dpm(context).setApplicationHidden(admin(context), CHROME_PACKAGE, false) ||
                     !dpm(context).isApplicationHidden(admin(context), CHROME_PACKAGE)
             } catch (e: Exception) {
@@ -325,7 +389,10 @@ object LoginWindow {
             }
             if (!ok) {
                 if (existing != null && record.openedElapsed == existing.openedElapsed) endOpen = true
-                else prefs(context).edit().remove(KEY_RECORD).commit()
+                else {
+                    prefs(context).edit().remove(KEY_RECORD).commit()
+                    settleChromeOutLocked(context)
+                }
             }
             // Rev 4: a new tab through the gate during the close grace keeps the window - under the lock, so a step
             // can't end the window on the old close grace between the record and here.
@@ -413,6 +480,7 @@ object LoginWindow {
                         Log.w(LOG_TAG, "Couldn't hide Chrome at the window's end: ${e.javaClass.simpleName}")
                     }
                 }
+                settleChromeOutLocked(context)
                 record to end
             }
         }
@@ -553,11 +621,18 @@ object LoginWindow {
         }
     }
 
-    /** At the main process's start (L5): a record of an earlier process or boot ends (`stale`), Chrome hidden. */
+    /** At the main process's start (L5): a record of an earlier process or boot ends (`stale`), Chrome hidden - and
+     * first, from the device-protected marker, Chrome hidden before the first unlock (design 156 §15 (a)). */
     fun atProcessStart(context: Context) {
         val app = context.applicationContext
         appContext = app
         worker.execute {
+            try {
+                // Design 156 §15 (a): first, and before the first unlock too - the records below can't be read then.
+                synchronized(lock) { hideLeftOutLocked(app) }
+            } catch (e: Exception) {
+                Log.w(LOG_TAG, "The start's Chrome check failed: ${e.javaClass.simpleName}")
+            }
             try {
                 if (synchronized(lock) { readRecord(app) } != null) check(app)
                 // Design 156 §5: a mode of an earlier process or boot ends `stale` here (never reopened: its grant is

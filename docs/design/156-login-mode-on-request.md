@@ -557,3 +557,13 @@ Server and launcher in one commit with their contracts. Where the build differs 
   server, and the kid's card hides an ask on its way or waiting while asks aren't open (L3); a login ask's "Nei" has its
   own security line `login_request_no` (L4); the card reloads after a load that raced it, a grant id at or below the
   spent one never opens, and "Åpne nå"'s saves land on an anchor the answer renders (nits).
+
+**The gate's two leftovers** (§6de, approved 2026-12-05, branch `login-leftovers`):
+- (a) Chrome stayed out ~4 s after the PIN unlock following a reboot mid-mode: the records are in CE storage. Now a
+  device-protected marker (the owner `boot:pid:start`) is written before each unhide for a login and cleared once neither
+  record is left; the main process's start (before the PIN, via `LOCKED_BOOT_COMPLETED`) hides Chrome for a marker of
+  another process or boot, or an unreadable one, unless a pause is readable (`chromeHiddenAtStart`). Covers the link
+  window too. No new API (DE storage and `setApplicationHidden` on 14-17 alike); the BFU hide is owed on the emulator.
+- (b) The login yes had screen time's words ("Du fikk 10 min mer", and named "Mamma ga deg 10 min"). The card's note now
+  takes `kid_login_given` / `kid_login_given_unnamed`: "Mamma åpnet innlogging i 10 min" / "Innlogging åpen i 10 min",
+  en "Mum opened login for 10 min" / "Login open for 10 min" (the card's "Innlogging"/"Åpen til" wording).
