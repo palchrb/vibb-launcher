@@ -941,7 +941,7 @@ class ZonePlanTest {
         assertTrue(sync.contains("fixMoving(if (fresh.hasSpeed()) fresh.speed else null, fresh.toQueued(), lastFreshQueued, intervalMs)"))
         // F-3: a fence crossing and a series' side change are motion; the 4 h count from the last
         // genuinely fresh own fix, stamped only with freshOwnFix.
-        assertTrue(Regex("""if \(verdict != FenceVerdict\.CROSSING\) return[\s\S]{0,300}MotionGate\.markMoved\(\)""").containsMatchIn(source("zones/ZoneWatch.kt")))
+        assertTrue(Regex("""if \(verdict != FenceVerdict\.CROSSING\) return[\s\S]{0,500}MotionGate\.markMoved\(stillFence = still\)""").containsMatchIn(source("zones/ZoneWatch.kt")))
         assertTrue(Regex("""MotionGate\.markMoved\(\)\s+LocateCommands\.promoteKept\(context\)""").containsMatchIn(seriesSource))
         assertTrue(seriesSource.contains("if (fresh) ZoneWatch.stampFreshFix(context, fix)"))
         // Design 125 M2: a learned fix from the 2-min fallback and a renewed vouch are no fresh fix.

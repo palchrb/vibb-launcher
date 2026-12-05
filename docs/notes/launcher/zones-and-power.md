@@ -369,17 +369,21 @@ Moved from launcher/CLAUDE.md on 2026-11-01.
   `STILL_REARM_SLACK_MS` (60 s, the zones' series) keeps the fire's time, a later arm or one after a disarm starts it at
   the arm - so **a phone without zones**, whose trigger waits for the next sync after a fire, shows that sync (about
   the first fix after the fire, 22:54 in the owner's evening), not the fire (22:26); a mark (a crossing, a side
-  change, Off) sets it; a fresh fix on the move, or a scan mismatch, leaves the next fresh fix at rest to start it,
-  through any fires and arms before it; every other fresh fix of ours (the sync's and the series'), whatever the gate
-  said (code QA H1/H2/M1), starts it at the fix when the gate had no trusted sensor (none, or distrusted by D7) or the
-  fix isn't at the last fresh fix's place (`placeAgainst`: further than both real accuracies and 200 m is apart, a
-  missing accuracy or no previous fix is unknown - both count as elsewhere), and keeps it at the same place - the
-  owner's evening, all at home, keeps 22:26. A new process keeps a watching origin a report read within
-  `STILL_RESTART_GAP_MAX_MS` (45 min: the backstop's 30 and Doze) until the first fresh fix, which keeps it at the same
-  place and else starts it; after a longer gap the next arm starts it. The report sends its age as
-  `zone_watch.still_since_age_ms` only beside `still: true` and only while nothing waits (`StillOrigin.reportedAgeMs`);
-  the server reads it on its own clock and takes the earlier of it and the fix's time, never before a stored fix that
-  lies apart (`docs/notes/server/zones.md`), the contract `contracts/core/zone_status_report.json`.
+  change, Off) sets it - but a fence crossing while `still` (`stillSinceRegistration`; the owner's Jelly, 2026-12-05:
+  a stray network fix's exit at 04:04 while the phone lay at home, and Locate said "Hasn't moved since 04:04" all day)
+  only leaves the next fresh fix to decide, as after a restart (`StillOrigin.crossed`; the series, the crossing's
+  fixes and the flags as any crossing's); a fresh fix on the move, or a scan mismatch, leaves the next fresh fix at
+  rest to start it, through any fires and arms before it; every other fresh fix of ours (the sync's and the series'),
+  whatever the gate said (code QA H1/H2/M1), starts it at the fix when the gate had no trusted sensor (none, or
+  distrusted by D7) or the fix isn't at the last fresh fix's place (`placeAgainst`: further than both real accuracies
+  and 200 m is apart, a missing accuracy or no previous fix is unknown - both count as elsewhere), and keeps it at the
+  same place - the owner's evening, all at home, keeps 22:26. A new process keeps a watching origin a report read
+  within `STILL_RESTART_GAP_MAX_MS` (45 min: the backstop's 30 and Doze) until the first fresh fix, which keeps it at
+  the same place and else starts it (a crossing's wait the same); after a longer gap the next arm starts it. The
+  report sends its age as `zone_watch.still_since_age_ms` only beside `still: true` and only while nothing waits
+  (`StillOrigin.reportedAgeMs`); the server reads it on its own clock and takes the earlier of it and the fix's time,
+  never before a stored fix that lies apart (`docs/notes/server/zones.md`), the contract
+  `contracts/core/zone_status_report.json`.
 - **Unchanged**: `locate`, the low-battery fix, crossings, P-L3's age limit (a `still` re-send has none), no new
   report field but `still_since_age_ms` (above). The server takes a `still` re-send of any age (2026-11-25, `docs/notes/server/zones.md`:
   `intake` stamps the row's `resent_at`; the fix's age is bounded only by `MAX_FIX_AGE_MS`, 400 days), so the amended
