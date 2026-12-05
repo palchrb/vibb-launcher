@@ -3,10 +3,12 @@ package com.kidslauncher.mdm.logins
 import com.kidslauncher.mdm.server.ServerJson
 import com.kidslauncher.mdm.timerules.AskSource
 import com.kidslauncher.mdm.timerules.AskStep
+import com.kidslauncher.mdm.timerules.GivenWords
 import com.kidslauncher.mdm.timerules.RequestState
 import com.kidslauncher.mdm.timerules.TimePolicy
 import com.kidslauncher.mdm.timerules.TimeRequestCount
 import com.kidslauncher.mdm.timerules.TimeRequestRecord
+import com.kidslauncher.mdm.timerules.givenWords
 import com.kidslauncher.mdm.timerules.pendingElsewhere
 import com.kidslauncher.mdm.timerules.requestState
 import kotlinx.serialization.json.JsonElement
@@ -96,5 +98,26 @@ class LoginAskTest {
         assertEquals(false, loginAsksOpen(on.copy(hosts = emptyList()), listOf("org.example.game")))
         assertEquals("Chrome ticked", false, loginAsksOpen(on, listOf(CHROME_PACKAGE)))
         assertEquals("unmanaged", false, loginAsksOpen(on, null))
+    }
+
+    /** Design 156 §15 (b): a login yes in its own words, named and unnamed - never screen time's "ga deg"/"mer", and
+     * true both while the grant waits and after the mode ended; the Kid Settings card asks for them. */
+    @Test
+    fun `a login yes has its own words`() {
+        assertEquals(GivenWords.LOGIN, givenWords(named = true, login = true))
+        assertEquals(GivenWords.LOGIN_UNNAMED, givenWords(named = false, login = true))
+        assertEquals(GivenWords.GIVEN, givenWords(named = true, login = false))
+        assertEquals(GivenWords.GIVEN_UNNAMED, givenWords(named = false, login = false))
+
+        val root = listOf("src/main", "app/src/main").map { java.io.File(it) }.first { it.isDirectory }
+        fun string(locale: String, name: String) = Regex("""<string name="$name">([^<]*)</string>""")
+            .find(java.io.File(root, "res/$locale/strings.xml").readText())!!.groupValues[1]
+        assertEquals("%1\$s sa ja til innlogging i %2\$s", string("values-nb", "kid_login_given"))
+        assertEquals("Du fikk innlogging i %1\$s", string("values-nb", "kid_login_given_unnamed"))
+        assertEquals("%1\$s said yes to login for %2\$s", string("values", "kid_login_given"))
+        assertEquals("You got login for %1\$s", string("values", "kid_login_given_unnamed"))
+        // Only the login card asks for the login's words.
+        val card = java.io.File(root, "java/com/kidslauncher/mdm/ui/kidsettings/LoginCardView.kt").readText()
+        assertTrue(card.contains("login = true"))
     }
 }
