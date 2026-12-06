@@ -5242,3 +5242,51 @@ Seen, not findings:
 
 Each emulator was shut down (`sync`, `emu kill`) right after its last row (14 at 23:16:40, 16 at 23:51:16 UTC), the lock
 released, the server and the page server stopped, and the AVD copies, the cargo target dir and the worktree deleted.
+
+## 6df. Design 156's two leftovers: Chrome hidden before the unlock, the login yes's words (N1-N3, M9) - run 2026-12-06
+
+`main` at `daa431f6e` (the merged `login-leftovers`, `00d26977c` + its code QA `1e604f2dc`). With the owner's OK, one
+emulator at a time on port 5556 under `/home/palchrb/heavy.lock`: a wiped copy of `compat34` (Android 14, google_apis;
+07:02-07:24 UTC) and of `jelly36` (Android 16, Play image, `-feature -Vulkan`; 07:25-07:48), the rest of the rig as
+§6de (`wm density 240`, nb with English removed, the clock in UTC, the debug launcher, §4's adb lines, a typed code on
+the debug server with `--features emulator_keys`, the setup flow skipped, kiosk `LOCKED`, the Child PIN as Android's
+PIN, the login role on with one listed site). No probe app or test pages. Chrome's state read from `dumpsys package
+com.android.chrome` (`User 0: ... hidden=`), the marker from `run-as` on `shared_prefs/login_window_boot.xml` in
+`/data/user_de/0`, decisions from logcat (`LoginWindow`, `AppEnforcer`), the report's `login_browser.mode_spent` from
+the server's database. After each `adb reboot` a host loop sampled every ~0.55 s: uptime, `sys.boot_completed`,
+`sys.user.0.ce_available` and Chrome's `hidden`. The gate's PWA user had English as its language, so the row reads
+"Open now" / "Open until" (the nb "Åpne nå" / "Åpen til"). Android 17 not run (no API 37 image).
+
+| # | In short |
+|---|---|
+| N1 | The PWA's "Open now", then a clean `adb reboot` 60 s in: Chrome hidden before the unlock; after it `stale`, Chrome stays hidden, the row "Open now" once the report says ended |
+| N2 | A mode open, syncs forced (`app-updates` off/on) in the marker's own process: Chrome stays out for the mode's time |
+| N3 | The card's note after a yes: no parent display name -> "Du fikk innlogging i 10 min"; the name "Forelder" -> "Forelder sa ja til innlogging i 10 min" |
+| M9 | §6de's M9 again, through the kid's ask and a yes (the named N3 case rides on it) |
+
+### Results, run 2026-12-06
+
+**Every row passes on Android 14 and 16; no finding above a nit.** No crash or ANR of Vibb One across the four
+reboots (logcat `FATAL`, `dumpsys dropbox`); the main process came up on `LOCKED_BOOT_COMPLETED` each time.
+
+| Row | Android 14 | Android 16 |
+|---|---|---|
+| N1 | **Pass**: open 0.2 s after the save, Chrome `hidden=false`, the marker `1:<pid>:<start>`; reboot at 60 s. `LOCKED_BOOT_COMPLETED` 07:08:25.83, the main process 26.04 (`BootCallReceiver`), `Chrome was left out for a login by an earlier process: hidden true` 26.40 (0.58 s after); the first sample with `sys.boot_completed=1` (26.8) already read `hidden=true`, `ce_available` unset. Hidden at every read until the PIN's Enter 34 s later; `ended: stale` 2.9 s after Enter; Chrome hidden, the stub on, the role Vibb One's; `mode_spent` ended in the next report (16 s), the row "Open now" | **Pass**: `LOCKED_BOOT_COMPLETED` 07:31:45.04, the hide 45.92 (0.88 s after); `sys.boot_completed=1` first read at 45.76 with `hidden=false`, `hidden=true` from 46.93 on (the next samples); hidden at every read until Enter 25 s later; `stale` 6.6 s after Enter, Chrome hidden; report and row as on 14 |
+| N2 | **Pass**: the marker `2:<pid>:<start>` named the process `LOCKED_BOOT_COMPLETED` had started (it lived on past the unlock); two `Apply(fresh)` syncs 5 s and 17 s in: Chrome `hidden=false` after each, the marker unchanged, the mode open. In N3's 10-minute mode two more syncs 1-2 min in, Chrome read every 9 s: `hidden=false` throughout, `hidden=true` at the `timeout`. "End" -> `revoked`, Chrome hidden, the marker gone (the file left empty) | **Pass**, the same (four syncs, `hidden=false` until the `timeout` at 07:48:00.8) |
+| N3 | **Pass**: no display name: the ask -> "Spurt kl. 07:11 · venter på svar", the yes -> "Åpen til 07:21", the `timeout` -> **"Du fikk innlogging i 10 min"** + "Spør igjen". The name "Forelder" (`/account/name`), the ask and yes, the mode ended `stale` by M9's reboot -> **"Forelder sa ja til innlogging i 10 min"** + "Spør igjen" | **Pass**, the same two lines (named after M9's `stale`, unnamed after a `timeout`); screenshots of both cards kept outside the repo |
+| M9 | **Pass**: the kid's ask, a yes, `adb reboot` 60 s in: the hide 0.84 s after `LOCKED_BOOT_COMPLETED`, `hidden=true` from the sample after the first `sys.boot_completed=1`; Enter 31 s later, `stale` 2.3 s after it, never reopened; `mode_spent` ended in the first report, the row "Open now" | **Pass**: the hide 1.17 s after `LOCKED_BOOT_COMPLETED`; Enter 27 s later, `stale` 8.9 s after it; the rest the same |
+
+Seen, not findings:
+- §6de's M9 gap is closed: Chrome is hidden 0.6-1.2 s after `LOCKED_BOOT_COMPLETED`, 25-34 s before the PIN here, where
+  §6de read `hidden=false` until 3.7-4.1 s after the unlock. The records still end `stale` in the first apply after the
+  unlock (2.3-8.9 s; slower on 16, the debug build's first apply). Chrome was read hidden before Enter and at every read
+  after the `stale`, with no `LoginWindow`/`LinkGate` line or unhide between; the unlock itself wasn't sampled
+  continuously.
+- **Copy (nit):** the named line wraps as "... i 10 / min" at the phone's width (on both images); the minutes and
+  their unit are joined by a plain space (`launcher/app/src/main/java/com/kidslauncher/mdm/ui/TimeLockModel.kt:52`,
+  `durationText`, shared with screen time's lines). A no-break space there keeps "10 min" together: a one-line fix.
+- Google's `com.google.android.settings.intelligence` crashed (NPE on `IndexHandlerThread`) 9-14 s after each unlock
+  on both images: Google's settings search, not Vibb One.
+
+Each emulator was shut down (`sync`, `emu kill`) right after its last row (14 at 07:24:32, 16 at 07:48:29 UTC), the lock
+released, the server stopped, and the AVD copies, the cargo target dir and the worktree deleted.
