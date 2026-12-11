@@ -122,6 +122,8 @@
     <string name="renderer_spotify_no_listening_time">Lydboka trenger lyttetid</string>
     <string name="cant_play_now">Kan ikke spilles nå</string>
     <string name="cant_play_ask_adult">Spør en voksen om hjelp</string>
+    <!-- Spotify's icon in the player (26c §7.3): the brand's name, read by TalkBack only. -->
+    <string name="player_spotify_icon">Spotify</string>
 
     <!-- Liste -->
     <string name="back_player">Tilbake til avspilling</string>

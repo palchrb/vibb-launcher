@@ -182,9 +182,15 @@ Moved from music/CLAUDE.md on 2026-11-01.
   under the title, "Liste" shows nothing in the offline summary's place (a context: "Musikk · rekkefølgen velges for
   deg"), and the web player's lines are plain ("Trenger Wi-Fi", "Trenger internett", "Ikke tilgjengelig nå", "Spør en
   voksen", "Virker ikke på telefonen", "Spilles et annet sted", "Stoppet - trykk spill"; the cover's notice: "Kan ikke
-  spilles nå", "Spør en voksen om hjelp"). This is a stated deviation
-  from Spotify's Developer Policy II (attribution where its content is shown; 26c §7.3): the attribution is the parent's
-  PWA's only. Don't add the word, a logo or a source line back without the user.
+  spilles nå", "Spør en voksen om hjelp"). **The one exception** (the owner, 2026-12-10: "Det kunne jo sett fint ut i
+  appen det", placement "foran tittel"): Spotify's white icon, 21 dp with 11 dp clear space, not a button, before the
+  player's title while that title is a Spotify item's (`showsSpotifyIcon`, a favourites page's own entry decides;
+  `PlayerTitle` in `ui/PlayerScreen.kt`); its description "Spotify" (`player_spotify_icon`, the same word in nb) is the
+  one string that names the source, read by TalkBack only. `SourceScanTest` allows exactly that string and pins the
+  drawable and the string to `PlayerTitle`. The rest stays a stated deviation from Spotify's Developer Policy
+  (attribution where its content is shown, II.4.1; the link back, II.4.2; 26c §7.3): tiles, hints, the list, the
+  now-playing bar, the notification and Home's card name no source. Don't add the word, another logo or a source line
+  back without the user.
 - **The web player in its own process** (design 120 option B, revision 2, 2026-11-20): `SpotifyWebService` in `:web`
   (not exported, bound only) holds the one `SpotifyWebHost`, **one page per process**. The renderer's host is
   `RemoteSpotifyHost`, over a private AIDL in `src/main/aidl/me/vibb/music/spotify/web/` (not the launcher bridge).

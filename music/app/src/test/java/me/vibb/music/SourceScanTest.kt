@@ -2,6 +2,8 @@ package me.vibb.music
 
 import me.vibb.music.Fixtures.moduleFile
 import me.vibb.music.ui.MusicGlyphs
+import me.vibb.music.ui.PLAYER_SPOTIFY_CLEAR_DP
+import me.vibb.music.ui.PLAYER_SPOTIFY_ICON_DP
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -511,12 +513,17 @@ class SourceScanTest {
      * Design 26c step 8 (the user's decision, 2026-10-14): the kid's app shows no trace of Spotify - a Spotify entry is
      * a tile like NRK, RSS, Storytel or own files. No string in either language says "Spotify" (the names of the
      * strings may: they are code), no screen spells it, and the kind is the content's: "Musikk" or "Podkast".
+     * One exception since 2026-12-10 (the owner; Spotify's attribution, design 26c §7.3): Spotify's icon before a
+     * Spotify item's title in the player, its description "Spotify" for TalkBack only - the next test.
      */
     @Test
     fun `step 8 - no kid-facing string or screen names Spotify`() {
         for (path in listOf("src/main/res/values/strings.xml", "src/main/res/values-nb/strings.xml")) {
             val values = strings(path)
-            for ((name, text) in values) assertFalse("$path: $name = $text", text.contains("spotify", ignoreCase = true))
+            for ((name, text) in values) {
+                if (name == "player_spotify_icon" && text == "Spotify") continue
+                assertFalse("$path: $name = $text", text.contains("spotify", ignoreCase = true))
+            }
             assertFalse("$path: no kind_spotify", "kind_spotify" in values)
         }
         assertEquals("Musikk", strings("src/main/res/values-nb/strings.xml")["kind_music"])
@@ -583,6 +590,30 @@ class SourceScanTest {
         assertTrue(renderer.contains("contextName = a?.entry?.name?.takeIf { contextUri != null }"))
         // the live title the service reports is that session title, else the item's
         assertTrue(service.contains("val title = live ?: item?.title"))
+    }
+
+    /**
+     * The one exception to step 8 (the owner, 2026-12-10; design 26c §7.3): Spotify's icon, only in the player before
+     * the title, only for a Spotify item ([showsSpotifyIcon]), not a button. Its drawable and its description are
+     * named in PlayerTitle alone - no tile, hint, list, bar or notification shows it.
+     */
+    @Test
+    fun `Spotify's icon is the player title's alone`() {
+        for (res in listOf("R.drawable.player_spotify_icon", "R.string.player_spotify_icon")) {
+            val users = sources("src/main/java").filter { code(it).contains(res) }
+            assertEquals(res, listOf("PlayerScreen.kt"), users.map { it.name })
+            assertEquals(res, 1, Regex(Regex.escape(res)).findAll(code(users.single())).count())
+        }
+        val title = code(moduleFile("src/main/java/me/vibb/music/ui/PlayerScreen.kt")).substringAfter("private fun PlayerTitle(").substringBefore("\n}\n")
+        assertTrue(title.contains("if (spotify) {"))
+        assertFalse("not a button", title.contains("button(") || title.contains("clickable"))
+        assertTrue(code(moduleFile("src/main/java/me/vibb/music/ui/PlayerScreen.kt")).contains("PlayerTitle(if (item == now.item) now.itemTitle else item.title, showsSpotifyIcon(now, item))"))
+        assertTrue(code(moduleFile("src/main/java/me/vibb/music/ui/UiModel.kt")).contains("fun showsSpotifyIcon(now: NowView, item: PlayItem): Boolean = isSpotify(now.entryOf(item))"))
+        val icon = moduleFile("src/main/res/drawable/player_spotify_icon.xml").readText()
+        assertTrue("the white icon (the Branding Guidelines: white on a dark ground)", icon.contains("android:fillColor=\"#FFFFFFFF\""))
+        assertTrue("21 dp, never smaller", icon.contains("android:width=\"21dp\"") && icon.contains("android:height=\"21dp\""))
+        assertEquals(21, PLAYER_SPOTIFY_ICON_DP)
+        assertTrue("the clear space is half the icon's height", PLAYER_SPOTIFY_CLEAR_DP * 2 >= PLAYER_SPOTIFY_ICON_DP)
     }
 
     /**

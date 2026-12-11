@@ -295,4 +295,19 @@ class UiModelTest {
         assertTrue(library.contains("if (showsPlayMark(e)) {"))
         assertFalse("its own condition, not the progress", library.substringAfter("private fun CoverBadges(").contains("if (e.progress != null)"))
     }
+
+    @Test
+    fun `26c 7_3 - Spotify's icon before the title only for a Spotify item - in a favourites queue each page's own`() {
+        val track = me.vibb.music.model.PlayItem(6, "t1", "Song t1", null, false, 180_000)
+        val episode = me.vibb.music.model.PlayItem(2, "e1", "Episode e1", "https://example.org/e1.mp3", false, null)
+        fun view(entry: Entry, queue: List<me.vibb.music.model.PlayItem>, favourites: Boolean = false) = NowView(
+            entry, null, queue, 0, live = true, playing = true, storedPosMs = 0, durationMs = null, shuffled = false,
+            favourites = favourites, entries = mapOf(list.id to list, feed.id to feed),
+        )
+        assertTrue(showsSpotifyIcon(view(list, listOf(track)), track))
+        assertFalse(showsSpotifyIcon(view(feed, listOf(episode)), episode))
+        val mixed = view(list, listOf(track, episode), favourites = true)
+        assertTrue(showsSpotifyIcon(mixed, track))
+        assertFalse("the RSS page of a queue that plays Spotify", showsSpotifyIcon(mixed, episode))
+    }
 }
