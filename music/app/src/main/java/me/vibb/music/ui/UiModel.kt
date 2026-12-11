@@ -477,6 +477,13 @@ private fun countedKeys(snap: Snapshot, now: NowView): List<String> = countedOrd
  */
 fun showsNumber(now: NowView): Boolean = !isSpotifyContext(now.entry)
 
+/**
+ * Whether the player shows Spotify's icon before [item]'s title (Spotify's Developer Policy II.4.1 and II.5, design
+ * 26c §7.3; the owner's pick of 2026-12-10): only for an item of a Spotify entry - in a favourites queue each page's
+ * own entry decides. The one trace of the source on the kid's screens: tiles, hints, lists and the bars stay without it.
+ */
+fun showsSpotifyIcon(now: NowView, item: PlayItem): Boolean = isSpotify(now.entryOf(item))
+
 /** Equal dots: at most [max] shown, a window that keeps the current one in view. */
 fun dotWindow(n: Int, current: Int, max: Int = 20): IntRange {
     if (n <= max) return 0 until n

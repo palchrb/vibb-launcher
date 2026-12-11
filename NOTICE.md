@@ -269,6 +269,12 @@ and its notice in [`music/app/src/main/assets/licenses/MIT-vibb.txt`](music/app/
 cover these too. Spotify's Web Playback SDK (`https://sdk.scdn.co/spotify-player.js`) is not in this repository or
 any APK: the music app's page loads it from Spotify at run time, under Spotify's Developer Terms.
 
+The Spotify Icon (`music/app/src/main/res/drawable/player_spotify_icon.xml`, the path of Spotify's white primary logo
+icon from the Design & Branding page of Spotify for Developers, unmodified but for the vector's crop) is a trademark of
+Spotify AB. It is not covered by the GPL-3.0 (or later) or any other licence in this repository: it is used under
+Spotify's Developer Terms (III.1.4, the Spotify Marks) and its Branding Guidelines, only to attribute Spotify's content
+in the music app's player (design 26c §7.3). Anyone who forks this code needs Spotify's terms for it, not ours.
+
 Spotify on a Sonos room (design 54) reimplements in Kotlin, under the GPL-3.0 (or later), parts of
 [SoCo](https://github.com/SoCo/SoCo) (the Python Sonos library vibb's Sonos sidecar uses): the ShareLink plugin's share
 types and its `AddURIToQueue` request and metadata template (`soco/plugins/sharelink.py`), and `play_from_queue`,

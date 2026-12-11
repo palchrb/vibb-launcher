@@ -7,6 +7,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.layout.Arrangement
@@ -50,6 +51,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.text.BasicText
@@ -92,7 +94,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
  * says why it isn't playing what we sent it ([rendererState], design 26a §5.2, 26c §5.8); nothing acts on it but the
  * kid. When the item can't play ([cantPlayNotice], 2026-11-09, mockup D) the cover is greyed with the notice on it in
  * the line's place, every button where it was, play greyed only when a tap can't help. No source is named: a Spotify
- * entry's player looks like any other's (design 26c §4.3, step 8).
+ * entry's player looks like any other's (design 26c §4.3, step 8) but for Spotify's icon before the title (Spotify's
+ * attribution, 26c §7.3, the owner 2026-12-10: [PlayerTitle]).
  */
 @Composable
 fun PlayerScreen(
@@ -172,7 +175,7 @@ fun PlayerScreen(
             Crossfade(pageKey(shown), animationSpec = tween(if (animationsOn()) 200 else 0), label = "item") { key ->
                 val item = now.queue.firstOrNull { pageKey(it) == key } ?: shown
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(PLAYER_NUMBER_GAP_DP.dp)) {
-                    Line(if (item == now.item) now.itemTitle else item.title, 20, 800, Palette.white, Modifier.basicMarquee(iterations = Int.MAX_VALUE))
+                    PlayerTitle(if (item == now.item) now.itemTitle else item.title, showsSpotifyIcon(now, item))
                     // design r12 §3.2: "Favoritt N av M" over a favourites queue
                     val numberText = if (now.favourites) R.string.favourite_of else when (kindOf(now.entry)) {
                         Kind.OWN -> R.string.track_of
@@ -299,6 +302,28 @@ const val PLAYER_HEART_GLYPH_DP = 22
  * leaves); on a tall one the group's centring does.
  */
 const val PLAYER_NUMBER_GAP_DP = 8
+
+/**
+ * Spotify's icon before a Spotify item's title (design 26c §7.3, the owner's pick of 2026-12-10): the Branding
+ * Guidelines' smallest digital icon, 21 px (21 dp is never less), and its clear space, half its height, rounded up.
+ */
+const val PLAYER_SPOTIFY_ICON_DP = 21
+const val PLAYER_SPOTIFY_CLEAR_DP = 11
+
+/**
+ * The item's title, 20/800 white, scrolling when long; [spotify]: Spotify's white icon before it, centred on the line
+ * with its clear space, not a button ([showsSpotifyIcon]). The pair is centred; a long title scrolls in what is left.
+ */
+@Composable
+private fun PlayerTitle(title: String, spotify: Boolean) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        if (spotify) {
+            Image(painterResource(R.drawable.player_spotify_icon), stringResource(R.string.player_spotify_icon), Modifier.requiredSize(PLAYER_SPOTIFY_ICON_DP.dp))
+            Spacer(Modifier.width(PLAYER_SPOTIFY_CLEAR_DP.dp))
+        }
+        Line(title, 20, 800, Palette.white, Modifier.weight(1f, fill = false).basicMarquee(iterations = Int.MAX_VALUE))
+    }
+}
 
 /** The skip glyph (dp), its number's fixed size and how far below the button's centre the ring's centre is (dp). */
 const val SKIP_GLYPH_DP = 20

@@ -126,6 +126,10 @@
          account's refusal gets these two lines; the other reasons take their line above as the title. -->
     <string name="cant_play_now">Can\'t play now</string>
     <string name="cant_play_ask_adult">Ask a grown-up for help</string>
+    <!-- The icon before a Spotify item's title in the player (Spotify's attribution, design 26c §7.3; the owner,
+         2026-12-10): never shown as text, only TalkBack reads it. The brand's name, the same in nb. The one string that
+         names the source (SourceScanTest). -->
+    <string name="player_spotify_icon">Spotify</string>
 
     <!-- List -->
     <string name="back_player">Back to the player</string>
