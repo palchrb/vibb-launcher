@@ -103,6 +103,15 @@ class Store private constructor(context: Context) {
         get() = Bridge.config(app).takeIf { it.managed }?.downloadMobileData ?: unmanagedSwitch(RestrictionKeys.DOWNLOAD_MOBILE_DATA)
         set(value) = prefs.edit().putBoolean(RestrictionKeys.DOWNLOAD_MOBILE_DATA, value).apply()
 
+    /**
+     * The Storytel account's state as the last sync read it (`StorytelAccount.state()`: `none`, `refused` or `ok`; design
+     * 158 D17): the tiles and the queue dim a book without a copy while it can't be minted. The sync writes it where it
+     * reads the state for the report, so the UI never opens the managed config for it; "ok" until a sync has run.
+     */
+    var storytelState: String
+        get() = prefs.getString(STORYTEL_STATE, null) ?: "ok"
+        set(value) = prefs.edit().putString(STORYTEL_STATE, value).apply()
+
     /** The parent's music storage limit in GB, null = none (design 30 §1.8). Read live like [streamMobileData];
      * unmanaged, the debug feed's (0 = none), else 2 GB. */
     var storageLimitGb: Int?
@@ -344,6 +353,9 @@ class Store private constructor(context: Context) {
 
     companion object {
         @Volatile private var instance: Store? = null
+
+        /** [storytelState]'s pref (design 158 D17). */
+        private const val STORYTEL_STATE = "storytel_state"
 
         fun get(context: Context): Store = instance ?: synchronized(this) {
             instance ?: Store(context).also { instance = it }

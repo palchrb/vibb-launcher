@@ -240,12 +240,12 @@ class OfflineTest {
     }
 
     @Test
-    fun `the first N books keep their copies, the bookmark and the next too, and a finished book beyond them goes`() {
+    fun `the books from the bookmark keep their copies (design 158 D14), and a finished book before them goes`() {
         val e = series(cache = 1)
         val rows = books.map { book(7, it) }
         val snap = snapshot(library(listOf(e)), items(7, books, gone = books.toSet()), downloads = rows, bookmarks = mapOf("e7" to ("222" to 60_000L)))
-        // kept: 111 (the first), 222 (the bookmark), 333 (the next); with the bookmark on 111 only 111 and 222
-        assertTrue(plan(snap, rows).prune.isEmpty())
+        // kept: 222 (the bookmark) and 333 (the next); 111, heard, goes - it streams if heard again
+        assertEquals(listOf("111"), plan(snap, rows).prune.map { it.itemKey })
         val early = snapshot(library(listOf(e)), items(7, books, gone = books.toSet()), downloads = rows, bookmarks = mapOf("e7" to ("111" to 60_000L)))
         assertEquals(listOf("333"), plan(early, rows).prune.map { it.itemKey })
     }
@@ -537,4 +537,15 @@ class OfflineTest {
         assertEquals(true, showRowDownloadMark(true, null))
         assertEquals(false, showRowDownloadMark(false, OfflineSummary.Some(1, 2)))
     }
+
+    @Test
+    fun `d158 D24 - a held Storytel book downloads while it streams, a held RSS item still waits`() {
+        val e = series(cache = 1)
+        val snap = snapshot(library(listOf(e, entry(1))), items(7, books, gone = books.toSet()) + items(1, listOf("k1")), bookmarks = mapOf("e7" to ("111" to 0L)))
+        val held = setOf(ItemRef(7, "111"), ItemRef(7, "222"), ItemRef(1, "k1"))
+        val wanted = plan(snap, held = held).wanted.map { it.entry.id to it.item.key }
+        assertEquals("the streamed book and the next download meanwhile", listOf(7L to "111", 7L to "222"), wanted.filter { it.first == 7L })
+        assertFalse("RSS's ThroughSink holds the lock: skipped", 1L to "k1" in wanted)
+    }
+
 }

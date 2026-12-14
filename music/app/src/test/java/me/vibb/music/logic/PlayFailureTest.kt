@@ -70,6 +70,29 @@ class PlayFailureTest {
     }
 
     @Test
+    fun `d158 D18 D21 - a Storytel book pauses in place unless the book itself can't play (QA M5)`() {
+        for (code in listOf("network", "http_503", "http_408", "http_429", STORYTEL_LOGIN, STORYTEL_ACCOUNT)) {
+            assertTrue(code, storytelPausesInPlace(code, gated = false))
+        }
+        assertTrue("the gate", storytelPausesInPlace("network", gated = true))
+        for (code in listOf("no_audio", "http_403", "http_401", "http_404", "http_410", "http_451")) {
+            assertFalse("$code moves on", storytelPausesInPlace(code, gated = false))
+        }
+        assertFalse("no item error for the gate", storytelRecordsError("network", gated = true))
+        assertFalse("nor the account", storytelRecordsError(STORYTEL_ACCOUNT, gated = false))
+        assertFalse("nor the JWT", storytelRecordsError(STORYTEL_LOGIN, gated = false))
+        assertTrue(storytelRecordsError("http_503", gated = false))
+        assertTrue(storytelRecordsError("no_audio", gated = false))
+        assertEquals(Message.NOT_DOWNLOADED, storytelFailureMessage("network", gated = true))
+        assertEquals(Message.NO_NETWORK, storytelFailureMessage("http_503", gated = false))
+        assertEquals(Message.NO_NETWORK, storytelFailureMessage(STORYTEL_LOGIN, gated = false))
+        assertEquals(Message.CANT_PLAY, storytelFailureMessage("no_audio", gated = false))
+        assertEquals(Message.CANT_PLAY, storytelFailureMessage(STORYTEL_ACCOUNT, gated = false))
+        // RSS is unchanged: `onError` moves on (these rules are Storytel's alone)
+        assertEquals(Message.CANT_PLAY, failureMessage(offline = false, noNetwork = false))
+    }
+
+    @Test
     fun `d152 AM-122 a room that didn't answer - a refused or unrouted connect or a timeout - never a speaker that answered`() {
         assertTrue(roomUnreachable(SpeakerUnreachable("ConnectException: refused", java.net.ConnectException("refused"))))
         assertTrue(roomUnreachable(SpeakerUnreachable("no route", java.net.NoRouteToHostException("no route"))))

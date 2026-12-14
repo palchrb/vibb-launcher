@@ -50,7 +50,7 @@ class StorytelRulesTest {
         """{"id":$id,"key":"k$id","name":"Kokosbananas","source":"$source","target":"$target","cache":$cache,"items":"0123456789abcdef","lan":true}"""
 
     @Test
-    fun `7 the library reads a Storytel entry - cache 0 is all, a podcast keeps 0, a bad target is hidden with its id kept`() {
+    fun `7 the library reads a Storytel entry - cache 0 is none (design 158 D13), a bad target is hidden with its id kept`() {
         val lib = LibraryParser.parse(
             libraryJson(
                 listOf(
@@ -64,7 +64,7 @@ class StorytelRulesTest {
         )!!
         val kokos = lib.entry(1)!!
         assertEquals(Source.STORYTEL, kokos.source)
-        assertEquals("storytel cache 0 must become -1", -1, kokos.cache)
+        assertEquals("design 158: Storytel streams, so 0 is no copies", 0, kokos.cache)
         assertEquals("a podcast keeps cache 0", 0, lib.entry(2)!!.cache)
         assertFalse("never lan", kokos.lan)
         assertTrue("Storytel's API and CDN are public", publicOnly(kokos))
@@ -82,41 +82,20 @@ class StorytelRulesTest {
     }
 
     @Test
-    fun `1 locally only downloaded books show, in reading order, keyed by id - and an entry with none shows nothing`() {
-        val e = series()
-        val listed = items(e.id, books, gone = books.toSet())
-        val none = snapshot(library(listOf(e)), listed)
-        assertTrue("download-only: nothing on the phone, nothing shown", none.visible(e).isEmpty())
-        assertTrue("the carousel leaves it out", none.entries.isEmpty())
-        assertEquals("every book is still listed", books, none.listed[e.id]!!.map { it.key })
-
-        val some = snapshot(library(listOf(e)), listed, downloads = listOf(done(e.id, "160663", url = "storytel:book:160663"), done(e.id, "160661", url = "storytel:book:160661")))
-        assertEquals(listOf("160661", "160663"), some.visible(e).map { it.key })
-        assertEquals(listOf("160661", "160663"), some.order(e).map { it.key })
-        assertEquals(listOf(e), some.entries)
-    }
-
-    @Test
-    fun `1 forRenderer - the phone shows downloaded books only, a room every book, and nothing else changes`() {
+    fun `D16 - every listed book shows on both renderers, in reading order - the copy first, else a stream`() {
         val e = series()
         val rss = entry(1)
-        val snap = snapshot(
-            library(listOf(e, rss)),
-            items(e.id, books, gone = books.toSet()) + items(1, listOf("x", "y"), gone = setOf("x")),
-            downloads = listOf(done(e.id, "160662", url = "storytel:book:160662")),
-        )
-        val phone = snap.forRenderer(false)
-        assertEquals(listOf("160662"), phone.visible(e).map { it.key })
-        val room = snap.forRenderer(true)
-        assertEquals("the speaker fetches from the CDN itself", books, room.visible(e).map { it.key })
-        assertEquals(books, room.order(e).map { it.key })
-        assertEquals("other sources are the same on both", phone.visible(rss), room.visible(rss))
-        assertEquals(listOf("y"), room.visible(rss).map { it.key })
-        assertTrue("the default is the phone", snap === phone)
-        assertEquals(phone, room.forRenderer(false))
-        val none = snapshot(library(listOf(e)), items(e.id, books, gone = books.toSet()))
-        assertTrue(none.forRenderer(false).entries.isEmpty())
-        assertEquals("on a room an undownloaded series is in the carousel", listOf(e), none.forRenderer(true).entries)
+        val listed = items(e.id, books, gone = books.toSet()) + items(1, listOf("x", "y"), gone = setOf("x"))
+        val none = snapshot(library(listOf(e, rss)), listed)
+        assertEquals("nothing on the phone: every book still shows", books, none.visible(e).map { it.key })
+        assertEquals(setOf(e, rss), none.entries.toSet())
+        val some = snapshot(library(listOf(e, rss)), listed, downloads = listOf(done(e.id, "160662", url = "storytel:book:160662")))
+        for (view in listOf(some.forRenderer(false), some.forRenderer(true))) {
+            assertEquals(books, view.visible(e).map { it.key })
+            assertEquals(books, view.order(e).map { it.key })
+            assertEquals("other sources are the same on both", listOf("y"), view.visible(rss).map { it.key })
+        }
+        assertTrue("the copy is still known", some.hasCopy(e.id, "160662"))
     }
 
     @Test
@@ -146,16 +125,19 @@ class StorytelRulesTest {
     }
 
     @Test
-    fun `4 the keep set is the first N in reading order plus the bookmark and the next`() {
-        assertEquals(books.toSet(), storytelKeepSet(series(cache = -1), books, null))
-        assertEquals(setOf("160661", "160662"), storytelKeepSet(series(cache = 2), books, null))
-        assertEquals("the first N whatever the play order", setOf("160661", "160662"), storytelKeepSet(series(cache = 2, order = "newest_first"), books, null))
-        assertEquals(setOf("160661", "160662", "160664", "160665"), storytelKeepSet(series(cache = 2), books, "160664"))
-        assertEquals("the next wraps", setOf("160661", "160662", "160665"), storytelKeepSet(series(cache = 2), books, "160665"))
-        assertEquals("next in play order", setOf("160661", "160662", "160664", "160663"), storytelKeepSet(series(cache = 2, order = "newest_first"), books, "160664"))
+    fun `D14 - the kept books are counted from the bookmark in play order, wrapping`() {
+        assertEquals(books.toSet(), storytelKeepSet(series(cache = -1), books, "160663"))
+        assertTrue("Ingen: every book streams", storytelKeepSet(series(cache = 0), books, "160662").isEmpty())
+        assertEquals("no bookmark: the first N", setOf("160661", "160662", "160663"), storytelKeepSet(series(cache = 3), books, null))
         assertEquals("a bookmark the list no longer names", setOf("160661"), storytelKeepSet(series(cache = 1), books, "999"))
-        assertTrue("depth 0 keeps nothing", storytelKeepSet(series(cache = 0), books, "160662").isEmpty())
+        assertEquals("from the bookmark", setOf("160662", "160663", "160664"), storytelKeepSet(series(cache = 3), books, "160662"))
+        assertEquals("N = 1: the bookmark and the next", setOf("160663", "160664"), storytelKeepSet(series(cache = 1), books, "160663"))
+        assertEquals("the end wraps, as the queue does", setOf("160665", "160661", "160662"), storytelKeepSet(series(cache = 3), books, "160665"))
+        val newest = series(cache = 3, order = "newest_first")
+        assertEquals("newest first: the books after it as heard", setOf("160664", "160663", "160662"), storytelKeepSet(newest, books, "160664"))
+        assertEquals("newest first without a bookmark", setOf("160665", "160664", "160663"), storytelKeepSet(newest, books, null))
         assertEquals(setOf("160661"), storytelKeepSet(series(cache = 1), listOf("160661"), "160661"))
+        assertEquals("more than the series", books.toSet(), storytelKeepSet(series(cache = 20), books, "160664"))
     }
 
     @Test
@@ -354,59 +336,67 @@ class StorytelRulesTest {
     )
 
     @Test
-    fun `H2 - adopt of a book not on the phone keeps it playing - the room's view finds it, the phone's would stop it`() {
+    fun `H2 - adopt of a book not on the phone keeps it playing - both views find it (design 158 D16)`() {
         val entry = roomSnap.library!!.entries.single()
         val live = "https://cdn.example.invalid/mp3/160662/abook.mp3?consumableId=160662&token=FAKE-SIG-3"
         // lookAtRoom and adoptedQueue read forRenderer(true): adopted at book 2, zero commands
         val plan = me.vibb.music.sonos.adoptPlan(entry, roomSnap.forRenderer(true).order(entry), books, false, live)!!
         assertEquals(books, plan.keys)
         assertEquals(1, plan.index)
-        // the phone's view has no book 2: no plan - which is lookAtRoom's stopUnadopted() (the kid's book stopped)
-        assertNull(me.vibb.music.sonos.adoptPlan(entry, roomSnap.forRenderer(false).order(entry), books, false, live))
+        // design 158: the phone's view holds book 2 too (it streams there)
+        assertEquals(1, me.vibb.music.sonos.adoptPlan(entry, roomSnap.forRenderer(false).order(entry), books, false, live)!!.index)
     }
 
     @Test
     fun `H2 - phone to room with books 1 and 3 of five on the phone puts all five on the room, at the current book and place`() {
         val entry = roomSnap.library!!.entries.single()
         val phoneQueue = roomSnap.forRenderer(false).order(entry).map { it.key }
-        assertEquals(listOf("160661", "160663"), phoneQueue)
+        assertEquals("design 158: the phone's queue is the series too", books, phoneQueue)
         // toRoom's Storytel re-plan: the room's order, the current book first, at its place (homePlan)
         val plan = homePlan(roomSnap.forRenderer(true).order(entry).map { it.key }, "160663", 300_000)
         val room = me.vibb.music.sonos.PlayBodies.speakerPlan(plan) { k -> roomSnap.item(7, k)?.let { me.vibb.music.sonos.PlayBodies.speakerPlayable(entry, it) } == true }!!
         assertEquals(listOf("160663", "160664", "160665", "160661", "160662"), room.keys)
         assertEquals(0, room.startIndex)
         assertEquals(300_000L, room.startPosMs)
-        // 1b's plan over the phone's queue would have held two books (and the room's natural end cleared the rest's places)
-        assertEquals(2, phoneQueue.size)
-        // room -> phone with book 2 playing: the phone's view has no book 2 - comeHome starts nothing ("Ikke lastet ned")
-        assertFalse("160662" in phoneQueue)
+        // room -> phone with book 2 playing: the phone's view has book 2, which streams there
+        assertTrue("160662" in phoneQueue)
     }
 
     @Test
-    fun `M1 - on the phone the kid's place on a book that isn't downloaded waits - the cover tap and the stored queue`() {
+    fun `D18 - on the phone the kid's place on a book with no copy waits only when it can't play now`() {
         val entry = roomSnap.library!!.entries.single()
-        val phone = roomSnap.forRenderer(false)
-        val shown = phone.order(entry).map { it.key }
+        val copies = roomSnap.onPhone[entry.id].orEmpty()
         val listed = roomSnap.listed[entry.id].orEmpty().map { it.key }
-        // the cover tap (playEntry, the screens' playSwitch): the bookmark on book 2, not on the phone
-        assertTrue(coverTapAwaitsBook(entry, phone.bookmarks[entry.key], shown, listed))
-        assertFalse("on the phone", coverTapAwaitsBook(entry, Bookmark("160663", 0), shown, listed))
-        assertFalse("no bookmark: book 1", coverTapAwaitsBook(entry, null, shown, listed))
-        assertFalse("a book that left the list: the phone's own rules", coverTapAwaitsBook(entry, Bookmark("999", 0), shown, listed))
-        assertFalse("resume off: the cover tap ignores the bookmark", coverTapAwaitsBook(entry.copy(resume = false), phone.bookmarks[entry.key], shown, listed))
-        assertFalse("a room shows every book: it never waits", coverTapAwaitsBook(entry, phone.bookmarks[entry.key], roomSnap.forRenderer(true).order(entry).map { it.key }, listed))
-        // what the plan would do without the rule: book 1 from 0 (vibb's accident, §9)
-        assertEquals(QueuePlan(listOf("160661", "160663"), 0, 0), coverTapPlan(shown, true, phone.bookmarks[entry.key], false))
+        val shut = { _: String -> false }
+        val open = { _: String -> true }
+        // the cover tap (playEntry, the screens' playSwitch): the bookmark on book 2, no copy
+        assertTrue("the gate shut: Ikke lastet ned, never another book", coverTapAwaitsBook(entry, roomSnap.bookmarks[entry.key], copies, listed, shut))
+        assertFalse("the gate open: it streams", coverTapAwaitsBook(entry, roomSnap.bookmarks[entry.key], copies, listed, open))
+        assertFalse("a copy plays as it is", coverTapAwaitsBook(entry, Bookmark("160663", 0), copies, listed, shut))
+        assertFalse("no bookmark: book 1", coverTapAwaitsBook(entry, null, copies, listed, shut))
+        assertFalse("a book that left the list: the phone's own rules", coverTapAwaitsBook(entry, Bookmark("999", 0), copies, listed, shut))
+        assertFalse("resume off: the cover tap ignores the bookmark", coverTapAwaitsBook(entry.copy(resume = false), roomSnap.bookmarks[entry.key], copies, listed, shut))
         // the stored queue (RESUME, restoreThen, a headset's play): the room's row [2,3,4,5,1] at book 2
         val row = listOf("160662", "160663", "160664", "160665", "160661")
-        assertTrue(storedRowAwaitsBook(entry, row, 0, shown, listed))
-        assertFalse(storedRowAwaitsBook(entry, row, 1, shown, listed))
-        assertFalse("an index past the row", storedRowAwaitsBook(entry, row, 9, shown, listed))
-        // without the rule restoredQueue would skip to book 3
-        assertEquals("160663", storedPlan(row, 0, 120_000, shown.toSet()) { 0 }!!.let { it.keys[it.startIndex] })
+        assertTrue(storedRowAwaitsBook(entry, row, 0, copies, listed, shut))
+        assertFalse(storedRowAwaitsBook(entry, row, 0, copies, listed, open))
+        assertFalse(storedRowAwaitsBook(entry, row, 1, copies, listed, shut))
+        assertFalse("an index past the row", storedRowAwaitsBook(entry, row, 9, copies, listed, shut))
         // every other source keeps the phone's rules
         val rss = entry(3)
-        assertFalse(bookNotOnPhone(rss, "x", emptyList(), listOf("x")))
-        assertFalse(coverTapAwaitsBook(rss, Bookmark("x", 0), emptyList(), listOf("x")))
+        assertFalse(bookNotOnPhone(rss, "x", emptyList(), listOf("x"), shut))
+        assertFalse(coverTapAwaitsBook(rss, Bookmark("x", 0), emptyList(), listOf("x"), shut))
+    }
+
+    @Test
+    fun `D17 - a mint is blocked by a login that can't mint, or by no_audio within its day`() {
+        assertFalse(storytelMintBlocked(series(), "ok", noAudio = false))
+        assertTrue(storytelMintBlocked(series(), "none", noAudio = false))
+        assertTrue(storytelMintBlocked(series(), "refused", noAudio = false))
+        assertTrue(storytelMintBlocked(series(), "ok", noAudio = true))
+        assertFalse("never another source", storytelMintBlocked(entry(1), "none", noAudio = true))
+        val now = 10 * RETRY_PERMANENT_MS
+        val errors = mapOf("a" to (NO_AUDIO to now - 1_000), "b" to (NO_AUDIO to now - RETRY_PERMANENT_MS), "c" to ("http_503" to now))
+        assertEquals("a day, then minted again", setOf("a"), noAudioBooks(errors, now))
     }
 }

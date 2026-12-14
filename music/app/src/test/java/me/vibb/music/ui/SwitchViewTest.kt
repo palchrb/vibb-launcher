@@ -8,6 +8,7 @@ import me.vibb.music.Fixtures.items
 import me.vibb.music.Fixtures.library
 import me.vibb.music.Fixtures.snapshot
 import me.vibb.music.logic.ItemPosition
+import me.vibb.music.logic.NetCaps
 import me.vibb.music.logic.ItemRef
 import me.vibb.music.logic.requestStands
 import me.vibb.music.model.Source
@@ -159,25 +160,28 @@ class SwitchViewTest {
     )
 
     @Test
-    fun `a Storytel tap on the phone queues the books on the phone and numbers them in the series`() {
+    fun `a Storytel tap on the phone queues every book (design 158 D16), numbered in the series, and waits only when it can't stream`() {
         val sw = playSwitch(bookSnap, 7, "160663", playingA, 1_000)!!
-        assertEquals(listOf("160661", "160663"), sw.view.queue.map { it.key })
+        assertEquals(books, sw.view.queue.map { it.key })
         assertEquals("Del 3 av 5: the series' reading order (26b §3.5, M5)", 3 to 5, playerNumber(bookSnap, sw.view))
-        // the cover tap: the bookmark's book isn't on the phone - the phone starts nothing ("Ikke lastet ned",
-        // design 26b §5.6, qa-26b-step4b-code M1), so no switch; never book 1 from 0
-        assertNull(playSwitch(bookSnap, 7, null, playingA, 1_000))
-        // with the bookmark on a book that is on the phone, the cover tap switches as before
+        // the cover tap on the bookmark's book, which has no copy: it streams on Wi-Fi ...
+        val wifi = NetNow(NetCaps(internet = true, notMetered = true, notRoaming = true, physical = true), streamMobileData = false, onRoom = false)
+        assertEquals("160662", playSwitch(bookSnap, 7, null, playingA, 1_000, net = wifi)!!.view.item.key)
+        // ... and with the gate shut, or a login that can't mint, the phone starts nothing (design 158 D18): never book 1
+        assertNull(playSwitch(bookSnap, 7, null, playingA, 1_000, net = wifi.copy(caps = null)))
+        assertNull(playSwitch(bookSnap, 7, null, playingA, 1_000, net = wifi.copy(storytelState = "refused")))
+        // with the bookmark on a book that has its copy, the cover tap switches offline too
         val onPhone = snapshot(
             library(listOf(a, series)),
             items(1, listOf("a1", "a2")) + items(7, books, gone = books.toSet()),
             downloads = listOf(done(7, "160661", url = "storytel:book:160661"), done(7, "160663", url = "storytel:book:160663")),
             bookmarks = mapOf(series.key to ("160663" to 120_000L)),
         )
-        assertEquals("160663", playSwitch(onPhone, 7, null, playingA, 1_000)!!.view.item.key)
-        // a pick from the list still plays a book that is on the phone (only the cover tap waits)
+        assertEquals("160663", playSwitch(onPhone, 7, null, playingA, 1_000, net = wifi.copy(caps = null))!!.view.item.key)
+        // a pick from the list plays (only the cover tap waits)
         assertEquals("160661", playSwitch(bookSnap, 7, "160661", playingA, 1_000)!!.view.item.key)
         // once the player is there, its number is the switch's
-        val hub = PlayerHub.State(live = true, entryId = 7, keys = listOf("160661", "160663"), index = 1, playing = true)
+        val hub = PlayerHub.State(live = true, entryId = 7, keys = books, index = 2, playing = true)
         val there = nowView(bookSnap, hub, null)!!
         assertEquals(there.ref, sw.view.ref)
         assertEquals(playerNumber(bookSnap, there), playerNumber(bookSnap, sw.view))
@@ -224,16 +228,16 @@ class SwitchViewTest {
         assertEquals("160662", cover.view.item.key)
         assertEquals(120_000L, cover.view.storedPosMs)
         assertEquals("Del 2 av 5", 2 to 5, playerNumber(bookSnap, cover.view))
-        // an entry with nothing on the phone: nothing to switch to on the phone, the whole series on a room
+        // an entry with nothing on the phone: the whole series on both (design 158: the phone streams)
         val none = snapshot(library(listOf(series)), items(7, books, gone = books.toSet()))
-        assertNull(playSwitch(none, 7, null, null, 1_000))
+        assertEquals(books, playSwitch(none, 7, null, null, 1_000)!!.view.queue.map { it.key })
         val fromNothing = playSwitch(none, 7, null, null, 1_000, onRoom = true)!!
         assertEquals(books, fromNothing.view.queue.map { it.key })
         assertEquals("160661", fromNothing.view.item.key)
         assertEquals(1 to 5, playerNumber(none, fromNothing.view))
         // the phone's view is the phone's whatever snapshot the caller holds
         assertEquals(
-            listOf("160661", "160663"),
+            books,
             playSwitch(bookSnap.forRenderer(true), 7, "160663", playingA, 1_000)!!.view.queue.map { it.key },
         )
         // the player once there: the room's queue (the hub's keys), the same number

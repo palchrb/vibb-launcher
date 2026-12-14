@@ -47,7 +47,10 @@ object StorytelEndpoints {
     /** (b) Whether `StorytelAccount` talks to the API over MediaCache's LAN client instead of the guarded public one. */
     fun apiOverLan(): Boolean = parse(debugBase) != null
 
-    /** (c) Whether a Storytel download goes through the guarded public-only client (always, but for the fake). */
+    /**
+     * (c) Whether a Storytel book's CDN request goes through the guarded public-only client (always, but for the fake):
+     * read by the download (`Downloads.kt`) and the player's stream (`ItemMediaSourceFactory.kt`, design 158 D20).
+     */
     fun publicDownloads(): Boolean = parse(debugBase) == null
 
     /** (d) Whether design 26b §5.1's minted-URL check on the Sonos path lets a private literal through (step 4b). */

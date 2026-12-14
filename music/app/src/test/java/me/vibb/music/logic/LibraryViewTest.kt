@@ -167,7 +167,7 @@ class LibraryViewTest {
     fun `del N av M counts the whole series, not the books on the phone (M5)`() {
         val e = storytel()
         val snap = partial("b3" to 60_000L)
-        assertEquals(listOf("b1", "b3"), snap.order(e).map { it.key })
+        assertEquals("design 158 D16: every book shows", listOf("b1", "b2", "b3", "b4", "b5"), snap.order(e).map { it.key })
         val ui = entryUi(snap, e)
         assertEquals("book 3 of 5 with books 1 and 3 downloaded reads del 3 av 5", Hint.Started(Kind.AUDIOBOOK, 3, 5), ui.hint)
         assertEquals((2 + 60_000f / 600_000) / 5, ui.progress!!, 0.001f)
@@ -202,7 +202,7 @@ class LibraryViewTest {
         val e = storytel()
         val snap = partial(null)
         val queue = snap.order(e)
-        val now = NowView(e, null, queue, 1, live = false, playing = false, storedPosMs = 0, durationMs = null, shuffled = false)
+        val now = NowView(e, null, queue, 2, live = false, playing = false, storedPosMs = 0, durationMs = null, shuffled = false)
         assertEquals("b3", now.item.key)
         assertEquals(3 to 5, playerNumber(snap, now))
         val podcast = entry(1)
@@ -213,12 +213,12 @@ class LibraryViewTest {
     }
 
     @Test
-    fun `a new book lights NY and the bell once it is on the phone, and the tile still reads the series`() {
+    fun `a new book lights NY and the bell at once - it streams (design 158) - and the tile still reads the series`() {
         val e = storytel()
         val news = listOf(NewsRow(e.id, "b5", 1))
         val waiting = snapshot(library(listOf(e)), items(e.id, books, gone = books.toSet()), downloads = listOf(done(e.id, "b1", url = "storytel:book:b1")), news = news)
-        assertFalse("not downloaded yet: no NY", entryUi(waiting.forRenderer(false), e).isNew)
-        assertEquals(0, NewNotifier.count(waiting.forRenderer(false)))
+        assertTrue("not downloaded yet: NY all the same", entryUi(waiting.forRenderer(false), e).isNew)
+        assertEquals(1, NewNotifier.count(waiting.forRenderer(false)))
         val downloaded = snapshot(
             library(listOf(e)),
             items(e.id, books, gone = books.toSet()),

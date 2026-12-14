@@ -4,6 +4,7 @@ import me.vibb.music.Fixtures.entry
 import me.vibb.music.logic.NetCaps
 import me.vibb.music.logic.SPOTIFY_CONTEXT_KEY
 import me.vibb.music.model.Entry
+import me.vibb.music.model.PlayItem
 import me.vibb.music.model.Source
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,18 +37,38 @@ class RendererRulesTest {
     @Test
     fun `a Spotify item plays by the network gate alone - no copy, no url, never GONE (QA H1)`() {
         val s = spotify()
+        val track = item(null)
         for (kind in listOf(RendererKind.LOCAL, RendererKind.SPOTIFY)) {
-            assertTrue(itemPlayable(kind, s, hasCopy = false, hasUrl = false, wifi, streamMobileData = false))
-            assertFalse("streaming on mobile data not allowed", itemPlayable(kind, s, false, false, mobile, streamMobileData = false))
-            assertTrue("the parent's streaming switch", itemPlayable(kind, s, false, false, mobile, streamMobileData = true))
-            assertFalse("never roaming", itemPlayable(kind, s, false, false, roaming, streamMobileData = true))
-            assertFalse("offline", itemPlayable(kind, s, false, false, null, streamMobileData = true))
+            assertTrue(itemPlayable(kind, s, track, hasCopy = false, wifi, streamMobileData = false, mintBlocked = false))
+            assertFalse("streaming on mobile data not allowed", itemPlayable(kind, s, track, false, mobile, false, false))
+            assertTrue("the parent's streaming switch", itemPlayable(kind, s, track, false, mobile, true, false))
+            assertFalse("never roaming", itemPlayable(kind, s, track, false, roaming, true, false))
+            assertFalse("offline", itemPlayable(kind, s, track, false, null, true, false))
         }
         // the phone's other items: unchanged
-        assertFalse("a url-less feed item without a copy is gone", itemPlayable(RendererKind.LOCAL, entry(2), false, false, wifi, false))
-        assertTrue("a copy plays offline", itemPlayable(RendererKind.LOCAL, entry(2), true, true, null, false))
-        assertFalse(itemPlayable(RendererKind.LOCAL, entry(2), false, true, null, false))
-        assertTrue("a room fetches by itself", itemPlayable(RendererKind.SONOS, entry(2), false, true, null, false))
+        val url = item("https://cdn.example.org/k.mp3")
+        assertFalse("a url-less feed item without a copy is gone", itemPlayable(RendererKind.LOCAL, entry(2), track, false, wifi, false, false))
+        assertTrue("a copy plays offline", itemPlayable(RendererKind.LOCAL, entry(2), url, true, null, false, false))
+        assertFalse(itemPlayable(RendererKind.LOCAL, entry(2), url, false, null, false, false))
+        assertTrue("a room fetches by itself", itemPlayable(RendererKind.SONOS, entry(2), url, false, null, false, false))
+    }
+
+    private fun item(url: String?) = PlayItem(7, "160661", "En", url, false, 700_000)
+
+    @Test
+    fun `design 158 D17 - a Storytel book without a copy streams through the gate unless its mint is blocked`() {
+        val book = entry(7, Source.STORYTEL, target = "storytel:series:4242")
+        val b = item(null)
+        assertTrue("streams on Wi-Fi", itemPlayable(RendererKind.LOCAL, book, b, false, wifi, false, mintBlocked = false))
+        assertFalse("the gate shut: NEEDS_NETWORK", itemPlayable(RendererKind.LOCAL, book, b, false, mobile, false, false))
+        assertTrue("the streaming switch on", itemPlayable(RendererKind.LOCAL, book, b, false, mobile, true, false))
+        assertFalse("a login that can't mint, or no_audio today", itemPlayable(RendererKind.LOCAL, book, b, false, wifi, false, mintBlocked = true))
+        assertTrue("a copy plays whatever the mint", itemPlayable(RendererKind.LOCAL, book, b, true, null, false, mintBlocked = true))
+        assertTrue("a room mints by itself", itemPlayable(RendererKind.SONOS, book, b, false, null, false, true))
+        assertTrue(streamable(book, b))
+        assertFalse(streamable(entry(2), b))
+        assertTrue("a streamed book's failure is recorded", recordsItemError(book, hasUrl = false))
+        assertFalse(recordsItemError(entry(2), hasUrl = false))
     }
 
     @Test
@@ -97,7 +118,7 @@ class RendererRulesTest {
         assertTrue("no url, still recorded", recordsItemError(spotify(), hasUrl = false))
         assertTrue(recordsItemError(entry(2), hasUrl = true))
         assertFalse("a withdrawn feed item without a copy", recordsItemError(entry(2), hasUrl = false))
-        assertFalse("a Storytel book (no url; its failures are the download's)", recordsItemError(entry(5, Source.STORYTEL), hasUrl = false))
+        assertTrue("a streamed Storytel book (design 158 D21)", recordsItemError(entry(5, Source.STORYTEL), hasUrl = false))
     }
 
     @Test

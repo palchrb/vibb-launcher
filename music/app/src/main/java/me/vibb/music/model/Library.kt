@@ -219,10 +219,9 @@ object LibraryParser {
             else -> return null // an unknown source: hidden, its id kept
         }
         if (d.id <= 0 || !KEY.matches(d.key) || d.name.isBlank()) return null
-        // Download-only: "in the library" means downloaded, so a Storytel cache 0 is all (vibb library.py 87-89).
-        // Spotify streams only (design 26c §4.1): nothing is ever kept, whatever is sent.
+        // A Storytel cache is its copies (design 158 D13: it streams, so 0 is none). Spotify streams only
+        // (design 26c §4.1): nothing is ever kept, whatever is sent.
         val cache = when {
-            source == Source.STORYTEL && d.cache == 0 -> -1
             source == Source.SPOTIFY -> 0
             else -> d.cache
         }

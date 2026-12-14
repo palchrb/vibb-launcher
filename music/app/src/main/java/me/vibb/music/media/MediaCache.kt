@@ -172,16 +172,14 @@ object MediaCache {
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
 
     /**
-     * A sealed Storytel book (design 117 §4.5) over [cache]: [upstream] (the download's CDN client, or null for the
-     * player: design 26b §4.4's copy only, no upstream and so no sink - a missing part is an error, never a request),
-     * written only through the [SealDataSink] and read only through the [SealDataSource]. StorageFactoriesTest checks
-     * both by reflection.
+     * A sealed Storytel book's download (design 117 §4.5) over [cache]: [upstream] the CDN client, written only through
+     * the [SealDataSink] and read only through the [SealDataSource]. StorageFactoriesTest checks both by reflection.
      */
-    internal fun storytelFactory(cache: Cache, upstream: DataSource.Factory?, keys: CacheKeyFactory, bookKeys: SealKeys): CacheDataSource.Factory =
+    internal fun storytelFactory(cache: Cache, upstream: DataSource.Factory, keys: CacheKeyFactory, bookKeys: SealKeys): CacheDataSource.Factory =
         CacheDataSource.Factory()
             .setCache(cache)
             .setUpstreamDataSourceFactory(upstream)
-            .setCacheWriteDataSinkFactory(upstream?.let { DataSink.Factory { SealDataSink(CacheDataSink(cache, CacheDataSink.DEFAULT_FRAGMENT_SIZE), bookKeys) } })
+            .setCacheWriteDataSinkFactory { SealDataSink(CacheDataSink(cache, CacheDataSink.DEFAULT_FRAGMENT_SIZE), bookKeys) }
             .setCacheReadDataSourceFactory { SealDataSource(FileDataSource(), bookKeys) }
             .setCacheKeyFactory(keys)
 
@@ -189,9 +187,32 @@ object MediaCache {
     fun storytelDownloadFactory(context: Context, publicOnly: Boolean, keys: CacheKeyFactory, bookKeys: SealKeys): CacheDataSource.Factory =
         storytelFactory(get(context), http(context, publicOnly, followRedirects = false), keys, bookKeys)
 
-    /** A Storytel book on the phone's player (design 26b §4.4, 117 §6): its sealed copy and nothing else. */
-    fun storytelPlaybackFactory(context: Context, keys: CacheKeyFactory, bookKeys: SealKeys): CacheDataSource.Factory =
-        storytelFactory(get(context), null, keys, bookKeys)
+    /**
+     * A Storytel book on the phone's player (design 158 D19): its sealed copy read through the [SealDataSource] - a
+     * partial or done copy's spans play from the phone - and the holes from [upstream] (the [StorytelStreamSource]
+     * behind the gate), with **no sink**: the player never writes a sealed book (the download job is its one writer,
+     * design 117). `FLAG_IGNORE_CACHE_ON_ERROR` (QA L4): a span that can't be read (a lost key on a partial copy) is
+     * skipped for the stream - nothing is written, so nothing plain lands on the phone. StorageFactoriesTest checks it.
+     */
+    internal fun storytelStreamFactory(cache: Cache, upstream: DataSource.Factory, keys: CacheKeyFactory, bookKeys: SealKeys): CacheDataSource.Factory =
+        CacheDataSource.Factory()
+            .setCache(cache)
+            .setUpstreamDataSourceFactory(upstream)
+            .setCacheWriteDataSinkFactory(null)
+            .setCacheReadDataSourceFactory { SealDataSource(FileDataSource(), bookKeys) }
+            .setCacheKeyFactory(keys)
+            .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
+
+    /**
+     * [storytelStreamFactory] for the player: the download's CDN client ([publicOnly] = `StorytelEndpoints.publicDownloads()`,
+     * no redirect, the [LengthGuard]) under a [StorytelStreamSource] that mints at each open, behind the [StreamGate].
+     */
+    fun storytelStreamFactory(context: Context, publicOnly: Boolean, keys: CacheKeyFactory, bookKeys: SealKeys): CacheDataSource.Factory {
+        val cdn = http(context, publicOnly, followRedirects = false)
+        val minter = StorytelStreams.minter(context)
+        val upstream = gated(context, DataSource.Factory { StorytelStreamSource(cdn.createDataSource(), minter) })
+        return storytelStreamFactory(get(context), upstream, keys, bookKeys)
+    }
 
     /** For an item whose cached bytes are stale (design 30 §1.6, `ItemTag.uncached`): plain http through the gate, no cache. */
     fun uncachedFactory(context: Context, publicOnly: Boolean): DataSource.Factory = gated(context, http(context, publicOnly))
@@ -250,6 +271,10 @@ object MediaCache {
     /** Did a sealed book fail for a lost key (design 117 §6)? "Ikke lastet ned", never retried. */
     fun sealLost(error: Throwable): Boolean = generateSequence(error) { it.cause }.take(8).any { it is SealLostException }
 
+    /** Did a Storytel stream fail for good at its open (design 158 D21: `no_audio`, the account, a fresh URL refused)? */
+    fun storytelFatal(error: Throwable): Boolean =
+        generateSequence(error) { it.cause }.take(8).any { it is StorytelStreamException && it.fatal }
+
     /** Delete an item's audio. */
     fun remove(context: Context, cacheKey: String, hls: Boolean) {
         val c = get(context)
@@ -295,6 +320,8 @@ object MediaCache {
         var e: Throwable? = error
         while (e != null) {
             when (e) {
+                // design 158 D21: a Storytel stream's mint, by its own code (`mintItemError`, or the account's word)
+                is StorytelStreamException -> return e.code
                 is HttpDataSource.InvalidResponseCodeException -> return itemErrorCode(e.responseCode, false)
                 is HttpDataSource.InvalidContentTypeException, is ParserException -> return itemErrorCode(null, true)
             }
@@ -356,13 +383,15 @@ class SourceChangedException : IOException("the source changed under a partial c
  * The player's load policy (qa-30-s3b-code L1): Media3's default, except that a changed source fails at once
  * - the default retries anything that isn't a parse error or the like after 0, 1 and 2 s, three more
  * requests the guard would close, before the player hears of it. A sealed book whose key is lost fails at
- * once too (design 117 §6, QA L5): another open would only unwrap again.
+ * once too (design 117 §6, QA L5): another open would only unwrap again; and a Storytel stream's fatal open (design
+ * 158 D21: `no_audio`, the account, a fresh URL refused) - another mint would get the same.
  */
 @OptIn(UnstableApi::class)
 class SourceChangedPolicy : DefaultLoadErrorHandlingPolicy() {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val e = loadErrorInfo.exception
-        return if (MediaCache.sourceChanged(e) || MediaCache.sealLost(e)) C.TIME_UNSET else super.getRetryDelayMsFor(loadErrorInfo)
+        val fatal = MediaCache.sourceChanged(e) || MediaCache.sealLost(e) || MediaCache.storytelFatal(e)
+        return if (fatal) C.TIME_UNSET else super.getRetryDelayMsFor(loadErrorInfo)
     }
 }
 

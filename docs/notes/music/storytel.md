@@ -4,13 +4,32 @@ Moved from music/CLAUDE.md on 2026-11-01.
 
 ## Rules that are easy to break (continued): Storytel
 
-- **Storytel is download-only on the phone** (design 26b §3-§4): a book is listed by the server with `url: null` and
-  plays on the phone only from its copy - `mediaItem` gives it the uri `storytel:book:<cid>` and `ItemTag.copyOnly`
-  (a `CacheDataSource` with no upstream: a missing part is an error, never a request). Visibility follows the renderer
-  (vibb `entries_for(remote)`): `Snapshot.forRenderer(remote)` shows a Storytel book on the phone only with its copy,
-  on a room always; every caller passes the renderer explicitly - the service per call site (below), the screens from
-  the shown output, the Nytt notifier `false`. "Del N av M", `started` and the progress line count the series' reading
-  order (`snap.listed`, every book), not the visible books (`countedOrder`, and `countedKeys` for the player).
+- **Storytel on the phone: the copy first, else a stream** (design 158 D16-D23; before it, 26b's download-only). A book
+  is listed by the server with `url: null`; every listed book shows on both renderers (`Snapshot.visible`;
+  `forRenderer(remote)` keeps its signature and call sites, with no Storytel difference left). `mediaItem` gives it the
+  uri `storytel:book:<cid>`, the sealed cache key and `ItemTag(cacheKey, publicOnly = true)`; `itemRoute` sends it to
+  `MediaCache.storytelStreamFactory`: the sealed copy read through `SealDataSource` (a partial or done copy's spans play
+  from the phone), the holes from `StorytelStreamSource` behind the `StreamGate`, **no sink** (the download job stays a
+  sealed book's one writer, design 117) and `FLAG_IGNORE_CACHE_ON_ERROR` (a span that can't be read is skipped for the
+  stream). The source **mints at each open** (`openStream`): a URL of the same book minted less than 60 s ago is reused
+  (`StreamUrls`, in memory, dropped on a new generation, never past a URL's own `expires`/`exp` less 10 s), else one
+  mint - single-flight per book - with the stream's budget `(6 s, now + 17 s)`; a reused URL answered 401/403/410 is
+  dropped and one fresh mint tried in the same open; the CDN client is the download's (`publicDownloads()`: public-only
+  but for the debug fake, no redirect, the `LengthGuard` with the sealed key on the spec); `getUri()` is the source id.
+  So a seek, a Range resume and a dropped connection's retry each open with a valid URL, and an expired token never
+  ends a book. **Playable** (`itemPlayable(kind, entry, item, hasCopy, caps, streamMobileData, mintBlocked)`): a copy,
+  else a stream the gate allows, unless `storytelMintBlocked` - the account `none`/`refused` (`Store.storytelState`,
+  written by the sync where it reads `state()`; the tiles dim) or `no_audio` within its day (`Active.noAudio`, from
+  `item_errors`: the queue skips it). **Failures** (`onError`'s Storytel branch, `logic/PlayFailure.kt`): the gate, the
+  network, a 5xx/408/429 after Media3's retries, a JWT not had (`STORYTEL_LOGIN`) and the account (`STORYTEL_ACCOUNT`)
+  **pause at the place** - never another book, the bookmark unmoved; only `no_audio` and a fresh URL refused (and
+  `http_416`, `bad_media`) move on. The fatal ones (`StorytelStreamException.fatal`) aren't retried
+  (`SourceChangedPolicy`); `MediaCache.errorCode` reads the exception's own code. **The JWT kept warm** (D22): the
+  service calls `StorytelAccount.prefetchIfDue()` off main at a Storytel queue's load, at each move to a book without
+  a copy and on the 15 s save tick. "Del N av M", `started` and the progress line count the series' reading order
+  (`snap.listed`), as before. Nytt: a new book shows at once (it is visible); more than 3 new books at once to an
+  entry the phone had are all seen and only the first in reading order joins the tray (design 158 Q2,
+  `STORYTEL_NEWS_BURST`).
 - **The Storytel account and the mint** (design 26b §4.1-§4.2, design 58 §5.1-§5.3): **the phone never logs in and
   never holds the family's login** - the JWT is the server's, through the launcher's `getStorytelToken`
   (`StorytelBridgeToken`, 10 s; the launcher asks `POST /api/devices/music/storytel/token` and keeps nothing), in
@@ -30,8 +49,10 @@ Moved from music/CLAUDE.md on 2026-11-01.
   follows the 302 (`follow = false`); a `Location` counts only on a 3xx and only through `mintedUrl` (OkHttp's
   canonical form). A URL is minted per download attempt (the `http_416` refetch too) and per Sonos play, used once,
   never stored.
-- **Storytel downloads** (design 26b §3.3, §4.3, §4.5): the keep set is the first `cache` books in reading order plus
-  the bookmarked book and the next; the bookmarked book downloads first, then reading order, one book at a time, none
+- **Storytel downloads** (design 26b §3.3, §4.3, §4.5; design 158 D14, D24): the keep set is the copies only - 0 none,
+  -1 all, N the bookmarked book and the books after it in play order (wrapping), N in all and at least the bookmark and
+  the next; without a bookmark the first N in play order. A held Storytel book (the one streaming and the next) is
+  planned and downloaded meanwhile (its stream takes no lock); the bookmarked book downloads first, then reading order, one book at a time, none
   below `STORYTEL_FREE_FLOOR` (1.5 GB). Download rows, failures and `mayRetry` name the book by `sourceId`
   (`storytel:book:<cid>`), never the minted URL, so a partial copy resumes with Range against a fresh token. A
   Storytel book's CDN request never follows a redirect (Media3 would write the target, a token, into `exo_redir`).
@@ -109,7 +130,8 @@ Moved from music/CLAUDE.md on 2026-11-01.
   running, backing off 2, 4, 8 minutes after a failed one or the same JWT back - so a book's natural end finds the JWT
   in memory and the advance asks nothing; the room's 4 s ask is the rare path. Each service call site reads the renderer's view (`load(remote)`, §5.6): the room's for
   the look, adopt, phone -> room (a series re-planned over the room's order) and the standalone suspension; the
-  phone's coming home. **On the phone a Storytel place on a book that isn't downloaded starts nothing** - the cover
-  tap, RESUME, `restoreThen`, a headset's play, coming home: "Ikke lastet ned", never another book, the bookmark
-  unmoved (`bookNotOnPhone`). A signed URL is never logged or printed (`redactUri`; the `toString`s of `PlayBody`,
+  phone's coming home. **On the phone a Storytel place on a book with no copy that can't stream now starts nothing**
+  (design 158 D18) - the cover tap, RESUME, `restoreThen`, a headset's play, coming home: "Ikke lastet ned", never
+  another book, the bookmark unmoved (`bookNotOnPhone(entry, key, copies, listed, playable)`); with the gate open the
+  book streams. A signed URL is never logged or printed (`redactUri`; the `toString`s of `PlayBody`,
   `PlayResult`, `Fields`, `Moved`, `PositionInfo`).

@@ -101,8 +101,8 @@ class EpisodeArtTest {
 
     @Test
     fun `a Storytel series wants its kept books' art in download order, not the newest (26b step 4a)`() {
-        // Five books in reading order, the first two kept (cache 2), the bookmark on book 4: the download
-        // plan keeps 1, 2, 4 and 5 and fetches 4 first, then reading order - the art follows that rule.
+        // Five books in reading order, two kept (cache 2), the bookmark on book 4: the download plan keeps 4 and 5
+        // (design 158 D14: from the bookmark) and fetches 4 first, then reading order - the art follows that rule.
         val books = listOf("b1", "b2", "b3", "b4", "b5")
         val pics = books.associateWith { art(it) }
         val series = entry(7, Source.STORYTEL, target = "storytel:series:26175", cache = 2)
@@ -112,7 +112,7 @@ class EpisodeArtTest {
             bookmarks = mapOf(series.key to ("b4" to 1000L)),
         )
         val w = artWant(snap, emptyList(), -1, held = emptySet(), recent = emptyList())
-        assertEquals(listOf("b4", "b1", "b2", "b5").map { pics.getValue(it) }, w.later)
+        assertEquals(listOf("b4", "b5").map { pics.getValue(it) }, w.later.take(2))
         assertFalse("book 3 isn't fetched off Wi-Fi", pics.getValue("b3") in w.later)
     }
 

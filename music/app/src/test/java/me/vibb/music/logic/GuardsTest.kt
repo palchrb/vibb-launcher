@@ -77,9 +77,9 @@ class GuardsTest {
         assertTrue(root.contains("LaunchedEffect(switching, held != null, hub.waiting) {"))
         assertTrue(root.contains("delay(holdEndsAt(switching.request, hub.waiting) - SystemClock.elapsedRealtime())"))
         assertTrue(root.contains("val onRoom = hub.output.kind == OutputKind.SONOS"))
-        assertTrue(root.contains("vm.switching = playSwitch(s, id, null, current, SystemClock.elapsedRealtime(), onRoom)"))
+        assertTrue(root.contains("vm.switching = playSwitch(s, id, null, current, SystemClock.elapsedRealtime(), onRoom, vm.netNow(onRoom))"))
         assertTrue(root.contains("vm.switching = favouritesSwitch(s, current, SystemClock.elapsedRealtime(), onRoom)"))
-        assertTrue(root.contains("vm.switching = playSwitch(s, id, key, current, SystemClock.elapsedRealtime(), onRoom)"))
+        assertTrue(root.contains("vm.switching = playSwitch(s, id, key, current, SystemClock.elapsedRealtime(), onRoom, vm.netNow(onRoom))"))
         assertTrue(root.contains("vm.switching = skipSwitch(s, n, forward, position, SystemClock.elapsedRealtime(), onRoom)"))
         // design 27's carousel swipe too (the merge of design 27): the room's queue, from 0 while it plays
         assertTrue(root.contains("swipeSwitch(s, n, target, current?.ref, held?.request, SystemClock.elapsedRealtime(), onRoom)"))
@@ -541,20 +541,20 @@ class GuardsTest {
     private fun mainSources() = moduleFile("src/main/java").walk().filter { it.isFile && it.extension == "kt" }.toList()
 
     @Test
-    fun `a Storytel book plays from its copy only - no upstream, never a request`() {
+    fun `a Storytel book plays its copy first, else a stream minted at each open - never written by the player (design 158)`() {
         val media = service.substringAfter("private fun mediaItem(a: Active, item: PlayItem): MediaItem {").substringBefore("val meta =")
         val storytel = media.substringAfter("} else if (a.entry.source == Source.STORYTEL) {").substringBefore("} else {")
         assertTrue(storytel.contains("b.setUri(sourceId(a.entry, item)).setCustomCacheKey(cacheKey)"))
-        assertTrue(storytel.contains("b.setTag(ItemTag(cacheKey, hls = false, publicOnly = true, copyOnly = true))"))
+        assertTrue(storytel.contains("b.setTag(ItemTag(cacheKey, hls = false, publicOnly = true))"))
         assertTrue("before the NRK/RSS branch, whose uri would be the row's", media.indexOf("Source.STORYTEL") < media.indexOf("download?.url"))
-        // design 117 §4.5: a copy-only or sealed item goes to the sealed playback factory, which has no upstream
+        // design 117 §4.5: a sealed item or a Storytel source id goes to the sealed stream factory
         val factory = code("src/main/java/me/vibb/music/media/ItemMediaSourceFactory.kt")
-        assertTrue(factory.contains("tag?.copyOnly == true || isSealedKey(tag?.cacheKey) || isSealedKey(customCacheKey) || isStorytelSourceId(uri) -> ItemRoute.STORYTEL"))
-        assertTrue(factory.contains("DefaultMediaSourceFactory(MediaCache.storytelPlaybackFactory(app, keys, BookKeys.get(app)))"))
+        assertTrue(factory.contains("isSealedKey(tag?.cacheKey) || isSealedKey(customCacheKey) || isStorytelSourceId(uri) -> ItemRoute.STORYTEL"))
+        assertTrue(factory.contains("DefaultMediaSourceFactory(MediaCache.storytelStreamFactory(app, StorytelEndpoints.publicDownloads(), keys, BookKeys.get(app)))"))
         val cache = code("src/main/java/me/vibb/music/media/MediaCache.kt")
-        assertTrue(cache.contains("storytelFactory(get(context), null, keys, bookKeys)"))
-        // and no sink without an upstream: a book is never streamed, so never written by the player (design 30 §1.4)
-        assertTrue(cache.contains(".setCacheWriteDataSinkFactory(upstream?.let {"))
+        // D19: the stream has an upstream behind the gate and no sink: a sealed book keeps its one writer, the download
+        assertTrue(cache.contains("val upstream = gated(context, DataSource.Factory { StorytelStreamSource(cdn.createDataSource(), minter) })"))
+        assertTrue(cache.contains("val cdn = http(context, publicOnly, followRedirects = false)"))
         // a copy plays without holding Wi-Fi (phase 1's rule, also for a book)
         assertTrue(service.contains("renderer.setWakeMode(if (hasCopy(a, item)) C.WAKE_MODE_LOCAL else C.WAKE_MODE_NETWORK)"))
     }
@@ -568,12 +568,18 @@ class GuardsTest {
         fun callers(token: String) = texts.filterValues { it.contains(token) }.keys
         assertEquals("assetUrl is called by the account only", setOf("StorytelApi.kt", "StorytelAccount.kt"), callers("assetUrl("))
         assertEquals(
-            "a mint is the download run's and a room's play job's (design 26b §5.1)",
-            setOf("StorytelAccount.kt", "StorytelSession.kt", "DownloadRun.kt", "Downloads.kt", "SonosController.kt", "SonosRenderer.kt"),
+            "a mint is the download run's, a room's play job's (design 26b §5.1) and the phone's stream's (design 158 D20)",
+            setOf("StorytelAccount.kt", "StorytelSession.kt", "DownloadRun.kt", "Downloads.kt", "SonosController.kt", "SonosRenderer.kt", "StorytelStreamSource.kt"),
             callers(".mint(") + callers("fun mint("),
         )
         assertEquals("one StorytelApi for the process", setOf("StorytelApi.kt", "StorytelAccount.kt"), callers("StorytelApi("))
-        assertEquals(setOf("Downloads.kt", "Sync.kt", "SonosRenderer.kt"), callers("StorytelAccount.get("))
+        assertEquals(
+            "design 158: the stream's mint and the service's prefetch",
+            setOf("Downloads.kt", "Sync.kt", "SonosRenderer.kt", "StorytelStreamSource.kt", "PlaybackService.kt"),
+            callers("StorytelAccount.get("),
+        )
+        val stream = code("src/main/java/me/vibb/music/media/StorytelStreamSource.kt")
+        assertTrue("the stream's budget (D22)", stream.contains("when (val m = mint.mint(cid, STREAM_MINT_TIMEOUT_MS, elapsedMs() + STREAM_MINT_BUDGET_MS)) {"))
         val account = code("src/main/java/me/vibb/music/storytel/StorytelAccount.kt")
         // The session's JWT, then the asset call (design 58 §5.1): a plain suspend; the HTTP send is the interruptible
         // part (StorytelApiTest's cancelled mint), the ask runs on in the session's scope (StorytelSessionTest).
@@ -673,11 +679,11 @@ class GuardsTest {
         fun body(start: String) = service.substringAfter(start).substringBefore("\n    }\n")
         // the cover tap, before any plan (coverTapPlan would start book 1 from 0)
         val entry = body("private suspend fun playEntry(")
-        assertTrue(entry.contains("if (awaitsBook(snap, entryId) { entry, shown, listed -> coverTapAwaitsBook(entry, snap.bookmarks[entry.key], shown, listed) }) return"))
+        assertTrue(entry.contains("if (awaitsBook(snap, entryId) { entry, copies, listed, playable -> coverTapAwaitsBook(entry, snap.bookmarks[entry.key], copies, listed, playable) }) return"))
         assertTrue(entry.indexOf("awaitsBook(") < entry.indexOf("coverTapPlan("))
         // the stored queue (restoredQueue would skip to the next book there), for every caller
         val restore = body("private suspend fun restore(): Restored {")
-        assertTrue(restore.contains("if (awaitsBook(snap, row.entryId) { entry, shown, listed -> storedRowAwaitsBook(entry, stored, row.index, shown, listed) }) return Restored.NotOnPhone"))
+        assertTrue(restore.contains("if (awaitsBook(snap, row.entryId) { entry, copies, listed, playable -> storedRowAwaitsBook(entry, stored, row.index, copies, listed, playable) }) return Restored.NotOnPhone"))
         assertTrue(restore.indexOf("awaitsBook(") < restore.indexOf("storedPlan("))
         assertTrue("RESUME", body("private suspend fun resumeLast() {").contains("restore() as? Restored.Queue ?: return"))
         assertTrue("restoreThen", body("private suspend fun restoreThen(").contains("restore() as? Restored.Queue ?: return"))
@@ -693,7 +699,7 @@ class GuardsTest {
         for (move in listOf("start(", "saveNow(", "persistPlace", ".play()")) assertFalse(move, awaits.contains(move))
         // the screens agree: no switch for such a cover tap
         val switch = code("src/main/java/me/vibb/music/ui/UiModel.kt").substringAfter("fun playSwitch(").substringBefore("\n}\n")
-        assertTrue(switch.contains("if (itemKey == null && coverTapAwaitsBook(entry, bookmark, visible, shown.listed[entry.id].orEmpty().map { it.key })) return null"))
+        assertTrue(switch.contains("if (itemKey == null && coverTapAwaitsBook(entry, bookmark, copies, shown.listed[entry.id].orEmpty().map { it.key }, playable)) return null"))
     }
 
     @Test
@@ -823,6 +829,8 @@ class GuardsTest {
                 // design 50 §1.2 (code QA 8): only the phone's ExoPlayer knows at Ready that an item has no duration (live)
                 "if (sleepAtEnd && renderer.kind == RendererKind.LOCAL && renderer.durationMs() == null) {",
                 "renderer.kind == RendererKind.LOCAL && a.entry.source != Source.STORYTEL",
+                // design 158 D18: a Storytel book failing on the phone's own player pauses in place
+                "if (a.entry.source == Source.STORYTEL && renderer.kind == RendererKind.LOCAL && copy == null && !lost) {",
                 "if (renderer.kind != RendererKind.LOCAL || item.fileId != null || a.entry.source == Source.STORYTEL) return",
                 "val held = if (a == null || renderer.kind != RendererKind.LOCAL || renderer.itemCount() == 0) {",
                 "val a = activeFor(snap, rows, entry, plan.keys, plan.shuffled, RendererKind.SONOS, favourites) ?: return null",
@@ -843,7 +851,7 @@ class GuardsTest {
     fun `26c 5_10 - playable, playableFrom, start, goTo and onItemChanged - the network gate, never NOT_DOWNLOADED, never another item`() {
         // design 30: the streaming switch - a Spotify stream's too - never the downloads one (the old single switch is gone)
         assertTrue(serviceBody("private fun playable(").contains("streamMobileData: Boolean = store.streamMobileData): Boolean {"))
-        assertTrue(serviceBody("private fun playable(").contains("return itemPlayable(renderer.kind, a.entry, hasCopy(a, item), item.url != null, caps, streamMobileData)"))
+        assertTrue(serviceBody("private fun playable(").contains("return itemPlayable(renderer.kind, a.entry, item, hasCopy(a, item), caps, streamMobileData, blocked)"))
         assertTrue(serviceBody("private fun playableFrom(").contains("return playableIndex(a.entry, a.items.size, index, forward, wrap) { playable(a, it, caps, streamMobileData) }"))
         val start = serviceBody("private fun start(a: Active, plan: QueuePlan, play: Boolean = true, newChoice: Boolean = false) {")
         assertTrue("NOT_DOWNLOADED only for another source", start.contains("if (first == null && !isSpotify(a.entry)) {\n            if (play) PlayerHub.mutableMessages.tryEmit(PlayerHub.Message.NOT_DOWNLOADED)\n            updateHeld(loaded = true) \n            return"))
@@ -889,10 +897,11 @@ class GuardsTest {
         // design 30's changed-source reload (playOnUncached) is the phone's own player's only, never Spotify's
         assertTrue(onError.contains("renderer.kind == RendererKind.LOCAL && a.entry.source != Source.STORYTEL"))
         // qa-26c-step5a-code (deviation 6): the seekTo/prepare/play inside the renderer's Error("unplayable") are its move-on
-        val moveOn = onError.substringAfter("renderer.saveNow()")
+        assertTrue(onError.substringAfterLast("renderer.saveNow()").contains("moveOnAfterError(a, index)"))
+        val moveOn = serviceBody("private fun moveOnAfterError(a: Active, index: Int) {")
         assertTrue(moveOn.contains("renderer.seekTo(nextIndex, startPos(a, nextIndex))\n            renderer.prepare()\n            renderer.play()"))
         for (async in listOf("launch", "post", "withContext", "async", "handler.", "delay(")) assertFalse(async, moveOn.contains(async))
-        assertEquals("only the record is launched", 2, Regex("""scope\.launch""").findAll(onError).count())
+        assertEquals("only the records are launched (design 158: a Storytel stream's too)", 3, Regex("""scope\.launch""").findAll(onError).count())
     }
 
     @Test

@@ -319,6 +319,8 @@ class SourceScanTest {
             "src/main/java/me/vibb/music/storytel/StorytelSession.kt" to listOf("class Jwt("),
             "src/main/java/me/vibb/music/storytel/StorytelHttp.kt" to listOf("data class StorytelRequest(", "class StorytelResponse("),
             "src/main/java/me/vibb/music/storytel/StorytelApi.kt" to listOf("class Url("),
+            // design 158 D20, D27: a stream's minted URL in memory (StreamUrls' own toString: StorytelStreamSourceTest)
+            "src/main/java/me/vibb/music/media/StorytelStreamSource.kt" to listOf("class Got("),
             // design 26b step 4b: a Storytel play's signed URL in memory - the body, the result, a snapshot, a hint
             "src/main/java/me/vibb/music/sonos/PlayBody.kt" to listOf("data class PlayBody("),
             "src/main/java/me/vibb/music/sonos/SonosTransport.kt" to listOf("data class PlayResult("),
@@ -380,7 +382,8 @@ class SourceScanTest {
             "endpoints" to setOf("StorytelAccount.kt"),
             "apiOverLan" to setOf("StorytelAccount.kt"),
             "debugJwt" to setOf("StorytelAccount.kt"),
-            "publicDownloads" to setOf("Downloads.kt"),
+            // design 158 D20 (QA M1): the stream's CDN client is the download's
+            "publicDownloads" to setOf("Downloads.kt", "ItemMediaSourceFactory.kt"),
             "privateMintAllowed" to setOf("SonosController.kt"),
         )
         for ((reader, allowed) in readers) {
@@ -764,9 +767,12 @@ class SourceScanTest {
         assertTrue(media.contains("SealDataSink(CacheDataSink(cache, CacheDataSink.DEFAULT_FRAGMENT_SIZE), bookKeys)"))
         assertTrue("the ThroughSink refuses a Storytel book", media.substringAfter("class ThroughSink").contains("refusePlainBook(dataSpec)"))
         val items = code(moduleFile("src/main/java/me/vibb/music/media/ItemMediaSourceFactory.kt"))
-        assertTrue(items.contains("ItemRoute.STORYTEL -> {") && items.contains("MediaCache.storytelPlaybackFactory("))
+        assertTrue(items.contains("ItemRoute.STORYTEL -> {") && items.contains("MediaCache.storytelStreamFactory(app, StorytelEndpoints.publicDownloads(),"))
         assertTrue(items.contains("through ?: NoWriteSink.Factory"))
-        assertFalse("copyOnly reaches only the route", items.substringAfter("ItemRoute.PLAIN ->").contains("copyOnly"))
+        // design 158 D19: the player's Storytel stream writes nothing - no sink, so never a second writer of a sealed book
+        val stream = media.substringAfter("internal fun storytelStreamFactory(").substringBefore("\n\n")
+        assertTrue(stream.contains(".setCacheWriteDataSinkFactory(null)") && stream.contains("FLAG_IGNORE_CACHE_ON_ERROR"))
+        assertFalse("no Authorization reaches the CDN", code(moduleFile("src/main/java/me/vibb/music/media/StorytelStreamSource.kt")).contains("Authorization"))
         // Source.STORYTEL in the download path goes to the sealed factory only
         val downloads = code(moduleFile("src/main/java/me/vibb/music/sync/Downloads.kt"))
         assertEquals(1, Regex("MediaCache\\.downloadFactory\\(").findAll(downloads).count())
