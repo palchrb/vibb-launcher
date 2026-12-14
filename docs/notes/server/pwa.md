@@ -178,6 +178,11 @@ family's one backup row (`backups::backup_state`, `#backup-warning`, to `/backup
 
 ## About This Phone and Advanced (design 31 step 3, `docs/design/31-pwa-redesign.md` §3.2, §8)
 
+- **Startskjerm** (design 157, migration 0192): Advanced's group after Android Auto (`#orientation`), one switch
+  "Alltid stående" (`POST /devices/{id}/orientation`, `devices::update_orientation`, answered at `#orientation`;
+  `device_policy.home_portrait`, sent as `launcher_ui.home_portrait`, on by default). On and off are said behind the
+  (i) only; off is the parent's choice, never a warning. The kid's own "Roter skjermen" is Home Screen ›
+  Hurtigkontroller's row (bit 256, below).
 - **Android Auto and notification access** (2026-11-23, migration 0170): Advanced › Android Auto, one switch "Tillat"
   (`POST /devices/{id}/android-auto`, answered at `#android-auto`; `device_policy.allow_android_auto`, sent as the
   policy's `allow_android_auto`, off by default - the phone hides Android Auto). About › Software's "Varseltilgang" row
@@ -2725,7 +2730,10 @@ posted by `static/scroll-restore.js` (`?v=9`) itself, and the return replaces th
 - **Home Screen › Hurtigkontroller**: "Snarveier i varsellisten" (`quick_controls_mask` bit 128,
   `devices::QUICK_CONTROL_SHORTCUTS`), the form's first row, always drawn; `update_policy` takes bit 128 from the
   switch. On for new phones (`DEFAULT_QUICK_CONTROLS`) and set on every existing phone
-  by `0148_shortcuts.sql` (D2). Its sub-line (`shortcuts::home_sub`, the kid named, never a pronoun; only from a report with `shortcuts`): hidden by the kid
+  by `0148_shortcuts.sql` (D2). Design 157 D2: "Roter skjermen" (bit 256, `devices::QUICK_CONTROL_ROTATE`, Android's
+  auto-rotate) right after Skjermlysstyrke, no sub-line; in `DEFAULT_QUICK_CONTROLS` and set on every existing phone by
+  `0192_home_portrait.sql`; it needs "Modify system settings" as bits 8 and 16 do (the setup feature `rotate`), and is
+  the Snarveier item `rotate`, last. Its sub-line (`shortcuts::home_sub`, the kid named, never a pronoun; only from a report with `shortcuts`): hidden by the kid
   (with the bit on or off), else with the bit on what the kid chose ("Emma chose: Flashlight, Sound, ...", the
   items' names from `shortcuts::ITEMS` in the page's language) or "No shortcuts are shown now." (no items: nothing
   offered or none chosen, which the report can't tell apart - code QA C99-L3; it was "None of the switches below is

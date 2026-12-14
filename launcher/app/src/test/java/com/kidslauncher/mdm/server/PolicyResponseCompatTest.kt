@@ -660,6 +660,26 @@ class PolicyResponseCompatTest {
         }
     }
 
+    /** Design 157 D8: `launcher_ui.home_portrait` (always sent): true, false and missing (= on), through the cache
+     * round trip. */
+    @Test
+    fun `launcher_ui's home_portrait decodes, missing is on (157)`() {
+        fun policyWith(value: String?) = serverResponse.replaceFirst(
+            "{",
+            """{"launcher_ui": {"language": "nb", "home_columns": 3, "wallpapers": []""" +
+                (value?.let { """, "home_portrait": $it""" } ?: "") + "},",
+        )
+        for ((json, on) in listOf("true" to true, "false" to false, null to true)) {
+            val cached = decodeCached(policyWith(json))
+            assertTrue("$json", cached is CachedPolicy.Ok)
+            val policy = (cached as CachedPolicy.Ok).policy
+            assertEquals("$json", on, policy.launcherUi!!.homePortrait)
+            assertEquals(FreshDecode.Ok(policy), decodeFresh(policyWith(json)))
+            assertEquals(CachedPolicy.Ok(policy), decodeCached(ServerJson.encodeToString(PolicyResponse.serializer(), policy)))
+        }
+        assertTrue(LauncherUi().homePortrait)
+    }
+
     /** Design 21 (step 1): the server's `music` object - today's shape, `null` (the server couldn't
      * read the library), missing (an older server), or anything else: the policy always decodes,
      * the cache round trip keeps it; `spotify` (design 26c §6.2) is read on its own. */

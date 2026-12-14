@@ -33,9 +33,6 @@ import eu.jonahbauer.android.preference.annotations.Preferences;
                 @PreferenceGroup(name = "theme", prefix = "settings_theme_", suffix = "_key", value = {
                         @Preference(name = "color_theme", type = ColorTheme.class, defaultValue = "DEFAULT"),
                 }),
-                @PreferenceGroup(name = "display", prefix = "settings_display_", suffix = "_key", value = {
-                        @Preference(name = "rotate_screen", type = boolean.class, defaultValue = "true"),
-                }),
                 @PreferenceGroup(name = "mdm", prefix = "settings_mdm_", suffix = "_key", value = {
                         @Preference(name = "server_url", type = String.class),
                         // Bearer credential returned by POST /api/devices/enroll - the one-shot

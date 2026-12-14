@@ -427,6 +427,8 @@ pub(crate) async fn load_policy(
             captive_portal_require_code: true,
             // Design 144 §7.14: migration 0189's default.
             lock_front_reads: true,
+            // Design 157: migration 0192's default.
+            home_portrait: true,
             // Design 156 D14: migration 0191's default.
             login_asks: true,
             ..Default::default()
@@ -1023,6 +1025,8 @@ struct AdvancedTemplate {
     block_activity_start: bool,
     /// Advanced › Android Auto (migration 0170): the parent allows it on this phone.
     allow_android_auto: bool,
+    /// Advanced › Startskjerm (design 157, migration 0192): Home stays upright.
+    home_portrait: bool,
     /// App screens: Play is openable (block off, Play not suspendable): a sentence behind the block switch's ⓘ.
     play_openable: bool,
     /// App screens: warnings above the group, rows in it.
@@ -1202,6 +1206,7 @@ pub(crate) async fn advanced_page(
                 backup_service_enabled: latest.as_ref().and_then(|s| s.backup_service_enabled),
                 block_activity_start: play.block_activity_start,
                 allow_android_auto: policy.allow_android_auto,
+                home_portrait: policy.home_portrait,
                 play_openable: play.openable,
                 play_warnings,
                 play_rows,
@@ -1811,6 +1816,8 @@ struct HomeTemplate {
     quick_brightness: bool,
     quick_sound: bool,
     quick_touch: bool,
+    /// The kid's Roter skjermen switch (design 157 D2, bit 256).
+    quick_rotate: bool,
     /// Security review S-L5: the Bluetooth page pairs any device (`bluetooth_any_device`).
     bluetooth_any_device: bool,
     /// Design 98 §6.1: the kid's Flymodus switch (bit 64) - "Blokkert under Begrensninger" when it is
@@ -1879,6 +1886,7 @@ pub async fn view_home(State(state): State<AppState>, lang: Lang, Path(id): Path
             quick_brightness: mask & QUICK_CONTROL_BRIGHTNESS != 0,
             quick_sound: mask & QUICK_CONTROL_SOUND != 0,
             quick_touch: mask & QUICK_CONTROL_TOUCH != 0,
+            quick_rotate: mask & crate::handlers::devices::QUICK_CONTROL_ROTATE != 0,
             bluetooth_any_device: policy.bluetooth_any_device,
             airplane_sub,
             quick_airplane: mask & crate::handlers::devices::QUICK_CONTROL_AIRPLANE != 0,

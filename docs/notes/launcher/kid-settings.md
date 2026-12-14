@@ -18,7 +18,8 @@ Moved from launcher/CLAUDE.md on 2026-11-01.
   (`touchRowState`, `TouchFeedbackTest`; missing keys = on). Writable only with the "Modify system settings" app-op
   design 34 P12 already asks for (`Settings.System.canWrite`; Settings' "Modify system settings" row during a pause,
   `WriteSettingsAccess`); without it both switches show the phone's state at 50 %
-  with "Kan ikke endres på denne telefonen ennå." Never on the PIN lock or the time-rule screen; not a restriction - the
+  under the card's one "Kan ikke endres på denne telefonen ennå." (design 157 D3: `kid_settings_write_read_only` at the
+  card's foot, once for the picks, the touch row and Roter skjermen). Never on the PIN lock or the time-rule screen; not a restriction - the
   override/pause change nothing, the bit going off leaves the settings as they are.
 - **Writes** only in `QuickControls.setTouchSounds`/`setTouchVibration` (`suspend`, `Dispatchers.IO`, one `Mutex` so two
   taps' writes finish in order - `loadSoundEffects()` waits for SoundPool and can take seconds; `putInt` caught for
@@ -30,14 +31,36 @@ Moved from launcher/CLAUDE.md on 2026-11-01.
   can't write - on a phone where it was turned off before enrolment ours shows on while haptics stay off (accepted;
   `docs/setup/android-settings.md`: leave it on). Not device-tested: the note's §5 check 4.
 
+## Screen rotation: the kid's "Roter skjermen", Home upright from the PWA (design 157, `docs/design/157-screen-rotation.md`)
+
+- **The kid's switch** "Roter skjermen" (`QuickControlFeature.ROTATE` = 256, `ControlsSection.Rows.rotate`; mask 256 alone
+  is a card; in a new phone's default mask and ORed into every phone by the server's 0192) on Kid Settings' card, just
+  before Lysstyrke, and as Snarveier's tenth item `rotate`: Android's own auto-rotate for the whole phone
+  (`Settings.System.ACCELEROMETER_ROTATION`), nothing of Vibb's. Pure `server/AutoRotate.kt` (`autoRotateRow`,
+  `AutoRotateTest`: only 1 is on, missing/unreadable off). Writes only in `QuickControls.setAutoRotate` (`suspend`, IO, a
+  `Mutex`): off writes `USER_ROTATION = ROTATION_0` first, then auto-rotate off, so the lock lands upright; the source
+  scan in `AutoRotateTest` pins it. Needs the "Modify system settings" app-op (no Device Owner path:
+  `setSystemSetting`'s allow-list has no rotation); without it the row is at 50 % under the card's one line and the
+  Snarveier cell dimmed. Kid Settings and `ShortcutsRuntime` watch `QuickControls.autoRotateUri` (Android's tile in a
+  pause, adb). Not a restriction: the override, a pause and the bit going off change nothing. The `write_settings` setup
+  step applies with 256 (`SetupSteps.kt`, the contract's feature `rotate`).
+- **Home upright** (`launcher_ui.home_portrait`, Advanced › Startskjerm › "Alltid stående", default on): only
+  `HomeActivity` asks for `SCREEN_ORIENTATION_NOSENSOR` (pure `ui/HomeOrientation.kt`, `HomeOrientationTest`; no
+  accepted policy, a corrupt cache or a missing key = upright), at create, start and on every cached policy, and turns
+  in place (`configChanges`; the grid is sized again in `onConfigurationChanged`). Every other screen follows the kid's
+  switch - Meldinger's picture included - except four outside `UIObject` that are `nosensor` in the manifest always:
+  `InCallActivity`, `BootCoverActivity`, `PortalWindowActivity`, `PlayLinkBlockedActivity` (`PinLockActivity` stays
+  `portrait` until phase D). The parent-only "Roter skjermen" in the PIN-gated Settings (`display.rotate_screen`) is gone;
+  its stored value is an orphan key.
+
 ## Ringtone and message sound in Kid Settings (PLAN, approved 2026-11-04, branch `kid-sounds`)
 
 - **Rows** (mockup https://claude.ai/artifact/51wRYDkVCPi2XRyLeLhtH9): "Ringetone" and "Meldingslyd" between the sound
   row and the touch row, with the parent's **sound bit** (`QuickControlFeature.SOUND`, no new bit; also on a phone
   without a vibrator, where the sound row itself is hidden), each the phone's sound and a chevron. Pure
   `ui/kidsettings/SoundPicks.kt` (`SoundPicksTest`): `soundPicksState` (writable only with the "Modify system settings"
-  app-op, `Settings.System.canWrite` - without it both at 50 %, not clickable, without the chevron (E9 L7), with the touch row's "Kan ikke endres på
-  denne telefonen ennå."), `soundValue` (MediaStore's title, else a canonical URI's `title`, "Ingen lyd" when none is
+  app-op, `Settings.System.canWrite` - without it both at 50 %, not clickable, without the chevron (E9 L7), under the card's one "Kan ikke endres på
+  denne telefonen ennå." (design 157 D3)), `soundValue` (MediaStore's title, else a canonical URI's `title`, "Ingen lyd" when none is
   set, "Annen lyd" when unreadable). The ringer mode is no input: Lydløs changes nothing here. Read off the main thread
   on every resume (`KidSettingsActivity.loadSoundValues`).
 - **Picker** `KidSoundPickerActivity` (not exported, our own page in the lock task; leaves when the sound bit or the
@@ -218,12 +241,13 @@ reconnects at once; a successful one only on another network than the held one, 
   `airplaneRow`, Off-only when on), wifi (1), bluetooth (2), mobile_data (32, `kidMobileRow`), brightness (4, one plain
   sun that opens the brightness sheet, below), more_time (the anchor notice's `ask` part, set by the poster from the time part it posts with -
   `ShortcutsRuntime.panelFor`, design 100 Q100-L6),
-  music (Vibb music's own session only, gated by `MusicSessions.usable`). The panel = the kid's picks (`null` = the
-  default order torch, sound, airplane, wifi, bluetooth, mobile_data, brightness, more_time, music) offered now, the first
+  music (Vibb music's own session only, gated by `MusicSessions.usable`), rotate (256, Android's auto-rotate, dimmed
+  without the app-op; design 157). The panel = the kid's picks (`null` = the
+  default order torch, sound, airplane, wifi, bluetooth, mobile_data, brightness, more_time, music, rotate) offered now, the first
   four. Shown with device owner, an `Ok` cache, bit **128** (`QuickControlFeature.SHORTCUTS`), an item, not hidden.
 - **The glue** (`ShortcutsRuntime`): the platform's signals are the process's (`init` from `Application.initRest`'s
-  tail, after the torch): airplane, ringer, DND, Wi-Fi, Bluetooth, channel block state, locale,
-  the torch, `AirplaneRuntime`, the policy and `kidMobileOff` prefs; a `MusicSessions` listener while the panel holds
+  tail, after the torch): airplane, ringer, DND, Wi-Fi, Bluetooth, channel block state, locale, Android's auto-rotate
+  (a `ContentObserver`, design 157 D4), the torch, `AirplaneRuntime`, the policy and `kidMobileOff` prefs; a `MusicSessions` listener while the panel holds
   Musikk (C99-L4). The launcher's own language (a per-app locale, no broadcast) reaches it from
   `Application.onConfigurationChanged` -> `ShortcutsRuntime.languageChanged`: the current channel is created again
   (only renamed; a channel the kid turned off stays off) and the panel posted again (C99-L1). The parent's restrictions

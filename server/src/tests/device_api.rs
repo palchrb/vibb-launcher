@@ -536,6 +536,7 @@ async fn policy_json_keys_snapshot() {
             "app_display",
             "clock_format",
             "home_columns",
+            "home_portrait",
             "language",
             "lock_front_reads",
             "lock_notice_alert",
@@ -550,6 +551,9 @@ async fn policy_json_keys_snapshot() {
     // Design 144 §7.14: always sent, on for every phone (migration 0189's default; the launcher reads a missing key as
     // off).
     assert_eq!(launcher_ui["lock_front_reads"], serde_json::json!(true));
+    // Design 157 D8: always sent, never null, on for every phone (migration 0192's default; the launcher reads a missing
+    // key as on).
+    assert_eq!(launcher_ui["home_portrait"], serde_json::json!(true));
     // Launcher round 7 §3: always sent, off for a new phone (the launcher reads a missing key as off).
     assert_eq!(
         launcher_ui["lock_wake_on_notification"],
@@ -810,12 +814,12 @@ async fn a_new_device_starts_with_all_kid_settings_on() {
         .bind(device)
         .fetch_one(&app.db)
     };
-    assert_eq!(mask(id).await.unwrap(), 1 | 2 | 4 | 8 | 32 | 64 | 128);
+    assert_eq!(mask(id).await.unwrap(), 1 | 2 | 4 | 8 | 32 | 64 | 128 | 256);
     assert_eq!(
         crate::handlers::devices::DEFAULT_QUICK_CONTROLS,
-        1 | 2 | 4 | 8 | 32 | 64 | 128,
+        1 | 2 | 4 | 8 | 32 | 64 | 128 | 256,
         "Wi-Fi, Bluetooth, brightness, sound (design 18), Mobildata (design 97 D3), Flymodus (design 98 D1), \
-         Snarveier (design 99 D2)"
+         Snarveier (design 99 D2), Roter skjermen (design 157 D2)"
     );
     assert_eq!(mask(existing).await.unwrap(), 0);
     // The notification filter starts on for a new phone (2026-10-21); an existing one keeps its
@@ -846,8 +850,11 @@ async fn a_new_device_starts_with_all_kid_settings_on() {
         .request(Method::GET, "/api/devices/policy", Some(&token), None)
         .await;
     // Design 97 D3: the kid's Mobildata switch (bit 32) too; design 98 D1: and Flymodus (bit 64); design 99 D2: and
-    // Snarveier (bit 128).
-    assert_eq!(policy.json()["quick_controls_mask"], 15 | 32 | 64 | 128);
+    // Snarveier (bit 128); design 157 D2: and Roter skjermen (bit 256).
+    assert_eq!(
+        policy.json()["quick_controls_mask"],
+        15 | 32 | 64 | 128 | 256
+    );
     assert_eq!(policy.json()["notification_auto_cancel"], true);
 }
 

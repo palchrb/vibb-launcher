@@ -1178,15 +1178,20 @@ pub(crate) const QUICK_CONTROL_AIRPLANE: i64 = 64;
 /// Screen form. In a new device's default and set on every existing phone by migration 0148 (D2: Home's flashlight
 /// tile goes in the same launcher).
 pub(crate) const QUICK_CONTROL_SHORTCUTS: i64 = 128;
+/// The kid's Roter skjermen switch (design 157 D2): Android's auto-rotate, written with the "Modify system settings"
+/// app-op (`write_settings`, as touch and sound). Set by the Home Screen form. In a new device's default and set on
+/// every existing phone by migration 0192 (Q3). A launcher before design 157 ignores the bit.
+pub(crate) const QUICK_CONTROL_ROTATE: i64 = 256;
 /// A new device's `quick_controls_mask`: every switch on but touch (`insert_device_with_policy`), the kid's Mobildata
-/// switch included (design 97 D3), Flymodus (design 98 D1) and Snarveier (design 99 D2).
+/// switch included (design 97 D3), Flymodus (design 98 D1), Snarveier (design 99 D2) and Roter skjermen (design 157 D2).
 pub(crate) const DEFAULT_QUICK_CONTROLS: i64 = QUICK_CONTROL_WIFI
     | QUICK_CONTROL_BLUETOOTH
     | QUICK_CONTROL_BRIGHTNESS
     | QUICK_CONTROL_SOUND
     | QUICK_CONTROL_MOBILE_DATA
     | QUICK_CONTROL_AIRPLANE
-    | QUICK_CONTROL_SHORTCUTS;
+    | QUICK_CONTROL_SHORTCUTS
+    | QUICK_CONTROL_ROTATE;
 
 /// The answer card (design 100 §14.4): the request's id (the form's `request`), its sub-line - the
 /// event's own words, "14:02 · Skjermtiden er brukt opp" -, and what its minute buttons do when that
@@ -1374,6 +1379,38 @@ pub async fn update_android_auto(
         }
         Err(err) => {
             tracing::error!(device_id = id, %err, "couldn't save the Android Auto switch");
+            crate::i18n::error(lang, StatusCode::INTERNAL_SERVER_ERROR, "error.save_failed")
+        }
+    }
+}
+
+/// Advanced › Startskjerm (design 157 D5, migration 0192): on (the default) Home stays upright; off it turns with the
+/// phone when the kid's Roter skjermen is on. Served as `launcher_ui.home_portrait`. Answered back at its group, so a
+/// save never jumps to the top.
+pub async fn update_orientation(
+    State(state): State<AppState>,
+    lang: Lang,
+    Path(id): Path<i64>,
+    Form(form): Form<std::collections::HashMap<String, String>>,
+) -> Response {
+    let result = sqlx::query(
+        "UPDATE device_policy SET home_portrait = ?, updated_at = datetime('now') \
+         WHERE device_id = ?",
+    )
+    .bind(form.contains_key("home_portrait"))
+    .bind(id)
+    .execute(&state.db)
+    .await;
+    match result {
+        Ok(r) if r.rows_affected() == 0 => {
+            crate::i18n::error(lang, StatusCode::NOT_FOUND, "error.device_not_found")
+        }
+        Ok(_) => {
+            let _ = state.command_notify.send(id);
+            Redirect::to(&format!("/devices/{id}/advanced#orientation")).into_response()
+        }
+        Err(err) => {
+            tracing::error!(device_id = id, %err, "couldn't save the home screen's orientation");
             crate::i18n::error(lang, StatusCode::INTERNAL_SERVER_ERROR, "error.save_failed")
         }
     }
@@ -3730,6 +3767,9 @@ pub async fn update_policy(
     }
     if fields.contains_key("quick_control_shortcuts") {
         quick_controls_mask |= QUICK_CONTROL_SHORTCUTS;
+    }
+    if fields.contains_key("quick_control_rotate") {
+        quick_controls_mask |= QUICK_CONTROL_ROTATE;
     }
 
     // Security review S-L5: pairing any Bluetooth device, not only headphones and speakers (a quick-controls field).

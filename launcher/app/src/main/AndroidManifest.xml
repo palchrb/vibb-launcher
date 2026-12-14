@@ -230,6 +230,7 @@
         <activity
             android:name=".lock.BootCoverActivity"
             android:configChanges="uiMode"
+            android:screenOrientation="nosensor"
             android:directBootAware="true"
             android:enabled="false"
             android:excludeFromRecents="true"
@@ -337,6 +338,7 @@
         <activity
             android:name=".portal.PortalWindowActivity"
             android:autoRemoveFromRecents="true"
+            android:screenOrientation="nosensor"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|keyboard|keyboardHidden|locale|layoutDirection|fontScale|density"
             android:exported="false"
             android:label="@string/portal_title"
@@ -499,6 +501,7 @@
         <activity
             android:name=".calls.InCallActivity"
             android:directBootAware="true"
+            android:screenOrientation="nosensor"
             android:configChanges="orientation|screenSize|uiMode"
             android:excludeFromRecents="true"
             android:exported="false"
@@ -1074,6 +1077,7 @@
         <activity
             android:name=".play.PlayLinkBlockedActivity"
             android:configChanges="uiMode"
+            android:screenOrientation="nosensor"
             android:excludeFromRecents="true"
             android:exported="true"
             android:noHistory="true"

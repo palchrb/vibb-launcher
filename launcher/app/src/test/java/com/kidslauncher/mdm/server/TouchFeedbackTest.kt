@@ -33,8 +33,9 @@ class TouchFeedbackTest {
             for (key in listOf("SOUND_EFFECTS_ENABLED", "HAPTIC_FEEDBACK_ENABLED", "DTMF_TONE_WHEN_DIALING")) assertFalse("${file.name}: $key", text.contains(key))
         }
         val quick = code(main("server/QuickControls.kt"))
-        // One putInt, in the helper both setters call; the dial-pad tones are left alone.
-        assertEquals(1, Regex("""Settings\.System\.putInt\(""").findAll(quick).count())
+        // One putInt in the helper both setters call (and design 157's rotation helper, AutoRotateTest); the dial-pad
+        // tones are left alone.
+        assertEquals(2, Regex("""Settings\.System\.putInt\(""").findAll(quick).count())
         val put = quick.substringAfter("private fun putTouch(").substringBefore("\n    }")
         assertTrue(put.contains("Settings.System.putInt("))
         assertEquals(2, Regex("""putTouch\(context, """).findAll(quick).count())

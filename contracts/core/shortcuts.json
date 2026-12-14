@@ -10,9 +10,10 @@
     {"key": "mobile_data", "bit": 32, "nb": "Mobildata", "en": "Mobile data"},
     {"key": "brightness", "bit": 4, "nb": "Lysstyrke", "en": "Brightness"},
     {"key": "more_time", "bit": null, "nb": "Mer tid", "en": "More time"},
-    {"key": "music", "bit": null, "nb": "Musikk", "en": "Music"}
+    {"key": "music", "bit": null, "nb": "Musikk", "en": "Music"},
+    {"key": "rotate", "bit": 256, "nb": "Roter skjermen", "en": "Auto-rotate"}
   ],
-  "defaults": ["torch", "sound", "airplane", "wifi", "bluetooth", "mobile_data", "brightness", "more_time", "music"],
+  "defaults": ["torch", "sound", "airplane", "wifi", "bluetooth", "mobile_data", "brightness", "more_time", "music", "rotate"],
   "report": {"shown": true, "hidden": false, "items": ["torch", "sound", "airplane", "wifi"]},
   "report_hidden": {"shown": false, "hidden": true, "items": ["torch", "sound"]},
   "clean": [

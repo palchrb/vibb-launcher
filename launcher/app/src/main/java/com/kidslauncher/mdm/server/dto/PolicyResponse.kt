@@ -298,6 +298,10 @@ data class LauncherUi(
      * in front from the usage events ([com.kidslauncher.mdm.lock.FrontRead]). The server sends it always (column default
      * on); missing = off: today's path, the safe one for a launcher talking to an older server. */
     val lockFrontReads: Boolean = false,
+    /** Design 157 D5: Advanced's "Alltid stående" - Home keeps the phone's natural orientation whatever the kid's
+     * auto-rotate says ([com.kidslauncher.mdm.ui.homeOrientation]). The server sends it always, never `null`; missing =
+     * on (the default, the upright Home). */
+    val homePortrait: Boolean = true,
 )
 
 /** One entry of `launcher_ui.wallpapers` - see kid-phone-server's `PolicyWallpaper`. Checked by

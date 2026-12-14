@@ -42,6 +42,8 @@ sealed interface ControlsSection {
         val airplane: Boolean = false,
         /** Design 98 §4.1 (Q98-M5): airplane mode is on without the full row - a row that only turns it off. */
         val airplaneOffOnly: Boolean = false,
+        /** Design 157 §3.1: the kid's "Roter skjermen" - bit 256, Android's auto-rotate; read-only without the app-op. */
+        val rotate: Boolean = false,
     ) : ControlsSection
 }
 
@@ -53,7 +55,7 @@ fun ControlsSection.describe(): String = when (this) {
     ControlsSection.NoneEnabled -> "quick_controls_mask 0"
     is ControlsSection.Rows ->
         "wifi=$wifi bluetooth=$bluetooth brightness=$brightness sound=$sound touch=$touch mobileData=$mobileData " +
-            "airplane=$airplane airplaneOffOnly=$airplaneOffOnly"
+            "airplane=$airplane airplaneOffOnly=$airplaneOffOnly rotate=$rotate"
 }
 
 /**
@@ -80,9 +82,10 @@ fun controlsSection(isDeviceOwner: Boolean, cached: CachedPolicy, roleHeld: Bool
         mobileData = mask and QuickControlFeature.MOBILE_DATA != 0L,
         airplane = fullAirplane,
         airplaneOffOnly = airplaneOn && !fullAirplane,
+        rotate = mask and QuickControlFeature.ROTATE != 0L,
     )
     val any = rows.wifi || rows.bluetooth || rows.brightness || rows.sound || rows.touch || rows.mobileData ||
-        rows.airplane || rows.airplaneOffOnly
+        rows.airplane || rows.airplaneOffOnly || rows.rotate
     return if (any) rows else ControlsSection.NoneEnabled
 }
 

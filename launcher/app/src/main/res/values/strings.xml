@@ -405,6 +405,7 @@
     <string name="kid_settings_mobile_parent">Set by mum and dad</string>
     <string name="kid_settings_mobile_phone_off">Mobile data is off on the phone</string>
     <string name="kid_settings_mobile_off">Only Vibb One uses mobile data. Wi-Fi works as before.</string>
+    <string name="kid_settings_rotate">Auto-rotate</string>
     <string name="kid_settings_touch_read_only">Can\'t be changed on this phone yet.</string>
     <!-- The kid's ringtone and message sound (2026-11-04): the rows, their value when none is set or unnamed, the picker's lines. -->
     <string name="kid_settings_ringtone">Ringtone</string>
@@ -501,7 +502,6 @@
     <string name="settings_theme_color_theme_item_amber">Amber</string>
     <string name="settings_theme_color_theme_item_dynamic">Dynamic</string>
 
-    <string name="settings_display_rotate_screen">Rotate screen</string>
 
     <string name="settings_apps_hidden">Hidden apps</string>
 
@@ -961,6 +961,7 @@
     <string name="shortcut_full_brightness">Brightness</string>
     <string name="shortcut_full_more_time">More time</string>
     <string name="shortcut_full_music">Music</string>
+    <string name="shortcut_full_rotate">Auto-rotate</string>
     <string name="shortcut_desc_on">%1$s, on</string>
     <string name="shortcut_desc_off">%1$s, off</string>
     <string name="shortcut_desc_sound_off">%1$s, silent (vibrate)</string>

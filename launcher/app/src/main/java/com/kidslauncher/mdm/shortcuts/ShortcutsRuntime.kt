@@ -122,6 +122,14 @@ object ShortcutsRuntime {
         Torch.addListener { requestRefresh() }
         AirplaneRuntime.addListener { requestRefresh() }
         LauncherPreferences.getSharedPreferences().registerOnSharedPreferenceChangeListener(prefsListener)
+        // Design 157 D4: Android's auto-rotate, from Kid Settings, Android's tile in a pause or adb - the cell follows.
+        app.contentResolver.registerContentObserver(
+            QuickControls.autoRotateUri,
+            false,
+            object : android.database.ContentObserver(main) {
+                override fun onChange(selfChange: Boolean) = requestRefresh()
+            },
+        )
         requestRefresh()
     }
 
@@ -221,6 +229,7 @@ object ShortcutsRuntime {
             mobile = mobile,
             ask = ask ?: askNow(app),
             music = music(app),
+            rotate = QuickControls.autoRotateState(app),
         )
     }
 
@@ -401,6 +410,8 @@ object ShortcutsRuntime {
                 val reading = MusicSessions.reading
                 MusicSessions.playPause(app, reading.controller, reading.session, vibb = true)
             }
+            // Design 157 §3.2: on the taps thread, so the wait is no one's; the observer refreshes the cell.
+            ShortcutKey.ROTATE -> kotlinx.coroutines.runBlocking { QuickControls.setAutoRotate(app, !item.on) }
         }
     }
 

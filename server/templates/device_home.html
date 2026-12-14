@@ -108,6 +108,11 @@
                 <span class="row-label">{{ self.t("device.home.brightness") }}</span>
                 <input type="checkbox" role="switch" class="sw" name="quick_control_brightness" value="on"{% if quick_brightness %} checked{% endif %} data-autosave><span class="knob" aria-hidden="true"></span>
             </label>
+            {#- Design 157 D2: the kid's Roter skjermen switch (bit 256), Android's auto-rotate. -#}
+            <label class="row">
+                <span class="row-label">{{ self.t("device.home.rotate") }}</span>
+                <input type="checkbox" role="switch" class="sw" name="quick_control_rotate" value="on"{% if quick_rotate %} checked{% endif %} data-autosave><span class="knob" aria-hidden="true"></span>
+            </label>
             <label class="row">
                 <span class="row-label">{{ self.t("device.home.sound") }}</span>
                 <input type="checkbox" role="switch" class="sw" name="quick_control_sound" value="on"{% if quick_sound %} checked{% endif %} data-autosave><span class="knob" aria-hidden="true"></span>

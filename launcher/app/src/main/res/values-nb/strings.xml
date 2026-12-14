@@ -363,6 +363,7 @@
     <string name="kid_settings_mobile_parent">Bestemt av mamma og pappa</string>
     <string name="kid_settings_mobile_phone_off">Mobildata er slått av på telefonen</string>
     <string name="kid_settings_mobile_off">Bare Vibb One bruker mobildata. Wi-Fi virker som før.</string>
+    <string name="kid_settings_rotate">Roter skjermen</string>
     <string name="kid_settings_touch_read_only">Kan ikke endres på denne telefonen ennå.</string>
     <!-- Barnets ringetone og meldingslyd (2026-11-04). -->
     <string name="kid_settings_ringtone">Ringetone</string>
@@ -442,7 +443,6 @@
     <string name="settings_theme_color_theme_item_green">Grønn</string>
     <string name="settings_theme_color_theme_item_amber">Rav</string>
     <string name="settings_theme_color_theme_item_dynamic">Dynamisk</string>
-    <string name="settings_display_rotate_screen">Roter skjermen</string>
     <string name="settings_apps_hidden">Skjulte apper</string>
     <string name="settings_meta_version">Versjon</string>
     <string name="settings_mdm_server_url">Serveradresse</string>
@@ -869,6 +869,7 @@
     <string name="shortcut_full_brightness">Lysstyrke</string>
     <string name="shortcut_full_more_time">Mer tid</string>
     <string name="shortcut_full_music">Musikk</string>
+    <string name="shortcut_full_rotate">Roter skjermen</string>
     <string name="shortcut_desc_on">%1$s, på</string>
     <string name="shortcut_desc_off">%1$s, av</string>
     <string name="shortcut_desc_sound_off">%1$s, lydløs (vibrerer)</string>
