@@ -32,6 +32,8 @@ class KidSettingsModelTest {
             ControlsSection.Rows(wifi = false, bluetooth = false, brightness = false, sound = false, touch = false, mobileData = true),
             controlsSection(true, ok(32)),
         )
+        // Design 157: the rotate bit alone is a card too.
+        assertEquals(ControlsSection.Rows(false, false, false, false, false, rotate = true), controlsSection(true, ok(256)))
         // Unknown bits alone are nothing.
         assertEquals(ControlsSection.NoneEnabled, controlsSection(true, ok(64)))
         // Design 98 §4.1: bit 64 alone without the role is no card; with the role the full row; airplane mode on with

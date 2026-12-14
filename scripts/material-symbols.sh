@@ -81,6 +81,7 @@ bluetooth 3736a6c4fb26629b36b2ca6e2f28e5a61a72a4419c1ad18bfcf66bac4490e2de
 signal_cellular_alt b6f7db883b3ca6a83d115b3c3f3ab067ce05672575943936ac3345a31272c224
 light_mode 2084e915cff8a24c5468765baf6b9d04ff560d06dcff6fde4cfe2df7590feaa2
 more_time b30b77839a4137f89c5b620b71ec47676806e594aac5f55bad87486a9d58993e
+screen_rotation bcbbb7089e485b84c04fbfe1ccfec5cda01aa2f198f82b2710ad4bd9f25216f0
 call_received ded40fee193027c17c40f3782636bc2b2c96d05cffbfb707d8036bc354775547
 call_made cc1bf7cef8167639587f0fea7cd6a03d0afecf322f0aa0e8cf33743dd4c9c90c
 call 799229c2538fa32f883fd41afff038016cf0cbeed0ed84da4b6bc1a5653d3464
@@ -160,10 +161,11 @@ TORCH_GLYPHS = {"on": "flashlight_on"}
 # The clock on the lock (design 42): the timer tile's glyph and its Stopp button.
 CLOCK_GLYPHS = {"timer": "timer", "stop": "stop"}
 # Snarveier (design 99 §3): the panel's buttons and the picker's rows - one glyph per item (the torch's is torch_glyph_on),
-# Lyd's two modes; Lysstyrke one plain sun (2026-11-19: a tap opens the brightness sheet, no steps).
+# Lyd's two modes; Lysstyrke one plain sun (2026-11-19: a tap opens the brightness sheet, no steps); Roter skjermen
+# (design 157) the turning phone.
 SHORTCUT_GLYPHS = {"sound": "volume_up", "vibrate": "vibration", "airplane": "airplanemode_active", "wifi": "wifi",
                    "bluetooth": "bluetooth", "mobile_data": "signal_cellular_alt", "brightness": "light_mode",
-                   "more_time": "more_time", "music": "music_note"}
+                   "more_time": "more_time", "music": "music_note", "rotate": "screen_rotation"}
 # Siste in the phone book (design 106 §3.6): a call that came in and one the kid made.
 CALL_GLYPHS = {"in": "call_received", "out": "call_made"}
 # Home's built-in tiles (2026-11-17, the user: one Material Symbols set): Telefonbok the handset, Innstillinger the gear,

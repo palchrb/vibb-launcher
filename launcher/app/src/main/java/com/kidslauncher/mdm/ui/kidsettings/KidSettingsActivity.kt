@@ -91,7 +91,8 @@ import kotlinx.coroutines.withContext
  * The screen re-renders when a sync stores a new policy (the mask can change while it is open).
  * The sound row (design 18) re-reads the phone on every ringer-mode or Do Not Disturb change
  * while the screen is shown - the volume keys change it underneath. The touch row (design r9 §4) is
- * read again on every resume and after a tap's write. The ringtone and message sound rows ([SoundPicks]) show the
+ * read again on every resume and after a tap's write; the rotate row (design 157 §3.1) too, and on every change of Android's
+ * auto-rotate while the screen is started (D4: the tile in a pause, adb). The ringtone and message sound rows ([SoundPicks]) show the
  * phone's sounds, read off the main thread on every resume (the picker is its own page). The kid's hidden apps (the user, 2026-11-03) are filtered again on
  * every resume, policy and change of the hidden set.
  *
@@ -112,6 +113,15 @@ class KidSettingsActivity : UIObjectActivity() {
     /** Touch writes still running (main thread): the switches keep what was tapped until the last one
      * ends and the row is read again (qa-r9-revision-check N2). */
     private var touchWrites = 0
+
+    /** Design 157 D3: which "Modify system settings" rows show read-only now (false while hidden) - the card's one line
+     * shows for any ([renderWriteReadOnly]). */
+    private var touchReadOnly = false
+    private var picksReadOnly = false
+    private var rotateReadOnly = false
+
+    /** Rotate writes still running (main thread), as [touchWrites]. */
+    private var rotateWrites = 0
     private var section: ControlsSection? = null
     private var ink: InkChoice? = null
 
@@ -197,6 +207,19 @@ class KidSettingsActivity : UIObjectActivity() {
 
     private val touchVibrationListener = CompoundButton.OnCheckedChangeListener { _, on ->
         writeTouch { QuickControls.setTouchVibration(this, on) }
+    }
+
+    private val rotateListener = CompoundButton.OnCheckedChangeListener { _, on -> writeRotate(on) }
+
+    /** Design 157 D4: Android's auto-rotate changed underneath (its tile in a pause, adb) - the row again. */
+    private val rotateObserver = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            if (rotateWrites > 0) return
+            val rows = section as? ControlsSection.Rows ?: return
+            // Only its own row and the card's shared line: nothing else reads auto-rotate.
+            renderRotate(rows.rotate)
+            renderWriteReadOnly()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -285,6 +308,7 @@ class KidSettingsActivity : UIObjectActivity() {
         ContextCompat.registerReceiver(this, soundReceiver, soundChanges, ContextCompat.RECEIVER_NOT_EXPORTED)
         AirplaneRuntime.addListener(airplaneChanged)
         com.kidslauncher.mdm.logins.LoginAskEvents.add(loginChanged)
+        contentResolver.registerContentObserver(QuickControls.autoRotateUri, false, rotateObserver)
     }
 
     /** Design 156 §3: the login card, bound by its own view alone. */
@@ -317,6 +341,7 @@ class KidSettingsActivity : UIObjectActivity() {
         AirplaneRuntime.removeListener(airplaneChanged)
         com.kidslauncher.mdm.logins.LoginAskEvents.remove(loginChanged)
         binding.root.removeCallbacks(airplaneRedraw)
+        contentResolver.unregisterContentObserver(rotateObserver)
         super.onStop()
     }
 
@@ -466,12 +491,15 @@ class KidSettingsActivity : UIObjectActivity() {
         val soundShown = renderSound(rows?.sound == true)
         val picksShown = renderPicks(rows?.sound == true)
         val touchShown = renderTouch(rows?.touch == true)
+        val rotateShown = renderRotate(rows?.rotate == true)
+        renderWriteReadOnly()
         // Mask 0: no card and no heading - there is simply nothing to show.
         val mobileShown = renderMobile(rows?.mobileData == true)
         val airplaneShown = renderAirplane(rows)
         val airplaneOn = AirplaneRuntime.isOn(this)
         val anyRow = rows != null &&
-            (rows.wifi || rows.bluetooth || rows.brightness || soundShown || picksShown || touchShown || mobileShown || airplaneShown)
+            (rows.wifi || rows.bluetooth || rows.brightness || soundShown || picksShown || touchShown || mobileShown || airplaneShown ||
+                rotateShown)
         binding.kidSettingsControlsHeading.visibility =
             if (section == ControlsSection.NoneEnabled || (rows != null && !anyRow)) View.GONE else View.VISIBLE
         binding.kidSettingsControlsMessage.visibility = if (message != null) View.VISIBLE else View.GONE
@@ -503,6 +531,16 @@ class KidSettingsActivity : UIObjectActivity() {
         if (rows?.brightness == true) {
             binding.kidSettingsBrightnessSeekbar.progress = QuickControls.currentBrightness(this)
         }
+        // The touch and rotate rows' dividers only between rows: none at the card's foot when nothing follows them.
+        val brightness = rows?.brightness == true
+        binding.kidSettingsRotateDivider.visibility = if (brightness) View.VISIBLE else View.GONE
+        binding.kidSettingsTouchDivider.visibility = if (brightness || rotateShown) View.VISIBLE else View.GONE
+    }
+
+    /** Design 157 D3: the card's one "can't be changed" line, shown while any of its app-op rows shows read-only. */
+    private fun renderWriteReadOnly() {
+        binding.kidSettingsWriteReadOnly.visibility =
+            if (touchReadOnly || picksReadOnly || rotateReadOnly) View.VISIBLE else View.GONE
     }
 
     /** Design 98 §4.1: the Flymodus row ([airplaneRow]) - the full row with bit 64 and the role, Off-only whenever
@@ -605,12 +643,13 @@ class KidSettingsActivity : UIObjectActivity() {
 
     /**
      * The touch row (design r9 §4) when the parent's bit is on: the phone's two switches; without the
-     * "Modify system settings" app-op both read-only at 50 % with the "can't be changed" line; no
+     * "Modify system settings" app-op both read-only at 50 % under the card's "can't be changed" line; no
      * vibration switch without a vibrator. While a tap's write runs they keep what was tapped. Returns
      * whether the row shows.
      */
     private fun renderTouch(wanted: Boolean): Boolean {
         binding.kidSettingsTouchRow.visibility = if (wanted) View.VISIBLE else View.GONE
+        if (!wanted) touchReadOnly = false
         if (!wanted || touchWrites > 0) return wanted
         val state = QuickControls.touchState(this)
         if (state != lastTouchLogged) {
@@ -626,18 +665,48 @@ class KidSettingsActivity : UIObjectActivity() {
             switch.isEnabled = state.writable
             switch.alpha = if (state.writable) 1.0f else 0.5f
         }
-        binding.kidSettingsTouchReadOnly.visibility = if (state.writable) View.GONE else View.VISIBLE
+        touchReadOnly = !state.writable
         return true
+    }
+
+    /** Design 157 §3.1: "Roter skjermen" with bit 256 - Android's auto-rotate; without the app-op at 50 % under the
+     * card's line. While a tap's write runs it keeps what was tapped; after it the row is read back. */
+    private fun renderRotate(wanted: Boolean): Boolean {
+        binding.kidSettingsRotateRow.visibility = if (wanted) View.VISIBLE else View.GONE
+        if (!wanted) rotateReadOnly = false
+        if (!wanted || rotateWrites > 0) return wanted
+        val state = QuickControls.autoRotateState(this)
+        val switch = binding.kidSettingsRotateSwitch
+        showChecked(switch, state.on, rotateListener)
+        switch.isEnabled = state.writable
+        switch.alpha = if (state.writable) 1.0f else 0.5f
+        rotateReadOnly = !state.writable
+        return true
+    }
+
+    /** A rotate tap: the write off the main thread, then - after the last one - the row read again, so a refused write
+     * flips back. */
+    private fun writeRotate(on: Boolean) {
+        rotateWrites++
+        lifecycleScope.launch {
+            try {
+                QuickControls.setAutoRotate(this@KidSettingsActivity, on)
+            } finally {
+                rotateWrites--
+            }
+            if (rotateWrites == 0) section?.let { renderControls(it) }
+        }
     }
 
     /**
      * The ringtone and message sound rows ([soundPicksState]) with the parent's sound bit - also on a phone without a
      * vibrator, where the sound row is hidden: each the phone's sound ([soundValue]) and a chevron; without the
-     * "Modify system settings" app-op both at 50 %, not clickable, without the chevron, with the touch row's line. Returns whether they show.
+     * "Modify system settings" app-op both at 50 %, not clickable, without the chevron, under the card's one line. Returns whether they show.
      */
     private fun renderPicks(wanted: Boolean): Boolean {
         val state = soundPicksState(wanted, KidSounds.canWrite(this))
         binding.kidSettingsPicksRow.visibility = if (state != null) View.VISIBLE else View.GONE
+        picksReadOnly = state?.writable == false
         if (state == null) return false
         for ((row, kind) in pickRows()) {
             row.isEnabled = state.writable
@@ -654,7 +723,6 @@ class KidSettingsActivity : UIObjectActivity() {
             row.contentDescription = listOf(getString(KidSoundPickerActivity.titleFor(kind)), value)
                 .filter { it.isNotEmpty() }.joinToString(", ")
         }
-        binding.kidSettingsPicksReadOnly.visibility = if (state.writable) View.GONE else View.VISIBLE
         return true
     }
 
@@ -734,10 +802,11 @@ class KidSettingsActivity : UIObjectActivity() {
             binding.kidSettingsMobileSwitch, binding.kidSettingsMobileLine,
             binding.kidSettingsBluetoothSwitch, binding.kidSettingsBrightnessLabel, binding.kidSettingsSoundLabel,
             binding.kidSettingsSoundNote, binding.kidSettingsTouchSounds, binding.kidSettingsTouchVibration,
-            binding.kidSettingsTouchReadOnly, binding.kidSettingsTouchKeyboard, binding.kidSettingsLocationLine,
+            binding.kidSettingsWriteReadOnly, binding.kidSettingsTouchKeyboard, binding.kidSettingsLocationLine,
+            binding.kidSettingsRotateSwitch,
             binding.kidSettingsHiddenLabel,
             binding.kidSettingsRingtoneLabel, binding.kidSettingsRingtoneValue, binding.kidSettingsMessageSoundLabel,
-            binding.kidSettingsMessageSoundValue, binding.kidSettingsPicksReadOnly,
+            binding.kidSettingsMessageSoundValue,
             // The card's links in the ink too: peach on the card over a light or mid-tone ground
             // was ~2:1 (qa-34-s10-code M1). Bold, as before.
             binding.kidSettingsWifiManage, binding.kidSettingsBluetoothManage,

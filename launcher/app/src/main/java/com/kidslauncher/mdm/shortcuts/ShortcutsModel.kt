@@ -1,6 +1,7 @@
 package com.kidslauncher.mdm.shortcuts
 
 import com.kidslauncher.mdm.assistant.AirplaneRowState
+import com.kidslauncher.mdm.server.AutoRotateRow
 import com.kidslauncher.mdm.server.KidMobileRow
 import com.kidslauncher.mdm.server.QuickControlFeature
 import com.kidslauncher.mdm.timerules.AskPart
@@ -16,7 +17,7 @@ import kotlinx.serialization.Serializable
 /** §3: four quarter cells, one row. */
 const val SHORTCUTS_MAX = 4
 
-/** §4.1: the nine items. [bit]: the parent's switch in `quick_controls_mask` that offers it (`null`: none). */
+/** §4.1: the nine items, and design 157's tenth (rotate, last). [bit]: the parent's switch in `quick_controls_mask` that offers it (`null`: none). */
 enum class ShortcutKey(val wire: String, val bit: Long?) {
     TORCH("torch", null),
     SOUND("sound", QuickControlFeature.SOUND),
@@ -27,6 +28,9 @@ enum class ShortcutKey(val wire: String, val bit: Long?) {
     BRIGHTNESS("brightness", QuickControlFeature.BRIGHTNESS),
     MORE_TIME("more_time", null),
     MUSIC("music", null),
+
+    /** Design 157 §3.2: "Roter skjermen", Android's auto-rotate. */
+    ROTATE("rotate", QuickControlFeature.ROTATE),
     ;
 
     companion object {
@@ -37,7 +41,7 @@ enum class ShortcutKey(val wire: String, val bit: Long?) {
 /** §4.3 (D4): the default order for a phone whose kid hasn't picked; the first four offered show. */
 val SHORTCUT_DEFAULTS: List<ShortcutKey> = listOf(
     ShortcutKey.TORCH, ShortcutKey.SOUND, ShortcutKey.AIRPLANE, ShortcutKey.WIFI, ShortcutKey.BLUETOOTH,
-    ShortcutKey.MOBILE_DATA, ShortcutKey.BRIGHTNESS, ShortcutKey.MORE_TIME, ShortcutKey.MUSIC,
+    ShortcutKey.MOBILE_DATA, ShortcutKey.BRIGHTNESS, ShortcutKey.MORE_TIME, ShortcutKey.MUSIC, ShortcutKey.ROTATE,
 )
 
 /** Vibb music as the panel reads it: [session] - Vibb music's own session exists; [playing]; [usable] - the app is
@@ -63,6 +67,8 @@ data class ShortcutsPlatform(
     /** The anchor notice's ask part (`timePart`'s `ask`, design 100 §14.3): usable, dimmed while a request is open, or none. */
     val ask: AskPart = AskPart.None,
     val music: ShortcutMusic? = null,
+    /** Design 157 §3.2: Android's auto-rotate and whether the app-op lets a tap change it - every phone has it. */
+    val rotate: AutoRotateRow = AutoRotateRow(on = false, writable = false),
 )
 
 /**
@@ -114,6 +120,7 @@ fun shortcutItem(key: ShortcutKey, mask: Long, p: ShortcutsPlatform): ShortcutIt
             is AskPart.Asked -> ShortcutItem(key, usable = false, asked = true)
         }
         ShortcutKey.MUSIC -> p.music?.let { ShortcutItem(key, on = it.playing && it.session, usable = it.session && it.usable) }
+        ShortcutKey.ROTATE -> if (bit(QuickControlFeature.ROTATE)) ShortcutItem(key, on = p.rotate.on, usable = p.rotate.writable) else null
     }
 }
 

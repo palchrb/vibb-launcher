@@ -993,6 +993,7 @@ pub(crate) async fn build_policy(
             lock_notice_alert: crate::lock_glance::NoticeAlert::stored(&policy.lock_notice_alert),
             lock_weather: policy.lock_weather,
             lock_front_reads: policy.lock_front_reads,
+            home_portrait: policy.home_portrait,
         },
         time_policy,
         location_policy,

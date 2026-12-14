@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.VibratorManager
 import android.provider.Settings
 import android.util.Log
+import android.view.Surface
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -54,6 +55,10 @@ object QuickControlFeature {
      * picker row shows with it. In a new phone's default mask and set on every phone by the server's migration 0148
      * (D2), since Home's flashlight tile went into the panel. */
     const val SHORTCUTS: Long = 128
+
+    /** Design 157 D2: the kid's "Roter skjermen" - Android's own auto-rotate for the whole phone, on Kid Settings and in
+     * Snarveier. In a new phone's default mask and set on every phone by the server's migration 0192 (Q3). */
+    const val ROTATE: Long = 256
 }
 
 /**
@@ -404,6 +409,53 @@ object QuickControls {
      * for a key it doesn't let an app write) - the caller's re-read then flips the switch back. */
     private fun putTouch(context: Context, key: String, on: Boolean): Boolean = try {
         Settings.System.putInt(context.applicationContext.contentResolver, key, if (on) 1 else 0)
+    } catch (e: SecurityException) {
+        Log.w(LOG_TAG, "Writing $key was refused", e)
+        false
+    } catch (e: IllegalArgumentException) {
+        Log.w(LOG_TAG, "Writing $key was refused", e)
+        false
+    }
+
+    /** One rotation write at a time (design 157 §3.1): the off path writes two keys, in order. */
+    private val rotateWrites = Mutex()
+
+    /** The setting a rotate row watches (design 157 D4): a change from anywhere - Android's tile in a pause, adb -
+     * shows at once. */
+    val autoRotateUri: android.net.Uri get() = Settings.System.getUriFor(Settings.System.ACCELEROMETER_ROTATION)
+
+    /** The kid's rotate row as the phone is now ([autoRotateRow], design 157 §3.1). */
+    fun autoRotateState(context: Context): AutoRotateRow {
+        val app = context.applicationContext
+        val accelerometer = try {
+            Settings.System.getInt(app.contentResolver, Settings.System.ACCELEROMETER_ROTATION)
+        } catch (e: Exception) {
+            null
+        }
+        val canWrite = try {
+            Settings.System.canWrite(app)
+        } catch (e: Exception) {
+            null
+        }
+        return autoRotateRow(accelerometer, canWrite)
+    }
+
+    /**
+     * The kid's "Roter skjermen" (design 157 D1) - the one place that writes `ACCELEROMETER_ROTATION` and
+     * `USER_ROTATION` (`AutoRotateTest`'s scan). On: auto-rotate on. Off: the user rotation set to the natural one
+     * first, then auto-rotate off, so the lock lands upright even when the phone is held sideways. Needs the "Modify
+     * system settings" app-op; whether the switch was written (the caller reads the row back).
+     */
+    suspend fun setAutoRotate(context: Context, on: Boolean): Boolean = withContext(Dispatchers.IO) {
+        rotateWrites.withLock {
+            if (!on && !putRotation(context, Settings.System.USER_ROTATION, Surface.ROTATION_0)) return@withLock false
+            putRotation(context, Settings.System.ACCELEROMETER_ROTATION, if (on) 1 else 0)
+        }
+    }
+
+    /** Both public keys; without the app-op Android refuses - the caller's re-read then flips the switch back. */
+    private fun putRotation(context: Context, key: String, value: Int): Boolean = try {
+        Settings.System.putInt(context.applicationContext.contentResolver, key, value)
     } catch (e: SecurityException) {
         Log.w(LOG_TAG, "Writing $key was refused", e)
         false

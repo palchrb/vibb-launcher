@@ -3,6 +3,8 @@ package com.kidslauncher.mdm.ui
 import android.app.ActivityManager
 import android.app.Dialog
 import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.content.SharedPreferences
 import android.database.ContentObserver
 import android.os.Build
@@ -22,6 +24,7 @@ import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.view.doOnNextLayout
 import androidx.activity.OnBackPressedCallback
 import androidx.lifecycle.Observer
 import androidx.lifecycle.lifecycleScope
@@ -216,9 +219,7 @@ class HomeActivity : UIObjectActivity() {
 
     private var sharedPreferencesListener =
         SharedPreferences.OnSharedPreferenceChangeListener { _, prefKey ->
-            if (prefKey?.startsWith("display.") == true) {
-                recreate()
-            } else if (prefKey == LauncherPreferences.apps().keys().homeOrder()) {
+            if (prefKey == LauncherPreferences.apps().keys().homeOrder()) {
                 // The kid's order of the tiles: stored by the grid, which already shows it.
             } else if (prefKey == LauncherPreferences.mdm().keys().lockReason()) {
                 redirectToLockScreenIfLocked()
@@ -229,6 +230,7 @@ class HomeActivity : UIObjectActivity() {
                 // refreshes the stores too, but this listener can run before it does.
                 CallPolicyStore.refresh(this)
                 WallpaperStore.refreshAsync(this)
+                applyOrientation()
                 render()
                 loadMissedCalls()
             } else {
@@ -271,6 +273,7 @@ class HomeActivity : UIObjectActivity() {
             override fun handleOnBackPressed() {}
         })
         apps.observeForever(appsObserver)
+        applyOrientation()
         // Design 59d §8.9 (a), JL-7: the system's Home creating us while LOCKED (a destroyed Home) is the same proof as
         // a new intent - a home gesture got through; heal lock task's flags. Not for a recreation.
         if (savedInstanceState == null && intent?.hasCategory(Intent.CATEGORY_HOME) == true) {
@@ -464,6 +467,18 @@ class HomeActivity : UIObjectActivity() {
         }
     }
 
+    /** Design 157 D5/D7: Advanced's "Alltid stående" - Home upright ([HomeOrientation.NATURAL], `NOSENSOR`), or
+     * following the kid's auto-rotate. Set only when it changes, so an unchanged policy never re-requests it. Live: at
+     * create, at every start and on every cached policy (the listener above, a field registered while Home lives);
+     * Home declares `orientation|screenSize`, so a turn reflows it in place. */
+    private fun applyOrientation() {
+        val wanted = when (homeOrientation(cachedPolicy())) {
+            HomeOrientation.NATURAL -> ActivityInfo.SCREEN_ORIENTATION_NOSENSOR
+            HomeOrientation.FOLLOW -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        if (requestedOrientation != wanted) requestedOrientation = wanted
+    }
+
     /** The screen is on (unknown counts as on: the usual path). */
     private fun interactive(): Boolean = getSystemService(PowerManager::class.java)?.isInteractive != false
 
@@ -487,6 +502,8 @@ class HomeActivity : UIObjectActivity() {
 
         LauncherPreferences.getSharedPreferences()
             .registerOnSharedPreferenceChangeListener(sharedPreferencesListener)
+        // Design 157 D7: a policy that came while Home was stopped turns it at its next start.
+        applyOrientation()
         BadgeStore.addListener(badgeListener)
         ContactPhotos.addListener(photoListener)
         WallpaperStore.addListener(wallpaperListener)
@@ -847,6 +864,20 @@ class HomeActivity : UIObjectActivity() {
         renderGrid()
     }
 
+    /** Design 157: with "Alltid stående" off Home turns in place (`configChanges`), so what is sized from the width - the
+     * grid and the contacts row - is laid out again for the new one (before, a turned Home kept the old sizes). The
+     * contacts row once more after the next layout, when the root has its new width (`contactsContentPx`). */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        val oldWidth = gridWidthDp
+        super.onConfigurationChanged(newConfig)
+        if (newConfig.screenWidthDp == oldWidth) return
+        render()
+        binding.root.doOnNextLayout { if (contentShown) renderCallParts() }
+    }
+
+    /** The width the grid was last sized for ([refreshApps]). */
+    private var gridWidthDp = 0
+
     /** The grid's content width: the screen minus Home's 16 dp side padding. */
     private fun contentWidthDp(): Float = (resources.configuration.screenWidthDp - 32).toFloat()
 
@@ -859,6 +890,7 @@ class HomeActivity : UIObjectActivity() {
         if (!contentShown) return
         val all = apps.value ?: return
         val context = applicationContext
+        gridWidthDp = resources.configuration.screenWidthDp
         val width = contentWidthDp()
         appsJob?.cancel()
         appsJob = CoroutineScope(Dispatchers.Main).launch {

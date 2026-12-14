@@ -38,9 +38,7 @@ class SettingsActivity : UIObjectActivity() {
 
     private val sharedPreferencesListener =
         SharedPreferences.OnSharedPreferenceChangeListener { _, prefKey ->
-            if (prefKey?.startsWith("theme.") == true ||
-                prefKey?.startsWith("display.") == true
-            ) {
+            if (prefKey?.startsWith("theme.") == true) {
                 recreate()
             }
         }

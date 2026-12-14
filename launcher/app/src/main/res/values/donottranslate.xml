@@ -22,13 +22,6 @@
 
     <!--
       -
-      - Settings : Display
-      -
-      -->
-    <string name="settings_display_rotate_screen_key" translatable="false">display.rotate_screen</string>
-
-    <!--
-      -
       - Settings : MDM
       -
       -->

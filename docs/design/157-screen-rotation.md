@@ -1,8 +1,8 @@
 # Design 157: Screen rotation - the kid's switch, Vibb One upright from the PWA
 
-Status: design note, **revision 2**, 2026-12-14, branch `design-rotation`, read against `main` 021549546. Not built.
-Revision 1: b3915b51b. Revision 2 takes the design QA of rev 1 (0H 3M 7L, all taken; §12). The owner's Q1-Q5 (§10)
-are still open.
+Status: design note, **revision 3**, 2026-12-14, built on branch `build-157` (from `main` 895cb1bab).
+Revision 1: b3915b51b. Revision 2 takes the design QA of rev 1 (0H 3M 7L, all taken; §12). Revision 3 takes the
+owner's answers to Q1-Q5 (§10, 2026-12-14) and what the build found (§13): **"Alltid stående" covers Home only**.
 PLAN's inbox item "Screen rotation: the kid's switch, Home locked portrait from the PWA", approved by the owner
 2026-12-14: "Per nå virker det som home screen roterer når telefonen gjør det; burde vi tilatte å slå av det? gir ikke
 nødvcendigvis mening på en liten telefon" ... "legg til den knappen for barnet, men kanskje vi i pwa under advanced kan
@@ -24,10 +24,10 @@ of Vibb One's screens don't go through `UIObject`. Three parts, one round, one m
    Hurtigkontroller. Writable with the "Modify system settings" app-op the setup already asks for; without it the row
    is greyed, under the card's one shared read-only line.
 2. **The same switch in Snarveier** (`rotate`, bit 256), the tenth item, last in the default order.
-3. **Advanced › Skjermretning › "Alltid stående"** (on by default): Vibb One's own screens keep the phone's natural
-   orientation (`SCREEN_ORIENTATION_NOSENSOR`) whatever the kid picks; off, they follow the kid's switch. The policy's
-   `launcher_ui.vibb_portrait`, applied live. The screens that can't read the policy are `nosensor` in the manifest.
-   The parent-only "Roter skjermen" in the PIN-gated Settings goes.
+3. **Advanced › Startskjerm › "Alltid stående"** (on by default, rev 3: Home only): Home keeps the phone's natural
+   orientation (`SCREEN_ORIENTATION_NOSENSOR`) whatever the kid picks; off, it follows the kid's switch. Every other
+   Vibb screen follows the kid's switch. The policy's `launcher_ui.home_portrait`, applied live. Four screens outside
+   `UIObject` are `nosensor` in the manifest, always. The parent-only "Roter skjermen" in the PIN-gated Settings goes.
 
 Size: launcher **M-**, server **S**. Emulator rows on 14 and 16.
 
@@ -52,7 +52,7 @@ Size: launcher **M-**, server **S**. Emulator rows on 14 and 16.
   `MapLinkActivity`, the trampolines) are no screens of their own.
 - **Rotation in place or by recreate [code].** `HomeActivity` and most kid pages declare
   `configChanges="orientation|screenSize|uiMode"`, so a rotation reflows without a recreate. `LockActivity` and
-  `LegalInfoActivity` declare only `uiMode` (manifest 202, 206): they recreate on a rotation (D7).
+  `LegalInfoActivity` declare only `uiMode` (manifest 202, 206): they recreate on a rotation (D7; rev 3 leaves them so).
 - **The music app [code]** has `android:screenOrientation="portrait"` on its one activity
   (`music/app/src/main/AndroidManifest.xml:56`): it never follows the kid's switch. Out of scope; unchanged.
 - **The precedent for a `Settings.System` switch [code]:** the touch row (bit 16, `server/TouchFeedback.kt`,
@@ -93,8 +93,8 @@ Size: launcher **M-**, server **S**. Emulator rows on 14 and 16.
   `Settings.System.getUriFor(ACCELEROMETER_ROTATION)` with a `ContentObserver` while started; `ShortcutsRuntime` adds the
   same observer to its process-wide signals (`requestRefresh`). A change from Android's tile in a pause, adb or
   anything else shows within a second.
-- **D5 - The PWA's switch: Vibb One's own screens upright, by `NOSENSOR`.** On (the default): every `UIObjectActivity`
-  requests `SCREEN_ORIENTATION_NOSENSOR`; off: `SCREEN_ORIENTATION_UNSPECIFIED`, so they follow the kid's switch.
+- **D5 - The PWA's switch: Home upright, by `NOSENSOR`** (rev 3, Q1: Home only). On (the default): `HomeActivity`
+  requests `SCREEN_ORIENTATION_NOSENSOR`; off: `SCREEN_ORIENTATION_UNSPECIFIED`, so it follows the kid's switch.
   `NOSENSOR` and not `PORTRAIT`, because:
   - on a phone with natural portrait (the Jelly Star, every phone Vibb targets) both give the same upright screen, and
     `NOSENSOR` also ignores a rotation the kid locked sideways through Android's rotate button [aosp:
@@ -106,9 +106,11 @@ Size: launcher **M-**, server **S**. Emulator rows on 14 and 16.
   On an Android 16+ large display (smallest width >= 600dp) that ignores apps' orientation requests altogether, it is
   a no-op: not letterboxed and not locked - the screen follows the display (QA L7). On a tablet with natural landscape
   it keeps landscape; "stående" is then not literal. Tablets aren't a Vibb target.
-- **D6 - Scope (Q1, Q2).** The live rule covers every `UIObjectActivity` (§1's list) except `PictureActivity`, a
-  received picture shown full-screen, which always follows the kid's switch (a landscape photo is bigger turned).
-  The four Vibb screens outside `UIObject` (QA M2) get `android:screenOrientation="nosensor"` in their manifest
+- **D6 - Scope (Q1, Q2; rev 3).** The live rule covers **Home alone** (the owner: "nei jeg tenker egentlgi bare på
+  hjem-skjermen? resten er bra"). Every other `UIObjectActivity` (§1's list: the app list, Innstillinger, Meldinger and
+  its full-screen picture (Q2), Kalender, Telefonbok, the time-rule screen, the parent's Settings, the setup flow)
+  requests nothing and follows the kid's switch, as every screen did before under the old switch's default.
+  The four Vibb screens outside `UIObject` (QA M2) - technical, not the parent's switch - get `android:screenOrientation="nosensor"` in their manifest
   entries, **always**, whatever the PWA's switch says - they can't or needn't read the policy live:
   - `InCallActivity` and `BootCoverActivity` run before the first unlock, where the cached policy (CE storage) can't
     be read; a call is held upright [aosp: AOSP Dialer's in-call screen is `nosensor` too], and the boot cover is
@@ -118,18 +120,19 @@ Size: launcher **M-**, server **S**. Emulator rows on 14 and 16.
   - `PlayLinkBlockedActivity` is a calm one-line note, there for a moment (`noHistory`).
   `PinLockActivity` stays `portrait` until phase D removes it. The translucent and one-pixel windows never request an
   orientation (a translucent window's request would turn the app under it); they are not touched.
-- **D7 - Live.** `UIObjectActivity` applies the rule in `onCreate` (as today) and in `onStart`, and while started it
-  listens to the cached policy's pref key (`kidModePolicy`, the trigger `SubPageGuard` uses) and calls
-  `setRequestedOrientation` when the answer changes. `SharedPreferences` holds its listeners weakly, so the listener is
-  a **field** of `UIObjectActivity`, registered in `onStart` and unregistered in `onStop`, as `SubPageGuard.kt:27-49`
-  (QA L4). A started screen turns at once; a stopped one at its next start. No recreate for the screens that handle
-  it in place; `LockActivity` and `LegalInfoActivity` gain `orientation|screenSize` in their `configChanges` (QA L6),
-  so with the PWA's switch off a turn reflows them as it does Home instead of recreating the time-rule screen.
+- **D7 - Live (rev 3: Home only).** `HomeActivity.applyOrientation` runs in `onCreate`, at every start and in Home's
+  existing pref listener on the cached policy's key (`kidModePolicy`) - already a **field** of the activity (QA L4),
+  registered at start, unregistered in `onDestroy`. It sets `requestedOrientation` only when the answer changes. Home
+  declares `orientation|screenSize`, so a turn reflows it in place; since the grid's tile size was computed from the
+  width it was drawn at, `onConfigurationChanged` sizes the grid again when the width changed (the build found it:
+  before, a turned Home kept portrait-sized tiles). `UIObject` requests nothing any more. Rev 2's `configChanges` for
+  `LockActivity` and `LegalInfoActivity` is dropped: no switch makes them upright now, so they turn and recreate as
+  they always have with the old switch's default.
 - **D8 - Fail direction.** The rule is cosmetic: no accepted policy, an unreadable cache, or a policy without the key
   reads as **on** (upright), the default. The server always sends the key and never `null` (the column is
   `NOT NULL`; a `null` would fail the whole decode - `ServerJson` has no `coerceInputValues`, `ServerJson.kt:15-18`;
-  QA L5). Pure `vibbOrientation(cached: CachedPolicy, followsRule: Boolean)` (`ui/VibbOrientation.kt`) returns
-  `NATURAL` or `FOLLOW`; only the activity maps it to `ActivityInfo` constants.
+  QA L5). Pure `homeOrientation(cached: CachedPolicy)` (`ui/HomeOrientation.kt`, rev 3) returns `NATURAL` or
+  `FOLLOW`; only `HomeActivity` maps it to `ActivityInfo` constants.
 - **D9 - The old switch goes (no backwards compatibility, root CLAUDE.md).** The `SwitchPreference`, its key and two
   strings, the `display` preference group, and `UIObject`'s read. A phone's stored `display.rotate_screen` value is
   left as an orphan key; nothing reads it.
@@ -140,8 +143,9 @@ Size: launcher **M-**, server **S**. Emulator rows on 14 and 16.
 
 ### 3.1 Kid Settings
 
-A switch row "Roter skjermen" in the card "Tilkobling, skjerm og lyd", right after Lysstyrke (the screen's row), with
-bit 256. `ControlsSection.Rows` gains `rotate`; mask 256 alone is a card, as each bit. Pure `server/AutoRotate.kt`:
+A switch row "Roter skjermen" in the card "Tilkobling, skjerm og lyd", right before Lysstyrke (the screen's two rows
+together; rev 3: Lysstyrke is the card's last row, a slider without a divider, and the card's one read-only line sits
+under it at the foot), with bit 256. `ControlsSection.Rows` gains `rotate`; mask 256 alone is a card, as each bit. Pure `server/AutoRotate.kt`:
 `autoRotateRow(accelerometer: Int?, writable: Boolean?): AutoRotateRow` - `on` = the setting is 1 (missing or unreadable
 reads 0, Android's own default for the key [aosp]), `writable` = `canWrite == true`. Rendered as the touch row: while a
 write runs the switch keeps what was tapped; after it the row is read back, so a refused write flips back. Read-only:
@@ -164,24 +168,24 @@ the name with ", på"/", av" (`shortcut_desc_on`/`_off`), "ikke tilgjengelig" wh
 
 ### 3.3 What happens where
 
-| PWA "Alltid stående" | Kid's "Roter skjermen" | Vibb One's screens | Other apps |
+| PWA "Alltid stående" | Kid's "Roter skjermen" | Home | Vibb's other screens and other apps |
 |---|---|---|---|
 | On (default) | On | upright | turn with the phone |
 | On | Off | upright | upright (natural) |
-| Off | On | turn with the phone | turn with the phone |
+| Off | On | turns with the phone | turn with the phone |
 | Off | Off | upright | upright |
 
 The call screen, the boot cover, the Wi-Fi sign-in window and the Play note are upright in every row (D6). An app that
 asks for landscape itself (a video in full screen) gets it in every row - Android's rule, not ours. With auto-rotate
 off, Android's own rotate button in the navigation bar can still turn the app in front once [aosp]; that is the kid's
-choice and no escape (Vibb's screens ignore it, D5).
+choice and no escape (Home ignores it while "Alltid stående" is on, D5).
 
 ## 4. The parent (PWA)
 
 - **Home Screen › Hurtigkontroller**: a row "Roter skjermen" (`quick_control_rotate`) after Skjermlysstyrke, in the
   existing `section=quick` form (`handlers::devices::update_policy` adds bit 256 with the others; auto-saves, back to
   `#quick-controls`). No sub-line.
-- **Advanced › Skjermretning** (`#orientation`, after Android Auto, the same shape): one switch "Alltid stående",
+- **Advanced › Startskjerm** (`#orientation`, after Android Auto, the same shape; rev 3, Q4): one switch "Alltid stående",
   `POST /devices/{id}/orientation` (`devices::update_orientation`, `update_android_auto`'s twin: 303 to
   `/devices/{id}/advanced#orientation`, the phone nudged, 404 for an unknown device, 500 on a DB error). The (i) says
   what on and off do. Off is the parent's choice: no orange line, no Attention (root CLAUDE.md "Words in the UI").
@@ -199,21 +203,21 @@ sees two words, and the read-only line once per card.
 | The card's read-only line (once) | Kan ikke endres på denne telefonen ennå. | (as today) | `kid_settings_touch_read_only` (exists) |
 | Snarveier name (picker, content description) | Roter skjermen | Auto-rotate | `shortcut_full_rotate` (new); contract `shortcuts.json` |
 | PWA Hurtigkontroller row | Roter skjermen | Auto-rotate | `device.home.rotate` (new) |
-| PWA Advanced header | Skjermretning | Orientation | `device.advanced.orientation` (new) |
-| PWA Advanced switch | Alltid stående | Always portrait | `device.advanced.orientation_portrait` (new) |
-| PWA Advanced (i) | På: Vibb One står alltid oppreist. Av: Vibb One snur seg med telefonen når «Roter skjermen» er på. | On: Vibb One always stays upright. Off: Vibb One turns with the phone when Auto-rotate is on. | `device.advanced.orientation_info` (new) |
+| PWA Advanced header | Startskjerm | Home screen | `device.advanced.orientation` (new) |
+| PWA Advanced switch | Alltid stående | Always upright | `device.advanced.orientation_portrait` (new) |
+| PWA Advanced (i) | På: startskjermen står alltid oppreist. Av: den snur seg med telefonen når «Roter skjermen» er på. | On: the home screen always stays upright. Off: it turns with the phone when Auto-rotate is on. | `device.advanced.orientation_info` (new) |
 
 Deleted: `settings_display_rotate_screen` (nb "Roter skjermen", en "Rotate screen") and its key string.
 
 ## 6. Policy, contract, migration
 
-- **Migration `0192_vibb_portrait.sql`** (the next free number at build time; 0192 today):
-  `ALTER TABLE device_policy ADD COLUMN vibb_portrait INTEGER NOT NULL DEFAULT 1;` and, with Q3's yes,
-  `UPDATE device_policy SET quick_controls_mask = quick_controls_mask | 256;`. `DevicePolicy.vibb_portrait` **without**
+- **Migration `0192_home_portrait.sql`** (rev 3: the key says what it covers; 0192 was still free at build time):
+  `ALTER TABLE device_policy ADD COLUMN home_portrait INTEGER NOT NULL DEFAULT 1;` and, with Q3's yes,
+  `UPDATE device_policy SET quick_controls_mask = quick_controls_mask | 256;`. `DevicePolicy.home_portrait` **without**
   `#[sqlx(default)]` (it would read `false` were the column absent; `lock_front_reads`, `models.rs:238`, has none -
   QA L1). `DEFAULT_QUICK_CONTROLS` gains `QUICK_CONTROL_ROTATE`.
-- **Policy**: `launcher_ui.vibb_portrait` (bool, always sent, never `null`, D8). Launcher DTO
-  `LauncherUi.vibbPortrait: Boolean = true` (missing = on). `policy_json_keys_snapshot`'s `launcher_ui` key list
+- **Policy**: `launcher_ui.home_portrait` (bool, always sent, never `null`, D8). Launcher DTO
+  `LauncherUi.homePortrait: Boolean = true` (missing = on). `policy_json_keys_snapshot`'s `launcher_ui` key list
   (`tests/device_api.rs:530`) and its default (`true`); `tests/launcher_ui.rs`' `launcher_settings` strips the key as
   the lock switches'.
 - **The `write_settings` rule, every place** (QA M1): launcher `SetupSteps.kt` (`BIT_ROTATE` in `WRITE_SETTINGS_USED`,
@@ -246,10 +250,11 @@ Deleted: `settings_display_rotate_screen` (nb "Roter skjermen", en "Rotate scree
 ## 8. Files
 
 **Launcher** (M-):
-- `ui/UIObject.kt` - the rule in `onCreate`/`onStart`, the pref listener as a field while started,
-  `open val followsVibbPortrait` (false in `PictureActivity`); the old read gone.
-- `ui/VibbOrientation.kt` (new, pure), `server/AutoRotate.kt` (new, pure), `server/QuickControls.kt`
-  (`QuickControlFeature.ROTATE`, `setAutoRotate`), `server/dto/PolicyResponse.kt` (`vibbPortrait`).
+- `ui/UIObject.kt` - the old read gone, no request; `ui/HomeActivity.kt` - `applyOrientation` at create, start and
+  on the cached policy, the grid sized again in `onConfigurationChanged` (rev 3).
+- `ui/HomeOrientation.kt` (new, pure), `server/AutoRotate.kt` (new, pure), `server/QuickControls.kt`
+  (`QuickControlFeature.ROTATE`, `autoRotateState`, `autoRotateUri`, `setAutoRotate`), `server/dto/PolicyResponse.kt`
+  (`homePortrait`).
 - `ui/kidsettings/KidSettingsModel.kt` (`Rows.rotate`), `KidSettingsActivity.kt` (render, write, observer, the one
   read-only line), `res/layout/activity_kid_settings.xml` (the row; the two read-only lines become one at the card's
   foot).
@@ -257,12 +262,11 @@ Deleted: `settings_display_rotate_screen` (nb "Roter skjermen", en "Rotate scree
   the tap), `res/drawable/shortcut_glyph_rotate.xml`, `scripts/material-symbols.sh`.
 - `setup/SetupSteps.kt` (`BIT_ROTATE` in `WRITE_SETTINGS_USED`, `features`).
 - `AndroidManifest.xml`: `nosensor` on `InCallActivity`, `BootCoverActivity`, `PortalWindowActivity`,
-  `PlayLinkBlockedActivity`; `orientation|screenSize` added to `LockActivity`'s and `LegalInfoActivity`'s
-  `configChanges`.
+  `PlayLinkBlockedActivity` (rev 3: no `configChanges` change).
 - The old switch out: `res/xml/preferences.xml`, `res/values*/strings.xml`, `res/values/donottranslate.xml`,
   `preferences/LauncherPreferences$Config.java`.
 
-**Server** (S): `migrations/0192_vibb_portrait.sql`; `models.rs` (`DevicePolicy.vibb_portrait`, `LauncherUi.vibb_portrait`);
+**Server** (S): `migrations/0192_home_portrait.sql`; `models.rs` (`DevicePolicy.home_portrait`, `LauncherUi.home_portrait`);
 `handlers/device_api.rs` (serve it); `handlers/devices.rs` (`QUICK_CONTROL_ROTATE`, default, the form's bit,
 `update_orientation`); `main.rs` (the route); `handlers/device_pages.rs` + `templates/device_advanced.html`
 (`#orientation`) + `templates/device_home.html` (the row); `shortcuts.rs` (`ITEMS`); `airplane_mode.rs`
@@ -273,7 +277,7 @@ Deleted: `settings_display_rotate_screen` (nb "Roter skjermen", en "Rotate scree
 
 **Docs**: `docs/notes/launcher/kid-settings.md` (a section; Snarveier's item list; the shared read-only line in the
 touch and picks sections), `docs/notes/server/pwa.md` (Advanced), `docs/notes/server/data-model.md` (0192),
-`docs/notes/server/device-api.md` (`launcher_ui.vibb_portrait`), `docs/notes/server/setup-status.md` (the feature).
+`docs/notes/server/device-api.md` (`launcher_ui.home_portrait`), `docs/notes/server/setup-status.md` (the feature).
 
 ## 9. Tests and emulator rows
 
@@ -284,8 +288,8 @@ touch and picks sections), `docs/notes/server/pwa.md` (Advanced), `docs/notes/se
   no sound, clock "system") and the grant missing shows the `write_settings` warning at Home Screen's
   `#quick-controls` (QA M1); the redirect table, `i18n::tests` and `nb_pages_have_no_english` cover the rest as they
   stand.
-- Launcher: `PolicyResponseCompatTest` (`vibb_portrait` true, false, missing = true, through the cache round trip);
-  `VibbOrientationTest` (Ok on/off, Absent, Corrupt, `followsRule = false`); `KidSettingsModelTest` (bit 256 alone is a
+- Launcher: `PolicyResponseCompatTest` (`home_portrait` true, false, missing = true, through the cache round trip);
+  `HomeOrientationTest` (Ok on/off, no `launcher_ui`, Absent, Corrupt; and the manifest test below); `KidSettingsModelTest` (bit 256 alone is a
   card); `AutoRotateTest` (1, 0, missing, unreadable; writable or not) and a source scan that only
   `QuickControls.setAutoRotate` writes `ACCELEROMETER_ROTATION`/`USER_ROTATION` (as `TouchFeedbackTest`); `ShortcutsTest`
   (offered with the bit, dimmed without the app-op, last in the defaults, a candidate); a manifest test (as
@@ -293,11 +297,11 @@ touch and picks sections), `docs/notes/server/pwa.md` (Advanced), `docs/notes/se
   `setup_steps.json` (`SetupStepsTest`'s feature union included).
 
 **Emulator** (Android 14 and 16 only; the owner's OK first, timeboxed, the gate recipe; jelly36 for screenshots):
-- **E1 - default upright.** Enrolled, kiosk on, both switches on: rotate the emulator - Home, Innstillinger, Meldinger,
-  Telefonbok stay upright; an allowed app turns. A received picture turns.
-- **E2 - live.** With Home in front turned sideways, the PWA's switch off: Home turns within a sync, no restart; on
-  again: Home upright at once. With the switch off and a time rule on, turn the phone: the time-rule screen reflows
-  without a recreate (D7). A one-pixel window (Lysstyrke's sheet) over a sideways app doesn't turn it.
+- **E1 - default upright.** Enrolled, kiosk on, both switches on: rotate the emulator - Home stays upright;
+  Innstillinger, Meldinger, Telefonbok and an allowed app turn. A received picture turns.
+- **E2 - live.** With Home in front turned sideways, the PWA's switch off: Home turns within a sync, no restart, its
+  tiles sized for the wide screen; on again: Home upright at once, and the contacts row re-fits after turning back. A one-pixel window (Lysstyrke's sheet) over a
+  sideways app doesn't turn it.
 - **E3 - the kid's switch.** Off: `settings get system accelerometer_rotation` = 0 and `user_rotation` = 0, other apps
   upright; on: 1. `adb shell settings put system accelerometer_rotation 1` while Kid Settings is shown: the switch
   follows; the Snarveier cell too.
@@ -308,7 +312,12 @@ touch and picks sections), `docs/notes/server/pwa.md` (Advanced), `docs/notes/se
 - **E6 - the call screen** (QA L6). Auto-rotate on, an allowed app held sideways, an incoming call: the call screen is
   upright; after the call the app is as it was.
 
-## 10. Questions to the owner (open)
+## 10. Questions to the owner (answered 2026-12-14)
+
+Answered: **Q1 (b)** Home only ("nei jeg tenker egentlgi bare på hjem-skjermen? resten er bra"); **Q2 (a)** the
+picture follows the kid's switch; **Q3 (a)** on by default, the migration's cost accepted; **Q4** Advanced ›
+"Startskjerm" with "Alltid stående", the explanation behind the (i) only; **Q5 (a)** greyed under the card's one line.
+The questions as asked:
 
 - **Q1 - Which screens are "Alltid stående"?** Recommended: all of Vibb One's own screens (Home, app list,
   Innstillinger, Meldinger, Kalender, Telefonbok, the time-rule screen, the parent's Settings) - your "ex launcher" -
@@ -317,7 +326,7 @@ touch and picks sections), `docs/notes/server/pwa.md` (Advanced), `docs/notes/se
 - **Q2 - A received picture.** Recommended: Meldinger's full-screen picture always follows the kid's switch (a wide
   photo is bigger turned). Alternative: upright like the rest.
 - **Q3 - The kid's switch on by default?** Recommended: yes - bit 256 in a new phone's mask and turned on for every
-  existing phone by the migration (as Snarveier's 0148). **The cost** (QA L2): a phone where you turned Sound off (and
+  existing phone by the migration (as Snarveier's 0148). Taken, with its cost: **The cost** (QA L2): a phone where you turned Sound off (and
   have no touch row and no clock format) gets "Endre systeminnstillinger" as a new step left in its setup until the
   grant is given; on a phone with Sound on (the default) nothing new. Alternative: off until you turn it on per phone
   (no new step anywhere).
@@ -330,6 +339,7 @@ touch and picks sections), `docs/notes/server/pwa.md` (Advanced), `docs/notes/se
 
 ## 11. Not chosen
 
+- Rev 2's scope, every Vibb screen upright (Q1): the owner wants Home alone; the rest is the kid's.
 - `SCREEN_ORIENTATION_PORTRAIT` (D5): ignored on large screens on 16+, letterboxed on 14-15, and the same as `NOSENSOR`
   on every phone Vibb targets.
 - The PWA's switch for the four screens outside `UIObject` (D6): two can't read the policy before the first unlock,
@@ -352,3 +362,28 @@ touch and picks sections), `docs/notes/server/pwa.md` (Advanced), `docs/notes/se
 | L5 | `null` would fail the whole decode | D8 and §6: always sent, never `null`; the compat test's three cases |
 | L6 | No row for the call screen; `LockActivity`/`LegalInfoActivity` recreate on a turn | E6 added; both gain `orientation|screenSize` (D7, E2); §7 says why 17 isn't run |
 | L7 | On Android 16+ large displays NOSENSOR is a no-op | D5 and §7, one sentence each |
+
+## 13. Revision 3: the owner's answers and the build (2026-12-14)
+
+- **Home only (Q1).** D5-D8, §0, §3.3, §4, §5, §6 and §8 now say Home. The live rule moved from `UIObjectActivity` to
+  `HomeActivity`, whose pref listener on the cached policy already existed (D7 is simpler: no new listener). The key is
+  `launcher_ui.home_portrait`, the column `home_portrait`, the migration `0192_home_portrait.sql` (rev 2's
+  `vibb_portrait` would have named a wider scope than it has); the pure function `homeOrientation` without rev 2's
+  `followsRule`.
+- **Does anything depend on Home being upright?** No [code]. Until now every Vibb screen, Home included, turned with
+  the phone (the old switch's default was on), so the app list (`ui/list/`), the setup flow, Koble til and the parent's
+  Settings already ran turned; the setup QR scanner locks its own orientation (`setOrientationLocked(true)`); the
+  time-rule screen's clock already handles landscape (`LockClockFace`). One gap found: Home turns in place
+  (`configChanges`) but sized its grid only at render, so a turned Home kept portrait-sized tiles - with the switch off
+  this is now a parent's choice, so `onConfigurationChanged` lays Home out again on a width change - the grid, and the
+  contacts row once more after the next layout, when the root has its new width (code QA M1; E2 checks it). Home's
+  `configChanges` also takes `smallestScreenSize|screenLayout` (code QA L1).
+- **Rev 2's `configChanges` for `LockActivity`/`LegalInfoActivity` (QA L6) dropped**: it was for the switch off over
+  screens the switch no longer covers; they turn and recreate as before.
+- **§3.1's place**: the row sits right before Lysstyrke, not after (Lysstyrke is the card's last row; the shared line
+  is the card's foot).
+- **PWA words (Q4)**: heading "Startskjerm" / "Home screen", switch "Alltid stående" / "Always upright".
+- **Lint**: the four `nosensor` entries draw lint's `DiscouragedApi` *warning* ("fixed screen orientations will be
+  ignored ... from Android 16"), as `PinLockActivity`'s `portrait` already does. Android 16 ignores orientation
+  requests only on displays of smallest width >= 600dp (D5, §7), where the request is a no-op; on a phone it holds.
+  A warning, not an error: `lintDebug` passes, nothing suppressed.

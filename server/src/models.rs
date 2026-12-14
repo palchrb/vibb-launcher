@@ -236,6 +236,9 @@ pub struct DevicePolicy {
     /// Lock Screen & PINs' "Usage data on the lock screen" (design 144 §7.14, migrations/0189, default on), sent as
     /// `launcher_ui.lock_front_reads`: the per-phone off switch of the lock screen's usage reads.
     pub lock_front_reads: bool,
+    /// Advanced › Startskjerm's "Always upright" (design 157, migrations/0192, default on), sent as
+    /// `launcher_ui.home_portrait`: Home stays upright, or (off) turns with the phone when the kid's auto-rotate is on.
+    pub home_portrait: bool,
     /// The zone whose centre stands in for the weather when the phone has no fresh fix (design 75 D5): since design 135
     /// (migrations/0182) a family zone, linked to this phone or not; `None` by default. Never in the policy JSON. The
     /// old `weather_zone_id` (0122) stays in the table, NULL and unread.
@@ -360,6 +363,9 @@ pub struct LauncherUi {
     /// Design 144 §7.14: the lock screen reads which app is in front through Android's usage data. Always sent, on by
     /// default; a launcher reads a missing key as off (the lock screen as before).
     pub lock_front_reads: bool,
+    /// Design 157: Home stays upright (on, the default) or turns with the phone when the kid's auto-rotate is on. Always
+    /// sent and never null (a null would fail the launcher's whole decode, D8); a launcher reads a missing key as on.
+    pub home_portrait: bool,
 }
 
 /// One allowed wallpaper in `launcher_ui.wallpapers` - every key always present.

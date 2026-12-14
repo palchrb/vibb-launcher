@@ -11,7 +11,8 @@ use serde_json::{Value, json};
 
 use crate::handlers::devices::{
     QUICK_CONTROL_AIRPLANE, QUICK_CONTROL_BLUETOOTH, QUICK_CONTROL_BRIGHTNESS,
-    QUICK_CONTROL_MOBILE_DATA, QUICK_CONTROL_SHORTCUTS, QUICK_CONTROL_SOUND, QUICK_CONTROL_WIFI,
+    QUICK_CONTROL_MOBILE_DATA, QUICK_CONTROL_ROTATE, QUICK_CONTROL_SHORTCUTS, QUICK_CONTROL_SOUND,
+    QUICK_CONTROL_WIFI,
 };
 use crate::i18n::{Lang, t, t_params};
 use crate::models::{DevicePolicy, DeviceStatus};
@@ -95,6 +96,13 @@ pub const ITEMS: &[Item] = &[
         bit: None,
         nb: "Musikk",
         en: "Music",
+    },
+    // Design 157 D2: the kid's auto-rotate, last.
+    Item {
+        key: "rotate",
+        bit: Some(QUICK_CONTROL_ROTATE),
+        nb: "Roter skjermen",
+        en: "Auto-rotate",
     },
 ];
 

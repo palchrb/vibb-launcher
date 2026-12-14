@@ -95,7 +95,7 @@ or grep the heading in `docs/notes/launcher/`.
 - `calls.md` - calls, SMS and MMS, Element X and VoIP, the emergency menu, the phone book, contact requests
 - `hardening.md` - Hardening (handy step 4), sideload blocking, Mobilnett and roaming, Android 17's Settings
 - `home-and-photos.md` - Home, photos, badges, language, Home at boot, app names and icons, the flashlight
-- `kid-settings.md` - Kid Settings: sound, Bluetooth, hidden apps, Flymodus, Snarveier, as a task of its own
+- `kid-settings.md` - Kid Settings: sound, screen rotation, Bluetooth, hidden apps, Flymodus, Snarveier, as a task of its own
 - `ui-polish.md` - design 34's look, the night drawer, one clock format, the kid's Mørk/Lys
 - `time-rules.md` - time rules, screen time, lifts, location policy, the parent code's pause, the clock during a rule
 - `push-and-play.md` - Push, battery and Play (handy step 7), SSE, the policy's 304, the heartbeat report

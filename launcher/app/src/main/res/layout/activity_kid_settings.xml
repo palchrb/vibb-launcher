@@ -552,25 +552,12 @@
                         android:src="@drawable/ic_kid_chevron" />
                 </LinearLayout>
 
-                <TextView
-                    android:id="@+id/kid_settings_picks_read_only"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="@font/nunito_bold"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp"
-                    android:paddingBottom="12dp"
-                    android:text="@string/kid_settings_touch_read_only"
-                    android:textColor="@color/kid_ink"
-                    android:textSize="13sp"
-                    android:visibility="gone" />
-
                 <View style="@style/KidDivider" />
             </LinearLayout>
 
             <!-- Touch sounds and vibration (design r9 §4): Android's two switches for taps, while the parent's
-                 bit is on. Without the "Modify system settings" app-op both show the phone's state at 50 % with
-                 the "can't be changed" line; no vibration switch on a phone without a vibrator. The keyboard's
+                 bit is on. Without the "Modify system settings" app-op both show the phone's state at 50 % under
+                 the card's one "can't be changed" line; no vibration switch on a phone without a vibrator. The keyboard's
                  line says its sound and vibration are its own; nothing opens. -->
             <LinearLayout
                 android:id="@+id/kid_settings_touch_row"
@@ -598,17 +585,6 @@
                     android:paddingBottom="12dp">
 
                     <TextView
-                        android:id="@+id/kid_settings_touch_read_only"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:fontFamily="@font/nunito_bold"
-                        android:text="@string/kid_settings_touch_read_only"
-                        android:textColor="@color/kid_ink"
-                        android:textSize="13sp"
-                        android:visibility="gone" />
-
-                    <TextView
                         android:id="@+id/kid_settings_touch_keyboard"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -619,7 +595,28 @@
                         android:textSize="13sp" />
                 </LinearLayout>
 
-                <View style="@style/KidDivider" />
+                <View
+                    android:id="@+id/kid_settings_touch_divider"
+                    style="@style/KidDivider" />
+            </LinearLayout>
+
+            <!-- Design 157 §3.1: "Roter skjermen", Android's auto-rotate for the whole phone, with bit 256; without the
+                 "Modify system settings" app-op at 50 % under the card's one line. -->
+            <LinearLayout
+                android:id="@+id/kid_settings_rotate_row"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <androidx.appcompat.widget.SwitchCompat
+                    android:id="@+id/kid_settings_rotate_switch"
+                    style="@style/KidSwitchRow"
+                    android:text="@string/kid_settings_rotate" />
+
+                <View
+                    android:id="@+id/kid_settings_rotate_divider"
+                    style="@style/KidDivider" />
             </LinearLayout>
 
             <LinearLayout
@@ -664,6 +661,22 @@
                     android:progressTint="@color/kid_slider"
                     android:thumbTint="@color/kid_slider" />
             </LinearLayout>
+
+            <!-- Design 157 D3: the card's one read-only line, once, while any "Modify system settings" row (the sound
+                 picks, the touch row, Roter skjermen) shows read-only. -->
+            <TextView
+                android:id="@+id/kid_settings_write_read_only"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="@font/nunito_bold"
+                android:paddingStart="14dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="14dp"
+                android:paddingBottom="12dp"
+                android:text="@string/kid_settings_touch_read_only"
+                android:textColor="@color/kid_ink"
+                android:textSize="13sp"
+                android:visibility="gone" />
         </LinearLayout>
 
         <!-- The kid's hidden apps (the user, 2026-11-03): only while the kid has hidden an app with Home's long-press

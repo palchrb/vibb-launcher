@@ -11,7 +11,9 @@
   `device_owner`, `child_pin` (114b), `mobile_data`, `location`, `data_saver`, `full_screen_intent`, `fingerprint`,
   `location_private` (design 125, below) and the hold's
   `hold_until_ms`/`hold_left_ms` (`clean`); every other reading comes from the field that already carries it.
-  `write_settings_used` is bit 16, bit 8 or a clock format in use (as `airplane_mode::write_settings_needed`).
+  `write_settings_used` is bit 16, bit 8, bit 256 (design 157's "Roter skjermen") or a clock format in use (as
+  `airplane_mode::write_settings_needed`); its features are `touch`, `clock_format` and `rotate` (bit 256, Home
+  Screen's `#quick-controls`).
 - **Design 114b** (`docs/design/114b-setup-pin-and-roles.md`):
   - `child_pin` (required, counted, read from the report's `setup.child_pin`). On Device › Oppsett it is an orange link
     to `/devices/{id}/lock#child-pin` (`Row::pwa_link`), and it never makes the page "openable" (`on_phone`).

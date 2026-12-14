@@ -98,6 +98,7 @@ object ShortcutsNotification {
         ShortcutKey.BRIGHTNESS -> R.string.shortcut_full_brightness
         ShortcutKey.MORE_TIME -> R.string.shortcut_full_more_time
         ShortcutKey.MUSIC -> R.string.shortcut_full_music
+        ShortcutKey.ROTATE -> R.string.shortcut_full_rotate
     }
 
     /** The glyph: Lyd's shows the mode (vibrate when off), Lysstyrke's is one plain sun; the disc's colour says on or off. */
@@ -111,6 +112,7 @@ object ShortcutsNotification {
         ShortcutKey.BRIGHTNESS -> R.drawable.shortcut_glyph_brightness
         ShortcutKey.MORE_TIME -> R.drawable.shortcut_glyph_more_time
         ShortcutKey.MUSIC -> R.drawable.shortcut_glyph_music
+        ShortcutKey.ROTATE -> R.drawable.shortcut_glyph_rotate
     }
 
     /** TalkBack's words (§3.1): the full name and its state; a dimmed item says it isn't available now (Q99-L10). The

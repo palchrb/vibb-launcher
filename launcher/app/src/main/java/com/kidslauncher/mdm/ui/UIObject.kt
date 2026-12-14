@@ -2,7 +2,6 @@ package com.kidslauncher.mdm.ui
 
 import android.app.Activity
 import android.content.Context
-import android.content.pm.ActivityInfo
 import android.content.res.Resources
 import android.os.Bundle
 import androidx.appcompat.app.AppCompatActivity
@@ -21,10 +20,8 @@ interface UIObject {
             return
         }
         window.setFlags(0, 0) // clear flags
-
-        if (!LauncherPreferences.display().rotateScreen()) {
-            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_NOSENSOR
-        }
+        // Design 157: no orientation request here - every screen follows the kid's auto-rotate; only Home keeps the
+        // parent's "Alltid stående" (HomeActivity.applyOrientation).
     }
 
     fun onStart() {

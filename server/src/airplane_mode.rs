@@ -265,11 +265,13 @@ pub fn home_sub(lang: Lang, policy: &DevicePolicy) -> Option<String> {
 }
 
 /// A feature the parent chose needs Android's "Modify system settings": the touch switch (bit 16), the Sound bit
-/// (8: the kid's Ringetone and Meldingslyd picks) or a clock format in use. Without one, the grant's absence is only a quiet value (2026-11-18).
+/// (8: the kid's Ringetone and Meldingslyd picks), the rotate switch (256, design 157) or a clock format in use.
+/// Without one, the grant's absence is only a quiet value (2026-11-18).
 pub fn write_settings_needed(policy: &DevicePolicy) -> bool {
     policy.quick_controls_mask
         & (crate::handlers::devices::QUICK_CONTROL_TOUCH
-            | crate::handlers::devices::QUICK_CONTROL_SOUND)
+            | crate::handlers::devices::QUICK_CONTROL_SOUND
+            | crate::handlers::devices::QUICK_CONTROL_ROTATE)
         != 0
         || crate::models::clock_format(&policy.clock_format) != "system"
 }

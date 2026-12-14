@@ -94,7 +94,7 @@ enum class SetupStep(
     ),
     WRITE_SETTINGS(
         "write_settings", StepNeed.REQUIRED, StepReadBy.PHONE, StepWhen.WRITE_SETTINGS_USED, StepSummary.COUNT, StepLevel.ACTION,
-        listOf("touch", "clock_format"), listOf("android.settings.action.MANAGE_WRITE_SETTINGS"),
+        listOf("touch", "clock_format", "rotate"), listOf("android.settings.action.MANAGE_WRITE_SETTINGS"),
         R.string.setup_step_write_settings, R.string.setup_how_write_settings,
     ),
     // Design 139 §5.3: Android's "App usage data" for Vibb One - the app groups count with it, and without it their apps
@@ -252,6 +252,7 @@ enum class SetupStep(
 private const val BIT_SOUND = 8L
 private const val BIT_TOUCH = 16L
 private const val BIT_AIRPLANE = 64L
+private const val BIT_ROTATE = 256L
 
 /** The packages of design 110's map apps (110 §7.1's targets): `map_links` needs one installed. */
 val MAP_APP_PACKAGES = setOf("app.organicmaps", "app.organicmaps.web", "app.comaps.fdroid", "app.comaps", "app.comaps.google", "app.comaps.huawei")
@@ -311,7 +312,7 @@ fun setupApplies(step: SetupStep, inputs: SetupInputs, readings: Map<String, Boo
     // Design 114b: the exact opposite, so `call_filter_early` and `call_filter` never apply together.
     StepWhen.CALLS_UNMANAGED -> !inputs.callsManaged
     // The Sound bit too (the kid's ringtone picks write `Settings.System`), as the server's `write_settings_needed`.
-    StepWhen.WRITE_SETTINGS_USED -> inputs.mask and (BIT_TOUCH or BIT_SOUND) != 0L || inputs.clockFormat != "system"
+    StepWhen.WRITE_SETTINGS_USED -> inputs.mask and (BIT_TOUCH or BIT_SOUND or BIT_ROTATE) != 0L || inputs.clockFormat != "system"
     StepWhen.AIRPLANE -> inputs.mask and BIT_AIRPLANE != 0L
     StepWhen.AIRPLANE_ROLE -> inputs.mask and BIT_AIRPLANE != 0L && readings[SetupStep.ASSISTANT.key] == true
     StepWhen.ANDROID_LOCK -> inputs.androidLock

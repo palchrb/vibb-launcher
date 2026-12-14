@@ -1459,6 +1459,10 @@ pub fn build_admin_router(
             post(handlers::devices::update_android_auto),
         )
         .route(
+            "/devices/{id}/orientation",
+            post(handlers::devices::update_orientation),
+        )
+        .route(
             "/devices/{id}/spotify-diag",
             post(handlers::music_spotify::start_diag),
         )

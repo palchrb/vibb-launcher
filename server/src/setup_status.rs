@@ -19,7 +19,9 @@ use axum::response::{IntoResponse, Response};
 use serde_json::{Map, Value, json};
 
 use crate::AppState;
-use crate::handlers::devices::{QUICK_CONTROL_AIRPLANE, QUICK_CONTROL_SOUND, QUICK_CONTROL_TOUCH};
+use crate::handlers::devices::{
+    QUICK_CONTROL_AIRPLANE, QUICK_CONTROL_ROTATE, QUICK_CONTROL_SOUND, QUICK_CONTROL_TOUCH,
+};
 use crate::integrations::SetupPart;
 use crate::models::{DevicePolicy, DeviceStatus};
 use crate::security::AuthedDevice;
@@ -253,7 +255,7 @@ pub const STEPS: &[Step] = &[
         WriteSettingsUsed,
         Count,
         Action,
-        ["touch", "clock_format"],
+        ["touch", "clock_format", "rotate"],
         "setup.step.write_settings",
         "setup.how.write_settings",
         Some("setup.warn.write_settings")
@@ -594,6 +596,12 @@ pub const FEATURES: &[Feature] = &[
         page: "home",
         anchor: "quick-controls",
     },
+    // Design 157 D2: the kid's Roter skjermen switch (bit 256).
+    Feature {
+        key: "rotate",
+        page: "home",
+        anchor: "quick-controls",
+    },
     Feature {
         key: "clock_format",
         page: "home",
@@ -713,10 +721,10 @@ pub const MAP_APPS: &[&str] = &[
 ];
 
 impl Inputs {
-    /// The Sound bit (8), the touch bit (16) or a clock format in use: Android's "Modify system settings" is needed
-    /// (`airplane_mode::write_settings_needed`'s rule).
+    /// The Sound bit (8), the touch bit (16), the rotate bit (256, design 157) or a clock format in use: Android's
+    /// "Modify system settings" is needed (`airplane_mode::write_settings_needed`'s rule).
     fn write_settings_used(&self) -> bool {
-        self.mask & (QUICK_CONTROL_TOUCH | QUICK_CONTROL_SOUND) != 0
+        self.mask & (QUICK_CONTROL_TOUCH | QUICK_CONTROL_SOUND | QUICK_CONTROL_ROTATE) != 0
             || self.clock_format != "system"
     }
 
@@ -1583,6 +1591,7 @@ fn feature_on(feature: &str, choices: &Choices) -> bool {
         "app_push" => choices.app_push,
         "login_browser" => choices.login_browser,
         "touch" => inputs.mask & (QUICK_CONTROL_TOUCH | QUICK_CONTROL_SOUND) != 0,
+        "rotate" => inputs.mask & QUICK_CONTROL_ROTATE != 0,
         "clock_format" => inputs.clock_format != "system",
         "airplane" => inputs.airplane(),
         "calls" => inputs.calls_managed,

@@ -1,6 +1,7 @@
 package com.kidslauncher.mdm.shortcuts
 
 import com.kidslauncher.mdm.assistant.AirplaneRowState
+import com.kidslauncher.mdm.server.AutoRotateRow
 import com.kidslauncher.mdm.server.KidMobileRow
 import com.kidslauncher.mdm.server.QuickControlFeature
 import com.kidslauncher.mdm.server.ServerJson
@@ -28,8 +29,8 @@ class ShortcutsTest {
     private val main = listOf("src/main", "app/src/main").map(::File).first { it.isDirectory }
     private fun code(path: String) = File(main, "java/com/kidslauncher/mdm/$path").readText()
 
-    /** A new phone's default mask (1, 2, 4, 8, 32, 64, 128). */
-    private val mask = 1L or 2 or 4 or 8 or 32 or 64 or 128
+    /** A new phone's default mask (1, 2, 4, 8, 32, 64, 128, 256). */
+    private val mask = 1L or 2 or 4 or 8 or 32 or 64 or 128 or 256
 
     /** Everything present, the assistant role held, nothing on. */
     private val all = ShortcutsPlatform(
@@ -41,6 +42,7 @@ class ShortcutsTest {
         mobile = KidMobileRow.ON,
         ask = AskPart.Action,
         music = ShortcutMusic(session = true, playing = false, usable = true),
+        rotate = AutoRotateRow(on = false, writable = true),
     )
 
     private fun keys(panel: ShortcutsPanel) = panel.items.map { it.key.wire }
@@ -151,6 +153,12 @@ class ShortcutsTest {
         assertFalse(item(ShortcutKey.MUSIC, all.copy(music = ShortcutMusic(session = false, playing = false, usable = true)))!!.usable)
         assertFalse("a rule suspends it", item(ShortcutKey.MUSIC, all.copy(music = ShortcutMusic(true, false, usable = false)))!!.usable)
         assertEquals(ShortcutItem(ShortcutKey.MUSIC, on = true), item(ShortcutKey.MUSIC, all.copy(music = ShortcutMusic(true, true, true))))
+        // Roter skjermen (design 157): bit 256, dimmed without the app-op, last in the defaults.
+        assertNull(item(ShortcutKey.ROTATE, all, mask and 256L.inv()))
+        assertEquals(ShortcutItem(ShortcutKey.ROTATE, on = true), item(ShortcutKey.ROTATE, all.copy(rotate = AutoRotateRow(true, true))))
+        assertEquals(ShortcutItem(ShortcutKey.ROTATE, usable = false), item(ShortcutKey.ROTATE, all.copy(rotate = AutoRotateRow(false, false))))
+        assertEquals(ShortcutKey.ROTATE, SHORTCUT_DEFAULTS.last())
+        assertFalse(ShortcutKey.ROTATE in shortcutCandidates(mask and 256L.inv(), all))
     }
 
     @Test

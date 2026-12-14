@@ -12,11 +12,6 @@
         android:key="@string/settings_apps_hidden_key"
         android:title="@string/settings_apps_hidden" />
 
-    <SwitchPreference
-        android:key="@string/settings_display_rotate_screen_key"
-        android:defaultValue="true"
-        android:title="@string/settings_display_rotate_screen" />
-
     <Preference
         android:key="settings_meta_licenses"
         android:title="@string/settings_meta_licenses" />
