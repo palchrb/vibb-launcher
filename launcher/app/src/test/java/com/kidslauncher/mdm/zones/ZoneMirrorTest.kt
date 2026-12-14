@@ -36,7 +36,7 @@ class ZoneMirrorTest {
     private fun wifiAlone(atMin: Double, place: Pair<Double, Double> = near) = fix(atMin, place, 40f, "vibb_wifi")
     private fun link(atMin: Double, place: Pair<Double, Double> = near, accuracy: Float = 200f) = fix(atMin, place, accuracy, "vibb_apple", "link")
 
-    private fun known(side: Boolean) = MirrorState(side = side, cursorMs = 0)
+    private fun known(side: Boolean) = MirrorState(side = side, cursorMs = -1)
 
     /** [fixes] through [zone] from [state]: the steps and the end state. */
     private fun run(state: MirrorState, vararg fixes: QueuedFix, zone: PolicyZone = home): Pair<List<MirrorStep>, MirrorState> {

@@ -1178,7 +1178,7 @@ class ZonePlanTest {
         // check when the heartbeat is due, else the places attempt in the slot within its bound.
         assertTrue(Regex("""if \(!QuickControls\.isLocationEnabled\(context\)\) \{\s+Log\.i\(LOG_TAG, "Series check: no fix places"\)\s+return null\s+\}[\s\S]{0,200}if \(!WifiPlaces\.networkOff\(lm\)\) \{\s+val fused = LocateCommands\.seriesFix\(context\)""").containsMatchIn(series))
         assertTrue(Regex("""if \(heartbeatSoon\(ZoneWatch\.lastBeatMs\(context\), intervalMs, requestedAt\)\) \{\s+Log\.i\(LOG_TAG, "Series check: heartbeat due"\)""").containsMatchIn(series))
-        assertTrue(Regex("""PlacesSlot\.places\.tryWithSlot \{\s+withTimeoutOrNull\(SERIES_ATTEMPT_MS\) \{\s+Held\(WifiPlaces\.attempt\(context, lm, AttemptPath\.HEARTBEAT, ask\) \{ ZoneWatch\.accept\(context, it\) \}\)\s+\}\s+\} \?: run \{\s+Log\.i\(LOG_TAG, "Series check: busy"\)""").containsMatchIn(series))
+        assertTrue(Regex("""PlacesSlot\.places\.tryWithSlot \{\s+withTimeoutOrNull\(SERIES_ATTEMPT_MS\) \{\s+SlotRun\(WifiPlaces\.attempt\(context, lm, AttemptPath\.HEARTBEAT, ask\) \{ ZoneWatch\.accept\(context, it\) \}\)\s+\}\s+\} \?: run \{\s+Log\.i\(LOG_TAG, "Series check: busy"\)""").containsMatchIn(series))
         assertTrue(Regex("""TrustedClock\.readGnss\(context\)[\s\S]{0,400}LocateCommands\.stampSeriesFetch\(context\)\s+return location to ask""").containsMatchIn(series))
         assertTrue(series.contains("private const val CHECK_WAKELOCK_MS = 75_000L"))
         assertTrue(series.contains("private const val SERIES_ATTEMPT_MS = 70_000L"))

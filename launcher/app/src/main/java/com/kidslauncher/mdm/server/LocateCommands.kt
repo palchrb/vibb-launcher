@@ -295,9 +295,9 @@ object LocateCommands {
      * the learned Wi-Fi places go. */
     fun clearCachedFix(context: Context) {
         com.kidslauncher.mdm.zones.MotionGate.markMoved()
+        WifiPlaces.clear(context, "off")
         // Design 159 D6 (L-1): the queue's fixes go, so the mirror of what the server judged goes too.
         ZoneWatch.clearMirror(context)
-        WifiPlaces.clear(context, "off")
         val prefs = PreferenceManager.getDefaultSharedPreferences(context)
         val key = LauncherPreferences.mdm().keys().cachedLocationJson()
         if (prefs.contains(key) || prefs.contains(KEPT_FIX_KEY)) prefs.edit().remove(key).remove(KEPT_FIX_KEY).commit()

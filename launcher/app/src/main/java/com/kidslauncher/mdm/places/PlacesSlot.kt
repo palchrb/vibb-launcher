@@ -10,7 +10,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 
 /** What ran in the slot: [value], the block's own answer (which may be `null`). */
-class Held<out R>(val value: R)
+class SlotRun<out R>(val value: R)
 
 /** A slot over a kotlinx [Mutex]; each call frees it in its own `finally`, so no caller holds the lock by hand. */
 class PlacesSlot {
@@ -18,20 +18,20 @@ class PlacesSlot {
 
     /** The sync's attempt: waits up to [waitMs] for a running holder, then runs [block]; `null` when the wait timed out
      * (nothing ran). The wait alone is bounded - the block runs to its own end. */
-    suspend fun <R> withSlot(waitMs: Long, block: suspend () -> R): Held<R>? {
+    suspend fun <R> withSlot(waitMs: Long, block: suspend () -> R): SlotRun<R>? {
         withTimeoutOrNull(waitMs) { mutex.lock() } ?: return null
         try {
-            return Held(block())
+            return SlotRun(block())
         } finally {
             mutex.unlock()
         }
     }
 
     /** The series' attempt and the teaching fix: [block] only when the slot is free now; `null` when it is held (busy). */
-    suspend fun <R> tryWithSlot(block: suspend () -> R): Held<R>? {
+    suspend fun <R> tryWithSlot(block: suspend () -> R): SlotRun<R>? {
         if (!mutex.tryLock()) return null
         try {
-            return Held(block())
+            return SlotRun(block())
         } finally {
             mutex.unlock()
         }

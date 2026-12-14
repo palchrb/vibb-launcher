@@ -11,7 +11,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import com.kidslauncher.mdm.places.AttemptPath
-import com.kidslauncher.mdm.places.Held
+import com.kidslauncher.mdm.places.SlotRun
 import com.kidslauncher.mdm.places.PlacesSlot
 import com.kidslauncher.mdm.places.WifiPlaces
 import com.kidslauncher.mdm.push.SyncRunner
@@ -221,7 +221,7 @@ object ZoneSeries {
         )
         val held = PlacesSlot.places.tryWithSlot {
             withTimeoutOrNull(SERIES_ATTEMPT_MS) {
-                Held(WifiPlaces.attempt(context, lm, AttemptPath.HEARTBEAT, ask) { ZoneWatch.accept(context, it) })
+                SlotRun(WifiPlaces.attempt(context, lm, AttemptPath.HEARTBEAT, ask) { ZoneWatch.accept(context, it) })
             }
         } ?: run {
             Log.i(LOG_TAG, "Series check: busy")
