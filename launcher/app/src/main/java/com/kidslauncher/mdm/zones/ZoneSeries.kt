@@ -128,7 +128,11 @@ object ZoneSeries {
         val previous = LocateCommands.cachedQueued()
         val requestedAt = System.currentTimeMillis()
         val firesAtStart = MotionGate.snapshot(context).fires
-        val location = LocateCommands.seriesFix(context) ?: return
+        // No fix (offline Wi-Fi/cell lookups often answer nothing): said in the log, so a trip can be read back.
+        val location = LocateCommands.seriesFix(context) ?: run {
+            Log.i(LOG_TAG, "Series check: no fix")
+            return
+        }
         val fix = location.toQueued(LocateCommands.providerOf(location))
         val verdict = checkVerdict(previous, fix, zones)
         // Design 145 D9b: with the network provider off a fused fix is GPS of unknown quality - a trigger only: never

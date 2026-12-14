@@ -176,7 +176,7 @@ Moved from launcher/CLAUDE.md on 2026-11-01.
 - **The series with the network provider off** (design 145 D9b, `seriesTriggerOnly`): a check's `fused` fix is a
   trigger only - never kept, promoted, queued or stamped; a side change marks the phone moved and takes the fence
   crossing's path (`ZoneWatch.crossingFix`: a balanced fresh fix through the sync - the places attempt - and the
-  confirm in 2 min). Logged `Series check: <verdict> trigger only`.
+  confirm in 2 min). Logged `Series check: <verdict> trigger only`; a check that gets no fix at all logs `Series check: no fix` (2026-12-14, the owner's ride without mobile data: the silent checks hid why the crossing waited).
 - **The moving series** (§4.5, `ZoneSeries`, pure `nextCheckDelay`/`seriesOnMotion`/`seriesEnd`/`seriesAfterCheck`/
   `checkVerdict`): while the watch is on `MotionGate` keeps the trigger armed (re-armed at each fire), and a fire
   starts a series (memory only) or tells the running one. Its checks (`ZoneCheckReceiver`, exact while-idle alarm,
