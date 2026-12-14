@@ -19,6 +19,7 @@ server's session route for the phone alone (/fake/jwt).
     python3 -I scripts/fake-storytel.py --jwt-down | --off | --busy 30
     python3 -I scripts/fake-storytel.py --slow-mint 5 --no-download 222,333   # design 26b step 4b, with fake-sonos.py
     python3 -I scripts/fake-storytel.py --single-use             # design 158: a CDN token answers one request
+    python3 -I scripts/fake-storytel.py --store-claim            # design 158: the login's JWT holds a store claim
     python3 -I scripts/fake-storytel.py --print-listing 5 > debug-feed/items/5.json
     python3 -I scripts/fake-storytel.py --selftest
 
@@ -47,7 +48,8 @@ look like a real account.
     POST /libraries/bookshelf                          the current JWT checked (401 otherwise); bookshelf.json
     GET /explore/lists/series/<id>[?...&nextPageToken=10]
                                                        design 158's whole series: no Authorization needed (one given
-                                                       must be the current JWT, else 401); series 4242 answers the
+                                                       must be the current JWT, else 401; an Accept other than
+                                                       explore-v21 406); series 4242 answers the
                                                        server's series_page1.json, with nextPageToken=10 its
                                                        series_page2.json; any other series 404
     GET /assets/v2/consumables/<cid>/abook            the current JWT checked (401 without it or another one;
@@ -70,6 +72,7 @@ The log shows every request with its Range and token (fake values), so a resumed
 """
 
 import argparse
+import base64
 import http.client
 import json
 import math
@@ -134,6 +137,7 @@ class Storytel:
             with open(os.path.join(SERVER_FIXTURES, name), "rb") as f:
                 self.series[("4242", token)] = f.read()
         self.single_use = getattr(args, "single_use", False)
+        self.store_claim = getattr(args, "store_claim", False)
         self.used = set()         # tokens a --single-use CDN has answered
         self.asset = fixture("asset_302.json")
         self.locked_answer = fixture("asset_locked.json")
@@ -169,7 +173,12 @@ class Storytel:
 
     @property
     def jwt(self):
-        return f"FAKE-JWT-{self.jwt_n}"
+        """FAKE-JWT-<n>; with --store-claim a payload holding the store claim (design 158 D3: the series list goes
+        without a bearer), its JSON opened with a space so the token never starts a real JWT's `eyJ`."""
+        if not self.store_claim:
+            return f"FAKE-JWT-{self.jwt_n}"
+        payload = base64.urlsafe_b64encode(b'{ "store": "FAKE-NO" }').rstrip(b"=").decode()
+        return f"FAKE-JWT-{self.jwt_n}.{payload}.FAKE-SIG"
 
     def next_jwt(self, why):
         """Issue FAKE-JWT-<n+1>: a login after a revoke, a stale ask, or a renewal (under the lock)."""
@@ -287,7 +296,8 @@ def handler_for(st):
                 log(f"series {sid}: 401 (a bearer that isn't the current JWT)")
                 return self.send(401)
             if self.headers.get("Accept") != "application/vnd.storytel.explore-v21+json":
-                log(f"series {sid}: Accept {self.headers.get('Accept')!r} (not v21)")
+                log(f"series {sid}: 406 (Accept {self.headers.get('Accept')!r}, not v21)")
+                return self.send(406)
             page = st.series.get((sid, token))
             if page is None:
                 log(f"series {sid} token={token or '-'}: 404")
@@ -458,7 +468,7 @@ def selftest():
         ns = argparse.Namespace(books="111:0.2,222:0.05,333:0.05", locked="", refuse=False, no_jwt=False, token_ttl=0.0,
                                 drop_at=0, slow_mint=0.0, advertise="127.0.0.1", port=0, no_download="",
                                 login_5xx=False, revoke_after=0, jwt_ttl=3540, off=False, busy=0, jwt_down=False,
-                                single_use=False)
+                                single_use=False, store_claim=False)
         for k, v in over.items():
             setattr(ns, k, v)
         st = Storytel(ns)
@@ -651,6 +661,7 @@ def selftest():
         assert status == 200 and json.loads(body)["nextPageToken"] is None, status
         assert get(st, base, dict(v21, Authorization="Bearer FAKE-JWT-9"))[0] == 401
         assert get(st, "/explore/lists/series/26175", v21)[0] == 404
+        assert get(st, base, {"Accept": "application/json"})[0] == 406, "only the pinned v21"
         loc = urllib.parse.urlsplit(get(st, "/assets/v2/consumables/111/abook", bearer)[1]["Location"])
         cdn = f"{loc.path}?{loc.query}"
         assert get(st, cdn, {"Range": "bytes=0-99"})[0] == 206
@@ -659,8 +670,19 @@ def selftest():
         assert get(st, f"{loc.path}?{loc.query}", {"Range": "bytes=100-"})[0] == 206, "a fresh mint heals"
     finally:
         srv.shutdown()
+    st, srv = start(store_claim=True)
+    try:
+        status, _, body = get(st, "/api/login.action?" + request["query"])
+        jwt = json.loads(body)["accountInfo"]["jwt"]
+        part = jwt.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+        assert status == 200 and jwt.startswith("FAKE-JWT-1.") and claims == {"store": "FAKE-NO"}, jwt
+        assert "eyJ" not in jwt, "never a real JWT's shape"
+        assert get(st, "/libraries/bookshelf", {"Authorization": f"Bearer {jwt}"}, "POST", b"{}")[0] == 200
+    finally:
+        srv.shutdown()
     print("8. design 158: the series list's two pages (no bearer needed, a wrong one 401, another series 404), "
-          "--single-use (a token once, a fresh mint heals) OK")
+          "406 on another Accept, --single-use (a token once, a fresh mint heals), --store-claim OK")
     print("\nFAKE STORYTEL SELFTEST OK - answers built from the same fixtures the JVM tests read.")
 
 
@@ -686,6 +708,8 @@ def main():
     p.add_argument("--jwt-down", action="store_true", help="/fake/jwt answers `unreachable` (502): the server's outage")
     p.add_argument("--token-ttl", type=float, default=0.0, help="seconds a minted token is valid (default: forever)")
     p.add_argument("--drop-at", type=int, default=0, help="close each book's first transfer at this percent")
+    p.add_argument("--store-claim", action="store_true",
+                   help="the login's JWT carries a store claim (design 158 D3: the server reads the series list without a bearer)")
     p.add_argument("--single-use", action="store_true",
                    help="a CDN token answers one request, then 403 (design 158: a stream's reused URL refused)")
     p.add_argument("--slow-mint", type=float, default=0.0, help="seconds before every 302 (step 4b's mint in flight)")

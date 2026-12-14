@@ -2758,6 +2758,7 @@ async fn storytel_check(
         let read = read.map_err(storytel_error)?;
         list_group(job.now, plan, &read.group);
         plan.capped = read.capped;
+        plan.parser = Some(STORYTEL_SERIES_LIST);
         return Ok(());
     }
     let max_age = if mode.requested {
@@ -2769,11 +2770,26 @@ async fn storytel_check(
     job.requests += sent;
     let shelf = shelf.map_err(storytel_error)?;
     let Some(group) = shelf.iter().find(|g| g.target == target) else {
+        if plan.parser == Some(STORYTEL_SERIES_LIST) {
+            // Design 158 D6 (code QA L1): back to "Bare hjertede" with no book of the series hearted - the
+            // whole-series list goes and the list is empty (the phones drop the books, their copies and
+            // hearts, as the field's (i) says); a shelf list that loses its group keeps it (not_on_shelf).
+            plan.items.clear();
+            plan.parser = None;
+            plan.capped = false;
+            return Ok(());
+        }
         return Err(CheckError::Storytel("not_on_shelf".to_string()));
     };
     list_group(job.now, plan, group);
+    plan.parser = None;
     Ok(())
 }
+
+/// A Storytel listing's `parser` when it came from Storytel's series list ("Hele serien", design 158 code QA L1):
+/// a later shelf read that finds no group lists nothing instead of keeping the series. Storytel's listings have no
+/// feed parser, so the column is free for this one mark.
+pub const STORYTEL_SERIES_LIST: i64 = -158;
 
 /// A Storytel group as the entry's list (the shelf's and the series list's alike).
 fn list_group(now: DateTime<Utc>, plan: &mut Plan, group: &crate::storytel::Group) {

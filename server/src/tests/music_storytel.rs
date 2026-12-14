@@ -976,9 +976,21 @@ async fn a_whole_series_entry_lists_storytels_series() {
         .unwrap()
     };
     let before = login_row().await;
+    // The series reads' own health scope (code QA M1): OK after the read above.
+    let series_health = || async {
+        crate::integration_health::row(&app.db, "storytel", crate::storytel::SERIES_SCOPE)
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    assert!(series_health().await.ok_at.is_some());
     let mut at = t0 + TimeDelta::minutes(2);
-    for (code, answer) in [
-        ("series_gone", (series_page(None), 404, Vec::new())),
+    for (code, answer, words) in [
+        (
+            "series_gone",
+            (series_page(None), 404, Vec::new()),
+            "the series is no longer at Storytel",
+        ),
         (
             "series_empty",
             (
@@ -986,8 +998,13 @@ async fn a_whole_series_entry_lists_storytels_series() {
                 200,
                 br#"{"title":"Tallserien","items":[]}"#.to_vec(),
             ),
+            "no book in the series can be listened to now",
         ),
-        ("http_503", (series_page(Some("10")), 503, Vec::new())),
+        (
+            "http_503",
+            (series_page(Some("10")), 503, Vec::new()),
+            "Storytel answered 503",
+        ),
     ] {
         storytel_has_the_series(&app);
         app.fetch.answer(&answer.0, answer.1, answer.2);
@@ -1003,14 +1020,39 @@ async fn a_whole_series_entry_lists_storytels_series() {
             before,
             "{code}: the login's row untouched"
         );
+        // The card says why, in words (code QA L5).
+        let page = app
+            .get_page(&format!("/music/entries/{entry}"), &cookie)
+            .await
+            .text()
+            .replace("&#39;", "'");
+        assert!(page.contains(words), "{code}: {words}");
+        assert!(!page.contains(code), "{code} is no word");
         at += TimeDelta::minutes(30);
     }
-    // The card says why in words.
-    let page = app
-        .get_page(&format!("/music/entries/{entry}"), &cookie)
+    assert_eq!(series_health().await.error.as_deref(), Some("http_503"));
+    assert!(series_health().await.failures > 0);
+
+    // Back to "Bare hjertede" with no book of the series hearted (code QA L1): the list empties - the
+    // phones drop the unhearted books, as the field's (i) says - instead of keeping the series.
+    storytel_has_the_series(&app);
+    sqlx::query("UPDATE music_entries SET storytel_books = 'shelf' WHERE id = ?")
+        .bind(entry)
+        .execute(&app.db)
         .await
-        .text();
-    assert!(!page.contains("http_503"));
+        .unwrap();
+    app.fetch.answer(BOOKSHELF, 200, shelf_without(&["555"]));
+    let report = check_now(&app, entry, at).await;
+    assert_eq!(report.error, None);
+    assert!(items(&app, entry).await.is_empty());
+    // A shelf list that loses its group keeps it (not_on_shelf), as before.
+    app.fetch.answer(BOOKSHELF, 200, fixture("bookshelf.json"));
+    check_now(&app, entry, at + TimeDelta::minutes(20)).await;
+    assert_eq!(keys(&items(&app, entry).await), ["555"]);
+    app.fetch.answer(BOOKSHELF, 200, shelf_without(&["555"]));
+    let report = check_now(&app, entry, at + TimeDelta::minutes(40)).await;
+    assert_eq!(report.error.as_deref(), Some("not_on_shelf"));
+    assert_eq!(keys(&items(&app, entry).await), ["555"]);
 }
 
 /// Design 158 D5, D6: "Fra Storytel" on the entry page - stored, the entry listed again at once
@@ -1040,6 +1082,8 @@ async fn switching_books_relists_at_once() {
         "a book has no choice"
     );
 
+    let t0 = parse_stamp("2026-12-14 10:00:00").unwrap();
+    app.state.music_sweep.set_clock(Some(t0));
     let res = save_books(&app, &cookie, entry, "series").await;
     app.assert_lands(&res, &cookie).await;
     assert_eq!(
@@ -1080,12 +1124,37 @@ async fn switching_books_relists_at_once() {
         .await;
     assert!(res.status.is_redirection());
     assert_eq!(books_of(&app, entry).await, "series");
-    // Anything else, and a standalone book: refused on the field.
+    // Within Check now's 15 minutes a switch is saved but lists at the next check (code QA L3).
+    app.state
+        .music_sweep
+        .set_clock(Some(t0 + TimeDelta::minutes(5)));
+    assert!(
+        save_books(&app, &cookie, entry, "shelf")
+            .await
+            .status
+            .is_redirection()
+    );
+    assert_eq!(books_of(&app, entry).await, "shelf");
+    let again: Option<String> =
+        sqlx::query_scalar("SELECT requested_at FROM music_listings WHERE entry_id = ?")
+            .bind(entry)
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+    assert_eq!(again, requested, "no second relist");
+    assert!(
+        save_books(&app, &cookie, entry, "series")
+            .await
+            .status
+            .is_redirection()
+    );
+    // Anything else: refused on the field.
     let res = save_books(&app, &cookie, entry, "other").await;
     assert_eq!(res.status, StatusCode::BAD_REQUEST);
     assert!(res.text().contains("id=\"entry_books\""));
+    // A standalone book has no such field: what is posted is ignored (code QA L4).
     let res = save_books(&app, &cookie, book, "series").await;
-    assert_eq!(res.status, StatusCode::BAD_REQUEST);
+    assert!(res.status.is_redirection());
     assert_eq!(books_of(&app, book).await, "shelf");
     // Back to the shelf.
     assert!(

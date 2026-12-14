@@ -2745,12 +2745,12 @@ pub async fn save_entry(
         Err(err) => return server_error(lang, err, "music entry lookup failed"),
     };
     // Design 158 D5: without the field the stored value; anything but the two words is refused.
-    let posted_books = form.get("books").map(|v| v.trim().to_string());
-    let books_ok = match posted_books.as_deref() {
-        None | Some("shelf") => true,
-        Some("series") => storytel_series(&entry),
-        Some(_) => false,
-    };
+    // A non-series entry has no such field: whatever is posted is ignored (code QA L4).
+    let posted_books = form
+        .get("books")
+        .map(|v| v.trim().to_string())
+        .filter(|_| storytel_series(&entry));
+    let books_ok = matches!(posted_books.as_deref(), None | Some("shelf" | "series"));
     let books = posted_books
         .clone()
         .filter(|_| books_ok)
@@ -2829,12 +2829,19 @@ pub async fn save_entry(
     }
     if books != stored_books {
         // Design 158 D6: the new list at once (no Check now spent; that one then waits its 15
-        // minutes).
+        // minutes) - but within Check now's own limit (code QA L3): while it is blocked, the change
+        // is saved and lists at the entry's next check.
         let now = state.music_sweep.now();
-        if let Err(err) = crate::music_sweep::request_relist(&state.db, id, now).await {
-            return server_error(lang, err, "couldn't list a music entry again");
+        let relist = match crate::music_sweep::check_now_blocked_until(&state.db, id, now).await {
+            Ok(blocked) => blocked.is_none(),
+            Err(err) => return server_error(lang, err, "music check lookup failed"),
+        };
+        if relist {
+            if let Err(err) = crate::music_sweep::request_relist(&state.db, id, now).await {
+                return server_error(lang, err, "couldn't list a music entry again");
+            }
+            state.music_sweep.wake();
         }
-        state.music_sweep.wake();
     } else if order != entry.play_order {
         // An NRK series' window follows its order: the refill shouldn't wait (QA 1c #10).
         state.music_sweep.wake();

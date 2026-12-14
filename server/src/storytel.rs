@@ -132,8 +132,10 @@ pub const MAX_SERIES_BOOKS: usize = 300;
 pub const MAX_SERIES_PAGES: usize = 40;
 /// A `nextPageToken` longer than this is no token (`bad_series`).
 pub const MAX_PAGE_TOKEN: usize = 256;
-/// One whole series read, every page and the login it may need.
+/// One whole series read, every page (the login it may need comes before it starts).
 pub const SERIES_BUDGET: Duration = Duration::from_secs(120);
+/// The integration health's scope of the series reads (design 158 code QA M1), beside the login's.
+pub const SERIES_SCOPE: &str = "series";
 
 // --- AES for the login password (passwordCrypt.ts encryptPassword) ------------------------------
 
@@ -1923,13 +1925,16 @@ impl Account {
     }
 
     /// vibb `_api`: the bearer, one re-login and one retry on a 401 while the refused session is
-    /// still the kept one, never two. The answer as it came (a second 401 too); a transport failure
-    /// is returned unrecorded - the caller says what it records.
+    /// still the kept one, never two - and none once [relogged] says a re-login was spent already
+    /// (design 158 code QA L2: one per whole series read, not one per page). The answer as it came
+    /// (a second 401 too); a transport failure is returned unrecorded - the caller says what it
+    /// records.
     async fn fetch_authed(
         &self,
         state: &AppState,
         credentials: &Credentials,
         sent: &mut u32,
+        relogged: &mut bool,
         request: impl Fn(&Jwt) -> SourceRequest,
     ) -> Result<crate::music_net::SourceResponse, StorytelError> {
         let mut response = None;
@@ -1946,9 +1951,10 @@ impl Account {
                 .map_err(StorytelError::Fetch)?;
             let unauthorized = answer.status == 401;
             response = Some(answer);
-            if !unauthorized {
+            if !unauthorized || *relogged {
                 break;
             }
+            *relogged = true;
             tracing::info!(attempt, "storytel: 401, logging in again");
             rejected = Some(jwt.session);
         }
@@ -1963,7 +1969,7 @@ impl Account {
         credentials: &Credentials,
     ) -> Result<Vec<Group>, StorytelError> {
         let answer = self
-            .fetch_authed(state, credentials, &mut session.sent, |jwt| {
+            .fetch_authed(state, credentials, &mut session.sent, &mut false, |jwt| {
                 shelf_request(&self.config, jwt)
             })
             .await;
@@ -1993,40 +1999,69 @@ impl Account {
 
     /// "Hele serien" (design 158 §3, D2-D10): every page of `series_id`'s list within
     /// [SERIES_BUDGET], with the requests it sent (the sweep counts them against the check). The
-    /// JWT through `bearer` (a login when none is kept, counted) for its `store` claim; no session
-    /// lock, no cache. Never the login's row and never a health OK (D10): a transport failure, a
-    /// 5xx, 408 or 429 count as the health's Transient, every other failure only on the entry.
+    /// JWT through `bearer` (a login when none is kept, counted) for its `store` claim - before the
+    /// budget starts, so our own login and the fetch gate's wait are never Storytel's timeout (code
+    /// QA M1); no session lock, no cache. Never the login's row (D10). The pages' outcome is the
+    /// health's own scope, `storytel`/`series`: OK when every page answered 200, a transport
+    /// failure, a timeout or a 5xx/408/429 its Transient - so a family that reads only whole series
+    /// clears it, and the series host never clears the login host's row.
     pub async fn series(
         &self,
         state: &AppState,
         series_id: &str,
     ) -> (Result<SeriesRead, StorytelError>, u32) {
         let mut sent = 0;
-        let read =
-            tokio::time::timeout(SERIES_BUDGET, self.read_series(state, series_id, &mut sent))
-                .await;
+        let credentials = match credentials(state).await {
+            Ok(credentials) => credentials,
+            Err(err) => return (Err(err), sent),
+        };
+        let store = match self.bearer(state, &credentials, None, &mut sent).await {
+            Ok(jwt) => store_of(jwt.jwt.secret()),
+            Err(err) => return (Err(err), sent),
+        };
+        let read = tokio::time::timeout(
+            SERIES_BUDGET,
+            self.read_series(state, &credentials, store.as_deref(), series_id, &mut sent),
+        )
+        .await;
         let result = match read {
             Ok(result) => result,
             Err(_) => {
                 tracing::warn!("storytel: the series list took too long");
-                let err = StorytelError::Fetch(FetchError::Timeout);
-                health(state, Err(&err)).await;
-                Err(err)
+                Err(StorytelError::Fetch(FetchError::Timeout))
             }
         };
+        match &result {
+            // every page answered 200 (an empty or unreadable list is the series', not the host's)
+            Ok(_) | Err(StorytelError::SeriesEmpty | StorytelError::BadSeries) => {
+                crate::integration_health::ok(&state.db, "storytel", SERIES_SCOPE).await
+            }
+            Err(err) => {
+                if let Some(class) = class_of(err) {
+                    crate::integration_health::failed(
+                        &state.db,
+                        "storytel",
+                        SERIES_SCOPE,
+                        &err.code(),
+                        class,
+                    )
+                    .await;
+                }
+            }
+        }
         (result, sent)
     }
 
+    /// [Account::series]'s pages: with [store] no bearer, else the bearer and one re-login in all.
     async fn read_series(
         &self,
         state: &AppState,
+        credentials: &Credentials,
+        store: Option<&str>,
         series_id: &str,
         sent: &mut u32,
     ) -> Result<SeriesRead, StorytelError> {
-        let credentials = credentials(state).await?;
-        let jwt = self.bearer(state, &credentials, None, sent).await?;
-        let store = store_of(jwt.jwt.secret());
-        drop(jwt);
+        let mut relogged = false;
         let mut token: Option<String> = None;
         let mut tokens: HashSet<String> = HashSet::new();
         let mut keys: HashSet<String> = HashSet::new();
@@ -2042,7 +2077,7 @@ impl Account {
                 break;
             }
             pages += 1;
-            let answer = match &store {
+            let response = match store {
                 Some(store) => {
                     *sent += 1;
                     let request = series_request(
@@ -2056,32 +2091,19 @@ impl Account {
                         .music_fetch
                         .get(request)
                         .await
-                        .map_err(StorytelError::Fetch)
+                        .map_err(StorytelError::Fetch)?
                 }
                 None => {
-                    self.fetch_authed(state, &credentials, sent, |jwt| {
+                    self.fetch_authed(state, credentials, sent, &mut relogged, |jwt| {
                         series_request(&self.config, Some(jwt), series_id, None, token.as_deref())
                     })
-                    .await
-                }
-            };
-            let response = match answer {
-                Ok(response) => response,
-                Err(err) => {
-                    if matches!(err, StorytelError::Fetch(_)) {
-                        health(state, Err(&err)).await;
-                    }
-                    return Err(err);
+                    .await?
                 }
             };
             match response.status {
                 200 => {}
                 404 => return Err(StorytelError::SeriesGone),
-                status => {
-                    let err = StorytelError::Status(status);
-                    health(state, Err(&err)).await;
-                    return Err(err);
-                }
+                status => return Err(StorytelError::Status(status)),
             }
             if response.truncated {
                 return Err(StorytelError::BadSeries);
@@ -2093,31 +2115,43 @@ impl Account {
             }
             items += page.items;
             for book in page.books {
+                if keys.contains(&book.consumable_id) {
+                    continue;
+                }
                 if books.len() == MAX_SERIES_BOOKS {
                     capped = true;
                     break;
                 }
-                if keys.insert(book.consumable_id.clone()) {
-                    books.push(book);
-                }
+                keys.insert(book.consumable_id.clone());
+                books.push(book);
             }
             let Some(next) = page.next else {
                 break;
             };
+            if capped {
+                break;
+            }
             if next.len() > MAX_PAGE_TOKEN || !tokens.insert(next.clone()) {
                 tracing::warn!("storytel: the series list's page token is bad or repeated");
                 return Err(StorytelError::BadSeries);
             }
-            if capped {
-                break;
-            }
             token = Some(next);
+        }
+        // A short read (code QA nit): fewer items than Storytel says the series has, uncapped, is no
+        // whole series - listing it would take books, copies and hearts off the phones.
+        if !capped && total.is_some_and(|total| (items as u64) < total) {
+            tracing::warn!(
+                total = total.unwrap_or_default(),
+                read = items,
+                "storytel: the series list sent fewer items than its total"
+            );
+            return Err(StorytelError::BadSeries);
         }
         if !capped && total.is_some_and(|total| total != items as u64) {
             tracing::info!(
                 total = total.unwrap_or_default(),
                 read = items,
-                "storytel: the series list's total differs from what it sent"
+                "storytel: the series list sent more items than its total"
             );
         }
         if books.is_empty() {
@@ -2610,13 +2644,43 @@ mod tests {
             assert_eq!(page.header("accept"), Some(SERIES_ACCEPT));
             assert_eq!(page.method, "GET");
         }
-        // Nothing of the series read reaches the login's row (D10): the login stamped it, no more.
-        let error: Option<String> =
-            sqlx::query_scalar("SELECT login_error FROM music_storytel WHERE id = 1")
-                .fetch_one(&app.db)
+        // The read's own health scope (code QA M1): OK once every page answered 200.
+        let series_row = || async {
+            crate::integration_health::row(&app.db, "storytel", SERIES_SCOPE)
                 .await
-                .unwrap();
-        assert_eq!(error, None);
+                .unwrap()
+                .unwrap()
+        };
+        assert!(series_row().await.ok_at.is_some());
+        assert_eq!(series_row().await.failures, 0);
+        let login_row = || async {
+            sqlx::query_as::<_, (Option<String>, Option<String>)>(
+                "SELECT login_ok_at, login_error FROM music_storytel WHERE id = 1",
+            )
+            .fetch_one(&app.db)
+            .await
+            .unwrap()
+        };
+        let stamped = login_row().await;
+        assert!(
+            stamped.0.is_some() && stamped.1.is_none(),
+            "the login stamped it"
+        );
+        // A 503 on page 2: the series scope fails (Transient); the login's row and scope don't (D10).
+        app.fetch
+            .answer(&series_url(Some("STHP-NO"), Some("10")), 503, "");
+        let (read, _) = app.state.storytel.series(&app.state, "4242").await;
+        assert_eq!(read.err(), Some(StorytelError::Status(503)));
+        assert_eq!(series_row().await.error.as_deref(), Some("http_503"));
+        assert!(series_row().await.failures > 0);
+        assert_eq!(login_row().await, stamped, "never the login's row");
+        assert!(
+            crate::integration_health::row(&app.db, "storytel", "")
+                .await
+                .unwrap()
+                .is_none_or(|row| row.failures == 0),
+            "never the login's scope"
+        );
 
         // A repeated token, and one of 257 characters: unreadable.
         app.fetch.answer(
@@ -2637,7 +2701,9 @@ mod tests {
         let (read, _) = app.state.storytel.series(&app.state, "4242").await;
         assert_eq!(read.err().map(|e| e.code()), Some("bad_series".to_string()));
 
-        // 404 is gone; a total unlike `totalCount` still lists (page 1 alone, its token null).
+        // 404 is gone; a short read - page 1 alone, its token null, 10 of `totalCount` 14 - is
+        // unreadable (code QA nit: a partial list would prune books and hearts on the phones); a total
+        // below what came still lists.
         app.fetch
             .answer(&series_url(Some("STHP-NO"), None), 404, "");
         let (read, _) = app.state.storytel.series(&app.state, "4242").await;
@@ -2646,7 +2712,14 @@ mod tests {
             .unwrap()
             .replace(r#""nextPageToken": "10""#, r#""nextPageToken": null"#);
         app.fetch
-            .answer(&series_url(Some("STHP-NO"), None), 200, alone);
+            .answer(&series_url(Some("STHP-NO"), None), 200, alone.clone());
+        let (read, _) = app.state.storytel.series(&app.state, "4242").await;
+        assert_eq!(read.err(), Some(StorytelError::BadSeries));
+        app.fetch.answer(
+            &series_url(Some("STHP-NO"), None),
+            200,
+            alone.replace(r#""totalCount": 14"#, r#""totalCount": 9"#),
+        );
         let (read, sent) = app.state.storytel.series(&app.state, "4242").await;
         assert_eq!(read.unwrap().group.books.len(), 7);
         assert_eq!(sent, 1, "the kept JWT: no login");
@@ -2705,6 +2778,15 @@ mod tests {
             assert_eq!(page.header("authorization"), Some("Bearer FAKE-JWT-1"));
             assert!(!page.url.contains("store="));
         }
+        // One re-login per whole read (code QA L2): page 1's 401 spends it, page 2's is the answer.
+        app.fetch.clear_calls();
+        app.fetch
+            .answer_once(&series_url(None, None), 401, "expired");
+        app.fetch
+            .answer(&series_url(None, Some("10")), 401, "expired");
+        let (read, _) = app.state.storytel.series(&app.state, "4242").await;
+        assert_eq!(read.err(), Some(StorytelError::Status(401)));
+        assert_eq!(calls_to(&app, LOGIN_URL), 1);
     }
 
     #[test]
