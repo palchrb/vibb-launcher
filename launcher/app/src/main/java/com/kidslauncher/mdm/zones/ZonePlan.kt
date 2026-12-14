@@ -224,6 +224,10 @@ data class QueuedFix(
     val satellites: Int? = null,
     /** Design 146 (code QA M3): a `link` Wi-Fi fix's D3 support (design 145), kept with it - never sent. */
     val supported: Boolean = false,
+    /** Design 160 (QA M2): a satellite fix's strongest C/N0 and its claimed accuracy (`null` none) - the floor judges a
+     * re-read fix as the stream did. Never sent. */
+    val maxCn0: Int? = null,
+    val claimedM: Float? = null,
 ) {
     fun sameFix(other: QueuedFix) = timeMs == other.timeMs && latitude == other.latitude && longitude == other.longitude
 }

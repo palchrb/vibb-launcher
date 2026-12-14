@@ -5336,3 +5336,13 @@ Branch `build-159`. Android 14 and 16 only, the owner's OK first, timeboxed, the
   heartbeat due within 2 min: `Series check: heartbeat due`.
 - **E4 busy and the provider on**: a series check landing while a sync's attempt runs logs `Series check: busy` and
   starts no GPS of its own. The network provider on: the series takes the fused fix (no `WifiPlaces` attempt lines).
+
+## 6di. Design 160: a GNSS signal floor (E1) - written, not run
+
+Branch `build-160`. No round of its own (the owner's Q1 (a): unit tests and the Jelly Star's check, design 160 §7);
+folded into another gate's round on **Android 16 only** when one runs anyway. `base138`'s setup as in §6co (Home
+150 m, `Net-A` confirmed and connected, the network provider off). `geo fix` can't set the extras, so the debug feed
+(`--es gps "lat,lng,accuracy,satellites,seconds,maxCn0"`, the 6th field optional, 38):
+- **E1 the 09:20 fix**: `--es gps "<home>,8,5,20,26"` and `--es motion fire`, then wait for the teaching alarm. Expect
+  `gps fixes=.. taught=false weak=N sig=5/26/26@8>50`, `teaching fix weak, not kept`; no new rows in the places dump; a
+  `plan=teach ... f` pair in the `gps-vs` dump.

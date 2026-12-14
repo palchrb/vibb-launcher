@@ -241,6 +241,20 @@ Size: launcher **S-M**. Unit tests and the Jelly's check (§7); no emulator roun
 
   All of it is built in `places/`, so `PlacesTest`'s log scan covers it.
 
+- **D-extra - A fix that counts no satellite checks nothing** (added at the build, the coordinator's brief; the
+  owner's log of 2026-12-14 19:23: `gps vs=apple/gnss/n6:d10 sig=0/0/0@33`, then `wifi fix check=gnss`).
+  - Today `gnssConfirms` gives the `gnss` check from an uncounted fix. Under 159's Q2 a `gnss` check makes a GPS-backed
+    start, so a 0-satellite fix could start a server-side arrival.
+  - **The rule:** a fix whose extras carry `satellites` but count 0 never confirms (`gnssZeroCounted`), and is never
+    `LastGnss`'s stored place (its speed stamp still counts, as a coarse fix's does). A fix with no `satellites` extra
+    at all (a phone or version without them, 146's `extras=absent`) is checked as before.
+  - **The stream's checker:** the keep's `gnss` check reads the most accurate fix that may check (`checkerPick`), so a
+    0-satellite first fix no longer hides a counted sibling's check.
+  - **A weak checker** (>= 1 satellite) follows D4: its claim at most 50 m, and only within the Wi-Fi fix's accuracy.
+    An uncounted fix that took a weak sky (D3) carries that sky's signal, so it is a weak checker, not a 0-satellite one.
+  - **Cost:** the 14 emulator's own GNSS (`satellites=0` on every `geo fix`) gives no `gnss` check any more; the debug
+    feed's fixes (`--es gps`) still do. Tests: `PlacesTest`'s D-extra rows and the `checks` row of an uncounted fix.
+
 ## 3. The two cases, replayed
 
 - **2026-12-14 09:20 (the teaching fix, at home on the linked router):**

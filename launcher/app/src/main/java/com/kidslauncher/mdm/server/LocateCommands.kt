@@ -32,6 +32,7 @@ import com.kidslauncher.mdm.places.WifiPlaces
 import com.kidslauncher.mdm.preferences.LauncherPreferences
 import com.kidslauncher.mdm.zones.ZoneWatch
 import com.kidslauncher.mdm.zones.fixCheck
+import com.kidslauncher.mdm.zones.fixClaimedM
 import com.kidslauncher.mdm.zones.fixSupported
 import com.kidslauncher.mdm.zones.withFixCheck
 import com.kidslauncher.mdm.zones.withFixSupported
@@ -85,6 +86,9 @@ private data class CachedFix(
     val satellites: Int? = null,
     /** Design 146 (code QA M3): a `link` Wi-Fi fix's D3 support, kept across a new process for the passive feed's keep. */
     val supported: Boolean = false,
+    /** Design 160 (QA M2): a kept satellite fix's strongest C/N0 and claimed accuracy (`null` none), beside its satellites. */
+    val maxCn0: Int? = null,
+    val claimedM: Float? = null,
 )
 
 /**
@@ -265,7 +269,8 @@ object LocateCommands {
             com.kidslauncher.mdm.zones.lastKnownProviders(networkOff)
                 .mapNotNull { provider ->
                     try {
-                        lm.getLastKnownLocation(provider)
+                        // Design 160 D2: a weak satellite fix floored before the filters.
+                        lm.getLastKnownLocation(provider)?.let(WifiPlaces::floored)
                     } catch (e: Exception) {
                         null
                     }
@@ -455,6 +460,8 @@ object LocateCommands {
             check = location.fixCheck(),
             supported = location.fixSupported(),
             satellites = location.extras?.getInt("satellites", -1)?.takeIf { it >= 0 },
+            maxCn0 = location.extras?.getInt("maxCn0", -1)?.takeIf { it >= 0 },
+            claimedM = location.fixClaimedM(),
         )
         PreferenceManager.getDefaultSharedPreferences(context).edit()
             .putString(KEPT_FIX_KEY, ServerJson.encodeToString(kept)).commit()
@@ -487,7 +494,7 @@ object LocateCommands {
         val kept = keptFix() ?: return null
         val cached = cachedFixTimeMs()
         if (cached != null && kept.timeMs <= cached) return null
-        return com.kidslauncher.mdm.zones.QueuedFix(kept.latitude, kept.longitude, kept.accuracy, kept.timeMs, kept.provider, kept.mock, kept.elapsedMs, kept.bootCount, kept.check, kept.satellites, kept.supported)
+        return com.kidslauncher.mdm.zones.QueuedFix(kept.latitude, kept.longitude, kept.accuracy, kept.timeMs, kept.provider, kept.mock, kept.elapsedMs, kept.bootCount, kept.check, kept.satellites, kept.supported, kept.maxCn0, kept.claimedM)
     }
 
     /** The reported (cached) fix and the kept fix newer than it ([keptUnreported]), read together under the writers'
@@ -575,6 +582,7 @@ object LocateCommands {
                 false
             }
         } ?: return null
+        // Design 160 D2: a weak satellite fix floored (Google's location accuracy on; the precise path and balancedFirst).
         return withTimeoutOrNull(plan.boundMs) {
             suspendCancellableCoroutine { cont ->
                 if (plan.oneUpdate) {
@@ -610,7 +618,7 @@ object LocateCommands {
                     }
                 }
             }
-        }
+        }?.let(WifiPlaces::floored)
     }
 
     @Volatile

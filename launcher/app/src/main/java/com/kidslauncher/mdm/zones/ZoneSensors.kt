@@ -77,7 +77,9 @@ object PassiveFixes {
 
     fun stop(context: Context) = update(context, on = false)
 
-    private fun offer(context: Context, location: Location) {
+    private fun offer(context: Context, raw: Location) {
+        // Design 160 D2: a weak satellite fix floored first - before the teach, the drop reasons, the worth and the keep.
+        val location = com.kidslauncher.mdm.places.WifiPlaces.floored(raw)
         com.kidslauncher.mdm.places.WifiPlaces.offerPassive(context, location)
         if (!keep) return
         try {

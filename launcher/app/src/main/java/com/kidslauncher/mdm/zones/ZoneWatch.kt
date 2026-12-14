@@ -627,6 +627,12 @@ fun Location.toQueued(provider: String? = this.provider): QueuedFix = QueuedFix(
         null
     },
     supported = fixSupported(),
+    maxCn0 = try {
+        extras?.getInt("maxCn0", -1)?.takeIf { it >= 0 }
+    } catch (e: Exception) {
+        null
+    },
+    claimedM = fixClaimedM(),
 )
 
 /** This fix's time on the trusted clock ([StillOrigin]'s base, code QA M3): now minus its age by elapsed realtime; now
@@ -653,6 +659,17 @@ fun Location.withFixCheck(check: String?): Location = apply {
     val bundle = extras ?: android.os.Bundle()
     if (check == null) bundle.remove(FIX_CHECK_EXTRA) else bundle.putString(FIX_CHECK_EXTRA, check)
     extras = bundle
+}
+
+/** Design 160 (D2): the extra a floored satellite fix carries the platform's claimed accuracy in (`WifiPlaces.floored`).
+ * Never sent. */
+const val FIX_CLAIMED_EXTRA = "vibb_claimed_m"
+
+/** This fix's claimed accuracy ([FIX_CLAIMED_EXTRA]), `null` when it was never floored. */
+fun Location.fixClaimedM(): Float? = try {
+    extras?.getFloat(FIX_CLAIMED_EXTRA, -1f)?.takeIf { it >= 0f }
+} catch (e: Exception) {
+    null
 }
 
 /** Design 146 (code QA M3): the extra a `link` Wi-Fi fix carries its D3 support in (design 145) to the cached and kept

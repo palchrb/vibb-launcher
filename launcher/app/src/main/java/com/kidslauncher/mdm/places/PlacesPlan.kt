@@ -364,7 +364,8 @@ fun hear(results: List<ScanAp>, connected: Connected?, keys: PlaceKeys, moving: 
 
 // --- D1, D2: the teacher and the pairing ---
 
-/** A fix as a teacher sees it; [elapsedMs] since boot. */
+/** A fix as a teacher sees it; [elapsedMs] since boot. Design 160 (D2): [accuracyM] is the floored accuracy
+ * ([gnssAccuracyFloor]), [claimedM] the platform's own ([claim]), [maxCn0] the fix's strongest C/N0 (`null` none). */
 data class TeachFix(
     val lat: Double,
     val lng: Double,
@@ -374,7 +375,63 @@ data class TeachFix(
     val provider: String?,
     val satellites: Int?,
     val mock: Boolean,
+    val maxCn0: Int? = null,
+    val claimedM: Float? = null,
 )
+
+/** Design 160 (D2): the accuracy the platform claimed - a positional [TeachFix] (no claim of its own) reads its
+ * accuracy as its claim. */
+fun TeachFix.claim(): Float? = claimedM ?: accuracyM
+
+// --- Design 160: a GNSS signal floor ---
+
+/** A counted satellite fix of fewer satellites than this is weak (D1; provisional, design 160 §4). */
+const val GNSS_WEAK_SATELLITES = 6
+
+/** ... or one whose strongest satellite is under this C/N0, in dB-Hz (provisional). */
+const val GNSS_WEAK_CN0 = 30
+
+/** A weak fix claims no better than this ([gnssAccuracyFloor]). Equal to [GNSS_CHECK_ACCURACY_M] by value only. */
+const val GNSS_WEAK_FLOOR_M = 50f
+
+/**
+ * Design 160 D1: a counted satellite fix ([satellites] >= 1) is weak with fewer than [GNSS_WEAK_SATELLITES] satellites,
+ * or with a [maxCn0] (when present) under [GNSS_WEAK_CN0]. `null` for an uncounted fix (missing or 0: design 145 D1
+ * decides those). Read from the signal only, never from an accuracy, so a fix re-read from storage judges the same.
+ */
+fun gnssWeak(satellites: Int?, maxCn0: Int?): Boolean? {
+    val sats = satellites?.takeIf { it >= 1 } ?: return null
+    return sats < GNSS_WEAK_SATELLITES || (maxCn0 != null && maxCn0 < GNSS_WEAK_CN0)
+}
+
+/** Design 160 (QA M2): a stored fix (the kept slot's) as the Location's [TeachFix] was - its claim, its signal and its
+ * floored accuracy - so a re-read weak kept fix refuses as `weak` and is no strong fix. */
+fun teachFixOf(q: com.kidslauncher.mdm.zones.QueuedFix): TeachFix {
+    val claim = q.claimedM ?: q.accuracy
+    val acc = if (q.provider == "gps") gnssAccuracyFloor(claim, q.satellites, q.maxCn0) else q.accuracy
+    return TeachFix(q.latitude, q.longitude, acc, null, q.elapsedMs ?: 0L, q.provider, q.satellites, q.mock, q.maxCn0, claim)
+}
+
+/** Design 160 D1: the floored accuracy - `max(claim, 50 m)` for a weak fix ([gnssWeak]), else the [claim]; a missing
+ * accuracy stays missing. Idempotent. */
+fun gnssAccuracyFloor(claim: Float?, satellites: Int?, maxCn0: Int?): Float? {
+    claim ?: return null
+    return if (claim.isFinite() && gnssWeak(satellites, maxCn0) == true) maxOf(claim, GNSS_WEAK_FLOOR_M) else claim
+}
+
+/**
+ * Design 160 D3: for each fix of one stream, the index of the counted fix whose sky it shares - a counted fix its own,
+ * an uncounted fix the first counted fix after it, else the last one before it; `null` in a stream with no counted fix.
+ */
+fun streamSky(fixes: List<TeachFix>): List<Int?> {
+    val counted = fixes.indices.filter { gpsCounted(fixes[it]) }
+    return fixes.indices.map { i -> if (i in counted) i else counted.firstOrNull { it > i } ?: counted.lastOrNull { it < i } }
+}
+
+/** Design 160 D3: whether each fix of a stream is weak - its own [gnssWeak], or for an uncounted fix the verdict of the
+ * counted fix whose sky it shares ([streamSky]); none in a stream with no counted fix. */
+fun streamWeak(fixes: List<TeachFix>): List<Boolean> =
+    streamSky(fixes).map { s -> s != null && gnssWeak(fixes[s].satellites, fixes[s].maxCn0) == true }
 
 /**
  * D1: only our own and passive `gps` fixes teach - `satellites` >= 5, not mock in a release build ([release]),
@@ -383,9 +440,10 @@ data class TeachFix(
  */
 fun teaches(fix: TeachFix, release: Boolean): Boolean = teachRefusal(fix, release) == null
 
-/** Why [fix] doesn't teach (D1, code QA M4's counts) - `provider`, `mock`, `coarse`, `nosat`, `fast` - or `null`. */
+/** Why [fix] doesn't teach (D1, code QA M4's counts) - `provider`, `mock`, `coarse`, `nosat`, `fast` on the claim
+ * ([claim]), then design 160's `weak` ([gnssWeak], QA L3: only the fixes the floor alone takes out) - or `null`. */
 fun teachRefusal(fix: TeachFix, release: Boolean): String? {
-    val acc = fix.accuracyM?.takeIf { it.isFinite() && it >= 0f }
+    val acc = fix.claim()?.takeIf { it.isFinite() && it >= 0f }
     val speed = fix.speedMps?.takeIf { it.isFinite() }
     return when {
         fix.provider != "gps" -> "provider"
@@ -393,6 +451,7 @@ fun teachRefusal(fix: TeachFix, release: Boolean): String? {
         acc == null || acc > TEACH_ACCURACY_MAX_M -> "coarse"
         (fix.satellites ?: 0) < TEACH_SATELLITES_MIN -> "nosat"
         speed != null && speed > TEACH_SPEED_MAX_MPS -> "fast"
+        gnssWeak(fix.satellites, fix.maxCn0) == true -> "weak"
         else -> null
     }
 }
@@ -1139,24 +1198,42 @@ fun linkConn(connected: Connected?, keys: PlaceKeys): LinkConn? {
 
 private fun TeachFix.acc(): Double? = accuracyM?.takeIf { it.isFinite() && it >= 0f }?.toDouble()
 
+/** The platform's claimed accuracy ([claim]) as the satellite check and the overrule read it (design 160 D4, D5). */
+private fun TeachFix.claimAcc(): Double? = claim()?.takeIf { it.isFinite() && it >= 0f }?.toDouble()
+
+/** Design 160 D-extra (the owner's log of 2026-12-14): a fix whose `satellites` extra is present but counts none - it
+ * checks nothing. A fix without the extra at all (`null`) is as before. */
+fun gnssZeroCounted(g: TeachFix): Boolean = g.satellites == 0
+
 /** A satellite fix of teaching quality, its speed aside: `gps`, not mock in a release build, <= 25 m, >= 5 satellites. */
 fun teachQuality(g: TeachFix, release: Boolean): Boolean =
     g.provider == "gps" && !(g.mock && release) && (g.acc() ?: Double.MAX_VALUE) <= TEACH_ACCURACY_MAX_M && (g.satellites ?: 0) >= TEACH_SATELLITES_MIN
 
-/** The satellite check: a `gps` fix ([g]) of at most [GNSS_CHECK_ACCURACY_M], within [GNSS_CHECK_WINDOW_MS] of the
- * Wi-Fi fix by elapsed time, lies within both accuracies of it. */
+/** The satellite check: a `gps` fix ([g]) claiming at most [GNSS_CHECK_ACCURACY_M], within [GNSS_CHECK_WINDOW_MS] of
+ * the Wi-Fi fix by elapsed time, lies within both accuracies of it - its claim's (design 160 D4: a weak checker,
+ * [gnssWeak], only within the Wi-Fi fix's own). A fix whose extras count no satellite checks nothing (D-extra,
+ * [gnssZeroCounted]). */
 fun gnssConfirms(g: TeachFix?, fix: LearnedFix, release: Boolean): Boolean {
     g ?: return false
-    val acc = g.acc() ?: return false
-    if (g.provider != "gps" || (g.mock && release) || acc > GNSS_CHECK_ACCURACY_M) return false
+    val claim = g.claimAcc() ?: return false
+    if (g.provider != "gps" || (g.mock && release) || claim > GNSS_CHECK_ACCURACY_M || gnssZeroCounted(g)) return false
     if (abs(g.elapsedMs - fix.elapsedMs) > GNSS_CHECK_WINDOW_MS) return false
-    return distanceM(g.lat, g.lng, fix.lat, fix.lng) <= acc + fix.accuracyM
+    val radius = if (gnssWeak(g.satellites, g.maxCn0) == true) fix.accuracyM else claim + fix.accuracyM
+    return distanceM(g.lat, g.lng, fix.lat, fix.lng) <= radius
 }
 
-/** Good satellites overrule a far Wi-Fi fix: [g] of teaching quality further than `max(500 m, 3 x (accGps + accWifi))`.
- * Any other pair is the usual choice ([gpsWins]) - indoor satellite fixes that claim more than they hold never win. */
+/** Design 160 D-extra: the index of the fix a stream checks a Wi-Fi fix with - the most accurate (145 code QA L1) of
+ * those that may check ([gnssZeroCounted] never); `null` for none. */
+fun checkerPick(fixes: List<TeachFix>): Int? =
+    fixes.withIndex().filter { !gnssZeroCounted(it.value) }.minByOrNull { it.value.acc() ?: Double.MAX_VALUE }?.index
+
+/** Good satellites overrule a far Wi-Fi fix: [g] - `gps`, not mock in a release build, claiming <= 25 m from
+ * >= [GNSS_WEAK_SATELLITES] satellites (design 160 D5: on the claim, C/N0 not read) - further than
+ * `max(500 m, 3 x (accGps + accWifi))`, the floored accuracy. Any other pair is the usual choice ([gpsWins]) - indoor
+ * satellite fixes that claim more than they hold never win. */
 fun gpsOverrules(g: TeachFix, fix: LearnedFix, release: Boolean): Boolean {
-    if (!teachQuality(g, release)) return false
+    val claim = g.claimAcc() ?: return false
+    if (g.provider != "gps" || (g.mock && release) || claim > TEACH_ACCURACY_MAX_M || (g.satellites ?: 0) < GNSS_WEAK_SATELLITES) return false
     val acc = g.acc() ?: return false
     return distanceM(g.lat, g.lng, fix.lat, fix.lng) > maxOf(GPS_OVERRULES_MIN_M, 3 * (acc + fix.accuracyM))
 }
@@ -1233,8 +1310,9 @@ fun keepHeldGps(k: AttemptKeep, gpsCame: Boolean): Boolean =
  * router - there is nothing then for a weak fix to beat, and a departure must still show. */
 fun teachKeeps(strong: Boolean, onLinkedRouter: Boolean): Boolean = strong || !onLinkedRouter
 
-/** The last satellite fix (at most [GNSS_CHECK_ACCURACY_M]), kept across a reboot: its place, its time by elapsed
- * realtime in its boot and by the decisions' clock, and when a satellite fix last went faster than [JUMP_MOVING_MPS]. */
+/** The last satellite fix (claiming at most [GNSS_CHECK_ACCURACY_M]), kept across a reboot: its place, its claimed
+ * accuracy (design 160 D4: the check and the jump gate read the claim), its signal, its time by elapsed realtime in its
+ * boot and by the decisions' clock, and when a satellite fix last went faster than [JUMP_MOVING_MPS]. */
 @Serializable
 data class LastGnss(
     val lat: Double,
@@ -1247,17 +1325,24 @@ data class LastGnss(
     val fastTrustedMs: Long? = null,
     val fastElapsedMs: Long? = null,
     val fastBoot: Int = -1,
+    /** Design 160 D4: the fix's signal, so the carried check judges a weak fix as the stream did (`null` unknown). */
+    val satellites: Int? = null,
+    val maxCn0: Int? = null,
 )
 
 /** [prev] after the satellite fix [g] (its time [trustedMs] on the decisions' clock, in boot [bootCount]): a `gps` fix,
- * not mock in a release build; its place when at most [GNSS_CHECK_ACCURACY_M] and not older than [prev], and its speed
- * stamp when faster than [JUMP_MOVING_MPS]. */
+ * not mock in a release build; its place, claim and signal when it claims at most [GNSS_CHECK_ACCURACY_M], is not
+ * older than [prev] and counts satellites when its extras say (design 160 D-extra: a 0-satellite fix is never the
+ * place), and its speed stamp when faster than [JUMP_MOVING_MPS]. */
 fun lastGnssWith(prev: LastGnss?, g: TeachFix, trustedMs: Long, bootCount: Int, release: Boolean): LastGnss? {
     if (g.provider != "gps" || (g.mock && release)) return prev
     val older = prev != null && prev.bootCount == bootCount && g.elapsedMs < prev.elapsedMs
-    val acc = g.acc()
-    val base = if (acc != null && acc <= GNSS_CHECK_ACCURACY_M && !older) {
-        LastGnss(g.lat, g.lng, acc, g.speedMps, trustedMs, g.elapsedMs, bootCount, prev?.fastTrustedMs, prev?.fastElapsedMs, prev?.fastBoot ?: -1)
+    val acc = g.claimAcc()
+    val base = if (acc != null && acc <= GNSS_CHECK_ACCURACY_M && !older && !gnssZeroCounted(g)) {
+        LastGnss(
+            g.lat, g.lng, acc, g.speedMps, trustedMs, g.elapsedMs, bootCount, prev?.fastTrustedMs, prev?.fastElapsedMs, prev?.fastBoot ?: -1,
+            g.satellites, g.maxCn0,
+        )
     } else {
         prev ?: return null
     }

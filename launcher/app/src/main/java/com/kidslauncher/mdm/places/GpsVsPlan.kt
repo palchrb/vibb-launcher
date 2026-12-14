@@ -78,6 +78,20 @@ fun passiveRefusal(g: TeachFix, link: LearnedFix?, holds: RouterHolds, extras: B
 
 // --- §6: the data step ---
 
+/** The plan a pair was taken in: an attempt's four ([AttemptPlan], the same order) and design 160 D6's teaching run. */
+enum class VsPlan {
+    TOGETHER,
+    LEARNED_FIRST,
+    GPS_FIRST,
+    LOCATE,
+    TEACH,
+    ;
+
+    companion object {
+        fun of(plan: AttemptPlan): VsPlan = valueOf(plan.name)
+    }
+}
+
 /** A Wi-Fi fix's class in a pair. */
 enum class VsClass(val code: Int, val wire: String) {
     LINK(1, "link"),
@@ -127,8 +141,9 @@ enum class VsOutcome(val code: Int, val wire: String) {
 /**
  * One pair of the ring: the attempt's weighed GPS fix (satellites, max C/N0, claimed accuracy; -1 none) against one of
  * its Wi-Fi fixes (class, rest, networks, claimed accuracy), their distance in tens of metres, whether the GPS fix lies
- * outside both accuracies, the plan, and what the next fresh fix said ([byGps]: that fix was a satellite fix). When it
- * was: wall minutes, elapsed seconds and the boot. [seq] ties a pending pair to its positions in memory.
+ * outside both accuracies (its claim's), the plan, whether design 160 floored the GPS fix ([floored]), and what the next
+ * fresh fix said ([byGps]: that fix was a satellite fix). When it was: wall minutes, elapsed seconds and the boot.
+ * [seq] ties a pending pair to its positions in memory.
  */
 data class VsPair(
     val seq: Int,
@@ -144,9 +159,10 @@ data class VsPair(
     val rest: VsRest,
     val networks: Int,
     val outside: Boolean,
-    val plan: AttemptPlan,
+    val plan: VsPlan,
     val outcome: VsOutcome = VsOutcome.PENDING,
     val byGps: Boolean = false,
+    val floored: Boolean = false,
 )
 
 /** A pending pair's positions - memory only, never stored: the next fresh fix is measured against them. */
@@ -164,9 +180,11 @@ fun vsClassOf(fix: LearnedFix, check: FixCheck?, linkRest: VsRest?): Pair<VsClas
 }
 
 /** The pair of the weighed GPS fix [g] (its [maxCn0], `null` none) and one Wi-Fi [fix] of the attempt, with the
- * pending positions under [seq] for the attempt [askId]. */
-fun vsPair(seq: Int, askId: Int, g: TeachFix, maxCn0: Int?, fix: LearnedFix, check: FixCheck?, linkRest: VsRest?, plan: AttemptPlan, at: VsAt): Pair<VsPair, VsPending> {
-    val gAcc = g.accuracyM?.takeIf { it.isFinite() && it >= 0f }?.toDouble()
+ * pending positions under [seq] for the attempt [askId]. Design 160 (QA L4): the GPS side on its claim ([claim]), so old
+ * and new rows compare; [VsPair.floored] when its accuracy was floored. */
+fun vsPair(seq: Int, askId: Int, g: TeachFix, maxCn0: Int?, fix: LearnedFix, check: FixCheck?, linkRest: VsRest?, plan: VsPlan, at: VsAt): Pair<VsPair, VsPending> {
+    val gAcc = g.claim()?.takeIf { it.isFinite() && it >= 0f }?.toDouble()
+    val floored = gAcc != null && g.accuracyM?.let { it.isFinite() && it > gAcc } == true
     val d = distanceM(g.lat, g.lng, fix.lat, fix.lng)
     val (cls, rest) = vsClassOf(fix, check, linkRest)
     val pair = VsPair(
@@ -181,6 +199,7 @@ fun vsPair(seq: Int, askId: Int, g: TeachFix, maxCn0: Int?, fix: LearnedFix, che
         networks = fix.networks,
         outside = d > (gAcc ?: 0.0) + fix.accuracyM,
         plan = plan,
+        floored = floored,
     )
     return pair to VsPending(seq, askId, g.lat, g.lng, gAcc ?: 0.0, fix.lat, fix.lng, fix.accuracyM)
 }
@@ -264,7 +283,7 @@ fun encodeVsRing(r: VsRing): ByteArray {
             o.writeByte(p.cls.code)
             o.writeByte(p.rest.code)
             o.writeByte(p.networks.coerceIn(0, 255))
-            o.writeByte((if (p.outside) 1 else 0) or (if (p.byGps) 2 else 0))
+            o.writeByte((if (p.outside) 1 else 0) or (if (p.byGps) 2 else 0) or (if (p.floored) 4 else 0))
             o.writeByte(p.plan.ordinal)
             o.writeByte(p.outcome.code)
         }
@@ -292,8 +311,8 @@ fun decodeVsRing(bytes: ByteArray): VsRing? = try {
             val rest = VsRest.of(i.readUnsignedByte())
             val networks = i.readUnsignedByte()
             val flags = i.readUnsignedByte()
-            val plan = AttemptPlan.entries[i.readUnsignedByte()]
-            VsPair(seq, atMin, atElapsedS, boot, sats, cn0, gAcc, wAcc, d10, cls, rest, networks, flags and 1 != 0, plan, VsOutcome.of(i.readUnsignedByte()), flags and 2 != 0)
+            val plan = VsPlan.entries[i.readUnsignedByte()]
+            VsPair(seq, atMin, atElapsedS, boot, sats, cn0, gAcc, wAcc, d10, cls, rest, networks, flags and 1 != 0, plan, VsOutcome.of(i.readUnsignedByte()), flags and 2 != 0, flags and 4 != 0)
         }
         VsRing(pairs, next)
     }
@@ -306,13 +325,13 @@ fun decodeVsRing(bytes: ByteArray): VsRing? = try {
 // --- The dump (counts, classes, rounded distances and times only) ---
 
 /** The counters kept beside the ring (plain prefs; counts only): D4's, the extras fallback's (since the epoch day the
- * extras went missing, -1 present) and the passive feed's refusals. */
-data class VsCounts(val routerDisagreed: Int = 0, val uncountedStreams: Int = 0, val extrasAbsentSinceDay: Int = -1, val passiveHeld: Int = 0)
+ * extras went missing, -1 present), the passive feed's refusals and design 160's `gnss` checks by a weak fix. */
+data class VsCounts(val routerDisagreed: Int = 0, val uncountedStreams: Int = 0, val extrasAbsentSinceDay: Int = -1, val passiveHeld: Int = 0, val gnssByWeak: Int = 0)
 
-/** A pair as the dump's ring says it, without its time. */
+/** A pair as the dump's ring says it, without its time (`f`: the GPS fix was floored, design 160). */
 fun vsPairText(p: VsPair): String {
     fun n(v: Int) = if (v < 0) "-" else v.toString()
-    return "plan=${p.plan.name.lowercase()} sig=${n(p.satellites)}/${n(p.maxCn0)}@${n(p.gpsAccuracyM)} wifi=${p.wifiAccuracyM} ${vsToken(p)} -> " +
+    return "plan=${p.plan.name.lowercase()} sig=${n(p.satellites)}/${n(p.maxCn0)}@${n(p.gpsAccuracyM)}${if (p.floored) "f" else ""} wifi=${p.wifiAccuracyM} ${vsToken(p)} -> " +
         p.outcome.wire + if (p.outcome != VsOutcome.PENDING && p.outcome != VsOutcome.UNJUDGED) (if (p.byGps) " by=gps" else " by=wifi") else ""
 }
 
@@ -320,7 +339,7 @@ fun vsPairText(p: VsPair): String {
 fun vsDumpLines(counts: VsCounts, ring: VsRing, nowMin: Int): List<String> {
     val out = mutableListOf<String>()
     val extras = if (extrasPresent(counts.uncountedStreams)) "present" else "absent since=" + java.time.LocalDate.ofEpochDay(counts.extrasAbsentSinceDay.toLong())
-    out += "gps-vs (design 146): extras=$extras uncounted_streams=${counts.uncountedStreams} router_disagreed=${counts.routerDisagreed} passive_held=${counts.passiveHeld}"
+    out += "gps-vs (design 146): extras=$extras uncounted_streams=${counts.uncountedStreams} router_disagreed=${counts.routerDisagreed} passive_held=${counts.passiveHeld} gnss_by_weak=${counts.gnssByWeak}"
     val pairs = vsRingAged(ring, nowMin).pairs
     out += "pairs=${pairs.size} outside " + VsClass.entries.joinToString(" ") { c -> "${c.wire}=${pairs.count { it.cls == c && it.outside }}/${pairs.count { it.cls == c }}" }
     out += "next " + VsOutcome.entries.joinToString(" ") { o -> "${o.wire}=${pairs.count { it.outcome == o }}" }

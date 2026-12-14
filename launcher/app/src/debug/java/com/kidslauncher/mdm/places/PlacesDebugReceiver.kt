@@ -28,9 +28,10 @@ import android.util.Log
  *
  * Satellite fixes (the 131 gate, 2026-11-25): the emulator's GNSS marks no satellite as used in a fix (`satellites=0`
  * in the extras of every `geo fix`, whatever its count), so none of its fixes teaches. `--es gps "lat,lng,accuracy,
- * satellites[,seconds]"` makes `gps` a test provider (after `adb shell appops set <package> android:mock_location
- * allow`) and feeds it that fix once a second for the seconds given (20), the satellites in its extras; a new `gps`
- * ends the running feed, and with no feed running the provider is silent. `--ez gps_off true` removes the provider.
+ * satellites[,seconds[,maxCn0]]"` makes `gps` a test provider (after `adb shell appops set <package>
+ * android:mock_location allow`) and feeds it that fix once a second for the seconds given (20), the satellites and the
+ * max C/N0 (38; design 160's floor reads it, the mean is `min(32, maxCn0)`) in its extras; a new `gps` ends the running
+ * feed, and with no feed running the provider is silent. `--ez gps_off true` removes the provider.
  */
 class PlacesDebugReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -116,7 +117,7 @@ class PlacesDebugReceiver : BroadcastReceiver() {
         /** The running feed's number: a new command ends the one before. */
         @Volatile var feed = 0
 
-        /** [p] `lat, lng, accuracy, satellites[, seconds]`, or `null` to remove the test provider. */
+        /** [p] `lat, lng, accuracy, satellites[, seconds[, maxCn0]]`, or `null` to remove the test provider. */
         fun gpsFeed(context: Context, p: List<Double>?): String {
             val lm = context.getSystemService(LocationManager::class.java) ?: return "no location service"
             val mine = ++feed
@@ -125,7 +126,7 @@ class PlacesDebugReceiver : BroadcastReceiver() {
                 Log.i(TAG, "gps test provider removed")
                 return "gps test provider removed"
             }
-            if (p.size < 4) return "gps needs lat,lng,accuracy,satellites[,seconds]"
+            if (p.size < 4) return "gps needs lat,lng,accuracy,satellites[,seconds[,maxCn0]]"
             try {
                 val props = ProviderProperties.Builder()
                     .setHasSatelliteRequirement(true)
@@ -139,6 +140,7 @@ class PlacesDebugReceiver : BroadcastReceiver() {
                 return "gps test provider refused: ${e.javaClass.simpleName}"
             }
             val seconds = p.getOrNull(4)?.toInt() ?: 20
+            val maxCn0 = p.getOrNull(5)?.toInt() ?: 38
             Thread {
                 repeat(seconds) {
                     if (feed != mine) return@Thread
@@ -151,8 +153,8 @@ class PlacesDebugReceiver : BroadcastReceiver() {
                         elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
                         extras = Bundle().apply {
                             putInt("satellites", p[3].toInt())
-                            putInt("maxCn0", 38)
-                            putInt("meanCn0", 32)
+                            putInt("maxCn0", maxCn0)
+                            putInt("meanCn0", minOf(32, maxCn0))
                         }
                     }
                     runCatching { lm.setTestProviderLocation(LocationManager.GPS_PROVIDER, fix) }
@@ -160,7 +162,7 @@ class PlacesDebugReceiver : BroadcastReceiver() {
                     SystemClock.sleep(1_000)
                 }
             }.apply { isDaemon = true }.start()
-            val line = "gps feed acc=${p[2].toInt()} satellites=${p[3].toInt()} for ${seconds}s"
+            val line = "gps feed acc=${p[2].toInt()} satellites=${p[3].toInt()} cn0=$maxCn0 for ${seconds}s"
             Log.i(TAG, line)
             return line
         }

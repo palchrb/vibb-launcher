@@ -222,7 +222,8 @@ Moved from launcher/CLAUDE.md on 2026-11-01.
   Location Off or no zones the queue is emptied **before** the report, which then sends no extras (Q-5). Only the
   reports' fixes and a series' candidates are queued - a passive fix never is.
 - **The passive feed** (`PassiveFixes`, while the watch is on; removed when it ends and in the anchor's `onDestroy`):
-  `requestLocationUpdates(PASSIVE_PROVIDER, LocationRequest.Builder(60 s))`. `passiveFixWorth`: not mock in a release
+  `requestLocationUpdates(PASSIVE_PROVIDER, LocationRequest.Builder(60 s))`. Each fix is floored first (design 160:
+  a weak `gps` fix at `max(claim, 50 m)`, `WifiPlaces.floored`, `wifi-places.md`). `passiveFixWorth`: not mock in a release
   build, accuracy <= 200 m (`PASSIVE_ACCURACY_FLOOR_M`), newer than the newest fix known - then it goes to the **kept
   slot** (`LocateCommands.keepFix`, default prefs `zone_kept_fix`), **never the cached (reported) fix** (Q-1): every
   sync between beats re-sends the reported fix as before; only a due heartbeat's `KEPT` or a crossing's sync

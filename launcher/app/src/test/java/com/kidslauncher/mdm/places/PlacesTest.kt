@@ -997,7 +997,13 @@ class PlacesTest {
             val jump = jumpGate(fix, last, nowTrusted, nowElapsed, boot)
             val verdict = wifiVerdict(fix, check, com.kidslauncher.mdm.zones.Motion.valueOf(r["motion"]!!.str()!!), vouch, jump)
             // Design 145: `sats` null is a fix without the extra; `plan` (TOGETHER) and `supported` (false) optional.
-            val gps = obj(r["gps"])?.let { g -> TeachFix(north(g["m"]!!.dbl()!!), lng0, g["acc"]!!.dbl()!!.toFloat(), 0f, nowElapsed, "gps", g["sats"]!!.jsonPrimitive.intOrNull, false) }
+            // Design 160: `acc` is the claim, `cn0` (optional) the max C/N0 - the fix floored as teachFix floors it.
+            val gps = obj(r["gps"])?.let { g ->
+                val sats = g["sats"]!!.jsonPrimitive.intOrNull
+                val cn0 = g["cn0"]?.jsonPrimitive?.intOrNull
+                val claim = g["acc"]!!.dbl()!!.toFloat()
+                TeachFix(north(g["m"]!!.dbl()!!), lng0, gnssAccuracyFloor(claim, sats, cn0), 0f, nowElapsed, "gps", sats, false, cn0, claim)
+            }
             val plan = r["plan"]?.str()?.let { AttemptPlan.valueOf(it) } ?: AttemptPlan.TOGETHER
             val supported = r["supported"]?.jsonPrimitive?.boolean ?: false
             val k = attemptKeep(plan, verdict.step, fix, check, gps, release = true, supported = supported)
@@ -1210,7 +1216,7 @@ class PlacesTest {
     fun `design 131 - source - every re-send keeps the check, a renewal never upgrades it`() {
         val locate = source("server/LocateCommands.kt")
         assertTrue(locate.contains("QueuedFix(it.latitude, it.longitude, it.accuracy, it.timeMs, it.provider, it.mock, it.elapsedMs, it.bootCount, it.check, supported = it.supported)"))
-        assertTrue(locate.contains("QueuedFix(kept.latitude, kept.longitude, kept.accuracy, kept.timeMs, kept.provider, kept.mock, kept.elapsedMs, kept.bootCount, kept.check, kept.satellites, kept.supported)"))
+        assertTrue(locate.contains("QueuedFix(kept.latitude, kept.longitude, kept.accuracy, kept.timeMs, kept.provider, kept.mock, kept.elapsedMs, kept.bootCount, kept.check, kept.satellites, kept.supported, kept.maxCn0, kept.claimedM)"))
         assertEquals(2, Regex("""check = location\.fixCheck\(\),""").findAll(locate).count())
         assertTrue(locate.contains("}.withFixCheck(cached.check)"))
         val sync = source("server/MdmSyncWorker.kt")
@@ -1328,12 +1334,171 @@ class PlacesTest {
         assertEquals(1, streamPick(listOf(g(10f, 4), g(20f, 6)), preferCounted = true, strongFirst = true))
         assertEquals(0, streamPick(listOf(g(10f, 4), g(20f, 6)), preferCounted = true))
         assertEquals("no strong one: the counted", 1, streamPick(listOf(g(10f, 0), g(40f, 6)), preferCounted = false, strongFirst = true))
-        // Code QA L1: the gnss check reads the stream's most accurate fix, not the counted one weighed.
+        // Code QA L1: the gnss check reads the stream's most accurate fix, not the counted one weighed - design 160
+        // D-extra: of those that may check (a fix without the satellites extra may; one counting 0 never does).
         val unchecked = LearnedFix(lat0, lng0, 40.0, 3, 1_000, true, emptySet())
         val counted = TeachFix(north(120.0), lng0, 45f, 0f, 1_000, "gps", 6, false)
-        val witness = TeachFix(north(20.0), lng0, 8f, 0f, 1_000, "gps", 0, false)
+        val witness = TeachFix(north(20.0), lng0, 8f, 0f, 1_000, "gps", null, false)
         assertEquals(Keep(true, null), keepBetter(counted, unchecked, null, true))
         assertEquals(Keep(true, FixCheck.GNSS), keepBetter(counted, unchecked, null, true, gnss = witness))
-        assertTrue(glue.contains("val gnss = run?.pick(preferCounted = false)"))
+        assertEquals(Keep(true, null), keepBetter(counted, unchecked, null, true, gnss = witness.copy(satellites = 0)))
+        assertTrue(glue.contains("val gnss = run?.checker()"))
+    }
+
+    // --- Design 160: a GNSS signal floor ---
+
+    /** A `gps` fix as teachFix makes it: [claim] the platform's accuracy, floored by its signal. */
+    private fun sat(claim: Float?, sats: Int?, cn0: Int?, m: Double = 0.0, elapsed: Long = 1_000) =
+        TeachFix(north(m), lng0, gnssAccuracyFloor(claim, sats, cn0), 0f, elapsed, "gps", sats, false, cn0, claim)
+
+    @Test
+    fun `design 160 - weak and its floor, row for row (section 4) and at the edges`() {
+        // (satellites, max C/N0, claim) -> weak, floored
+        val table = listOf(
+            Triple(Triple(5, 26, 8f), true, 50f), // 12-14 09:20, 20+ m off
+            Triple(Triple(5, 25, 8f), true, 50f), // 11-23 07:57, 30-40 m off
+            Triple(Triple(13, 29, 14f), true, 50f), // the cost
+            Triple(Triple(13, 31, 13f), false, 13f), // about right
+            Triple(Triple(7, 32, 18f), false, 18f),
+            Triple(Triple(22, 34, 21f), false, 21f),
+            Triple(Triple(6, 33, 6f), false, 6f),
+            Triple(Triple(13, 34, 24f), false, 24f),
+            Triple(Triple(11, 33, 35f), false, 35f),
+            Triple(Triple(6, 40, 114f), false, 114f),
+            Triple(Triple(6, 36, 144f), false, 144f),
+            Triple(Triple(5, 27, 131f), true, 131f),
+            Triple(Triple(7, 29, 73f), true, 73f),
+            Triple(Triple(6, 27, 80f), true, 80f),
+            Triple(Triple(10, 31, 47f), false, 47f),
+            Triple(Triple(12, 30, 63f), false, 63f),
+            Triple(Triple(11, 32, 38f), false, 38f),
+        )
+        for ((sig, weak, floored) in table) {
+            val (sats, cn0, claim) = sig
+            assertEquals("$sig", weak, gnssWeak(sats, cn0))
+            assertEquals("$sig", floored, gnssAccuracyFloor(claim, sats, cn0)!!, 0f)
+        }
+        assertNull("0/0/0@66: uncounted, 145 D1's", gnssWeak(0, 0))
+        assertEquals(66f, gnssAccuracyFloor(66f, 0, 0)!!, 0f)
+        assertNull("no extra at all", gnssWeak(null, null))
+        assertEquals(false, gnssWeak(6, 30))
+        assertEquals("max C/N0 missing: the satellites alone", true, gnssWeak(5, null))
+        assertEquals(false, gnssWeak(6, null))
+        assertNull("no accuracy stays none", gnssAccuracyFloor(null, 5, 26))
+        assertEquals("idempotent", 50f, gnssAccuracyFloor(gnssAccuracyFloor(8f, 5, 26), 5, 26)!!, 0f)
+        // A positional fix reads its accuracy as its claim; a floored one keeps its claim.
+        assertEquals(12f, TeachFix(lat0, lng0, 12f, null, 0, "gps", 8, false).claim()!!, 0f)
+        assertEquals(8f, sat(8f, 5, 26).claim()!!, 0f)
+        assertEquals(50f, sat(8f, 5, 26).accuracyM!!, 0f)
+    }
+
+    @Test
+    fun `design 160 - a stream's uncounted fixes share its sky`() {
+        assertEquals(listOf(true, true), streamWeak(listOf(sat(9f, 0, 0), sat(8f, 5, 26))))
+        assertEquals(listOf(false, false), streamWeak(listOf(sat(7f, 0, 0), sat(6f, 6, 33))))
+        assertEquals("a lone uncounted fix stays unknown", listOf(false), streamWeak(listOf(sat(66f, 0, 0))))
+        assertEquals("after a weak one", listOf(true, true), streamWeak(listOf(sat(8f, 5, 26), sat(9f, 0, 0))))
+        assertEquals("the first counted fix after it decides", listOf(false, false, true), streamWeak(listOf(sat(9f, 0, 0), sat(12f, 13, 34), sat(8f, 5, 26))))
+        assertEquals(listOf(1, 1, 2), streamSky(listOf(sat(9f, 0, 0), sat(12f, 13, 34), sat(8f, 5, 26))))
+        assertEquals("extras absent: nothing counted", listOf(null, null), streamSky(listOf(sat(9f, null, null), sat(8f, null, null))))
+    }
+
+    @Test
+    fun `design 160 - teaching, strong, the keep's slot and the still vouch read the floor`() {
+        val nine20 = sat(8f, 5, 26)
+        assertEquals("09:20: the floor alone takes it out", "weak", teachRefusal(nine20, true))
+        assertFalse(teaches(nine20, true))
+        assertFalse(gpsStrong(nine20, true))
+        assertFalse("on a linked router the teaching fix doesn't keep it", teachKeeps(gpsStrong(nine20, true), onLinkedRouter = true))
+        assertEquals("4 satellites stay nosat", "nosat", teachRefusal(sat(8f, 4, 40), true))
+        assertEquals("a claim of 30 stays coarse", "coarse", teachRefusal(sat(30f, 5, 26), true))
+        assertEquals("C/N0 alone", "weak", teachRefusal(sat(14f, 13, 29), true))
+        assertNull(teachRefusal(sat(13f, 13, 31).copy(speedMps = 1f), true))
+        // QA M2: a weak kept fix re-read from the slot judges as the Location did.
+        val kept = com.kidslauncher.mdm.zones.QueuedFix(lat0, lng0, 50f, 1_000, "gps", satellites = 5, maxCn0 = 26, claimedM = 8f)
+        val reread = teachFixOf(kept)
+        assertEquals(50f, reread.accuracyM!!, 0f)
+        assertEquals(8f, reread.claim()!!, 0f)
+        assertEquals("weak", teachRefusal(reread, true))
+        assertFalse(gpsStrong(reread, true))
+        assertEquals("an old row without the claim reads its accuracy", 50f, teachFixOf(kept.copy(claimedM = null)).claim()!!, 0f)
+        assertEquals("a Wi-Fi fix as it is", 40f, teachFixOf(kept.copy(provider = PROVIDER_WIFI, accuracy = 40f, satellites = null, maxCn0 = null, claimedM = null)).accuracyM!!, 0f)
+        // A floored fix is no still vouch (its reported accuracy is the floored one).
+        assertFalse(stillVouchQualifies("gps", 50f, 5, null, false, true))
+        assertTrue(stillVouchQualifies("gps", 13f, 13, null, false, true))
+    }
+
+    @Test
+    fun `design 160 D4 - a weak checker confirms only inside the Wi-Fi fix, on its claim`() {
+        val wifi = LearnedFix(lat0, lng0, 60.0, 3, 1_000, true, emptySet())
+        assertTrue("a non-weak checker claiming 8, as today", gnssConfirms(sat(8f, 9, 38, m = 60.0), wifi, true))
+        assertTrue(gnssConfirms(sat(8f, 9, 38, m = 67.0), wifi, true))
+        assertTrue("weak, inside", gnssConfirms(sat(8f, 5, 26, m = 55.0), wifi, true))
+        assertFalse("weak, outside the Wi-Fi fix", gnssConfirms(sat(8f, 5, 26, m = 65.0), wifi, true))
+        assertFalse("a claim of 60 checks nothing", gnssConfirms(sat(60f, 9, 38, m = 10.0), wifi, true))
+        assertTrue("a claim of 50 still does", gnssConfirms(sat(50f, 9, 38, m = 10.0), wifi, true))
+        // The carried check: LastGnss stores the claim and the signal, judged's gnssNow reads them.
+        val stored = lastGnssWith(null, sat(8f, 5, 26, m = 55.0), 50_000, 3, true)!!
+        assertEquals(8.0, stored.accuracyM, 0.0)
+        assertEquals(5, stored.satellites)
+        assertEquals(26, stored.maxCn0)
+        fun carried(l: LastGnss) = TeachFix(l.lat, l.lng, l.accuracyM.toFloat(), l.speedMps, l.elapsedMs, "gps", l.satellites, false, l.maxCn0)
+        assertTrue(gnssConfirms(carried(stored), wifi, true))
+        assertFalse(gnssConfirms(carried(lastGnssWith(null, sat(8f, 5, 26, m = 65.0), 50_000, 3, true)!!), wifi, true))
+        assertTrue("a non-weak stored fix within its claim + W", gnssConfirms(carried(lastGnssWith(null, sat(8f, 9, 38, m = 65.0), 50_000, 3, true)!!), wifi, true))
+        assertTrue("an old row without a signal: as today", gnssConfirms(carried(stored.copy(lat = north(65.0), satellites = null, maxCn0 = null)), wifi, true))
+        // The overrule on the claim with >= 6 satellites, the distance on the floored accuracy.
+        assertTrue(gpsOverrules(sat(14f, 13, 29, m = 3_000.0), wifi, true))
+        assertFalse(gpsOverrules(sat(8f, 5, 26, m = 3_000.0), wifi, true))
+        assertFalse(gpsOverrules(sat(14f, 13, 29, m = 400.0), wifi, true))
+        assertFalse("a claim over 25", gpsOverrules(sat(30f, 13, 38, m = 3_000.0), wifi, true))
+    }
+
+    @Test
+    fun `design 160 D-extra - a fix counting no satellite never checks, a fix without the extra as before`() {
+        val wifi = LearnedFix(lat0, lng0, 60.0, 3, 1_000, true, emptySet())
+        // The owner's log, 2026-12-14 19:23: sig=0/0/0@33, then "wifi fix check=gnss" - no more.
+        assertFalse(gnssConfirms(sat(33f, 0, 0, m = 20.0), wifi, true))
+        assertFalse(gnssConfirms(sat(8f, 0, null, m = 0.0), wifi, true))
+        assertTrue("extras absent: unchanged", gnssConfirms(sat(33f, null, null, m = 20.0), wifi, true))
+        assertTrue("a counted fix: unchanged", gnssConfirms(sat(12f, 9, 38, m = 20.0), wifi, true))
+        // The carried check: a 0-satellite fix never becomes the stored place; its speed still stamps.
+        assertNull(lastGnssWith(null, sat(33f, 0, 0), 50_000, 3, true))
+        val prev = lastGnssWith(null, sat(12f, 9, 38, elapsed = 1_000), 50_000, 3, true)!!
+        assertEquals(prev, lastGnssWith(prev, sat(10f, 0, 0, m = 100.0, elapsed = 2_000), 51_000, 3, true))
+        val fast = lastGnssWith(prev, sat(10f, 0, 0, m = 100.0, elapsed = 2_000).copy(speedMps = 20f), 51_000, 3, true)!!
+        assertEquals(prev.lat, fast.lat, 0.0)
+        assertEquals(51_000L, fast.fastTrustedMs)
+        assertEquals("extras absent: stored as before", 33.0, lastGnssWith(null, sat(33f, null, null), 50_000, 3, true)!!.accuracyM, 0.0)
+        assertEquals("a counted fix: stored as before", 12.0, prev.accuracyM, 0.0)
+        // The stream's checker: the most accurate that may check.
+        assertEquals(1, checkerPick(listOf(sat(5f, 0, 0), sat(12f, 13, 34))))
+        assertEquals("extras absent may check", 0, checkerPick(listOf(sat(5f, null, null), sat(12f, 13, 34))))
+        assertNull(checkerPick(listOf(sat(33f, 0, 0))))
+    }
+
+    @Test
+    fun `design 160 - source - the floor at every source, the stream's sky, the teaching run's pair`() {
+        val glue = source("places/WifiPlaces.kt")
+        val stream = Regex("""private class GpsStream[\s\S]*?\n    }""").find(glue)!!.value
+        assertTrue(stream.contains("fixes += floored(location)"))
+        assertTrue(Regex("""val all = floorStream\(stream\.all\(\)\)\s+noteGnss\(context, all\)""").containsMatchIn(glue))
+        val quiet = Regex("""private fun learnedQuietly\([\s\S]*?\n    }""").find(glue)!!.value
+        assertTrue(quiet.contains("hearing(context, store, snap, remember = false)"))
+        assertFalse(quiet.contains("touchSeen") || quiet.contains("lastLearned") || quiet.contains("Log."))
+        assertTrue(Regex("""learnedQuietly\(store, snap, context, movedAtElapsedMs\)[\s\S]*?taught = teachWith\(""").containsMatchIn(glue))
+        assertTrue(glue.contains("withTimeoutOrNull(SCAN_WAIT_MS) { first.await() }?.let { learnedQuietly(store, it, context, movedAtElapsedMs) }"))
+        assertTrue(glue.contains("recordPairs(app, askIds.incrementAndGet(), best, VsPlan.TEACH, listOf(Triple(before, null, null)))"))
+        assertTrue(glue.contains("if (!weak) GpsVs.afterFix("))
+        val sensors = source("zones/ZoneSensors.kt")
+        val offer = Regex("""private fun offer\([\s\S]*?\n    }""").find(sensors)!!.value
+        assertTrue(Regex("""val location = com\.kidslauncher\.mdm\.places\.WifiPlaces\.floored\(raw\)\s+com\.kidslauncher\.mdm\.places\.WifiPlaces\.offerPassive\(context, location\)[\s\S]*passiveFixWorth\(""").containsMatchIn(offer))
+        val locate = source("server/LocateCommands.kt")
+        assertTrue(Regex("""lm\.getLastKnownLocation\(provider\)\?\.let\(WifiPlaces::floored\)[\s\S]*?\.filter \{ !\(networkOff""").containsMatchIn(locate))
+        assertTrue(Regex("""private suspend fun requestFreshFix\([\s\S]*?\}\?\.let\(WifiPlaces::floored\)\n    }""").containsMatchIn(locate))
+        val keep = Regex("""fun keepFix\([\s\S]*?\n    }""").find(locate)!!.value
+        assertTrue(keep.contains("maxCn0 = location.extras?.getInt(\"maxCn0\", -1)?.takeIf { it >= 0 },") && keep.contains("claimedM = location.fixClaimedM(),"))
+        assertTrue(locate.contains("kept.check, kept.satellites, kept.supported, kept.maxCn0, kept.claimedM)"))
+        assertTrue(glue.contains("private fun queuedTeachFix(q: com.kidslauncher.mdm.zones.QueuedFix) = teachFixOf(q)"))
     }
 }
