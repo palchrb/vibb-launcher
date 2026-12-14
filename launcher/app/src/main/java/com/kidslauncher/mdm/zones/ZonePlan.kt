@@ -874,8 +874,11 @@ data class CheckSeries(
     val lastMotionAtMs: Long,
     val checks: Int,
     val lastDelayMs: Long,
-    /** Design 159 D6: the zones a check of this series already sent a NEWS for - at most one each. */
+    /** Design 159 D6: the zones a check of this series already sent an event-making NEWS for - at most one each. */
     val newsSent: Set<Long> = emptySet(),
+    /** Design 159 G1: the zones a check of this series sent a NEWS that only settled their unknown side - at most one
+     * each, apart from [newsSent]. */
+    val settleSent: Set<Long> = emptySet(),
 )
 
 /** A motion fire: a new series whose first check is [firstDelayMs] away, or the running one told

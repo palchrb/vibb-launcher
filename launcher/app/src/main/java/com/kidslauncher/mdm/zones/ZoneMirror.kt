@@ -134,18 +134,26 @@ fun mirrorAfter(book: Map<String, MirrorState>, zones: List<PolicyZone>, fixes: 
  * else `second`. */
 enum class NewsPair(val wire: String) { START("start"), SECOND("second") }
 
-/** A NEWS: the [pair] and the [zones] (ids) it is sent for. */
-data class News(val pair: NewsPair, val zones: Set<Long>)
+/** A NEWS: the [pair], the [zones] (ids) whose pair would raise an event on the server, and the zones it only
+ * [settles] - their side not known yet, so the pair sets the first side silently (design 159 G1). */
+data class News(val pair: NewsPair, val zones: Set<Long>, val settles: Set<Long> = emptySet())
 
-/** Design 159 D6: [fix] is NEWS when, for a zone not in [newsSent], the server's rule run on a copy of that zone's
- * mirror would start or confirm a pending side; `null` otherwise (only a drop, or nothing, or not newer than the
- * cursor). */
-fun newsOf(book: Map<String, MirrorState>, zones: List<PolicyZone>, fix: QueuedFix, newsSent: Set<Long>): News? {
-    val steps = zones.filter { it.id !in newsSent }.mapNotNull { zone ->
-        val step = mirrorStep(book[mirrorKey(zone)] ?: MirrorState(), zone, fix).second
-        if (step == MirrorStep.START || step == MirrorStep.SECOND) zone.id to step else null
+/**
+ * Design 159 D6: [fix] is NEWS when, for a zone, the server's rule run on a copy of that zone's mirror would start or
+ * confirm a pending side; `null` otherwise (only a drop, or nothing, or not newer than the cursor). Once per zone per
+ * series each way (G1, the gate on Android 14): a pair on a known side raises an event - not for a zone in
+ * [newsSent]; a pair on an unknown side only settles it - not for a zone in [settleSent]. A settling NEWS is still sent
+ * (the server knowing the side makes the next crossing an event) but never spends the zone's event NEWS.
+ */
+fun newsOf(book: Map<String, MirrorState>, zones: List<PolicyZone>, fix: QueuedFix, newsSent: Set<Long>, settleSent: Set<Long> = emptySet()): News? {
+    val steps = zones.mapNotNull { zone ->
+        val state = book[mirrorKey(zone)] ?: MirrorState()
+        val step = mirrorStep(state, zone, fix).second
+        if (step != MirrorStep.START && step != MirrorStep.SECOND) return@mapNotNull null
+        val settles = state.side == null
+        if (zone.id in (if (settles) settleSent else newsSent)) null else Triple(zone.id, step, settles)
     }
     if (steps.isEmpty()) return null
     val pair = if (steps.any { it.second == MirrorStep.START }) NewsPair.START else NewsPair.SECOND
-    return News(pair, steps.map { it.first }.toSet())
+    return News(pair, steps.filter { !it.third }.map { it.first }.toSet(), steps.filter { it.third }.map { it.first }.toSet())
 }
