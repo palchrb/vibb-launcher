@@ -15,7 +15,6 @@ import com.kidslauncher.mdm.places.SlotRun
 import com.kidslauncher.mdm.places.PlacesSlot
 import com.kidslauncher.mdm.places.WifiPlaces
 import com.kidslauncher.mdm.push.SyncRunner
-import com.kidslauncher.mdm.server.BootClock
 import com.kidslauncher.mdm.server.LocateCommands
 import com.kidslauncher.mdm.server.MIN_LOCATION_INTERVAL_MINUTES
 import com.kidslauncher.mdm.server.QuickControls
@@ -154,7 +153,8 @@ object ZoneSeries {
         val fresh = freshOwnFix(location.time, requestedAt) && ask?.notFresh != true && ask?.renewed != true
         val sideChanged = checkVerdict(previous, fix, zones)
         // Design 159 D6: what the server's own rule (the mirror) would act on, once per zone per series.
-        val news = if (sideChanged == CheckVerdict.KEEP) newsOf(ZoneWatch.mirror(context), zones, fix, newsSent()) else null
+        val newer = previous == null || fix.timeMs > previous.timeMs
+        val news = if (sideChanged == CheckVerdict.KEEP && newer) newsOf(ZoneWatch.mirror(context), zones, fix, newsSent()) else null
         val verdict = if (news != null) CheckVerdict.NEWS else sideChanged
         // Since when the phone is still compares with the last fresh fix, whatever was reported; design 159 D8: so does
         // the moving car (the checks come at most CHECK_MAX_DELAY_MS apart).
@@ -196,7 +196,10 @@ object ZoneSeries {
             Log.i(LOG_TAG, "Series check: no fix places")
             return null
         }
-        val lm = context.getSystemService(LocationManager::class.java) ?: return null
+        val lm = context.getSystemService(LocationManager::class.java) ?: run {
+            Log.i(LOG_TAG, "Series check: no fix places")
+            return null
+        }
         if (!WifiPlaces.networkOff(lm)) {
             val fused = LocateCommands.seriesFix(context) ?: run {
                 // Said in the log, so a trip can be read back.
@@ -216,7 +219,7 @@ object ZoneSeries {
         val ask = WifiPlaces.Ask(
             motion.motion,
             motion.movedAtElapsedMs,
-            lastFresh = lastFresh?.let(::asLocation),
+            lastFresh = lastFresh?.let { LocateCommands.asLastFresh(it) },
             vouchFix = if (ZoneWatch.stillOn(context, policy)) ZoneWatch.lastFreshFix(context) else null,
         )
         val held = PlacesSlot.places.tryWithSlot {
@@ -239,16 +242,6 @@ object ZoneSeries {
         LocateCommands.stampSeriesFetch(context)
         return location to ask
     }
-
-    /** A kept fix as a platform fix for the attempt (C9.3), its age by elapsed realtime when of this boot. */
-    private fun asLocation(q: QueuedFix): Location = Location(q.provider ?: "cached").apply {
-        latitude = q.latitude
-        longitude = q.longitude
-        q.accuracy?.let { accuracy = it }
-        time = q.timeMs
-        val age = fixAgeMs(q, SystemClock.elapsedRealtime(), BootClock.bootCount())
-        if (age != null) elapsedRealtimeNanos = (SystemClock.elapsedRealtime() - age) * 1_000_000
-    }.withFixCheck(q.check)
 
     private fun arm(context: Context, delayMs: Long) {
         try {

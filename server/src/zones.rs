@@ -344,6 +344,9 @@ pub fn step(state: &mut State, zone: &Circle, fix: &Fix) -> Option<Crossing> {
         _ => {
             state.pending = Some((sure, fix.at));
             state.pending_class = fix.class;
+            // In a run the start's own fix decides; read back from storage every fine row at its time must
+            // ([pending_gps]). They differ only when two fine rows share a `captured_at` (code QA, design 159):
+            // the next run then reads the stricter answer, which can only withhold rule 2, never widen it.
             state.pending_gps = fix.gps_start;
             None
         }

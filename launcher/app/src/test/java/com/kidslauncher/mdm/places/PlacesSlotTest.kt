@@ -41,5 +41,8 @@ class PlacesSlotTest {
         runCatching { slot.withSlot(1_000) { error("boom") } }
         assertEquals(1, slot.tryWithSlot { 1 }?.value)
         assertEquals(2, slot.withSlot(1_000) { 2 }?.value)
+        // Code QA L1: a wait that wins the lock always frees it, however short the bound.
+        repeat(50) { slot.withSlot(1) { } }
+        assertEquals(3, slot.tryWithSlot { 3 }?.value)
     }
 }

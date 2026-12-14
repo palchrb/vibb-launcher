@@ -72,7 +72,8 @@
   slot** (design 159 D3, `PlacesSlot`, a kotlinx `Mutex`): every own scan-and-GPS run is in it - the sync's attempt
   waits up to 75 s (`WifiPlaces.syncAttempt`; on the timeout no attempt, the last-known path, logged `slot wait timed
   out`), the series' attempt and the teaching fix only take it when free (`tryWithSlot`; the teaching fix logs
-  `teaching fix busy`). The paths: the heartbeat's `FIX`, a
+  `teaching fix busy`). The slot covers the attempt's own run; Apple's cell ask (`askBeside`, on WifiPlaces' own scope)
+  may outlive it by its answer time - it only stores its rows, which the next attempt reads. The paths: the heartbeat's `FIX`, a
   crossing's first fix and the low-battery fix (`Path.HEARTBEAT`) after a move (`MOVED`, `NO_SENSOR`) or with the daily
   refresh due (24 h without a GPS try of this design, `last_gps_try_ms`) scan and run GPS 15 s together and keep the
   better (GPS at equal or better accuracy; the lookup runs on the first scan beside GPS); otherwise the learned fix if it stands alone, else the zone link's renewal,

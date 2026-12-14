@@ -180,8 +180,8 @@ Moved from launcher/CLAUDE.md on 2026-11-01.
   LEARNED_FIRST at rest; the Apple lookups only online), with an `Ask` as the sync builds it (no vouch renewal, never
   withheld), bounded at `SERIES_ATTEMPT_MS` 70 s (`Series check: timeout`) under a 75 s wake lock, in the **places slot**
   (`PlacesSlot.tryWithSlot`; held: `Series check: busy`, the check still spent) - and not at all when the heartbeat is
-  due within 2 min (`heartbeatSoon`, an overdue beat is not soon: `Series check: heartbeat due`, its scan keeps the
-  throttle's budget, D3a). After the attempt `TrustedClock.readGnss` and `LocateCommands.stampSeriesFetch`.
+  due within 2 min or overdue by at most 2 min (`heartbeatSoon`; the beat runs offline too, so overdue means the sync
+  is on its way to it; `Series check: heartbeat due`, its scan keeps the throttle's budget, D3a). After the attempt `TrustedClock.readGnss` and `LocateCommands.stampSeriesFetch`.
 - **What a check's fix does** (design 159 D4, D6, D8; one tail for both sources): fresh = `freshOwnFix` and not the
   attempt's `notFresh`/`renewed`. `SIDE_CHANGED` (below) needs the fix newer than the reported one. Else **NEWS**: the
   phone's mirror of the server's rule (`ZoneMirror`, a pure port of `zones::step` - D11's rule 2 and the Wi-Fi-alone

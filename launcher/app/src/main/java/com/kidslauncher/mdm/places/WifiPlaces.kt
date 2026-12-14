@@ -198,6 +198,9 @@ object WifiPlaces {
 
         @Volatile var withheld = false
 
+        /** Design 159 (code QA L3): the sync's wait for the places slot timed out - no attempt ran, so no try counts. */
+        @Volatile var slotTimedOut = false
+
         /** Design 138 D6: the attempt's Wi-Fi teach of a learned link, run at its end only when nothing disagreed. */
         @Volatile internal var teachLater: (() -> Unit)? = null
 
@@ -1488,7 +1491,10 @@ object WifiPlaces {
      * series attempt or teaching fix; on the timeout no attempt (`null`: the caller's last-known path), logged. */
     suspend fun syncAttempt(context: Context, lm: LocationManager, path: AttemptPath, ask: Ask, accept: (Location) -> Boolean): Location? {
         val held = PlacesSlot.places.withSlot(PlacesSlot.SYNC_WAIT_MS) { attempt(context, lm, path, ask, accept) }
-        if (held == null) Log.i(LOG_TAG, "slot wait timed out")
+        if (held == null) {
+            ask.slotTimedOut = true
+            Log.i(LOG_TAG, "slot wait timed out")
+        }
         return held?.value
     }
 
@@ -1975,8 +1981,12 @@ object WifiPlaces {
                     try {
                         val snap = async { snapshot(app, store.keys, 0L) }
                         val moved = MotionGate.snapshot(app).movedAtElapsedMs
-                        val run = gpsTry(app, lm, store, snap, moved, GPS_MS, { ZoneWatch.accept(app, it) }, untilTeaches = true)
-                        snap.cancel()
+                        // Code QA (design 159): the snapshot belongs to the outer launch - cancelled however gpsTry ends.
+                        val run = try {
+                            gpsTry(app, lm, store, snap, moved, GPS_MS, { ZoneWatch.accept(app, it) }, untilTeaches = true)
+                        } finally {
+                            snap.cancel()
+                        }
                         if (run.taught) spendTeach(app)
                         Log.i(LOG_TAG, "teaching fix ${if (run.taught) "taught" else "none"}")
                         // Design 145 D8 (code QA M1): a weak fix is kept only off a linked router - on one it would reach the trail

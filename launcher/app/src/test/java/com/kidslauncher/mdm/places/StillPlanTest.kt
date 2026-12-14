@@ -206,7 +206,7 @@ class StillPlanTest {
         assertTrue(Regex("""if \(places\?\.withheld == true\) \{\s+TrustedClock\.readGnss\(context\)\s+return null\s+\}\s+if \(capTryAtMs != null\)""").containsMatchIn(source("server/LocateCommands.kt")))
         val sync = source("server/MdmSyncWorker.kt")
         assertTrue(sync.contains("mayWithhold = motionNow != null && com.kidslauncher.mdm.places.mayWithhold(beat == Heartbeat.FIX, motion, inconclusiveTries),"))
-        assertTrue(sync.contains("heartbeat = beat == Heartbeat.FIX, nowMs = now, moving = moving, withheld = places.withheld)"))
+        assertTrue(sync.contains("heartbeat = beat == Heartbeat.FIX, nowMs = now, moving = moving, withheld = places.withheld || places.slotTimedOut)"))
         assertTrue(source("zones/ZoneWatch.kt").contains(".remove(KEY_CAP_FAILS).remove(KEY_INCONCLUSIVE).commit()"))
     }
 

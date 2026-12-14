@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.location.Location
+import com.kidslauncher.mdm.zones.withFixCheck
 import android.location.LocationListener
 import android.location.LocationManager
 import android.location.LocationRequest
@@ -348,6 +349,18 @@ object LocateCommands {
         stampSeriesFetch(context)
         return fix
     }
+
+    /** Design 125b C9.3: the last fresh fix as a platform fix for an attempt's `Ask.lastFresh` - its check kept, its age by
+     * elapsed realtime when of this boot (the sync's and the series' one builder). */
+    fun asLastFresh(q: com.kidslauncher.mdm.zones.QueuedFix): Location = Location(q.provider ?: "cached").apply {
+        latitude = q.latitude
+        longitude = q.longitude
+        q.accuracy?.let { accuracy = it }
+        time = q.timeMs
+        val now = android.os.SystemClock.elapsedRealtime()
+        val age = com.kidslauncher.mdm.zones.fixAgeMs(q, now, BootClock.bootCount())
+        if (age != null) elapsedRealtimeNanos = (now - age) * 1_000_000
+    }.withFixCheck(q.check)
 
     /** A series check's fix stamped as our own active fetch - the fused one ([seriesFix]) or the places attempt's
      * (design 159 D2), one stamp site for both. */

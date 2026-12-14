@@ -563,7 +563,12 @@ object ZoneWatch {
     /** After the status report: [queueAfterReport] with what it carried. */
     @Synchronized
     fun afterReport(context: Context, sent: List<QueuedFix>, location: QueuedFix?, accepted: Boolean, locationOff: Boolean) {
-        if (locationOff) clearMirror(context) else feedMirror(context, sent, location)
+        // Its own catch: a mirror that fails never keeps the queue from its update.
+        try {
+            if (locationOff) clearMirror(context) else feedMirror(context, sent, location)
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "Mirror update failed: ${e.javaClass.simpleName}")
+        }
         val before = queue(context)
         val after = queueAfterReport(before, sent, location, accepted, locationOff)
         if (after == before) return

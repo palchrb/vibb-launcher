@@ -924,11 +924,12 @@ const val HEARTBEAT_SOON_MS = 2 * 60_000L
 
 /**
  * Design 159 D3a (L-6): the heartbeat, last at [lastBeatMs] (wall clock, `0` never) every [intervalMs], is due within
- * [HEARTBEAT_SOON_MS] of [nowMs] - its scan, not the series', should have the throttle's budget. An overdue beat is not
- * soon: it waits for a sync that may not come (offline the series is all there is).
+ * [HEARTBEAT_SOON_MS] of [nowMs], or overdue by at most that - its scan, not the series', should have the throttle's
+ * budget (the beat runs offline too: overdue means the backstop fired and the sync is on its way to it). A beat that
+ * never comes blocks the series only [HEARTBEAT_SOON_MS]; no beat yet (`0`) is never soon.
  */
 fun heartbeatSoon(lastBeatMs: Long, intervalMs: Long, nowMs: Long): Boolean =
-    lastBeatMs > 0 && lastBeatMs + intervalMs - nowMs in 0..HEARTBEAT_SOON_MS
+    lastBeatMs > 0 && lastBeatMs + intervalMs - nowMs in -HEARTBEAT_SOON_MS..HEARTBEAT_SOON_MS
 
 /**
  * A fix's side of [zone] by the server's own rule (decision 2): inside when `d + a <= r`, outside

@@ -886,12 +886,13 @@ class ZonePlanTest {
         assertFalse(seriesKeeps(CheckVerdict.KEEP, fresh = false))
         assertTrue(seriesKeeps(CheckVerdict.SIDE_CHANGED, fresh = false))
         assertTrue(seriesKeeps(CheckVerdict.NEWS, fresh = false))
-        // D3a: due within 2 min - not later, not overdue, not with no beat yet.
+        // D3a: due within 2 min, or overdue by at most 2 min (code QA M1) - not later, not longer overdue, not with no beat yet.
         val interval = 10 * minute
         assertTrue(heartbeatSoon(1_000_000, interval, 1_000_000 + interval - 2 * minute))
         assertTrue(heartbeatSoon(1_000_000, interval, 1_000_000 + interval))
         assertFalse(heartbeatSoon(1_000_000, interval, 1_000_000 + interval - 2 * minute - 1))
-        assertFalse(heartbeatSoon(1_000_000, interval, 1_000_000 + interval + 1))
+        assertTrue(heartbeatSoon(1_000_000, interval, 1_000_000 + interval + 2 * minute))
+        assertFalse(heartbeatSoon(1_000_000, interval, 1_000_000 + interval + 2 * minute + 1))
         assertFalse(heartbeatSoon(0, interval, interval))
         // D8: a speedless Wi-Fi fix 1 km from the last fresh fix 5 min before is on the move; from none it isn't.
         val wifi = north(1000.0, accuracy = 40f, time = 5 * minute).copy(provider = "vibb_wifi", check = "gnss")
@@ -993,7 +994,7 @@ class ZonePlanTest {
         // Design 159 D8: measured from the last fresh fix, not only from the reported one.
         assertTrue(seriesSource.contains("val moving = fixMoving(if (location.hasSpeed()) location.speed else null, fix, previousFresh, CHECK_MAX_DELAY_MS)"))
         assertTrue(Regex("""val motionNow = if \(stillOn\) MotionGate\.snapshot\(context\) else null[\s\S]*val attempted = LocateCommands\.currentLocation\(""").containsMatchIn(sync))
-        assertTrue(sync.contains("val held = MotionGate.afterTry(context, motionNow.fires, fresh?.time, heartbeat = beat == Heartbeat.FIX, nowMs = now, moving = moving, withheld = places.withheld)"))
+        assertTrue(sync.contains("val held = MotionGate.afterTry(context, motionNow.fires, fresh?.time, heartbeat = beat == Heartbeat.FIX, nowMs = now, moving = moving, withheld = places.withheld || places.slotTimedOut)"))
         // The moving car: a fresh fix's speed, else its distance from the last fresh fix within the interval.
         assertTrue(sync.contains("fixMoving(if (fresh.hasSpeed()) fresh.speed else null, fresh.toQueued(), lastFreshQueued, intervalMs)"))
         // F-3: a fence crossing and a series' side change are motion; the 4 h count from the last
@@ -1184,7 +1185,8 @@ class ZonePlanTest {
         assertTrue(series.contains("private const val SERIES_ATTEMPT_MS = 70_000L"))
         assertFalse(series.contains("seriesTriggerOnly"))
         // NEWS: only when no side change; its zones once per series.
-        assertTrue(series.contains("val news = if (sideChanged == CheckVerdict.KEEP) newsOf(ZoneWatch.mirror(context), zones, fix, newsSent()) else null"))
+        assertTrue(series.contains("val newer = previous == null || fix.timeMs > previous.timeMs"))
+        assertTrue(series.contains("val news = if (sideChanged == CheckVerdict.KEEP && newer) newsOf(ZoneWatch.mirror(context), zones, fix, newsSent()) else null"))
         assertTrue(series.contains("if (news != null) synchronized(this) { series = series?.let { it.copy(newsSent = it.newsSent + news.zones) } }"))
         // D3: the sync waits for the slot, the teaching fix skips when it is held.
         val places = File("src/main/java/com/kidslauncher/mdm/places/WifiPlaces.kt").readText()

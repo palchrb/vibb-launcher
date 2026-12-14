@@ -19,7 +19,13 @@ class PlacesSlot {
     /** The sync's attempt: waits up to [waitMs] for a running holder, then runs [block]; `null` when the wait timed out
      * (nothing ran). The wait alone is bounded - the block runs to its own end. */
     suspend fun <R> withSlot(waitMs: Long, block: suspend () -> R): SlotRun<R>? {
-        withTimeoutOrNull(waitMs) { mutex.lock() } ?: return null
+        // The lock taken counts, not the timeout's answer: a timeout racing a won lock would otherwise leak it.
+        var got = false
+        withTimeoutOrNull(waitMs) {
+            mutex.lock()
+            got = true
+        }
+        if (!got) return null
         try {
             return SlotRun(block())
         } finally {
