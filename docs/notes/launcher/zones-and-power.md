@@ -173,14 +173,33 @@ Moved from launcher/CLAUDE.md on 2026-11-01.
   fix goes into that report, and `restoreAfterDeadFix` relies on only the sync fixing): a rare, asked-for wait, at
   most a minute, when nothing answers sooner. Every other path is unchanged - `FRESH` for a crossing's confirm and a
   due interval without zones keeps GPS first, `getCurrentLocation`, 15 s; `FRESH_BALANCED` and the series' fix too.
-- **The series with the network provider off** (design 145 D9b, `seriesTriggerOnly`): a check's `fused` fix is a
-  trigger only - never kept, promoted, queued or stamped; a side change marks the phone moved and takes the fence
-  crossing's path (`ZoneWatch.crossingFix`: a balanced fresh fix through the sync - the places attempt - and the
-  confirm in 2 min). Logged `Series check: <verdict> trigger only`; a check that gets no fix at all logs `Series check: no fix` (2026-12-14, the owner's ride without mobile data: the silent checks hid why the crossing waited).
+- **The series with the network provider off** (design 159 D1-D3a, `docs/design/159-zone-detection-without-google.md`;
+  it replaced design 145 D9b's trigger-only branch): a check reads Location first (off: `Series check: no fix places`),
+  then `WifiPlaces.networkOff`. On: today's balanced fused fix (`LocateCommands.seriesFix`; none logs `Series check: no
+  fix`). Off: the Wi-Fi places' attempt on the heartbeat's path (`AttemptPath.HEARTBEAT`: TOGETHER while `MOVED`,
+  LEARNED_FIRST at rest; the Apple lookups only online), with an `Ask` as the sync builds it (no vouch renewal, never
+  withheld), bounded at `SERIES_ATTEMPT_MS` 70 s (`Series check: timeout`) under a 75 s wake lock, in the **places slot**
+  (`PlacesSlot.tryWithSlot`; held: `Series check: busy`, the check still spent) - and not at all when the heartbeat is
+  due within 2 min or overdue by at most 2 min (`heartbeatSoon`; the beat runs offline too, so overdue means the sync
+  is on its way to it; `Series check: heartbeat due`, its scan keeps the throttle's budget, D3a). After the attempt `TrustedClock.readGnss` and `LocateCommands.stampSeriesFetch`.
+- **What a check's fix does** (design 159 D4, D6, D8; one tail for both sources): fresh = `freshOwnFix` and not the
+  attempt's `notFresh`/`renewed`. `SIDE_CHANGED` (below) needs the fix newer than the reported one. Else **NEWS**: the
+  phone's mirror of the server's rule (`ZoneMirror`, a pure port of `zones::step` - D11's rule 2 and the Wi-Fi-alone
+  confirm included - pessimistic at the clock's edges: a pair at >= 70 s, the Wi-Fi/link window 70 s..9 min 50 s, the
+  coarse gap 10 min 10 s; CE prefs `zone_watch` `zone_mirror_v1`, per zone by its fence fingerprint, fed in
+  `ZoneWatch.afterReport` by every fix a report carried, taken or not; cleared with the queue - `clearQueue`, the
+  report's `locationOff`, `clearCachedFix`, `release`, `forget`) says the fix would start (`pair=start`, the confirm
+  follows) or confirm (`pair=second`) a pending side, for a zone not yet in the series' `newsSent` - once per zone per
+  series, with Google's location on too (the owner's Q1, 2026-12-14). NEWS is sent as a side change is (promoted,
+  queued, `zone_check`), without `markMoved`. KEEP keeps the fix only when fresh (`seriesKeeps`). A fresh KEEP or NEWS
+  runs the fresh bookkeeping (`stampFreshFix`, `afterTry`, `MotionGate.afterFreshFix`, and for a places fix
+  `WifiPlaces.afterFreshFix` - design 134's print), "on the move" measured from the last fresh fix (`fixMoving` from
+  `ZoneWatch.lastFreshFix`, D8), so mid-ride the gate stays `MOVED`. Logged `Series check: <KEEP|SIDE_CHANGED|NEWS>
+  [pair=start|second] places=<provider> fresh=yes|no`.
 - **The moving series** (§4.5, `ZoneSeries`, pure `nextCheckDelay`/`seriesOnMotion`/`seriesEnd`/`seriesAfterCheck`/
   `checkVerdict`): while the watch is on `MotionGate` keeps the trigger armed (re-armed at each fire), and a fire
   starts a series (memory only) or tells the running one. Its checks (`ZoneCheckReceiver`, exact while-idle alarm,
-  request code 10, a 45 s wake lock) come every `nextCheckDelay`: the cached fix's distance to the nearest boundary
+  request code 10, a 75 s wake lock - design 159) come every `nextCheckDelay`: the cached fix's distance to the nearest boundary
   less its accuracy, at 15 m/s (`CHECK_SPEED_MPS`), less its age, within 3..30 min (`CHECK_MIN_DELAY_MS`,
   `CHECK_MAX_DELAY_MS`), from the newest fix known (`LocateCommands.newestKnown`: the kept one or the reported one); no
   zones = no series, no fix = 3 min. A check's fix (`checkVerdict`, qa-design-64-step2-code F-1): **surely** on the
@@ -188,7 +207,7 @@ Moved from launcher/CLAUDE.md on 2026-11-01.
   outside at `d - a >= r` - design 125b C10, a guard: a `vibb_cell`/`vibb_apple_cell` fix never inside, outside only at
   `d - r >= max(3a, 20 km)`, the server's `zones::coarse_side`; the reported fix's sure side, or its plain distance when unsure) -> the phone marked moved,
   promoted to the reported fix, queued, a sync (`"zone_check"`) and the confirming GPS fix 2 min later; anything else
-  (unsure, no accuracy, the same side) -> only the kept slot (`keepFix`, the heartbeat's `KEPT`). **Caps** (F-2,
+  (unsure, no accuracy, the same side) -> NEWS or only the kept slot (`keepFix`, the heartbeat's `KEPT`; above). **Caps** (F-2,
   provisional until the Jelly Star walk, design 64 §5): after a series ends the motion sensor starts no new one for
   `SERIES_COOLDOWN_MS` 20 min (a fence crossing starts one at once, `onMotion(fromFence = true)`), and at most
   `SERIES_CHECKS_PER_DAY` 60 checks a local day (`seriesMayStart`, `checksLeft`/`budgetAfterCheck`, CE prefs

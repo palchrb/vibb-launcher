@@ -816,34 +816,89 @@ class ZonePlanTest {
     @Test
     fun `a check's fix is sent only when it could be a crossing`() {
         val zones = listOf(home)
+        // Every fix here is newer than the reported one (design 159 D4).
+        fun check(previous: QueuedFix?, fix: QueuedFix, zones: List<PolicyZone>) = checkVerdict(previous, fix.copy(timeMs = 1), zones)
         // Surely inside before, surely outside now (and back): sent, and the confirm follows.
-        assertEquals(CheckVerdict.SIDE_CHANGED, checkVerdict(north(30.0), north(1000.0), zones))
-        assertEquals(CheckVerdict.SIDE_CHANGED, checkVerdict(north(1000.0), north(30.0), zones))
+        assertEquals(CheckVerdict.SIDE_CHANGED, check(north(30.0), north(1000.0), zones))
+        assertEquals(CheckVerdict.SIDE_CHANGED, check(north(1000.0), north(30.0), zones))
         // F-1: the server's own side rule - inside at d + a <= r, outside at d - a >= r.
-        assertEquals(CheckVerdict.SIDE_CHANGED, checkVerdict(north(30.0), north(182.0, accuracy = 30f), zones))
-        assertEquals(CheckVerdict.SIDE_CHANGED, checkVerdict(north(1000.0), north(118.0, accuracy = 30f), zones))
+        assertEquals(CheckVerdict.SIDE_CHANGED, check(north(30.0), north(182.0, accuracy = 30f), zones))
+        assertEquals(CheckVerdict.SIDE_CHANGED, check(north(1000.0), north(118.0, accuracy = 30f), zones))
         // An unsure flip (plain distance over the radius, within its accuracy of it): never sent.
-        assertEquals(CheckVerdict.KEEP, checkVerdict(north(30.0), north(170.0, accuracy = 30f), zones))
-        assertEquals(CheckVerdict.KEEP, checkVerdict(north(1000.0), north(140.0, accuracy = 20f), zones))
+        assertEquals(CheckVerdict.KEEP, check(north(30.0), north(170.0, accuracy = 30f), zones))
+        assertEquals(CheckVerdict.KEEP, check(north(1000.0), north(140.0, accuracy = 20f), zones))
         // A fix without accuracy is never sure: never sent, however far.
-        assertEquals(CheckVerdict.KEEP, checkVerdict(north(30.0), north(1000.0, accuracy = null), zones))
+        assertEquals(CheckVerdict.KEEP, check(north(30.0), north(1000.0, accuracy = null), zones))
         // No reported fix: nothing to compare with.
-        assertEquals(CheckVerdict.KEEP, checkVerdict(null, north(140.0, accuracy = 20f), zones))
-        assertEquals(CheckVerdict.KEEP, checkVerdict(null, north(2000.0), zones))
+        assertEquals(CheckVerdict.KEEP, check(null, north(140.0, accuracy = 20f), zones))
+        assertEquals(CheckVerdict.KEEP, check(null, north(2000.0), zones))
         // An unsure reported fix counts by its plain distance: inside by distance, surely inside now
         // is no change; outside by distance, surely inside now is.
-        assertEquals(CheckVerdict.KEEP, checkVerdict(north(140.0, accuracy = 50f), north(30.0), zones))
-        assertEquals(CheckVerdict.SIDE_CHANGED, checkVerdict(north(160.0, accuracy = 50f), north(30.0), zones))
-        assertEquals(CheckVerdict.KEEP, checkVerdict(north(100.0, accuracy = null), north(30.0), zones))
+        assertEquals(CheckVerdict.KEEP, check(north(140.0, accuracy = 50f), north(30.0), zones))
+        assertEquals(CheckVerdict.SIDE_CHANGED, check(north(160.0, accuracy = 50f), north(30.0), zones))
+        assertEquals(CheckVerdict.KEEP, check(north(100.0, accuracy = null), north(30.0), zones))
         // Same side, clear of the boundary: kept only.
-        assertEquals(CheckVerdict.KEEP, checkVerdict(north(1000.0), north(2000.0), zones))
-        assertEquals(CheckVerdict.KEEP, checkVerdict(north(10.0), north(40.0), zones))
-        assertEquals(CheckVerdict.KEEP, checkVerdict(null, north(30.0), emptyList()))
+        assertEquals(CheckVerdict.KEEP, check(north(1000.0), north(2000.0), zones))
+        assertEquals(CheckVerdict.KEEP, check(north(10.0), north(40.0), zones))
+        assertEquals(CheckVerdict.KEEP, check(null, north(30.0), emptyList()))
         assertEquals(null, sureSide(north(170.0, accuracy = 30f), home))
         assertEquals(true, sureSide(north(118.0, accuracy = 30f), home))
         assertEquals(false, sureSide(north(182.0, accuracy = 30f), home))
         assertEquals(null, sureSide(north(30.0, accuracy = null), home))
-        assertEquals(listOf("KEEP", "SIDE_CHANGED"), CheckVerdict.values().map { it.name })
+        assertEquals(listOf("KEEP", "SIDE_CHANGED", "NEWS"), CheckVerdict.values().map { it.name })
+        // Design 159 D4 (L7): a side change older than, or as old as, the reported fix is not sent.
+        assertEquals(CheckVerdict.KEEP, checkVerdict(north(30.0, time = 5), north(1000.0, time = 5), zones))
+        assertEquals(CheckVerdict.KEEP, checkVerdict(north(30.0, time = 5), north(1000.0, time = 4), zones))
+        assertEquals(CheckVerdict.SIDE_CHANGED, checkVerdict(north(30.0, time = 5), north(1000.0, time = 6), zones))
+    }
+
+    @Test
+    fun `design 159 - NEWS when the server's rule would start or confirm, once per zone per series`() {
+        val zones = listOf(home)
+        fun book(vararg fixes: QueuedFix) = mirrorAfter(emptyMap(), zones, fixes.toList())
+        // The mirror knows Home's side inside (a sent pair at 0 and 10 min).
+        val atHome = book(north(30.0, time = 0), north(30.0, time = 10 * minute))
+        // A sure fix outside would start a pending side: NEWS start (the confirm follows).
+        assertEquals(News(NewsPair.START, setOf(7L)), newsOf(atHome, zones, north(1000.0, time = 20 * minute), emptySet()))
+        // A second sure fix outside 2 min after a sent first: NEWS second (no confirm needed).
+        val leaving = book(north(30.0, time = 0), north(30.0, time = 10 * minute), north(1000.0, time = 20 * minute))
+        assertEquals(News(NewsPair.SECOND, setOf(7L)), newsOf(leaving, zones, north(1000.0, time = 22 * minute), emptySet()))
+        // Once per zone per series.
+        assertNull(newsOf(leaving, zones, north(1000.0, time = 22 * minute), setOf(7L)))
+        // A fix that would only drop a pending side, or change nothing: no NEWS.
+        assertNull(newsOf(leaving, zones, north(30.0, time = 22 * minute), emptySet()))
+        assertNull(newsOf(atHome, zones, north(40.0, time = 20 * minute), emptySet()))
+        // Never at or before the mirror's cursor.
+        assertNull(newsOf(atHome, zones, north(1000.0, time = 10 * minute), emptySet()))
+        assertNull(newsOf(atHome, zones, north(1000.0, time = 5 * minute), emptySet()))
+        // An unsure fix only moves the cursor - but a link fix may confirm a GPS-started arrival (rule 2).
+        val homeNet = home.copy(networks = listOf(com.kidslauncher.mdm.server.dto.ZoneNetwork(1, "Net-A", "00:00:5e:00:53:01")))
+        val arriving = mirrorAfter(emptyMap(), listOf(homeNet), listOf(north(1000.0, time = 0), north(1000.0, time = 10 * minute), north(30.0, time = 20 * minute).copy(provider = "gps")))
+        val linkFix = north(30.0, accuracy = 140f, time = 22 * minute).copy(provider = "vibb_apple", check = "link")
+        assertEquals(News(NewsPair.SECOND, setOf(7L)), newsOf(arriving, listOf(homeNet), linkFix, emptySet()))
+        assertNull(newsOf(arriving, listOf(homeNet), linkFix.copy(check = null), emptySet()))
+    }
+
+    @Test
+    fun `design 159 - what a check keeps, the heartbeat soon, on the move from the last fresh fix`() {
+        // D4: KEEP keeps only a fresh fix; a sent one always.
+        assertTrue(seriesKeeps(CheckVerdict.KEEP, fresh = true))
+        assertFalse(seriesKeeps(CheckVerdict.KEEP, fresh = false))
+        assertTrue(seriesKeeps(CheckVerdict.SIDE_CHANGED, fresh = false))
+        assertTrue(seriesKeeps(CheckVerdict.NEWS, fresh = false))
+        // D3a: due within 2 min, or overdue by at most 2 min (code QA M1) - not later, not longer overdue, not with no beat yet.
+        val interval = 10 * minute
+        assertTrue(heartbeatSoon(1_000_000, interval, 1_000_000 + interval - 2 * minute))
+        assertTrue(heartbeatSoon(1_000_000, interval, 1_000_000 + interval))
+        assertFalse(heartbeatSoon(1_000_000, interval, 1_000_000 + interval - 2 * minute - 1))
+        assertTrue(heartbeatSoon(1_000_000, interval, 1_000_000 + interval + 2 * minute))
+        assertFalse(heartbeatSoon(1_000_000, interval, 1_000_000 + interval + 2 * minute + 1))
+        assertFalse(heartbeatSoon(0, interval, interval))
+        // D8: a speedless Wi-Fi fix 1 km from the last fresh fix 5 min before is on the move; from none it isn't.
+        val wifi = north(1000.0, accuracy = 40f, time = 5 * minute).copy(provider = "vibb_wifi", check = "gnss")
+        assertTrue(fixMoving(null, wifi, north(30.0, time = 0), CHECK_MAX_DELAY_MS))
+        assertFalse(fixMoving(null, wifi, null, CHECK_MAX_DELAY_MS))
+        assertFalse(fixMoving(null, wifi, north(900.0, time = 0), CHECK_MAX_DELAY_MS))
     }
 
     @Test
@@ -924,8 +979,11 @@ class ZonePlanTest {
         // or the heartbeat's own failed try; against the fire count read before the attempt (M1).
         val seriesSource = source("zones/ZoneSeries.kt")
         assertTrue(seriesSource.contains("val fresh = freshOwnFix(location.time, requestedAt)"))
-        assertTrue(Regex("""val firesAtStart = MotionGate\.snapshot\(context\)\.fires\s+val location = LocateCommands\.seriesFix\(context\)""").containsMatchIn(seriesSource))
-        assertTrue(Regex("""if \(verdict == CheckVerdict\.KEEP\) \{\s+if \(fresh\) \{[\s\S]{0,200}MotionGate\.afterTry\(context, firesAtStart, location\.time, heartbeat = false, nowMs = requestedAt, moving = moving\)\s+(//[^\n]*\s+)*MotionGate\.afterFreshFix\(context, firesAtStart, location\.trustedTimeMs\(\), moving, placeAgainst\(previousFresh, fix\), noSensor = !\(MotionGate\.hasSensor\(context\) && ZoneWatch\.motionTrusted\(context\)\)\)\s+\}\s+return\s+\}""").containsMatchIn(seriesSource))
+        assertTrue(Regex("""val motionAtStart = MotionGate\.snapshot\(context\)\s+val firesAtStart = motionAtStart\.fires\s+val \(location, ask\) = checkFix\(context, previous, requestedAt, motionAtStart\) \?: return""").containsMatchIn(seriesSource))
+        // Design 159 D4: a fresh KEEP or NEWS runs the fresh bookkeeping (and the places' print), a SIDE_CHANGED never.
+        assertTrue(Regex("""if \(verdict != CheckVerdict\.SIDE_CHANGED && fresh\) \{\s+val moving = [^\n]*\s+MotionGate\.afterTry\(context, firesAtStart, location\.time, heartbeat = false, nowMs = requestedAt, moving = moving\)\s+(//[^\n]*\s+)*MotionGate\.afterFreshFix\(context, firesAtStart, location\.trustedTimeMs\(\), moving, placeAgainst\(previousFresh, fix\), noSensor = !\(MotionGate\.hasSensor\(context\) && ZoneWatch\.motionTrusted\(context\)\)\)\s+(//[^\n]*\s+)*if \(ask != null\) com\.kidslauncher\.mdm\.places\.WifiPlaces\.afterFreshFix\(context, ask, fix, moving\)\s+\}\s+if \(verdict == CheckVerdict\.KEEP\) return""").containsMatchIn(seriesSource))
+        assertTrue(seriesSource.contains("val fresh = freshOwnFix(location.time, requestedAt) && ask?.notFresh != true && ask?.renewed != true"))
+        assertTrue(seriesSource.contains("if (seriesKeeps(verdict, fresh)) LocateCommands.keepFix(context, location)"))
         // Since when the phone is still (code QA H1, N1/N2): both paths compare with the last fresh fix read before this
         // fix is stamped, and tell the origin when no trusted sensor watched (D7's distrust ends with no older time).
         assertTrue(Regex("""val previousFresh = ZoneWatch\.lastFreshFix\(context\)[\s\S]{0,400}if \(fresh\) ZoneWatch\.stampFreshFix\(context, fix\)""").containsMatchIn(seriesSource))
@@ -933,10 +991,10 @@ class ZonePlanTest {
         assertTrue(Regex("""val held = MotionGate\.afterTry\([^\n]*\n(\s*//[^\n]*\n)*\s*if \(held && fresh != null\) \{\s+MotionGate\.afterFreshFix\(context, motionNow\.fires, fresh\.trustedTimeMs\(\), moving, placeAgainst\(previousFresh, fresh\.toQueued\(\)\), noSensor = motion == Motion\.NO_SENSOR\)\s+\}""").containsMatchIn(sync))
         assertEquals(1, Regex("""MotionGate\.afterFreshFix\(""").findAll(sync).count())
         // The moving car: a series check's fix on the move vouches for nothing either.
-        assertTrue(seriesSource.contains("val moving = fixMoving(if (location.hasSpeed()) location.speed else null, fix, lastFresh, CHECK_MAX_DELAY_MS)"))
-        assertTrue(Regex("""val lastFresh = previous\?\.takeIf \{ it\.timeMs == ZoneWatch\.lastFreshFixMs\(context\) \}\s+if \(fresh\) ZoneWatch\.stampFreshFix""").containsMatchIn(seriesSource))
+        // Design 159 D8: measured from the last fresh fix, not only from the reported one.
+        assertTrue(seriesSource.contains("val moving = fixMoving(if (location.hasSpeed()) location.speed else null, fix, previousFresh, CHECK_MAX_DELAY_MS)"))
         assertTrue(Regex("""val motionNow = if \(stillOn\) MotionGate\.snapshot\(context\) else null[\s\S]*val attempted = LocateCommands\.currentLocation\(""").containsMatchIn(sync))
-        assertTrue(sync.contains("val held = MotionGate.afterTry(context, motionNow.fires, fresh?.time, heartbeat = beat == Heartbeat.FIX, nowMs = now, moving = moving, withheld = places.withheld)"))
+        assertTrue(sync.contains("val held = MotionGate.afterTry(context, motionNow.fires, fresh?.time, heartbeat = beat == Heartbeat.FIX, nowMs = now, moving = moving, withheld = places.withheld || places.slotTimedOut)"))
         // The moving car: a fresh fix's speed, else its distance from the last fresh fix within the interval.
         assertTrue(sync.contains("fixMoving(if (fresh.hasSpeed()) fresh.speed else null, fresh.toQueued(), lastFreshQueued, intervalMs)"))
         // F-3: a fence crossing and a series' side change are motion; the 4 h count from the last
@@ -1038,7 +1096,7 @@ class ZonePlanTest {
         val series = source("zones/ZoneSeries.kt")
         assertTrue(series.contains("LocateCommands.seriesFix(context)"))
         assertTrue(Regex("""ZoneWatch\.enqueue\(context, fix\)\s+SyncRunner\.request\(context, "zone_check"\)""").containsMatchIn(series))
-        assertTrue(Regex("""SyncRunner\.request\(context, "zone_check"\)\s+ZoneWatch\.armConfirm\(context\)""").containsMatchIn(series))
+        assertTrue(Regex("""SyncRunner\.request\(context, "zone_check"\)\s+if \(verdict == CheckVerdict\.SIDE_CHANGED \|\| news\?\.pair == NewsPair\.START\) ZoneWatch\.armConfirm\(context\)""").containsMatchIn(series))
         assertTrue(Regex("""android:name="\.zones\.ZoneCheckReceiver"\s+android:exported="false"""").containsMatchIn(manifest))
         assertTrue(sync.contains("extraLocations = extraFixes?.map { it.toReport() }"))
         assertTrue(sync.contains("afterZoneReport(context, extraFixes, location.fix, sent.isSuccessful, queueOff)"))
@@ -1112,16 +1170,36 @@ class ZonePlanTest {
         assertTrue(ownLastKnown(5_000, 5_000))
         assertFalse("another app's later fix", ownLastKnown(5_001, 5_000))
         assertFalse("no stream in this process", ownLastKnown(5_000, null))
-        // D9b: the series' trigger.
-        assertTrue(seriesTriggerOnly("fused", networkOff = true))
-        assertFalse(seriesTriggerOnly("fused", networkOff = false))
-        assertFalse(seriesTriggerOnly("gps", networkOff = true))
         // The glue's load-bearing lines.
         val passive = File("src/main/java/com/kidslauncher/mdm/zones/ZoneSensors.kt").readText()
         assertTrue(passive.contains("passiveDropReason(location.provider, networkOff, echo)?.let { reason ->"))
         val series = File("src/main/java/com/kidslauncher/mdm/zones/ZoneSeries.kt").readText()
-        assertTrue(Regex("""if \(seriesTriggerOnly\(location\.provider, networkOff\)\) \{[\s\S]*?return\s+\}\s+// Kept for the heartbeat""").containsMatchIn(series))
         val locate = File("src/main/java/com/kidslauncher/mdm/server/LocateCommands.kt").readText()
+        // Design 159 D1-D3a (D9b's trigger-only branch gone): Location first, then the provider - on: the fused fix; off: no
+        // check when the heartbeat is due, else the places attempt in the slot within its bound.
+        assertTrue(Regex("""if \(!QuickControls\.isLocationEnabled\(context\)\) \{\s+Log\.i\(LOG_TAG, "Series check: no fix places"\)\s+return null\s+\}[\s\S]{0,200}if \(!WifiPlaces\.networkOff\(lm\)\) \{\s+val fused = LocateCommands\.seriesFix\(context\)""").containsMatchIn(series))
+        assertTrue(Regex("""if \(heartbeatSoon\(ZoneWatch\.lastBeatMs\(context\), intervalMs, requestedAt\)\) \{\s+Log\.i\(LOG_TAG, "Series check: heartbeat due"\)""").containsMatchIn(series))
+        assertTrue(Regex("""PlacesSlot\.places\.tryWithSlot \{\s+withTimeoutOrNull\(SERIES_ATTEMPT_MS\) \{\s+SlotRun\(WifiPlaces\.attempt\(context, lm, AttemptPath\.HEARTBEAT, ask\) \{ ZoneWatch\.accept\(context, it\) \}\)\s+\}\s+\} \?: run \{\s+Log\.i\(LOG_TAG, "Series check: busy"\)""").containsMatchIn(series))
+        assertTrue(Regex("""TrustedClock\.readGnss\(context\)[\s\S]{0,400}LocateCommands\.stampSeriesFetch\(context\)\s+return location to ask""").containsMatchIn(series))
+        assertTrue(series.contains("private const val CHECK_WAKELOCK_MS = 75_000L"))
+        assertTrue(series.contains("private const val SERIES_ATTEMPT_MS = 70_000L"))
+        assertFalse(series.contains("seriesTriggerOnly"))
+        // NEWS: only when no side change; its zones once per series.
+        assertTrue(series.contains("val newer = previous == null || fix.timeMs > previous.timeMs"))
+        assertTrue(series.contains("val news = if (sideChanged == CheckVerdict.KEEP && newer) newsOf(ZoneWatch.mirror(context), zones, fix, newsSent()) else null"))
+        assertTrue(series.contains("if (news != null) synchronized(this) { series = series?.let { it.copy(newsSent = it.newsSent + news.zones) } }"))
+        // D3: the sync waits for the slot, the teaching fix skips when it is held.
+        val places = File("src/main/java/com/kidslauncher/mdm/places/WifiPlaces.kt").readText()
+        assertTrue(locate.contains("WifiPlaces.syncAttempt(context, lm, path, places) { ZoneWatch.accept(context, it) }"))
+        assertFalse(locate.contains("WifiPlaces.attempt("))
+        assertTrue(places.contains("val held = PlacesSlot.places.withSlot(PlacesSlot.SYNC_WAIT_MS) { attempt(context, lm, path, ask, accept) }"))
+        assertTrue(Regex("""val ran = PlacesSlot\.places\.tryWithSlot \{\s+val store = open\(app\)""").containsMatchIn(places))
+        // D6 (L-1): the mirror is fed by every report and cleared with the queue.
+        val watch = File("src/main/java/com/kidslauncher/mdm/zones/ZoneWatch.kt").readText()
+        assertTrue(watch.contains("if (locationOff) clearMirror(context) else feedMirror(context, sent, location)"))
+        assertTrue(watch.contains("p.edit().remove(KEY_QUEUE).remove(KEY_MIRROR).commit()"))
+        assertTrue(watch.contains(".remove(KEY_STILL_ORIGIN).remove(KEY_MIRROR)"))
+        assertTrue(locate.contains("ZoneWatch.clearMirror(context)"))
         assertTrue(locate.contains(".filter { !(networkOff && WifiPlaces.ownLastKnown(it.elapsedRealtimeNanos / 1_000_000)) }"))
     }
 }

@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.location.Location
+import com.kidslauncher.mdm.zones.withFixCheck
 import android.location.LocationListener
 import android.location.LocationManager
 import android.location.LocationRequest
@@ -240,7 +241,8 @@ object LocateCommands {
                     explicit -> AttemptPath.LOCATE
                     else -> AttemptPath.CONFIRM
                 }
-                WifiPlaces.attempt(context, lm, path, places) { ZoneWatch.accept(context, it) }
+                // Design 159 D3: in the places slot; a wait that timed out takes the last-known path below.
+                WifiPlaces.syncAttempt(context, lm, path, places) { ZoneWatch.accept(context, it) }
             }
             action == LocationAction.FRESH_BALANCED -> balancedFirst(context, lm)
             else -> requestFreshFix(context, lm, preciseFix(explicit && action == LocationAction.FRESH))?.takeIf { ZoneWatch.accept(context, it) }
@@ -295,6 +297,8 @@ object LocateCommands {
     fun clearCachedFix(context: Context) {
         com.kidslauncher.mdm.zones.MotionGate.markMoved()
         WifiPlaces.clear(context, "off")
+        // Design 159 D6 (L-1): the queue's fixes go, so the mirror of what the server judged goes too.
+        ZoneWatch.clearMirror(context)
         val prefs = PreferenceManager.getDefaultSharedPreferences(context)
         val key = LauncherPreferences.mdm().keys().cachedLocationJson()
         if (prefs.contains(key) || prefs.contains(KEPT_FIX_KEY)) prefs.edit().remove(key).remove(KEPT_FIX_KEY).commit()
@@ -342,8 +346,26 @@ object LocateCommands {
     suspend fun seriesFix(context: Context): Location? {
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         val fix = requestBalancedFix(context, lm)?.takeIf { ZoneWatch.accept(context, it) } ?: return null
-        saveLastActiveFetchAt(context, System.currentTimeMillis())
+        stampSeriesFetch(context)
         return fix
+    }
+
+    /** Design 125b C9.3: the last fresh fix as a platform fix for an attempt's `Ask.lastFresh` - its check kept, its age by
+     * elapsed realtime when of this boot (the sync's and the series' one builder). */
+    fun asLastFresh(q: com.kidslauncher.mdm.zones.QueuedFix): Location = Location(q.provider ?: "cached").apply {
+        latitude = q.latitude
+        longitude = q.longitude
+        q.accuracy?.let { accuracy = it }
+        time = q.timeMs
+        val now = android.os.SystemClock.elapsedRealtime()
+        val age = com.kidslauncher.mdm.zones.fixAgeMs(q, now, BootClock.bootCount())
+        if (age != null) elapsedRealtimeNanos = (now - age) * 1_000_000
+    }.withFixCheck(q.check)
+
+    /** A series check's fix stamped as our own active fetch - the fused one ([seriesFix]) or the places attempt's
+     * (design 159 D2), one stamp site for both. */
+    fun stampSeriesFetch(context: Context) {
+        saveLastActiveFetchAt(context, System.currentTimeMillis())
     }
 
     /**

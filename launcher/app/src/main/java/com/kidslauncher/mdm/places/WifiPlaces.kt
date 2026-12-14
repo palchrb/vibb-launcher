@@ -198,6 +198,9 @@ object WifiPlaces {
 
         @Volatile var withheld = false
 
+        /** Design 159 (code QA L3): the sync's wait for the places slot timed out - no attempt ran, so no try counts. */
+        @Volatile var slotTimedOut = false
+
         /** Design 138 D6: the attempt's Wi-Fi teach of a learned link, run at its end only when nothing disagreed. */
         @Volatile internal var teachLater: (() -> Unit)? = null
 
@@ -237,8 +240,8 @@ object WifiPlaces {
     /** Design 138 D7: strikes waiting for a second teaching fix (by elapsed realtime). Guarded by [lock]; memory only. */
     private var pendingStrikes: Map<StrikeKey, Long> = emptyMap()
 
-    /** Our own attempts and teaching fixes running: a passive fix then is ours, taught by the attempt itself, and a
-     * teaching alarm waits for the next fire. */
+    /** Our own attempts and teaching fixes running: a passive fix then is ours, taught by the attempt itself. Which run
+     * may start is the places slot's ([PlacesSlot], design 159 D3), not this count's. */
     private val ownTeaching = AtomicInteger(0)
 
     /** Design 145 D7(b): our own GPS streams' spans, one per stream (they overlap: the teaching fix beside an attempt),
@@ -1484,6 +1487,17 @@ object WifiPlaces {
      * disagreements raise `zone_watch.wifi_disagreed` once. Every fix through [accept] (the mock rule). Never throws but
      * a cancellation.
      */
+    /** Design 159 D3: the sync's [attempt] in the places slot - it waits up to [PlacesSlot.SYNC_WAIT_MS] for a running
+     * series attempt or teaching fix; on the timeout no attempt (`null`: the caller's last-known path), logged. */
+    suspend fun syncAttempt(context: Context, lm: LocationManager, path: AttemptPath, ask: Ask, accept: (Location) -> Boolean): Location? {
+        val held = PlacesSlot.places.withSlot(PlacesSlot.SYNC_WAIT_MS) { attempt(context, lm, path, ask, accept) }
+        if (held == null) {
+            ask.slotTimedOut = true
+            Log.i(LOG_TAG, "slot wait timed out")
+        }
+        return held?.value
+    }
+
     suspend fun attempt(context: Context, lm: LocationManager, path: AttemptPath, ask: Ask, accept: (Location) -> Boolean): Location? {
         val app = context.applicationContext
         ownTeaching.incrementAndGet()
@@ -1959,36 +1973,44 @@ object WifiPlaces {
         scope.launch {
             try {
                 val lm = app.getSystemService(LocationManager::class.java) ?: return@launch
-                if (!teachAllowed(app, lm) || ownTeaching.get() > 0 || teachesLeft(budget(app), LocalDate.now().toString()) <= 0) return@launch
-                val store = open(app) ?: return@launch
-                ownTeaching.incrementAndGet()
-                try {
-                    val snap = async { snapshot(app, store.keys, 0L) }
-                    val moved = MotionGate.snapshot(app).movedAtElapsedMs
-                    val run = gpsTry(app, lm, store, snap, moved, GPS_MS, { ZoneWatch.accept(app, it) }, untilTeaches = true)
-                    snap.cancel()
-                    if (run.taught) spendTeach(app)
-                    Log.i(LOG_TAG, "teaching fix ${if (run.taught) "taught" else "none"}")
-                    // Design 145 D8 (code QA M1): a weak fix is kept only off a linked router - on one it would reach the trail
-                    // over the router at the next KEPT beat (the next FIX weighs Wi-Fi and GPS itself); off one there is
-                    // nothing for it to beat, and a departure must still show.
-                    val best = run.pick(preferCounted = true, strongFirst = true)
-                    if (best != null && ZoneWatch.zonesOn(app, currentPolicyDecision().policy)) {
-                        val strong = gpsStrong(teachFix(best), release)
-                        // The connection is read only for a weak fix.
-                        // Verification L-a: a failed read counts as no linked router - the departure path keeps the fix.
-                        if (teachKeeps(strong, !strong && runCatching { onLinkedRouter(app, store) }.getOrDefault(false))) {
-                            LocateCommands.keepFix(app, best)
-                        } else {
-                            // Verification M-a: a fix taken on a linked router is no departure evidence - the fallback
-                            // never reports it as last-known either (D9).
-                            stampHeld(run)
-                            Log.i(LOG_TAG, "teaching fix weak, not kept")
+                if (!teachAllowed(app, lm) || teachesLeft(budget(app), LocalDate.now().toString()) <= 0) return@launch
+                // Design 159 D3: only when no attempt of ours runs - the places slot, taken before the table opens.
+                val ran = PlacesSlot.places.tryWithSlot {
+                    val store = open(app) ?: return@tryWithSlot
+                    ownTeaching.incrementAndGet()
+                    try {
+                        val snap = async { snapshot(app, store.keys, 0L) }
+                        val moved = MotionGate.snapshot(app).movedAtElapsedMs
+                        // Code QA (design 159): the snapshot belongs to the outer launch - cancelled however gpsTry ends.
+                        val run = try {
+                            gpsTry(app, lm, store, snap, moved, GPS_MS, { ZoneWatch.accept(app, it) }, untilTeaches = true)
+                        } finally {
+                            snap.cancel()
                         }
+                        if (run.taught) spendTeach(app)
+                        Log.i(LOG_TAG, "teaching fix ${if (run.taught) "taught" else "none"}")
+                        // Design 145 D8 (code QA M1): a weak fix is kept only off a linked router - on one it would reach the trail
+                        // over the router at the next KEPT beat (the next FIX weighs Wi-Fi and GPS itself); off one there is
+                        // nothing for it to beat, and a departure must still show.
+                        val best = run.pick(preferCounted = true, strongFirst = true)
+                        if (best != null && ZoneWatch.zonesOn(app, currentPolicyDecision().policy)) {
+                            val strong = gpsStrong(teachFix(best), release)
+                            // The connection is read only for a weak fix.
+                            // Verification L-a: a failed read counts as no linked router - the departure path keeps the fix.
+                            if (teachKeeps(strong, !strong && runCatching { onLinkedRouter(app, store) }.getOrDefault(false))) {
+                                LocateCommands.keepFix(app, best)
+                            } else {
+                                // Verification M-a: a fix taken on a linked router is no departure evidence - the fallback
+                                // never reports it as last-known either (D9).
+                                stampHeld(run)
+                                Log.i(LOG_TAG, "teaching fix weak, not kept")
+                            }
+                        }
+                    } finally {
+                        ownTeaching.decrementAndGet()
                     }
-                } finally {
-                    ownTeaching.decrementAndGet()
                 }
+                if (ran == null) Log.i(LOG_TAG, "teaching fix busy")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

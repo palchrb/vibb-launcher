@@ -161,6 +161,19 @@ pub struct Fix {
     pub at: DateTime<Utc>,
     /// What it can say ([FixClass]).
     pub class: FixClass,
+    /// The zone's own confirmed router vouched for it (`fix_check = 'link'`, design 138): rule 2
+    /// (design 159 D11) lets it confirm a GPS-started arrival whatever its accuracy.
+    pub link: bool,
+    /// It can start a pending side rule 2 may confirm ([gps_start], design 159 D10).
+    pub gps_start: bool,
+}
+
+/// Design 159 D10: a fix backed by the satellites - provider `gps`, or a Wi-Fi fix a `gps` fix of
+/// at most 50 m within 2 minutes agreed with (`fix_check = 'gnss'`; the owner's Q2, 2026-12-14).
+/// `fused`, a GLA `network` fix and a `link`-checked fix never are. The phone's `ZoneMirror.gpsStart`
+/// is its twin.
+pub fn gps_start(provider: Option<&str>, check: Option<&str>) -> bool {
+    provider == Some("gps") || check == Some("gnss")
 }
 
 /// SQL: the row is a fine fix ([FixClass::Fine]): its `provider` not a coarse one ([COARSE_PROVIDERS];
@@ -250,6 +263,13 @@ pub struct State {
     /// needs [COARSE_CONFIRM_GAP]; design 131: a Wi-Fi fix alone confirms only a fine one's
     /// arrival). Not a column: [evaluate_stored] reads it from the pending fix's row.
     pub pending_class: FixClass,
+    /// The pending side was started by a GPS-backed fix ([gps_start], design 159 D10). Not a
+    /// column: [evaluate_stored] reads it from the pending fix's rows ([pending_gps]); reset with
+    /// `pending_class`.
+    pub pending_gps: bool,
+    /// The zone has at least one unblocked confirmed router (`zone_networks`, design 138): rule 2
+    /// (design 159 D11) applies only then. Not a column: [evaluate_stored] reads it.
+    pub confirmed_wifi: bool,
 }
 
 /// A confirmed change of side: `to`, at the pair's first fix (the earliest evidence, so
@@ -276,13 +296,20 @@ pub struct Crossing {
 /// ([FixClass::WifiAlone]) surely inside never starts a pending side and never drops a pending
 /// outside; it confirms only a pending inside a fine fix started, from [CONFIRM_GAP] to
 /// [WIFI_CONFIRM_WITHIN] after it. Outside it counts as a fine fix.
+///
+/// Design 159 D11 (rule 2): an unsure fix the zone's own router vouched for ([Fix::link]), its
+/// centre inside, in a zone with a confirmed router, only confirms a pending inside a GPS-backed
+/// fix started ([State::pending_gps]) from [CONFIRM_GAP] to [WIFI_CONFIRM_WITHIN] after it; it
+/// never starts, drops or seeds anything.
 pub fn step(state: &mut State, zone: &Circle, fix: &Fix) -> Option<Crossing> {
     let key = (fix.at, fix.id);
     if state.cursor.is_some_and(|cursor| key <= cursor) {
         return None;
     }
     state.cursor = Some(key);
-    let sure = fix_side(zone, fix)?;
+    let Some(sure) = fix_side(zone, fix) else {
+        return link_confirm(state, zone, fix);
+    };
     if fix.class == FixClass::WifiAlone && sure == Side::Inside {
         return match state.pending {
             Some((Side::Inside, since))
@@ -299,6 +326,7 @@ pub fn step(state: &mut State, zone: &Circle, fix: &Fix) -> Option<Crossing> {
     if state.side == Some(sure) {
         state.pending = None;
         state.pending_class = FixClass::Fine;
+        state.pending_gps = false;
         return None;
     }
     match state.pending {
@@ -316,8 +344,39 @@ pub fn step(state: &mut State, zone: &Circle, fix: &Fix) -> Option<Crossing> {
         _ => {
             state.pending = Some((sure, fix.at));
             state.pending_class = fix.class;
+            // In a run the start's own fix decides; read back from storage every fine row at its time must
+            // ([pending_gps]). They differ only when two fine rows share a `captured_at` (code QA, design 159):
+            // the next run then reads the stricter answer, which can only withhold rule 2, never widen it.
+            state.pending_gps = fix.gps_start;
             None
         }
+    }
+}
+
+/// Rule 2 (design 159 D11) for a fix [fix_side] left unsure: the crossing when it holds, else
+/// nothing.
+fn link_confirm(state: &mut State, zone: &Circle, fix: &Fix) -> Option<Crossing> {
+    if !fix.link || !state.confirmed_wifi || state.side == Some(Side::Inside) {
+        return None;
+    }
+    let d = mm(distance_m(
+        zone.latitude,
+        zone.longitude,
+        fix.latitude,
+        fix.longitude,
+    ));
+    if d > zone.radius_m * 1000 {
+        return None;
+    }
+    match state.pending {
+        Some((Side::Inside, since))
+            if state.pending_gps
+                && fix.at - since >= CONFIRM_GAP
+                && fix.at - since <= WIFI_CONFIRM_WITHIN =>
+        {
+            confirm(state, Side::Inside, since, fix.at)
+        }
+        _ => None,
     }
 }
 
@@ -333,6 +392,7 @@ fn confirm(
     state.side_since = Some(since);
     state.pending = None;
     state.pending_class = FixClass::Fine;
+    state.pending_gps = false;
     before.map(|_| Crossing {
         to: sure,
         at: since,
@@ -403,6 +463,8 @@ impl Zone {
                 .zip(time(&self.pending_at)),
             cursor: time(&self.evaluated_at).zip(self.evaluated_fix_id),
             pending_class: FixClass::Fine,
+            pending_gps: false,
+            confirmed_wifi: false,
         }
     }
 
@@ -662,6 +724,20 @@ pub fn pending_class(rows: &[(Option<String>, Option<String>)]) -> FixClass {
         .unwrap_or(FixClass::Fine)
 }
 
+/// Whether a pending side's fix was GPS-backed (design 159 D10, L-8), from the rows stored at its
+/// time (`provider`, `fix_check`): true only when every fine row there is ([gps_start]); none -
+/// gone to retention - is false, so rule 2 doesn't apply.
+pub fn pending_gps(rows: &[(Option<String>, Option<String>)]) -> bool {
+    let mut fine = rows
+        .iter()
+        .filter(|(provider, check)| {
+            FixClass::of(provider.as_deref(), check.as_deref()) == FixClass::Fine
+        })
+        .peekable();
+    fine.peek().is_some()
+        && fine.all(|(provider, check)| gps_start(provider.as_deref(), check.as_deref()))
+}
+
 /// A stored fix's columns as [evaluate_stored] and [start_over] read them.
 type FixRow = (
     i64,
@@ -682,6 +758,8 @@ fn fix_of_row((id, latitude, longitude, accuracy_m, at, provider, check): FixRow
         accuracy_m,
         at: parse_db_utc(&at)?,
         class: FixClass::of(provider.as_deref(), check.as_deref()),
+        link: check.as_deref() == Some("link"),
+        gps_start: gps_start(provider.as_deref(), check.as_deref()),
     })
 }
 
@@ -1020,7 +1098,19 @@ pub async fn evaluate_stored(
             .fetch_all(&mut *conn)
             .await?;
             state.pending_class = pending_class(&rows);
+            state.pending_gps = pending_gps(&rows);
         }
+    }
+    // Design 159 D11: the zones (links) with an unblocked confirmed router, for rule 2.
+    let confirmed: Vec<i64> = sqlx::query_scalar(
+        "SELECT DISTINCT n.zone_id FROM zone_networks n JOIN device_zones d ON d.id = n.zone_id \
+         WHERE d.device_id = ? AND n.blocked_at IS NULL",
+    )
+    .bind(device_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    for (zone, (_, state)) in zones.iter().zip(states.iter_mut()) {
+        state.confirmed_wifi = confirmed.contains(&zone.id);
     }
     let before: Vec<State> = states.iter().map(|(_, state)| state.clone()).collect();
     // From the oldest cursor on; a zone without one reads every stored fix.
@@ -1542,6 +1632,8 @@ mod tests {
             accuracy_m: accuracy,
             at: utc(at),
             class: FixClass::Fine,
+            link: false,
+            gps_start: true,
         }
     }
 
@@ -1571,6 +1663,8 @@ mod tests {
             pending: None,
             cursor: Some((utc("2026-10-24T06:00:00Z"), 1)),
             pending_class: FixClass::Fine,
+            pending_gps: false,
+            confirmed_wifi: true,
         }
     }
 
@@ -1616,6 +1710,8 @@ mod tests {
                 accuracy_m: row.fix.accuracy_meters,
                 at: utc("2026-10-24T08:00:00Z"),
                 class: FixClass::of(row.fix.provider.as_deref(), row.fix.check.as_deref()),
+                link: false,
+                gps_start: false,
             };
             let got = fix_side(&zone, &stored).map_or("unsure", Side::word);
             assert_eq!(got, row.side, "{}", row.note);
@@ -2195,6 +2291,175 @@ mod tests {
             .map(|c| c.to),
             Some(Side::Outside)
         );
+    }
+
+    /// A Wi-Fi fix the zone's own router vouched for (`fix_check = 'link'`, design 159 D11) at
+    /// `place` within `accuracy` metres.
+    fn link(id: i64, at: &str, place: (f64, f64), accuracy: f64) -> Fix {
+        Fix {
+            link: true,
+            gps_start: false,
+            ..fix(id, at, place, Some(accuracy))
+        }
+    }
+
+    /// About 200 m north of HOME's centre: outside its circle.
+    const PAST_EDGE: (f64, f64) = (59.9157, 10.7522);
+
+    /// Home's arrival started at 18:00:00 by `start`, then `then` through the rule.
+    fn arrival_then(start: Fix, then: Fix, confirmed_wifi: bool) -> (Option<Crossing>, State) {
+        let mut state = State {
+            confirmed_wifi,
+            ..known(Side::Outside)
+        };
+        assert_eq!(step(&mut state, &HOME, &start), None);
+        let crossing = step(&mut state, &HOME, &then);
+        (crossing, state)
+    }
+
+    #[test]
+    fn rule_two_a_link_fix_confirms_a_gps_started_arrival_within_ten_minutes() {
+        let start = || inside(2, "2026-10-24T18:00:00Z");
+        // ±100 m, centre inside: unsure by the plain rule, confirmed by rule 2 at 2 minutes.
+        let (crossing, state) =
+            arrival_then(start(), link(3, "2026-10-24T18:02:00Z", NEAR, 200.0), true);
+        assert_eq!(
+            crossing,
+            Some(Crossing {
+                to: Side::Inside,
+                at: utc("2026-10-24T18:00:00Z"),
+                confirmed_at: utc("2026-10-24T18:02:00Z"),
+            })
+        );
+        assert_eq!((state.pending, state.pending_gps), (None, false));
+        // At 30 s and at 11 minutes: nothing, the pending side stays.
+        for at in ["2026-10-24T18:00:30Z", "2026-10-24T18:11:00Z"] {
+            let (crossing, state) = arrival_then(start(), link(3, at, NEAR, 200.0), true);
+            assert_eq!(crossing, None, "{at}");
+            assert!(state.pending.is_some(), "{at}");
+        }
+        // No confirmed router on the zone, or the centre outside: nothing.
+        let (crossing, _) =
+            arrival_then(start(), link(3, "2026-10-24T18:02:00Z", NEAR, 200.0), false);
+        assert_eq!(crossing, None);
+        let (crossing, _) = arrival_then(
+            start(),
+            link(3, "2026-10-24T18:02:00Z", PAST_EDGE, 100.0),
+            true,
+        );
+        assert_eq!(crossing, None);
+    }
+
+    #[test]
+    fn rule_two_needs_a_gps_backed_start() {
+        let then = || link(3, "2026-10-24T18:02:00Z", NEAR, 200.0);
+        // A sure link-checked start, a `fused` start: not GPS-backed.
+        let sure_link = link(2, "2026-10-24T18:00:00Z", NEAR, 20.0);
+        let fused = Fix {
+            gps_start: false,
+            ..inside(2, "2026-10-24T18:00:00Z")
+        };
+        for start in [sure_link, fused] {
+            let (crossing, state) = arrival_then(start, then(), true);
+            assert_eq!(crossing, None);
+            assert!(state.pending.is_some());
+        }
+        // Q2 (the owner, 2026-12-14): a `gnss`-checked Wi-Fi start is GPS-backed.
+        let gnss = Fix {
+            gps_start: gps_start(Some("vibb_wifi"), Some("gnss")),
+            ..inside(2, "2026-10-24T18:00:00Z")
+        };
+        assert!(arrival_then(gnss, then(), true).0.is_some());
+        // The predicate itself.
+        assert!(gps_start(Some("gps"), None));
+        assert!(gps_start(Some("vibb_apple"), Some("gnss")));
+        assert!(!gps_start(Some("fused"), None));
+        assert!(!gps_start(Some("network"), None));
+        assert!(!gps_start(Some("vibb_wifi"), Some("link")));
+        // From storage (L-8): every fine row at the pending time must be; none is false (L4).
+        let row = |p: &str, c: Option<&str>| (Some(p.to_string()), c.map(str::to_string));
+        assert!(pending_gps(&[row("gps", None)]));
+        assert!(pending_gps(&[
+            row("vibb_wifi", Some("gnss")),
+            row("vibb_cell", None)
+        ]));
+        assert!(!pending_gps(&[
+            row("gps", None),
+            row("vibb_wifi", Some("link"))
+        ]));
+        assert!(!pending_gps(&[row("fused", None)]));
+        assert!(!pending_gps(&[]), "gone to retention");
+        assert!(!pending_gps(&[row("vibb_cell", None)]));
+    }
+
+    #[test]
+    fn rule_two_never_starts_drops_or_seeds() {
+        // Outside, a link fix unsure inside: no pending side.
+        let mut state = State {
+            confirmed_wifi: true,
+            ..known(Side::Outside)
+        };
+        step(
+            &mut state,
+            &HOME,
+            &link(2, "2026-10-24T18:00:00Z", NEAR, 200.0),
+        );
+        assert_eq!(state.pending, None);
+        // Inside, a pending outside: an unsure link fix inside keeps it; the next outside confirms.
+        let mut state = State {
+            confirmed_wifi: true,
+            ..known(Side::Inside)
+        };
+        step(&mut state, &HOME, &outside(2, "2026-10-24T18:00:00Z"));
+        step(
+            &mut state,
+            &HOME,
+            &link(3, "2026-10-24T18:01:00Z", NEAR, 200.0),
+        );
+        assert!(state.pending.is_some_and(|(s, _)| s == Side::Outside));
+        assert_eq!(
+            step(&mut state, &HOME, &outside(4, "2026-10-24T18:02:00Z")).map(|c| c.to),
+            Some(Side::Outside)
+        );
+        // A sure link fix is a fine fix, as before: it starts a pending side.
+        let mut state = known(Side::Outside);
+        step(
+            &mut state,
+            &HOME,
+            &link(2, "2026-10-24T18:00:00Z", NEAR, 20.0),
+        );
+        assert!(state.pending.is_some_and(|(s, _)| s == Side::Inside));
+        assert!(!state.pending_gps);
+    }
+
+    #[test]
+    fn rule_two_with_overlapping_zones_confirms_only_the_gps_started_one() {
+        // NORTH's centre ~100 m from HOME's; the GPS fix ~67 m south of HOME is surely inside
+        // HOME and unsure for NORTH; the link fix between them has its centre in both.
+        const NORTH: Circle = Circle {
+            latitude: 59.9148,
+            longitude: 10.7522,
+            radius_m: 150,
+        };
+        let mut zones = [HOME, NORTH].map(|circle| {
+            (
+                circle,
+                State {
+                    confirmed_wifi: true,
+                    ..known(Side::Outside)
+                },
+            )
+        });
+        let crossings = evaluate(
+            &mut zones,
+            &[
+                fix(2, "2026-10-24T18:00:00Z", (59.9133, 10.7522), Some(20.0)),
+                link(3, "2026-10-24T18:02:00Z", (59.9142, 10.7522), 200.0),
+            ],
+        );
+        assert_eq!(crossings.len(), 1);
+        assert_eq!(crossings[0].0, 0);
+        assert_eq!(zones[1].1.side, Some(Side::Outside));
     }
 
     #[test]

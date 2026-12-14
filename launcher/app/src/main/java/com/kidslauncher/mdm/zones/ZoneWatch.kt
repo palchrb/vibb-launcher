@@ -26,12 +26,16 @@ import com.kidslauncher.mdm.server.dto.ZoneWatchReport
 import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 
 private const val LOG_TAG = "ZoneWatch"
 private const val PREFS = "zone_watch"
 private const val KEY_FENCES = "fences_v1"
 private const val KEY_QUEUE = "queue_v1"
+
+/** Design 159 D6: the mirror of the server's rule per zone ([mirrorAfter]), keyed by the zone's fingerprint. */
+private const val KEY_MIRROR = "zone_mirror_v1"
 private const val KEY_MOCK_IGNORED = "mock_ignored"
 private const val KEY_MOCK_LAST = "mock_last_time_ms"
 private const val KEY_MOCK_KEYS = "mock_keys_v1"
@@ -189,7 +193,7 @@ object ZoneWatch {
                     .remove(KEY_MOCK_IGNORED).remove(KEY_MOCK_LAST).remove(KEY_MOCK_KEYS)
                     .remove(KEY_LAST_FRESH_FIX).remove(KEY_LAST_TRY).remove(KEY_BUDGET).remove(KEY_RENEWED).remove(KEY_CEILING_RENEWED)
                     .remove(KEY_FRESH_FIX).remove(KEY_WIFI_DISAGREED).remove(KEY_CAP_FAILS).remove(KEY_INCONCLUSIVE)
-                    .remove(KEY_STILL_ORIGIN)
+                    .remove(KEY_STILL_ORIGIN).remove(KEY_MIRROR)
                     .commit()
             }
         } catch (e: Exception) {
@@ -520,12 +524,51 @@ object ZoneWatch {
     @Synchronized
     fun clearQueue(context: Context) {
         val p = prefs(context)
-        if (p.contains(KEY_QUEUE)) p.edit().remove(KEY_QUEUE).commit()
+        if (p.contains(KEY_QUEUE) || p.contains(KEY_MIRROR)) p.edit().remove(KEY_QUEUE).remove(KEY_MIRROR).commit()
+    }
+
+    // --- The mirror (design 159 D6) ---
+
+    private val mirrorSerializer = MapSerializer(String.serializer(), MirrorState.serializer())
+
+    /** The mirror of the server's rule per zone; empty when none or unreadable (every fix is read again, as the
+     * server's unknown side). */
+    @Synchronized
+    fun mirror(context: Context): Map<String, MirrorState> = try {
+        prefs(context).getString(KEY_MIRROR, null)?.let { ServerJson.decodeFromString(mirrorSerializer, it) }.orEmpty()
+    } catch (e: Exception) {
+        Log.w(LOG_TAG, "Mirror unreadable: ${e.javaClass.simpleName}")
+        emptyMap()
+    }
+
+    /** L-1: wherever the queue's fixes are dropped, the mirror goes too. */
+    @Synchronized
+    fun clearMirror(context: Context) {
+        val p = prefs(context)
+        if (p.contains(KEY_MIRROR)) p.edit().remove(KEY_MIRROR).commit()
+    }
+
+    /** Every fix a report carried ([sent] and [location]), taken or not - one not taken waits in the queue and the server
+     * judges it later - through the watched zones' mirror. */
+    private fun feedMirror(context: Context, sent: List<QueuedFix>, location: QueuedFix?) {
+        val zones = watchedZones()
+        val before = mirror(context)
+        val after = mirrorAfter(before, zones, sent + listOfNotNull(location))
+        if (after == before) return
+        val edit = prefs(context).edit()
+        if (after.isEmpty()) edit.remove(KEY_MIRROR) else edit.putString(KEY_MIRROR, ServerJson.encodeToString(mirrorSerializer, after))
+        if (!edit.commit()) Log.w(LOG_TAG, "Couldn't save the mirror")
     }
 
     /** After the status report: [queueAfterReport] with what it carried. */
     @Synchronized
     fun afterReport(context: Context, sent: List<QueuedFix>, location: QueuedFix?, accepted: Boolean, locationOff: Boolean) {
+        // Its own catch: a mirror that fails never keeps the queue from its update.
+        try {
+            if (locationOff) clearMirror(context) else feedMirror(context, sent, location)
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "Mirror update failed: ${e.javaClass.simpleName}")
+        }
         val before = queue(context)
         val after = queueAfterReport(before, sent, location, accepted, locationOff)
         if (after == before) return

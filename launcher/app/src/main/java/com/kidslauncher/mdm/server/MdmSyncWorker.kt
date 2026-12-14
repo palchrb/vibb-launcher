@@ -1036,12 +1036,7 @@ private suspend fun currentLocationReport(
     }
     // Design 125b C9.3: the last fresh fix, whatever the motion - a cell fix inside its circle under 4 h is not reported;
     // its age by elapsed realtime (code QA L4), unknown for a fix of another boot.
-    val lastFreshSeen = lastFreshQueued?.let { q ->
-        asLocation(q).apply {
-            val age = com.kidslauncher.mdm.zones.fixAgeMs(q, android.os.SystemClock.elapsedRealtime(), BootClock.bootCount())
-            if (age != null) elapsedRealtimeNanos = (android.os.SystemClock.elapsedRealtime() - age) * 1_000_000
-        }
-    }
+    val lastFreshSeen = lastFreshQueued?.let { LocateCommands.asLastFresh(it) }
     val places = WifiPlaces.Ask(
         motion,
         motionNow?.movedAtElapsedMs ?: 0L,
@@ -1084,7 +1079,7 @@ private suspend fun currentLocationReport(
         // came - STILL ends now, no GPS needed; it reports nothing and never vouches.
         val mismatch = places.mismatch?.takeIf { capTry && fresh == null }
         // Only the heartbeat's own try clears "moved since try" on a failure (L7).
-        val held = MotionGate.afterTry(context, motionNow.fires, fresh?.time, heartbeat = beat == Heartbeat.FIX, nowMs = now, moving = moving, withheld = places.withheld)
+        val held = MotionGate.afterTry(context, motionNow.fires, fresh?.time, heartbeat = beat == Heartbeat.FIX, nowMs = now, moving = moving, withheld = places.withheld || places.slotTimedOut)
         // The owner's report (2026-11-27): a fix on the move, one not at the last fresh fix's place or one taken with no
         // trusted sensor starts since when the phone is still (`StillOrigin.afterFreshFix`), whatever the gate said; a
         // fire during the attempt keeps its own time.

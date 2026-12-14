@@ -5,15 +5,27 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.location.Location
+import android.location.LocationManager
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
+import com.kidslauncher.mdm.places.AttemptPath
+import com.kidslauncher.mdm.places.SlotRun
+import com.kidslauncher.mdm.places.PlacesSlot
+import com.kidslauncher.mdm.places.WifiPlaces
 import com.kidslauncher.mdm.push.SyncRunner
 import com.kidslauncher.mdm.server.LocateCommands
+import com.kidslauncher.mdm.server.MIN_LOCATION_INTERVAL_MINUTES
+import com.kidslauncher.mdm.server.QuickControls
+import com.kidslauncher.mdm.server.TrustedClock
+import com.kidslauncher.mdm.server.currentPolicyDecision
+import com.kidslauncher.mdm.server.dto.LocationPolicy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val LOG_TAG = "ZoneWatch"
 private const val ACTION_CHECK = "com.kidslauncher.mdm.action.ZONE_CHECK"
@@ -22,24 +34,29 @@ private const val ACTION_CHECK = "com.kidslauncher.mdm.action.ZONE_CHECK"
  * fence's 11, the self-update's 12 or the torch's 41. */
 private const val CHECK_REQUEST_CODE = 10
 
-/** A check holds the CPU at most this long: the balanced fix's 15 s and the bookkeeping. */
-private const val CHECK_WAKELOCK_MS = 45_000L
+/** A check holds the CPU at most this long: design 159 D5 - over the places attempt's [SERIES_ATTEMPT_MS] and the
+ * bookkeeping (the balanced fix's 15 s with the network provider on). */
+private const val CHECK_WAKELOCK_MS = 75_000L
+
+/** Design 159 D2: the places attempt of a check is bounded here (a timeout is no fix). */
+private const val SERIES_ATTEMPT_MS = 70_000L
 
 /**
  * The moving series (design 64 §4.5): a significant-motion fire while the policy has zones - not
- * within [SERIES_COOLDOWN_MS] of the last series' end - or a fence crossing (at once) starts cheap
- * checks - each one balanced fused fix (`LocateCommands.seriesFix`: Wi-Fi/cell, no GPS) - every
- * [nextCheckDelay] (the time to the nearest boundary at 15 m/s, 3..30 min), at most
+ * within [SERIES_COOLDOWN_MS] of the last series' end - or a fence crossing (at once) starts checks
+ * every [nextCheckDelay] (the time to the nearest boundary at 15 m/s, 3..30 min), at most
  * [SERIES_CHECKS_PER_DAY] a local day ([seriesMayStart], the budget in `ZoneWatch`;
- * qa-design-64-step2-code F-2). A fix the server can use ([checkVerdict]: surely on the other side
- * of a boundary than the reported fix, F-1) is sent now - promoted to the reported fix and queued,
- * so it rides the report the sync it asks for makes, with the crossing's confirming GPS fix 2 min
- * later - else it only goes to the kept slot (a due heartbeat's `KEPT` reports it, Q-1). The fused
- * fix also passes the platform fence, which judges every fused fix. The series ends after an hour,
- * 20 checks, the day's budget, or when the sensor fired no more within twice the last delay
- * ([seriesEnd]). The phone decides nothing: the server's rule on the fixes does. State in memory
- * only (a new process starts no series until the next fire); every motion fire is handled on the
- * series' IO scope, never the sensor callback's main thread (F-4).
+ * qa-design-64-step2-code F-2). A check's fix (design 159 D1): with the `network` provider on one balanced fused fix
+ * (`LocateCommands.seriesFix`: Wi-Fi/cell, no GPS); off, the Wi-Fi places' attempt on the heartbeat's path (own
+ * routers, the Apple lookups when online, GPS beside them) in the places slot ([PlacesSlot], busy: no check) - not when
+ * the heartbeat is due within 2 min ([heartbeatSoon]). A fix the server can use is sent now - promoted to the reported
+ * fix and queued, so it rides the report the sync it asks for makes: surely on the other side of a boundary than the
+ * reported fix ([checkVerdict], F-1), with the crossing's confirming GPS fix 2 min later; or one the server's own rule
+ * would start or confirm a pending side with ([newsOf], the mirror; design 159 D6), once per zone per series. Else it
+ * only goes to the kept slot when fresh (a due heartbeat's `KEPT` reports it, Q-1). The series ends after an hour, 20
+ * checks, the day's budget, or when the sensor fired no more within twice the last delay ([seriesEnd]). The phone
+ * decides nothing: the server's rule on the fixes does. State in memory only (a new process starts no series until the
+ * next fire); every motion fire is handled on the series' IO scope, never the sensor callback's main thread (F-4).
  */
 object ZoneSeries {
     private var series: CheckSeries? = null
@@ -127,53 +144,103 @@ object ZoneSeries {
         // Compared with the reported fix: the server knows that one's side.
         val previous = LocateCommands.cachedQueued()
         val requestedAt = System.currentTimeMillis()
-        val firesAtStart = MotionGate.snapshot(context).fires
-        val location = LocateCommands.seriesFix(context) ?: run {
-            // Said in the log, so a trip can be read back (Google's network location off answers nothing).
-            Log.i(LOG_TAG, "Series check: no fix")
-            return
-        }
+        val motionAtStart = MotionGate.snapshot(context)
+        val firesAtStart = motionAtStart.fires
+        val (location, ask) = checkFix(context, previous, requestedAt, motionAtStart) ?: return
         val fix = location.toQueued(LocateCommands.providerOf(location))
-        val verdict = checkVerdict(previous, fix, zones)
-        // Design 145 D9b: with the network provider off a fused fix is GPS of unknown quality - a trigger only: never
-        // kept, promoted, queued or stamped; a side change takes the fence crossing's path, whose attempt weighs it.
-        val networkOff = context.getSystemService(android.location.LocationManager::class.java)
-            ?.let { com.kidslauncher.mdm.places.WifiPlaces.networkOff(it) } == true
-        if (seriesTriggerOnly(location.provider, networkOff)) {
-            Log.i(LOG_TAG, "Series check: $verdict trigger only")
-            if (verdict != CheckVerdict.KEEP) {
-                MotionGate.markMoved()
-                ZoneWatch.crossingFix(context, "zone_check")
-            }
-            return
-        }
-        // Kept for the heartbeat (Q-1); a side change is reported now, so it becomes the reported
-        // fix at once.
-        LocateCommands.keepFix(context, location)
-        val fresh = freshOwnFix(location.time, requestedAt)
-        // Since when the phone is still compares with the last fresh fix, whatever was reported.
+        // Design 159 D4: genuinely fresh, as the sync's - never a 2-min fallback, a cell fix, an unchecked Wi-Fi fix or a
+        // renewal.
+        val fresh = freshOwnFix(location.time, requestedAt) && ask?.notFresh != true && ask?.renewed != true
+        val sideChanged = checkVerdict(previous, fix, zones)
+        // Design 159 D6: what the server's own rule (the mirror) would act on, once per zone per series.
+        val newer = previous == null || fix.timeMs > previous.timeMs
+        val news = if (sideChanged == CheckVerdict.KEEP && newer) newsOf(ZoneWatch.mirror(context), zones, fix, newsSent()) else null
+        val verdict = if (news != null) CheckVerdict.NEWS else sideChanged
+        // Since when the phone is still compares with the last fresh fix, whatever was reported; design 159 D8: so does
+        // the moving car (the checks come at most CHECK_MAX_DELAY_MS apart).
         val previousFresh = ZoneWatch.lastFreshFix(context)
-        // The moving car (design 124): measured from the reported fix while it is the last fresh one;
-        // the checks come at most CHECK_MAX_DELAY_MS apart.
-        val lastFresh = previous?.takeIf { it.timeMs == ZoneWatch.lastFreshFixMs(context) }
+        // Kept for the heartbeat (Q-1) only when fresh; a fix that is sent becomes the reported fix at once.
+        if (seriesKeeps(verdict, fresh)) LocateCommands.keepFix(context, location)
         if (fresh) ZoneWatch.stampFreshFix(context, fix)
-        Log.i(LOG_TAG, "Series check: $verdict")
-        if (verdict == CheckVerdict.KEEP) {
-            if (fresh) {
-                val moving = fixMoving(if (location.hasSpeed()) location.speed else null, fix, lastFresh, CHECK_MAX_DELAY_MS)
-                MotionGate.afterTry(context, firesAtStart, location.time, heartbeat = false, nowMs = requestedAt, moving = moving)
-                // Since when the phone is still: a fix on the move, not at the last fresh fix's place or with no trusted sensor
-                // (none, or D7's distrust) starts it.
-                MotionGate.afterFreshFix(context, firesAtStart, location.trustedTimeMs(), moving, placeAgainst(previousFresh, fix), noSensor = !(MotionGate.hasSensor(context) && ZoneWatch.motionTrusted(context)))
-            }
-            return
+        val pair = news?.let { " pair=${it.pair.wire}" }.orEmpty()
+        Log.i(LOG_TAG, "Series check: $verdict$pair places=${fix.provider} fresh=${if (fresh) "yes" else "no"}")
+        if (verdict != CheckVerdict.SIDE_CHANGED && fresh) {
+            val moving = fixMoving(if (location.hasSpeed()) location.speed else null, fix, previousFresh, CHECK_MAX_DELAY_MS)
+            MotionGate.afterTry(context, firesAtStart, location.time, heartbeat = false, nowMs = requestedAt, moving = moving)
+            // Since when the phone is still: a fix on the move, not at the last fresh fix's place or with no trusted sensor
+            // (none, or D7's distrust) starts it.
+            MotionGate.afterFreshFix(context, firesAtStart, location.trustedTimeMs(), moving, placeAgainst(previousFresh, fix), noSensor = !(MotionGate.hasSensor(context) && ZoneWatch.motionTrusted(context)))
+            // Design 159 D4: the places' fix may be the vouch now - design 134's print follows it, never on the move.
+            if (ask != null) com.kidslauncher.mdm.places.WifiPlaces.afterFreshFix(context, ask, fix, moving)
         }
+        if (verdict == CheckVerdict.KEEP) return
         // A side change is motion (F-3): no `still` until the confirm's fix arms the gate again.
-        MotionGate.markMoved()
+        if (verdict == CheckVerdict.SIDE_CHANGED) MotionGate.markMoved()
         LocateCommands.promoteKept(context)
         ZoneWatch.enqueue(context, fix)
         SyncRunner.request(context, "zone_check")
-        ZoneWatch.armConfirm(context)
+        if (verdict == CheckVerdict.SIDE_CHANGED || news?.pair == NewsPair.START) ZoneWatch.armConfirm(context)
+        if (news != null) synchronized(this) { series = series?.let { it.copy(newsSent = it.newsSent + news.zones) } }
+    }
+
+    private fun newsSent(): Set<Long> = synchronized(this) { series?.newsSent.orEmpty() }
+
+    /**
+     * Design 159 D1-D3a: the check's fix and, from the Wi-Fi places, the attempt's [WifiPlaces.Ask]; `null` (logged) for
+     * none. Location off: none. The `network` provider on: today's balanced fused fix. Off: the places' attempt on the
+     * heartbeat's path, in the places slot (busy: none) within [SERIES_ATTEMPT_MS] - unless the heartbeat is due within
+     * 2 min ([heartbeatSoon]).
+     */
+    private suspend fun checkFix(context: Context, previous: QueuedFix?, requestedAt: Long, motion: MotionSnapshot): Pair<Location, WifiPlaces.Ask?>? {
+        if (!QuickControls.isLocationEnabled(context)) {
+            Log.i(LOG_TAG, "Series check: no fix places")
+            return null
+        }
+        val lm = context.getSystemService(LocationManager::class.java) ?: run {
+            Log.i(LOG_TAG, "Series check: no fix places")
+            return null
+        }
+        if (!WifiPlaces.networkOff(lm)) {
+            val fused = LocateCommands.seriesFix(context) ?: run {
+                // Said in the log, so a trip can be read back.
+                Log.i(LOG_TAG, "Series check: no fix")
+                return null
+            }
+            return fused to null
+        }
+        val policy = currentPolicyDecision().policy
+        val intervalMs = (policy?.locationPolicy ?: LocationPolicy()).intervalMinutes.coerceAtLeast(MIN_LOCATION_INTERVAL_MINUTES) * 60_000L
+        if (heartbeatSoon(ZoneWatch.lastBeatMs(context), intervalMs, requestedAt)) {
+            Log.i(LOG_TAG, "Series check: heartbeat due")
+            return null
+        }
+        // As the sync builds them: C9.3's last fresh fix (the reported one while it is the last fresh) and the vouch.
+        val lastFresh = previous?.takeIf { it.timeMs == ZoneWatch.lastFreshFixMs(context) }
+        val ask = WifiPlaces.Ask(
+            motion.motion,
+            motion.movedAtElapsedMs,
+            lastFresh = lastFresh?.let { LocateCommands.asLastFresh(it) },
+            vouchFix = if (ZoneWatch.stillOn(context, policy)) ZoneWatch.lastFreshFix(context) else null,
+        )
+        val held = PlacesSlot.places.tryWithSlot {
+            withTimeoutOrNull(SERIES_ATTEMPT_MS) {
+                SlotRun(WifiPlaces.attempt(context, lm, AttemptPath.HEARTBEAT, ask) { ZoneWatch.accept(context, it) })
+            }
+        } ?: run {
+            Log.i(LOG_TAG, "Series check: busy")
+            return null
+        }
+        TrustedClock.readGnss(context)
+        val attempted = held.value ?: run {
+            Log.i(LOG_TAG, "Series check: timeout")
+            return null
+        }
+        val location = attempted.value ?: run {
+            Log.i(LOG_TAG, "Series check: no fix places")
+            return null
+        }
+        LocateCommands.stampSeriesFetch(context)
+        return location to ask
     }
 
     private fun arm(context: Context, delayMs: Long) {

@@ -241,6 +241,15 @@ A Wi-Fi fix that no satellite fix or linked network confirms never starts an arr
   never seeds a zone (`seed` takes a `Fine` fix); it confirms a pending inside that a fine fix started from
   `CONFIRM_GAP` to `WIFI_CONFIRM_WITHIN` (10 min) after it - the satellites saw the approach. Outside it counts as a fine
   fix. The pending fix's class is read from its rows at its time, a fine one preferred (`pending_class`).
+- **Rule 2: a link fix confirms a GPS-started arrival** (design 159 D10, D11, `docs/design/159-zone-detection-without-google.md`).
+  A fix whose `fix_check` is `link` (`Fix.link`) that `fix_side` leaves unsure, with its **centre** inside (`d <= r`)
+  of a zone that has an unblocked confirmed router (`State.confirmed_wifi`, `evaluate_stored` reads `zone_networks`),
+  confirms a pending inside started by a GPS-backed fix (`State.pending_gps`) from `CONFIRM_GAP` to
+  `WIFI_CONFIRM_WITHIN` after it - the crossing at the pending fix's time. It never starts, drops or seeds anything; a
+  sure link fix stays a fine fix. GPS-backed (`zones::gps_start`): provider `gps`, or `fix_check = 'gnss'` (the owner's
+  Q2, 2026-12-14); `fused`, a GLA `network` fix and a `link` fix never. From storage `pending_gps` is true only when
+  every fine row at the pending time qualifies (`zones::pending_gps`; none - retention - false). Neither is a column.
+  The phone mirrors the whole rule (`ZoneMirror`, `zones-and-power.md`) to send the fix the rule would act on.
 - **"Here now"**: `FINE_ONLY` leaves out the Wi-Fi alone with the cell providers, so neither it nor its still re-send
   keeps "Here now" fresh.
 - **Locate**: the fix row and the popup say "Wi-Fi estimate" / "Wi-Fi-anslag" (`locate.fix.wifi_estimate`) in place of
