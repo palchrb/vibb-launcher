@@ -1,6 +1,7 @@
 package com.kidslauncher.mdm.shortcuts
 
 import com.kidslauncher.mdm.assistant.AirplaneRowState
+import com.kidslauncher.mdm.server.AutoRotateRow
 import com.kidslauncher.mdm.server.KidMobileRow
 import com.kidslauncher.mdm.server.QuickControlFeature
 import com.kidslauncher.mdm.server.ServerJson
@@ -41,7 +42,7 @@ class ShortcutsTest {
         mobile = KidMobileRow.ON,
         ask = AskPart.Action,
         music = ShortcutMusic(session = true, playing = false, usable = true),
-        rotate = com.kidslauncher.mdm.server.AutoRotateRow(on = false, writable = true),
+        rotate = AutoRotateRow(on = false, writable = true),
     )
 
     private fun keys(panel: ShortcutsPanel) = panel.items.map { it.key.wire }
@@ -154,8 +155,8 @@ class ShortcutsTest {
         assertEquals(ShortcutItem(ShortcutKey.MUSIC, on = true), item(ShortcutKey.MUSIC, all.copy(music = ShortcutMusic(true, true, true))))
         // Roter skjermen (design 157): bit 256, dimmed without the app-op, last in the defaults.
         assertNull(item(ShortcutKey.ROTATE, all, mask and 256L.inv()))
-        assertEquals(ShortcutItem(ShortcutKey.ROTATE, on = true), item(ShortcutKey.ROTATE, all.copy(rotate = com.kidslauncher.mdm.server.AutoRotateRow(true, true))))
-        assertEquals(ShortcutItem(ShortcutKey.ROTATE, usable = false), item(ShortcutKey.ROTATE, all.copy(rotate = com.kidslauncher.mdm.server.AutoRotateRow(false, false))))
+        assertEquals(ShortcutItem(ShortcutKey.ROTATE, on = true), item(ShortcutKey.ROTATE, all.copy(rotate = AutoRotateRow(true, true))))
+        assertEquals(ShortcutItem(ShortcutKey.ROTATE, usable = false), item(ShortcutKey.ROTATE, all.copy(rotate = AutoRotateRow(false, false))))
         assertEquals(ShortcutKey.ROTATE, SHORTCUT_DEFAULTS.last())
         assertFalse(ShortcutKey.ROTATE in shortcutCandidates(mask and 256L.inv(), all))
     }

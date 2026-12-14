@@ -595,7 +595,9 @@
                         android:textSize="13sp" />
                 </LinearLayout>
 
-                <View style="@style/KidDivider" />
+                <View
+                    android:id="@+id/kid_settings_touch_divider"
+                    style="@style/KidDivider" />
             </LinearLayout>
 
             <!-- Design 157 §3.1: "Roter skjermen", Android's auto-rotate for the whole phone, with bit 256; without the
@@ -612,7 +614,9 @@
                     style="@style/KidSwitchRow"
                     android:text="@string/kid_settings_rotate" />
 
-                <View style="@style/KidDivider" />
+                <View
+                    android:id="@+id/kid_settings_rotate_divider"
+                    style="@style/KidDivider" />
             </LinearLayout>
 
             <LinearLayout

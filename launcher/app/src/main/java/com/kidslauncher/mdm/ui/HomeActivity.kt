@@ -4,6 +4,7 @@ import android.app.ActivityManager
 import android.app.Dialog
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.content.SharedPreferences
 import android.database.ContentObserver
 import android.os.Build
@@ -23,6 +24,7 @@ import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.view.doOnNextLayout
 import androidx.activity.OnBackPressedCallback
 import androidx.lifecycle.Observer
 import androidx.lifecycle.lifecycleScope
@@ -862,12 +864,15 @@ class HomeActivity : UIObjectActivity() {
         renderGrid()
     }
 
-    /** Design 157: with "Alltid stående" off Home turns in place (`configChanges`), so the grid is sized again for the
-     * new width - before, a turned Home kept the tiles of the width it was drawn at. */
-    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+    /** Design 157: with "Alltid stående" off Home turns in place (`configChanges`), so what is sized from the width - the
+     * grid and the contacts row - is laid out again for the new one (before, a turned Home kept the old sizes). The
+     * contacts row once more after the next layout, when the root has its new width (`contactsContentPx`). */
+    override fun onConfigurationChanged(newConfig: Configuration) {
         val oldWidth = gridWidthDp
         super.onConfigurationChanged(newConfig)
-        if (newConfig.screenWidthDp != oldWidth) refreshApps()
+        if (newConfig.screenWidthDp == oldWidth) return
+        render()
+        binding.root.doOnNextLayout { if (contentShown) renderCallParts() }
     }
 
     /** The width the grid was last sized for ([refreshApps]). */

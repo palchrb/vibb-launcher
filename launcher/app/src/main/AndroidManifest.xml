@@ -150,7 +150,7 @@
         <activity
             android:name=".ui.HomeActivity"
             android:clearTaskOnLaunch="true"
-            android:configChanges="orientation|screenSize|uiMode"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode"
             android:excludeFromRecents="true"
             android:exported="true"
             android:launchMode="singleTask"

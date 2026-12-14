@@ -21,7 +21,7 @@ class AutoRotateTest {
     @Test
     fun `only QuickControls' setAutoRotate writes the rotation keys, the user rotation first`() {
         val root = listOf("src/main/java", "app/src/main/java").map(::File).first { it.exists() }
-        for (file in root.walk().filter { it.isFile && it.name.endsWith(".kt") && it.name != "QuickControls.kt" }) {
+        for (file in root.walk().filter { it.isFile && (it.name.endsWith(".kt") || it.name.endsWith(".java")) && it.name != "QuickControls.kt" }) {
             val text = code(file)
             for (key in listOf("ACCELEROMETER_ROTATION", "USER_ROTATION")) assertFalse("${file.name}: $key", text.contains(key))
         }

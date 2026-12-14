@@ -300,7 +300,7 @@ touch and picks sections), `docs/notes/server/pwa.md` (Advanced), `docs/notes/se
 - **E1 - default upright.** Enrolled, kiosk on, both switches on: rotate the emulator - Home stays upright;
   Innstillinger, Meldinger, Telefonbok and an allowed app turn. A received picture turns.
 - **E2 - live.** With Home in front turned sideways, the PWA's switch off: Home turns within a sync, no restart, its
-  tiles sized for the wide screen; on again: Home upright at once. A one-pixel window (Lysstyrke's sheet) over a
+  tiles sized for the wide screen; on again: Home upright at once, and the contacts row re-fits after turning back. A one-pixel window (Lysstyrke's sheet) over a
   sideways app doesn't turn it.
 - **E3 - the kid's switch.** Off: `settings get system accelerometer_rotation` = 0 and `user_rotation` = 0, other apps
   upright; on: 1. `adb shell settings put system accelerometer_rotation 1` while Kid Settings is shown: the switch
@@ -375,7 +375,9 @@ The questions as asked:
   Settings already ran turned; the setup QR scanner locks its own orientation (`setOrientationLocked(true)`); the
   time-rule screen's clock already handles landscape (`LockClockFace`). One gap found: Home turns in place
   (`configChanges`) but sized its grid only at render, so a turned Home kept portrait-sized tiles - with the switch off
-  this is now a parent's choice, so `onConfigurationChanged` sizes the grid again (E2 checks it).
+  this is now a parent's choice, so `onConfigurationChanged` lays Home out again on a width change - the grid, and the
+  contacts row once more after the next layout, when the root has its new width (code QA M1; E2 checks it). Home's
+  `configChanges` also takes `smallestScreenSize|screenLayout` (code QA L1).
 - **Rev 2's `configChanges` for `LockActivity`/`LegalInfoActivity` (QA L6) dropped**: it was for the switch off over
   screens the switch no longer covers; they turn and recreate as before.
 - **§3.1's place**: the row sits right before Lysstyrke, not after (Lysstyrke is the card's last row; the shared line

@@ -38,6 +38,6 @@ class HomeOrientationTest {
         }
         val home = activities.getValue(".ui.HomeActivity")
         assertEquals("", home.getAttributeNS(ns, "screenOrientation"))
-        assertTrue(home.getAttributeNS(ns, "configChanges").split('|').containsAll(listOf("orientation", "screenSize")))
+        assertTrue(home.getAttributeNS(ns, "configChanges").split('|').containsAll(listOf("orientation", "screenSize", "smallestScreenSize", "screenLayout")))
     }
 }

@@ -47,7 +47,7 @@ Moved from launcher/CLAUDE.md on 2026-11-01.
 - **Home upright** (`launcher_ui.home_portrait`, Advanced › Startskjerm › "Alltid stående", default on): only
   `HomeActivity` asks for `SCREEN_ORIENTATION_NOSENSOR` (pure `ui/HomeOrientation.kt`, `HomeOrientationTest`; no
   accepted policy, a corrupt cache or a missing key = upright), at create, start and on every cached policy, and turns
-  in place (`configChanges`; the grid is sized again in `onConfigurationChanged`). Every other screen follows the kid's
+  in place (`configChanges`; the grid and the contacts row are sized again in `onConfigurationChanged`). Every other screen follows the kid's
   switch - Meldinger's picture included - except four outside `UIObject` that are `nosensor` in the manifest always:
   `InCallActivity`, `BootCoverActivity`, `PortalWindowActivity`, `PlayLinkBlockedActivity` (`PinLockActivity` stays
   `portrait` until phase D). The parent-only "Roter skjermen" in the PIN-gated Settings (`display.rotate_screen`) is gone;

@@ -114,7 +114,8 @@ class KidSettingsActivity : UIObjectActivity() {
      * ends and the row is read again (qa-r9-revision-check N2). */
     private var touchWrites = 0
 
-    /** Design 157 D3: which "Modify system settings" rows show read-only now - the card's one line shows for any. */
+    /** Design 157 D3: which "Modify system settings" rows show read-only now (false while hidden) - the card's one line
+     * shows for any ([renderWriteReadOnly]). */
     private var touchReadOnly = false
     private var picksReadOnly = false
     private var rotateReadOnly = false
@@ -213,7 +214,11 @@ class KidSettingsActivity : UIObjectActivity() {
     /** Design 157 D4: Android's auto-rotate changed underneath (its tile in a pause, adb) - the row again. */
     private val rotateObserver = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
-            if (rotateWrites == 0) section?.let { renderControls(it) }
+            if (rotateWrites > 0) return
+            val rows = section as? ControlsSection.Rows ?: return
+            // Only its own row and the card's shared line: nothing else reads auto-rotate.
+            renderRotate(rows.rotate)
+            renderWriteReadOnly()
         }
     }
 
@@ -487,9 +492,7 @@ class KidSettingsActivity : UIObjectActivity() {
         val picksShown = renderPicks(rows?.sound == true)
         val touchShown = renderTouch(rows?.touch == true)
         val rotateShown = renderRotate(rows?.rotate == true)
-        // Design 157 D3: one "can't be changed" line for the card, whichever of its app-op rows is read-only.
-        binding.kidSettingsWriteReadOnly.visibility =
-            if ((touchShown && touchReadOnly) || (picksShown && picksReadOnly) || (rotateShown && rotateReadOnly)) View.VISIBLE else View.GONE
+        renderWriteReadOnly()
         // Mask 0: no card and no heading - there is simply nothing to show.
         val mobileShown = renderMobile(rows?.mobileData == true)
         val airplaneShown = renderAirplane(rows)
@@ -528,6 +531,16 @@ class KidSettingsActivity : UIObjectActivity() {
         if (rows?.brightness == true) {
             binding.kidSettingsBrightnessSeekbar.progress = QuickControls.currentBrightness(this)
         }
+        // The touch and rotate rows' dividers only between rows: none at the card's foot when nothing follows them.
+        val brightness = rows?.brightness == true
+        binding.kidSettingsRotateDivider.visibility = if (brightness) View.VISIBLE else View.GONE
+        binding.kidSettingsTouchDivider.visibility = if (brightness || rotateShown) View.VISIBLE else View.GONE
+    }
+
+    /** Design 157 D3: the card's one "can't be changed" line, shown while any of its app-op rows shows read-only. */
+    private fun renderWriteReadOnly() {
+        binding.kidSettingsWriteReadOnly.visibility =
+            if (touchReadOnly || picksReadOnly || rotateReadOnly) View.VISIBLE else View.GONE
     }
 
     /** Design 98 §4.1: the Flymodus row ([airplaneRow]) - the full row with bit 64 and the role, Off-only whenever
@@ -636,6 +649,7 @@ class KidSettingsActivity : UIObjectActivity() {
      */
     private fun renderTouch(wanted: Boolean): Boolean {
         binding.kidSettingsTouchRow.visibility = if (wanted) View.VISIBLE else View.GONE
+        if (!wanted) touchReadOnly = false
         if (!wanted || touchWrites > 0) return wanted
         val state = QuickControls.touchState(this)
         if (state != lastTouchLogged) {
@@ -659,6 +673,7 @@ class KidSettingsActivity : UIObjectActivity() {
      * card's line. While a tap's write runs it keeps what was tapped; after it the row is read back. */
     private fun renderRotate(wanted: Boolean): Boolean {
         binding.kidSettingsRotateRow.visibility = if (wanted) View.VISIBLE else View.GONE
+        if (!wanted) rotateReadOnly = false
         if (!wanted || rotateWrites > 0) return wanted
         val state = QuickControls.autoRotateState(this)
         val switch = binding.kidSettingsRotateSwitch
@@ -691,6 +706,7 @@ class KidSettingsActivity : UIObjectActivity() {
     private fun renderPicks(wanted: Boolean): Boolean {
         val state = soundPicksState(wanted, KidSounds.canWrite(this))
         binding.kidSettingsPicksRow.visibility = if (state != null) View.VISIBLE else View.GONE
+        picksReadOnly = state?.writable == false
         if (state == null) return false
         for ((row, kind) in pickRows()) {
             row.isEnabled = state.writable
@@ -707,7 +723,6 @@ class KidSettingsActivity : UIObjectActivity() {
             row.contentDescription = listOf(getString(KidSoundPickerActivity.titleFor(kind)), value)
                 .filter { it.isNotEmpty() }.joinToString(", ")
         }
-        picksReadOnly = !state.writable
         return true
     }
 

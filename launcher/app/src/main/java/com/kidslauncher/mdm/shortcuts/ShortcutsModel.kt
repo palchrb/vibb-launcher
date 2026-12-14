@@ -1,6 +1,7 @@
 package com.kidslauncher.mdm.shortcuts
 
 import com.kidslauncher.mdm.assistant.AirplaneRowState
+import com.kidslauncher.mdm.server.AutoRotateRow
 import com.kidslauncher.mdm.server.KidMobileRow
 import com.kidslauncher.mdm.server.QuickControlFeature
 import com.kidslauncher.mdm.timerules.AskPart
@@ -67,7 +68,7 @@ data class ShortcutsPlatform(
     val ask: AskPart = AskPart.None,
     val music: ShortcutMusic? = null,
     /** Design 157 §3.2: Android's auto-rotate and whether the app-op lets a tap change it - every phone has it. */
-    val rotate: com.kidslauncher.mdm.server.AutoRotateRow = com.kidslauncher.mdm.server.AutoRotateRow(on = false, writable = false),
+    val rotate: AutoRotateRow = AutoRotateRow(on = false, writable = false),
 )
 
 /**

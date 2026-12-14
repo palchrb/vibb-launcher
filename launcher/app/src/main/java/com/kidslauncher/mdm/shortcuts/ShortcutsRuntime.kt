@@ -12,6 +12,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.database.ContentObserver
 import android.media.AudioManager
 import android.net.wifi.WifiManager
 import android.os.Handler
@@ -40,6 +41,7 @@ import com.kidslauncher.mdm.timerules.AskPart
 import com.kidslauncher.mdm.timerules.TimeAsk
 import com.kidslauncher.mdm.timerules.TimeRulesRuntime
 import com.kidslauncher.mdm.torch.Torch
+import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
@@ -126,7 +128,7 @@ object ShortcutsRuntime {
         app.contentResolver.registerContentObserver(
             QuickControls.autoRotateUri,
             false,
-            object : android.database.ContentObserver(main) {
+            object : ContentObserver(main) {
                 override fun onChange(selfChange: Boolean) = requestRefresh()
             },
         )
@@ -411,7 +413,7 @@ object ShortcutsRuntime {
                 MusicSessions.playPause(app, reading.controller, reading.session, vibb = true)
             }
             // Design 157 §3.2: on the taps thread, so the wait is no one's; the observer refreshes the cell.
-            ShortcutKey.ROTATE -> kotlinx.coroutines.runBlocking { QuickControls.setAutoRotate(app, !item.on) }
+            ShortcutKey.ROTATE -> runBlocking { QuickControls.setAutoRotate(app, !item.on) }
         }
     }
 
