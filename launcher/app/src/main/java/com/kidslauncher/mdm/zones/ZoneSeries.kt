@@ -128,8 +128,8 @@ object ZoneSeries {
         val previous = LocateCommands.cachedQueued()
         val requestedAt = System.currentTimeMillis()
         val firesAtStart = MotionGate.snapshot(context).fires
-        // No fix (offline Wi-Fi/cell lookups often answer nothing): said in the log, so a trip can be read back.
         val location = LocateCommands.seriesFix(context) ?: run {
+            // Said in the log, so a trip can be read back (Google's network location off answers nothing).
             Log.i(LOG_TAG, "Series check: no fix")
             return
         }
