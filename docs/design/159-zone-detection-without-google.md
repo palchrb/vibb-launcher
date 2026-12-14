@@ -1,7 +1,8 @@
 # Design 159: Zone detection without Google's network location
 
-Status: design note, **revision 2**, 2026-12-14, on branch `design-159` (from `main` 02096124b). Revision 1:
-f2d9e69aa. Revision 2 takes the design QA of rev 1 (1H 4M 10L, all taken; §11). PLAN's inbox item "The moving series
+Status: design note, **revision 3**, 2026-12-14, on branch `design-159` (from `main` 02096124b). Revision 1:
+f2d9e69aa. Revision 2 (c116f8ba9, §5 corrected in e02b49504) took the design QA of rev 1 (1H 4M 10L, all taken; §11).
+Revision 3 takes the design QA of rev 2 (0H 2M 9L, all taken; §12): the phone runs the server's own rule. PLAN's inbox item "The moving series
 checks without Google's network location", approved by the owner 2026-12-14 ("Ja den må vi legge inn ja, jeg trodde
 det var slik det funket allerede"; for the server rule, after the spoofing question: "ok, do it"; for the round: "Da
 legger du inn alle fiksene på location da som vi har diskutert").
@@ -22,15 +23,17 @@ Buildable, no wire change, no migration, no contract or policy change. Four part
      it.
    - Budget and timing are today's. The wake lock grows to 75 s, the attempt is bounded at 70 s.
    - With the `network` provider on, the fix source is today's.
-2. **Launcher: a check sends a fix only when it can still finish a crossing the server may be waiting on.** A small
-   per-zone record of the sure fixes already sent lets a check send a fix the server can use. Today such a fix waits
-   for the heartbeat when the reported fix was unsure. It is sent at most once per zone per series (`NEWS`, D6).
+2. **Launcher: a check sends a fix when the server's own rule would act on it.** The phone keeps a mirror of the
+   server's rule state per zone (`ZoneMirror`, a pure Kotlin port of `zones::step`), fed by every fix it sends.
+   A check's fix that the mirror says would start or confirm a pending side is sent (`NEWS`, D6), at most once per
+   zone per series. Today such a fix waits for the heartbeat when the reported fix was unsure.
 3. **Launcher: a check's "on the move" is measured from the last fresh fix**, not only from the reported fix (D8).
    Mid-ride the gate stays `MOVED`.
 4. **Server: a fix confirmed by the zone's own router can confirm an arrival that GPS started** (design 131's
    Wi-Fi-alone rule, extended). Such a fix (`fix_check = link`) whose centre lies inside a zone with a confirmed
    network counts as inside **that** zone whatever its accuracy, but only to confirm a pending inside that a `gps` fix
-   started 1-10 min (`CONFIRM_GAP`..`WIFI_CONFIRM_WITHIN`) earlier. It never starts an arrival and never drops a
+   started 1-10 min (`CONFIRM_GAP`..`WIFI_CONFIRM_WITHIN`) earlier (whether a `gnss`-checked Wi-Fi start counts as GPS
+   is Q2). It never starts an arrival and never drops a
    pending outside. The stored fix doesn't name its zone, so the zone is worked out on the server (D11).
 
 The "Series check: no fix" line is already on `main` (1165d8780, 3c8954ae5) and stays for the fused path.
@@ -39,7 +42,7 @@ The missing "left" push (§5): the deliveries show the push service took it at 1
 push. It was almost certainly delivered, but late: the fixes waited offline until the phone was home again. The cause
 is the late intake, not the push path.
 
-Size: launcher **M-** (rev 1: S-M; the record and the slot), server **S**. Emulator rows on 14 and 16 (§8).
+Size: launcher **M-** (rev 1: S-M; the mirror and the slot), server **S**. Emulator rows on 14 and 16 (§8).
 
 ## 1. What the code and the ride say
 
@@ -86,16 +89,20 @@ Size: launcher **M-** (rev 1: S-M; the record and the slot), server **S**. Emula
 
 ### The launcher: the fix
 
-- **D1 - The source by provider.** At each check `ZoneSeries.check` reads `WifiPlaces.networkOff(lm)`:
+- **D1 - The source by provider.** At each check `ZoneSeries.check` first reads `QuickControls.isLocationEnabled`.
+  With Location off, `networkOff()` is true too, so the check stops there with `Series check: no fix places` (L-7).
+  Otherwise it reads `WifiPlaces.networkOff(lm)`:
   - **on:** `LocateCommands.seriesFix`, today's source, with its "Series check: no fix" line;
-  - **off:** the places attempt (D2). The fused fix is no longer asked at all.
+  - **off:** the places attempt (D2), unless the heartbeat is due within 2 min (D3a). The fused fix is no longer
+    asked at all.
 
   `seriesTriggerOnly` and design 145 D9b's branch go: with the network off no `fused` fix reaches the series any more
   (the provider flips only with the GLA setting). The tail after the fix (D4, D6, D8) is one for both sources. Every
   other caller is unchanged: the fences, the crossing's two fixes, the heartbeat, `locate`, the passive feed and the
   teaching fix (but D3's slot).
-- **D2 - The attempt.** `WifiPlaces.attempt(context, lm, AttemptPath.HEARTBEAT, ask, accept = ZoneWatch::accept,
-  slot = TRY)`, inside `withTimeoutOrNull(SERIES_ATTEMPT_MS = 70 s)` (a timeout is "no fix"). This is the path the
+- **D2 - The attempt.** `WifiPlaces.attempt(context, lm, AttemptPath.HEARTBEAT, ask, accept = ZoneWatch::accept)`,
+  inside the slot (D3: `ZoneSeries` takes it, so "busy" and "no fix" are told apart) and inside
+  `withTimeoutOrNull(SERIES_ATTEMPT_MS = 70 s)` (a timeout is "no fix"). This is the path the
   heartbeat and a crossing's first fix use, so `attemptPlan` picks the plan with no change:
   - **TOGETHER** (scan and GPS together, the better kept by 145/146's keep) while `MOVED`, with no sensor, or with the
     daily refresh due;
@@ -109,22 +116,30 @@ Size: launcher **M-** (rev 1: S-M; the record and the slot), server **S**. Emula
   as the sync builds them; `vouched = null` and `stillVouch = null` (a series check never renews a still vouch; an
   Apple fix while `STILL` is withheld, as with no vouch today); `heartbeat = false`, `mayWithhold = false` (no second
   scan, never withheld - design 134 is the heartbeat's); `stillCeilingPassed = false`. After the attempt:
-  `TrustedClock.readGnss`, and `saveLastActiveFetchAt` as `seriesFix` does. No permission grant and no Location
+  `TrustedClock.readGnss`, and the fetch stamp as `seriesFix` does, through a `LocateCommands` helper
+  (`stampSeriesFetch`) so `TrustedClockScanTest.knownReads` keeps its one `saveLastActiveFetchAt` site per caller
+  (L-9). No permission grant and no Location
   switch, as today: the fences' registration granted them, and with Location off there is nothing to check.
-- **D3 - One places slot** (M2). A small `PlacesSlot` (its own file, no Android imports, over a kotlinx `Mutex`) guards
-  every own scan-and-GPS run:
-  - **the sync's attempt** `enter()`s: it waits for a running series attempt or teaching fix (at most their bound:
-    ~40 s, 70 s by the timeout). A parent's `locate` may wait that much longer, rarely.
-  - **the series' attempt** `tryEnter()`s: if the slot is held, the check logs `Series check: busy` and does nothing
-    more. It still counts against the budget (spent in `onAlarm`, as today). The running attempt's fix is reported by
-    the sync or kept by the teaching fix, and its GPS feeds the fence.
-  - **the teaching fix** `tryEnter()`s before `open()`. This replaces the racy `ownTeaching.get() > 0` check;
-    `ownTeaching` stays for the passive feed's "ours" test.
-
-  `exit()` is in a `finally`.
+- **D3 - One places slot** (M2, L-5). A small `PlacesSlot` (its own file, no Android imports, over a kotlinx `Mutex`)
+  guards every own scan-and-GPS run. Its API is two calls, each with its own `try`/`finally`, so no caller holds the
+  lock by hand:
+  - `withSlot { }` (over `withLock`): **the sync's attempt**, bounded by `withTimeoutOrNull(75 s)`. It waits for a
+    running series attempt or teaching fix (~40 s, 70 s by their timeout). On the timeout there is no attempt: the
+    sync takes today's last-known path and logs `WifiPlaces: slot wait timed out`. A parent's `locate` may wait that
+    much longer, rarely.
+  - `tryWithSlot { }` (over `tryLock`, `null` when held): **the series' attempt**, taken in `ZoneSeries`. Busy logs
+    `Series check: busy` and does nothing more. It still counts against the budget (spent in `onAlarm`, as today).
+    The running attempt's fix is reported by the sync or kept by the teaching fix, and its GPS feeds the fence.
+  - **the teaching fix** also uses `tryWithSlot`, before `open()`. This replaces the racy `ownTeaching.get() > 0`
+    check; `ownTeaching` stays for the passive feed's "ours" test.
+- **D3a - No series attempt just before the heartbeat** (L-6). A heartbeat `FIX` while `MOVED` whose scan is
+  refused by the throttle, with no GPS fix, is **withheld** (`StillPlan.kt:118-123`). A series scan just before it
+  spends that budget. So the places path skips a check when the heartbeat is due within 2 min (`lastBeatMs` + the
+  served interval - now ≤ 120 s), logging `Series check: heartbeat due`. The heartbeat fixes in its place. Chosen over
+  "no withhold on a refusal within 2 min of our own scan", which would change design 134's rule.
 - **D4 - What becomes of the fix: today's tail, with freshness from the attempt.**
   - `fresh = freshOwnFix(location.time, requestedAt) && !ask.notFresh && !ask.renewed`, as the sync's
-    (`MdmSyncWorker.kt:1072`). An unchecked Wi-Fi fix, a 2-min fallback, a cell fix or a renewal is not fresh.
+    (`MdmSyncWorker.kt:1075`). An unchecked Wi-Fi fix, a 2-min fallback, a cell fix or a renewal is not fresh.
   - **KEEP:** `keepFix` only when fresh, so the kept slot never holds a cell or unchecked fix for a `KEPT` beat to
     report past its own rules. When fresh, as today: `stampFreshFix`, `MotionGate.afterTry` and
     `MotionGate.afterFreshFix` (moving by D8); plus **`WifiPlaces.afterFreshFix(context, ask, fix, moving)`**, as the
@@ -135,7 +150,8 @@ Size: launcher **M-** (rev 1: S-M; the record and the slot), server **S**. Emula
     `promoteKept`, `enqueue`, `SyncRunner.request("zone_check")`, `armConfirm` (the PRECISE confirm in 2 min, the
     CONFIRM path `GPS_FIRST`). Any fix the attempt returned may be sent: the attempt already decided it is reportable
     (cell rules, the router's veto, the jump gate).
-  - **NEWS:** D6.
+  - **NEWS:** first KEEP's fresh bookkeeping when the fix is fresh (`keepFix`, `stampFreshFix`, `afterTry`,
+    `MotionGate.afterFreshFix`, `WifiPlaces.afterFreshFix`; L-4), then D6's send.
 
   Offline the report fails and the fix waits in the queue (`extra_locations`, at most 20) as today.
 - **D5 - Cost, budget, timing** (L6).
@@ -155,42 +171,47 @@ Size: launcher **M-** (rev 1: S-M; the record and the slot), server **S**. Emula
 
 ### The launcher: what is worth sending
 
-- **D6 - NEWS: a fix that can finish a crossing the server may be waiting on** (H1, M1). Replaces rev 1's
-  unsure-to-sure rule, which could send at every check.
-  - **The record** (`SentSides`, pure in `ZonePlan.kt`; CE prefs `zone_watch` `sent_sides_v1`; per zone, keyed by its
-    fingerprint - id, centre, radius - as the fences; a zone gone or changed drops its entry; cleared by `release`/
-    `forget`). It holds:
-    - `side`: the last sure side sent;
-    - `since`: the first fix of that side's run;
-    - `paired`: a sure fix on that side ≥ `CONFIRM_GAP` (60 s) after `since` was sent;
-    - `gpsInsideAt`: the newest `gps` fix surely inside sent;
-    - `atMs`: the newest fix fed.
+- **D6 - NEWS: a fix the server's own rule would act on** (rev 1's H1/M1, rev 2's M-A). Rev 2's hand-made record
+  diverged from the server's rule (a link fix measured from the newest GPS fix and able to start a run; the coarse
+  gap, the Wi-Fi-alone confirm and a dropped pending missing). Rev 3 runs the server's rule itself.
+  - **The mirror** (`ZoneMirror`, pure in `zones/ZoneMirror.kt`): a Kotlin port of `zones::step`, line for line:
+    - the state per zone: `side`, `pending` (side, time, class `Coarse|WifiAlone|Fine`, `gps` - D10), the cursor
+      (time);
+    - the class by `FixClass.of(provider, check)` as the server's;
+    - `sureSide`/`coarse_side` (already ported, `sureSide` and the coarse branch);
+    - the Wi-Fi-alone confirm (design 131), the coarse 10-min gap, a sure fix on the zone's side dropping the pending
+      side, D11's link confirm, with `confirmed_wifi` = the policy zone carries `networks` (the policy serves only
+      unblocked rows);
+    - the first side silent.
 
-    It is fed by every fix a report carries (location and extras, in time order, newer than `atMs`) in
-    `ZoneWatch.afterReport`, taken or not: a fix not taken waits in the queue and the server judges it later.
-  - **The side a fix gives the record and NEWS** (`sentSide`):
-    - a coarse fix: none (its pair needs 10 min and it is never inside; today's SIDE_CHANGED handles a far one);
-    - an unchecked Wi-Fi fix: outside when surely outside, else none;
-    - a `link`-checked Wi-Fi fix unsure for a zone whose policy entry carries `networks`, centre inside: **inside only
-      when `gpsInsideAt` lies 1-10 min before it** (the server's D11 exactly), else none;
-    - everything else: `sureSide`.
+    Kept in CE prefs `zone_watch` `zone_mirror_v1`, per zone keyed by its fingerprint (id, centre, radius) as the
+    fences; a zone gone or changed drops its entry, as the server's `start_over` forgets.
+  - **The clock edges** (L-3). The server stores `received − age_ms` (`models.rs:2109-2111`), so its times can
+    differ from the phone's by the report's travel. The mirror is pessimistic: a pair needs ≥ **70 s** (the server's
+    60 + 10), the Wi-Fi-alone and link windows are **[70 s, 9 min 50 s]**, the coarse gap 10 min 10 s. A fix the
+    server might count but the mirror doesn't leaves the mirror pending, so a later fix is still NEWS. An extra NEWS
+    is the safe side; a missed one is the late arrival this design fixes.
+  - **Fed by every fix a report carries** (location and extras, in time order) in `ZoneWatch.afterReport`, taken or
+    not: a fix not taken waits in the queue and the server judges it later. The cursor skips what is not newer, as
+    the server's.
+  - **Cleared** (L-1) wherever a non-empty queue is: `ZoneWatch.clearQueue` (Location Off and no zones,
+    `MdmSyncWorker.kt:378`), `queueAfterReport`'s `locationOff` branch, `clearCachedFix`, `release` and `forget`. An
+    empty mirror reads every fix, like the server's unknown side. The queue's overflow (`takeLast(20)`) is left as it
+    is: the mirror then holds a fix the server never gets, and the worst case is one missed NEWS.
+  - **NEWS** when the check's fix is not SIDE_CHANGED, is newer than the mirror's cursor (L-2), and, for a zone not
+    in the series' `newsSent`, `step` on a copy of that zone's mirror would:
+    - **start** a pending side (`pair=start`; `armConfirm` follows), or
+    - **confirm** one (`pair=second`; no confirm needed).
 
-    The record moves as the server would: a new side starts a run (`since`, `paired = false`); the same side ≥ 60 s
-    after `since` sets `paired`.
-  - **NEWS** when the check's fix is not SIDE_CHANGED and, for a zone not in the series' `newsSent`, `s =
-    sentSide(fix)` is set and either:
-    - `s != record.side` (it would start a pending: `armConfirm` follows), or
-    - `s == record.side && !paired && fix.timeMs - since >= 60 s` (it would be the second: no confirm).
-
-    The tail is SIDE_CHANGED's without `markMoved` (no side changed on the phone's knowledge), with `armConfirm` only
-    in the first case. The zone goes into `CheckSeries.newsSent` (memory, with the series).
-  - **The bound:** one NEWS per zone per series, and after it the record says paired or the confirm is on its way. So
-    at most one extra report and one confirm (a GPS fix of ≤ 23 s) per zone per series, against none today. A confirm
-    that comes back unsure gives no second NEWS in that series.
+    A fix that would only drop a pending side, or change nothing, is not NEWS. The tail is SIDE_CHANGED's without
+    `markMoved`. The zone goes into `CheckSeries.newsSent` (memory, with the series); the mirror itself moves only when
+    the report carries the fix.
+  - **The bound:** one NEWS per zone per series, and after it the mirror is confirmed or the confirm is on its way. So
+    at most one extra report and one confirm (a GPS fix of ≤ 23 s) per zone per series, against none today.
   - **Both providers** (Q1): the rule doesn't look at the source.
 - **D7 - Logs** (`ZoneWatch`, no coordinates): `Series check: <verdict> places=<provider> fresh=yes|no` (verdict
   `KEEP|SIDE_CHANGED|NEWS`, `NEWS` with `pair=start|second`), `Series check: no fix places`, `Series check: busy`,
-  `Series check: timeout`. The attempt logs its own lines under `WifiPlaces` as for the heartbeat.
+  `Series check: heartbeat due`, `Series check: timeout`; `WifiPlaces: slot wait timed out`. The attempt logs its own lines under `WifiPlaces` as for the heartbeat.
 - **D8 - On the move, from the last fresh fix** (M4). Today `lastFresh` is the reported fix only while it is the last
   fresh one. Once a series fix is stamped fresh it isn't, so `lastFresh` is `null`, and `fixMoving` says "not moving"
   for every fix without a speed (any Wi-Fi or Apple fix). The gate then turned `STILL` mid-ride, later checks went
@@ -208,14 +229,20 @@ Size: launcher **M-** (rev 1: S-M; the record and the slot), server **S**. Emula
 
 ### The server
 
-- **D10 - The start guard is GPS** (L1). `State.pending_gps` (not a column, reset with `pending_class`) is true when
-  the pending side's fix was a `gps` fix:
-  - in the run, from the fix (`Fix.gps`: provider `gps`);
-  - from storage, when some row at the pending time (the rows `evaluate_stored` already reads,
-    `zones.rs:1013-1022`) has provider `gps`.
+- **D10 - The start guard is GPS** (L1, L-8, Q2). `State.pending_gps` (not a column, reset with `pending_class`)
+  says the pending side was started by a GPS-backed fix. One predicate, `zones::gps_start(provider, check)`, decides
+  what counts; the phone's mirror has its twin `gpsStart`. The owner's answer to Q2 picks its body:
+  - **Q2 yes (recommended):** provider `gps`, **or** `fix_check = 'gnss'` (a Wi-Fi fix that a `gps` fix of ≤ 50 m
+    within 2 min agreed with, `wifi-places.md` "The check");
+  - **Q2 no:** provider `gps` only.
 
-  No row (retention), or no `gps` row, is false, so rule 2 doesn't apply (safe, L4). `fused`, a GLA `network` fix
-  and a `gnss`-checked Wi-Fi fix don't count: the owner's condition was a GPS start.
+  It is read two ways:
+  - in the run, from the fix (`Fix.gps_start`, set in `fix_of_row` by the predicate);
+  - from storage, true only when **every** fine row at the pending time qualifies (L-8). Those rows are the ones
+    `evaluate_stored` already reads (`zones.rs:1013-1022`).
+
+  No fine row (retention) is false, so rule 2 doesn't apply (safe, L4). `fused` and a GLA `network` fix never count;
+  a `link`-checked fix never does.
 - **D11 - Rule 2: a link fix confirms a GPS-started arrival.** In `zones::step`, before `fix_side`'s unsure return,
   the rule applies when all of these hold:
   - `Fix.link` (`fix_check = 'link'`, read in `fix_of_row`);
@@ -224,7 +251,7 @@ Size: launcher **M-** (rev 1: S-M; the record and the slot), server **S**. Emula
   - the zone has at least one unblocked confirmed network (`State.confirmed_wifi`, not a column: `evaluate_stored`
     reads `SELECT DISTINCT zone_id FROM zone_networks WHERE blocked_at IS NULL` for the phone's links).
 
-  When they hold, the fix may only **confirm**: a pending inside with `pending_gps`, `state.side != Inside`, and
+  When they hold, the fix may only **confirm**: a pending inside with `pending_gps` (D10), `state.side != Inside`, and
   `CONFIRM_GAP <= fix.at - since <= WIFI_CONFIRM_WITHIN` → the crossing at the pending fix's time. Otherwise nothing
   happens: it never starts a pending side, never drops one and never seeds. A sure link fix stays a fine fix, as today.
   - **The zone, without trusting the phone more:** the stored fix doesn't know its zone, and stays that way. A
@@ -232,7 +259,7 @@ Size: launcher **M-** (rev 1: S-M; the record and the slot), server **S**. Emula
     surely inside, so it is already a sure fine fix. So "a confirmed zone whose circle holds the centre" always
     includes the true zone.
   - **Overlapping zones (L3):** where two confirmed zones overlap at the centre, the rule can also confirm the other
-    one, but only an arrival GPS saw surely inside that zone 1-10 min earlier.
+    one, but only an arrival a GPS-backed fix (D10) saw surely inside that zone 1-10 min earlier.
   - **Router fixes placed at the zone's centre (L3)** (`RouterPlace.ZONE`, accuracy ≥ the radius, `ZoneLinks.kt:413-416`):
     accepted. The server could tell them only by coordinates equal to a centre, which is fragile. They are safe under
     the GPS guard, and the phone's continuity gate already requires the last known fix inside that zone.
@@ -252,9 +279,9 @@ Size: launcher **M-** (rev 1: S-M; the record and the slot), server **S**. Emula
 - **The second trip:** unchanged up to the return. At 14:17:31 UTC the link fix (±100, centre inside, Home has a
   confirmed network, 2 min after the `gps` 14:15:31 start) confirms by D11 at its intake at 14:17:41 UTC, and the
   push goes: 15:17:41 local instead of 15:47:46.
-- **Had the confirm been an unsure GPS fix:** the record says inside since 14:15:31, not paired. So the series'
-  check at ~15:18:30 (a link fix 1-10 min after a sent `gps` inside, or a sure GPS fix) is NEWS `pair=second`, sent,
-  and confirms.
+- **Had the confirm been an unsure GPS fix:** the mirror holds a pending inside from the `gps` 14:15:31. So the
+  series' check at ~15:18:30 (a link fix inside the [70 s, 9 min 50 s] window, or a sure GPS fix) would confirm it in
+  the mirror: NEWS `pair=second`, sent, and the server confirms.
 
 ## 4. Spoofing (the owner's condition)
 
@@ -266,12 +293,13 @@ Rule 2 trusts a link fix only to confirm. Faking one needs:
   with nothing else placed only a confirmation stands, and not when the router's own rows have moved;
 - **the cell veto passed** (`cellAway`);
 - **for the router-only fix, the continuity gate**: the last known fix inside the zone;
-- **on the server, a `gps` fix surely inside that zone 1-10 min before.** At that point the arrival is true: the
+- **on the server, a GPS-backed fix (D10) surely inside that zone 1-10 min before.** At that point the arrival is true: the
   event's time is the GPS fix's.
 
 The worst case is "arrived at Home 15:15" told a few minutes after the kid had walked on, which was true at 15:15.
 A spoofed router can't start an arrival through rule 2. It never starts a pending side, and the pending must be a
-`gps` fix's.
+GPS-backed fix's. Under Q2's "yes" that fix may be a Wi-Fi fix that a GPS fix of ≤ 50 m agreed with within 2 min:
+GPS still saw the place, and a spoofer would have to move the satellites too.
 
 ## 5. The missing "left" push (M3; the owner's delivery query, 2026-12-14)
 
@@ -305,7 +333,8 @@ departure's time ("left Home 15:08").
 - **The scan throttle (L9)** [aosp]: 4 `startScan` per 2 min at foreground-service importance on 14-17. A crossing's
   first fix, its confirm, the teaching fix, a series check and `gpsTry`'s re-scans can reach 5 within 2 min. A refused
   scan reads the cached results (`WifiPlaces.kt:597-632`). The cost is a teach lost or a fix that is not fresh, never
-  an error. D3's slot serializes the runs but doesn't spread their scans.
+  an error. D3's slot serializes the runs but doesn't spread their scans. The one place a refusal costs more is a
+  heartbeat `FIX` while `MOVED`, which is withheld (`StillPlan.kt:118-123`); D3a keeps the series' scans away from it.
 - **14:** `canScheduleExactAlarms` false falls back to `setAndAllowWhileIdle` (unchanged).
 - **15/16:** nothing new for these calls [assumed].
 - **17:** the BSSID read is design 125 L3 / 134 D25's callback, unchanged.
@@ -320,35 +349,49 @@ departure's time ("left Home 15:08").
 - `zones/ZoneSeries.kt`: D1's choice; the attempt call (D2) through the slot (D3) with its timeout; one tail (D4: the
   `fresh` rule, keep only when fresh on KEEP, `WifiPlaces.afterFreshFix`, the newer-than rule; NEWS's send);
   `fixMoving` from `previousFresh` (D8); `CHECK_WAKELOCK_MS` 75 s; D7's lines; the D9b branch goes.
-- `zones/ZonePlan.kt`: `SentSides` and `sentSide`/`sentAfter` (D6); `checkVerdict` gains NEWS (its SIDE_CHANGED rule
-  unchanged, plus the newer-than rule); `CheckSeries.newsSent`; `seriesTriggerOnly` goes; a pure
-  `seriesKeeps(verdict, fresh)` for D4.
-- `zones/ZoneWatch.kt`: the record's store, fed in `afterReport`, cleared in `release`/`forget`.
-- `places/PlacesSlot.kt` (new, GPL): `enter`/`tryEnter`/`exit` over a `Mutex`.
-- `places/WifiPlaces.kt`: `attempt(.., slot)` and the teaching fix through it.
+- `zones/ZoneMirror.kt` (new, GPL, pure): the port of `zones::step` (D6), `gpsStart` (D10).
+- `zones/ZonePlan.kt`: `checkVerdict` gains NEWS (its SIDE_CHANGED rule unchanged, plus the newer-than rule);
+  `CheckSeries.newsSent`; `seriesTriggerOnly` goes; a pure `seriesKeeps(verdict, fresh)` for D4; `heartbeatSoon` for
+  D3a.
+- `zones/ZoneWatch.kt`: the mirror's store, fed in `afterReport`, cleared in `clearQueue`, `release` and `forget`
+  (L-1); `queueAfterReport`'s `locationOff` branch and `LocateCommands.clearCachedFix` clear it too.
+- `places/PlacesSlot.kt` (new, GPL): `withSlot`/`tryWithSlot` over a `Mutex`.
+- `places/WifiPlaces.kt`: the sync's attempt in `withSlot` with its 75 s bound; the teaching fix in `tryWithSlot`.
+- `server/LocateCommands.kt`: `stampSeriesFetch` (L-9).
 - Tests:
-  - `ZonePlanTest`: `sentSide` (coarse none, unchecked inside none, link inside only 1-10 min after a sent `gps`
-    inside); `SentSides` fed in order (a run, paired at 60 s, a side change, an older fix skipped); NEWS (start with a
-    confirm, second without, once per zone per series, never when paired, never twice after an unsure confirm);
-    SIDE_CHANGED's newer-than rule; `seriesKeeps`; `fixMoving` from the last fresh fix for a speedless Wi-Fi fix.
-    The `seriesTriggerOnly` rows go. The glue scan's `ZoneSeries` rows (3c8954ae5) follow the one tail; add the slot's
-    `tryEnter`, the timeout and `afterFreshFix`.
-  - `PlacesSlotTest` (JVM, `runBlocking`; L8): a `tryEnter` while held is busy, `enter` waits for `exit`, `exit` in a
-    `finally` after a throw frees it.
+  - `ZoneMirrorTest`: the server's `zones::tests` rows for `step` mirrored one for one, with D11's rule-2 rows (§7's
+    server list) and the three rev 2 divergences as regressions:
+    - (a) a `link`-checked start, `gps` inside 30 s later, then a link fix 3 min after the start: not paired;
+    - (b) `gps`, `gps` 40 s later, link 10.5 min after the first: nothing;
+    - (c) `gps` inside, sure outside a minute later, link 3 min after that: no run started.
+
+    Plus the margins (a pair at 65 s is not confirmed in the mirror, at 70 s it is) and Q2's two bodies of
+    `gpsStart`.
+  - `ZonePlanTest`: NEWS (start with a confirm, second without, once per zone per series, never for a fix only
+    dropping a pending side, never at or before the cursor); SIDE_CHANGED's newer-than rule; `seriesKeeps`;
+    `heartbeatSoon`; `fixMoving` from the last fresh fix for a speedless Wi-Fi fix. The `seriesTriggerOnly` rows go.
+    The glue regexes on `ZoneSeries` (`ZonePlanTest.kt:925-946`, `1038-1040`, `1122-1123`) follow the one tail and
+    the `seriesFix`/places choice; add `tryWithSlot`, the timeout, NEWS's bookkeeping and `afterFreshFix` (L-9).
+  - `TrustedClockScanTest.knownReads`: the fetch stamp goes through `stampSeriesFetch`, so its sites stay as they are
+    (L-9).
+  - `PlacesSlotTest` (JVM, `runBlocking`; L8, L-5): `tryWithSlot` while held returns `null`, `withSlot` waits for the
+    holder, a throw inside either frees it.
 - Notes: `docs/notes/launcher/zones-and-power.md` ("The series with the network provider off" rewritten, the series'
   paragraph, NEWS), `wifi-places.md` (the attempt's callers and the slot; 145's D9b line), `docs/testing/emulator.md`
   (§8's rows).
 
 **Server (S):**
 
-- `src/zones.rs`: `Fix.link`, `Fix.gps`; `State.confirmed_wifi`, `State.pending_gps`; `step`'s D11 branch;
-  `pending_gps` from the rows; `evaluate_stored` reads the confirmed links. Every `Fix { .. }` literal in the tests
+- `src/zones.rs`: `Fix.link`, `Fix.gps_start` (`gps_start`'s predicate, Q2); `State.confirmed_wifi`,
+  `State.pending_gps`; `step`'s D11 branch; `pending_gps` from every fine row at the pending time; `evaluate_stored`
+  reads the confirmed links. Every `Fix { .. }` literal in the tests
   gains the two fields.
 - Tests:
   - `zones::tests`:
     - confirms at 2 min; not at 30 s or at 11 min;
     - not after a link-started pending, and not across two reports with link then link;
-    - not after a `fused` or a `gnss`-checked start; not with no row at the pending time (L4);
+    - not after a `fused` start; a `gnss`-checked start by Q2's body (both bodies tested); not with no row at the
+      pending time (L4); not when one of two fine rows at the pending time is `link` (L-8);
     - not without a confirmed network, nor with only a blocked one;
     - not with the centre outside;
     - two overlapping confirmed zones: each confirms only its own GPS-started pending;
@@ -377,23 +420,30 @@ departure's time ("left Home 15:08").
     created at that report (the inbox, the push).
   - With no confirmed network: no arrival until a sure fix.
   - With an unsure confirm instead: the next check logs `NEWS pair=second` once, and the next after it `KEEP`.
+  - With Location off: `Series check: no fix places`; the heartbeat due in a minute: `Series check: heartbeat due`.
 - **E4 - busy and the provider on.** A series check landing while a sync's attempt runs logs `Series check: busy`
   and starts no GPS of its own. With the network provider on, the series takes the fused fix (no `WifiPlaces` attempt
   lines).
 
-## 9. Question to the owner
+## 9. Questions to the owner
 
 - **Q1 - NEWS (D6) also with Google's location on?** The rule doesn't look at the source. With GLA on, a fused check
-  can be NEWS when the record shows a crossing the server may be waiting on: the reported fix was unsure, or only one
-  sure fix of the new side was sent. The cost is bounded per zone and series:
+  can be NEWS when the mirror (the server's rule run on the phone) says it would start or confirm a pending side. The cost is bounded per zone and series:
   - **at most** one extra report and one GPS confirm (≤ 23 s, ~0.5 mAh) per zone per series, and none once the
-    record says paired;
+    mirror is confirmed;
   - **worst day** [assumed: 1-2 zones near the day's trips, 4-8 series]: about 8-16 extra reports and as many
     confirms (~8 mAh, under 0.5 %);
   - **typical day:** 0-2 - only when a reported fix straddled an edge or a confirm came back unsure.
 
   Today those arrivals wait for the heartbeat (up to 30 min). **Recommendation: yes, on both.** If no, NEWS is gated
   by `networkOff`.
+- **Q2 - Does a `gnss`-checked Wi-Fi fix count as a GPS start for rule 2?** A `gnss` check means a `gps` fix of
+  ≤ 50 m within 2 min agreed with the Wi-Fi fix. At home a learned fix of ±10-20 m checked `gnss` often wins
+  `keepBetter` over the GPS fix of ±22 m that checked it. The reported start is then the Wi-Fi fix, and with "GPS
+  only" rule 2 stays off for exactly the arrivals it was made for.
+  - **Recommendation: yes** - the check is GPS-backed by definition: the satellites saw the place within 2 min.
+  - If no, `gps_start` is provider `gps` alone. Both bodies are designed and tested (D10); the build takes the
+    answer.
 
 ## 10. Not chosen
 
@@ -402,7 +452,11 @@ departure's time ("left Home 15:08").
 - **A GPS-only series check:** loses the own and Apple Wi-Fi fixes indoors and 145/146's keep.
 - **LEARNED_FIRST for every check:** cheaper, but weakest exactly at the zone's edge, where a ±80 m Wi-Fi fix
   straddles the boundary and GPS settles it. `attemptPlan` already switches to it once the phone is at rest.
-- **Rev 1's unsure-to-sure send:** could send at every check near an edge (H1). The record's NEWS sends once.
+- **Rev 1's unsure-to-sure send:** could send at every check near an edge (H1). NEWS sends once.
+- **Rev 2's hand-made record** (`SentSides`): it diverged from the server's rule in three ways (rev 2's M-A). The port
+  is about the same size and can't drift: its tests are the server's rows.
+- **No withhold on a refusal near our own scan** (L-6's other branch): would change design 134's heartbeat rule for a
+  series concern.
 - **The report naming the linked zone** (a `check_zone` beside `check`): a contract and column change, and a
   phone-sent id the server would take on trust, to settle only overlapping confirmed zones, where the GPS start
   already guards (D11).
@@ -415,8 +469,8 @@ departure's time ("left Home 15:08").
 
 | # | Finding | Taken in rev 2 |
 |---|---|---|
-| H1 | Rev 1's D6 sends at every check after an unsure reported fix (+ a GPS confirm each) | D6 rewritten: the `SentSides` record, NEWS only while the server may be waiting, once per zone per series; Q1 requoted with numbers |
-| M1 | D6's link-inside rule broader than server rule 2 | `sentSide`: a link fix is inside only 1-10 min after a sent `gps` fix inside (D6) |
+| H1 | Rev 1's D6 sends at every check after an unsure reported fix (+ a GPS confirm each) | D6 rewritten: the `SentSides` record, NEWS only while the server may be waiting, once per zone per series; Q1 requoted with numbers (rev 3: the record became the mirror, §12) |
+| M1 | D6's link-inside rule broader than server rule 2 | `sentSide`: a link fix is inside only 1-10 min after a sent `gps` fix inside (D6; rev 3: the mirror runs rule 2 itself, §12) |
 | M2 | Two attempts can overlap (shared scans, Apple waits, `readings`, the withheld beat); the teaching fix's check is racy | D3: one `PlacesSlot` - the sync waits, the series and the teaching fix skip; §1 corrected (the teaching fix is a `gpsTry`, the attempt has one caller) |
 | M3 | §5 wrong: the 14:08:07 `zone_left` is Home's; the 14:38 exit raised nothing | §1 and §5 rewritten: both events zone 4; the owner's delivery query then showed both pushes accepted, so the cause is the late intake (the fixes queued offline); §3: the first trip now gives left and arrived |
 | M4 | `fixMoving` sees no ride after a series fix is stamped | D8: measured from `previousFresh`; D9 claims "no print while moving" only with it |
@@ -430,3 +484,19 @@ departure's time ("left Home 15:08").
 | L8 | The busy test can't be a pure unit test | `PlacesSlot` in its own file, `PlacesSlotTest` on the JVM |
 | L9 | The scan throttle | §6 |
 | L10 | The attempt can outlast the wake lock | D2's 70 s timeout under D5's 75 s wake lock |
+
+## 12. Design QA of rev 2 (2026-12-14, on c116f8ba9: 0H 2M 9L, all taken)
+
+| # | Finding | Taken in rev 3 |
+|---|---|---|
+| M-A | The phone's link rule still differs from rule 2 (three divergences) | D6: `ZoneMirror`, a pure port of `zones::step`; NEWS = the mirror would start or confirm; `ZoneMirrorTest` mirrors the server's rows, the three divergences as regressions |
+| M-B | Should a `gnss`-checked Wi-Fi start count as GPS? | Q2 (recommended yes); D10's single predicate `gps_start`/`gpsStart` with both bodies designed and tested |
+| L-1 | The record not cleared with the queue | D6 "Cleared": `clearQueue`, `queueAfterReport`'s `locationOff`, `clearCachedFix`, `release`, `forget` |
+| L-2 | NEWS only after the server's cursor | D6: newer than the mirror's cursor |
+| L-3 | Clock edges | D6: a pair at ≥ 70 s, windows [70 s, 9 min 50 s], coarse 10 min 10 s - pessimistic, so an extra NEWS |
+| L-4 | NEWS skipped the fresh bookkeeping | D4: NEWS runs KEEP's fresh bookkeeping first |
+| L-5 | `PlacesSlot`'s API and the sync's wait | D3: `withSlot`/`tryWithSlot`; the sync bounded at 75 s, then last-known, logged; the slot taken in `ZoneSeries` |
+| L-6 | A throttle refusal withholds a moving heartbeat | D3a: no series attempt when the heartbeat is due within 2 min; §6 |
+| L-7 | Location off reads as `networkOff` | D1: Location checked first |
+| L-8 | `pending_gps` from "some row" | D10: every fine row at the pending time |
+| L-9 | Test and cite fixes | §7: the glue regexes, `TrustedClockScanTest` through `stampSeriesFetch`; the cite is `MdmSyncWorker.kt:1075` |
