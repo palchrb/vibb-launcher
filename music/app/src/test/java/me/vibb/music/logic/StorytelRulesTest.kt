@@ -125,19 +125,19 @@ class StorytelRulesTest {
     }
 
     @Test
-    fun `D14 - the kept books are counted from the bookmark in play order, wrapping`() {
+    fun `D14 - the kept books are counted from the bookmark in play order, never past the series' end`() {
         assertEquals(books.toSet(), storytelKeepSet(series(cache = -1), books, "160663"))
         assertTrue("Ingen: every book streams", storytelKeepSet(series(cache = 0), books, "160662").isEmpty())
         assertEquals("no bookmark: the first N", setOf("160661", "160662", "160663"), storytelKeepSet(series(cache = 3), books, null))
         assertEquals("a bookmark the list no longer names", setOf("160661"), storytelKeepSet(series(cache = 1), books, "999"))
         assertEquals("from the bookmark", setOf("160662", "160663", "160664"), storytelKeepSet(series(cache = 3), books, "160662"))
         assertEquals("N = 1: the bookmark and the next", setOf("160663", "160664"), storytelKeepSet(series(cache = 1), books, "160663"))
-        assertEquals("the end wraps, as the queue does", setOf("160665", "160661", "160662"), storytelKeepSet(series(cache = 3), books, "160665"))
+        assertEquals("never past the series' end: no finished book kept (code QA)", setOf("160665"), storytelKeepSet(series(cache = 3), books, "160665"))
         val newest = series(cache = 3, order = "newest_first")
         assertEquals("newest first: the books after it as heard", setOf("160664", "160663", "160662"), storytelKeepSet(newest, books, "160664"))
         assertEquals("newest first without a bookmark", setOf("160665", "160664", "160663"), storytelKeepSet(newest, books, null))
         assertEquals(setOf("160661"), storytelKeepSet(series(cache = 1), listOf("160661"), "160661"))
-        assertEquals("more than the series", books.toSet(), storytelKeepSet(series(cache = 20), books, "160664"))
+        assertEquals("more than is left: to the series' end", setOf("160664", "160665"), storytelKeepSet(series(cache = 20), books, "160664"))
     }
 
     @Test
@@ -398,5 +398,18 @@ class StorytelRulesTest {
         val now = 10 * RETRY_PERMANENT_MS
         val errors = mapOf("a" to (NO_AUDIO to now - 1_000), "b" to (NO_AUDIO to now - RETRY_PERMANENT_MS), "c" to ("http_503" to now))
         assertEquals("a day, then minted again", setOf("a"), noAudioBooks(errors, now))
+    }
+
+    @Test
+    fun `code QA M2 - a kept none or refused reads ok past its end, and a stream's mint tells the state`() {
+        assertEquals("ok", storytelStateNow(null, 0, 1_000))
+        assertEquals("refused", storytelStateNow("refused", 2_000, 1_000))
+        assertEquals("past its end", "ok", storytelStateNow("refused", 2_000, 2_000))
+        assertEquals("none", storytelStateNow("none", 5_000, 4_999))
+        assertEquals("ok" to null, storytelStateOf(Mint.Url("http://cdn.example.invalid/a?token=FAKE-SIG-1"), 0))
+        assertEquals("none" to 120_000L, storytelStateOf(Mint.NotConfigured, 0))
+        assertEquals("refused" to 9_000L, storytelStateOf(Mint.Refused(9_000), 0))
+        assertNull("a book's failure says nothing of the account", storytelStateOf(Mint.NoAudio(403), 0))
+        assertNull(storytelStateOf(Mint.Failed(503), 0))
     }
 }

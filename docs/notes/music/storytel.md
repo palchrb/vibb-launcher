@@ -19,7 +19,7 @@ Moved from music/CLAUDE.md on 2026-11-01.
   So a seek, a Range resume and a dropped connection's retry each open with a valid URL, and an expired token never
   ends a book. **Playable** (`itemPlayable(kind, entry, item, hasCopy, caps, streamMobileData, mintBlocked)`): a copy,
   else a stream the gate allows, unless `storytelMintBlocked` - the account `none`/`refused` (`Store.storytelState`,
-  written by the sync where it reads `state()`; the tiles dim) or `no_audio` within its day (`Active.noAudio`, from
+  kept with its end and written by the sync, a Storytel queue's load and the stream's own mint; the tiles dim) or `no_audio` within its day (`Active.noAudio`, from
   `item_errors`: the queue skips it). **Failures** (`onError`'s Storytel branch, `logic/PlayFailure.kt`): the gate, the
   network, a 5xx/408/429 after Media3's retries, a JWT not had (`STORYTEL_LOGIN`) and the account (`STORYTEL_ACCOUNT`)
   **pause at the place** - never another book, the bookmark unmoved; only `no_audio` and a fresh URL refused (and
@@ -50,8 +50,8 @@ Moved from music/CLAUDE.md on 2026-11-01.
   canonical form). A URL is minted per download attempt (the `http_416` refetch too) and per Sonos play, used once,
   never stored.
 - **Storytel downloads** (design 26b §3.3, §4.3, §4.5; design 158 D14, D24): the keep set is the copies only - 0 none,
-  -1 all, N the bookmarked book and the books after it in play order (wrapping), N in all and at least the bookmark and
-  the next; without a bookmark the first N in play order. A held Storytel book (the one streaming and the next) is
+  -1 all, N the bookmarked book and the books after it in play order, N in all and at least the bookmark and the next,
+  never past the series' end; without a bookmark the first N in play order. A held Storytel book (the one streaming and the next) is
   planned and downloaded meanwhile (its stream takes no lock); the bookmarked book downloads first, then reading order, one book at a time, none
   below `STORYTEL_FREE_FLOOR` (1.5 GB). Download rows, failures and `mayRetry` name the book by `sourceId`
   (`storytel:book:<cid>`), never the minted URL, so a partial copy resumes with Range against a fresh token. A

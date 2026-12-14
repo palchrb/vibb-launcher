@@ -53,9 +53,10 @@ fun fetchable(entry: Entry, item: PlayItem): Boolean =
 /**
  * The books a Storytel entry keeps on the phone (design 158 D14, the owner's yes of 2026-12-14): its copies only -
  * every other book streams. 0 none; -1 all; N the bookmarked book and the books after it in play order ([playOrder]
- * over [readingOrder], wrapping as the queue does - the order the kid hears), N in all, plus the one after the bookmark
- * for N = 1 (phase 1's "the next"); without a bookmark, or one no longer listed, the first N in play order. Never "the
- * first N" of the series: that would keep the books the kid finished while the one they are on streams.
+ * over [readingOrder] - the order the kid hears), N in all, plus the one after the bookmark for N = 1 (phase 1's "the
+ * next"); never past the series' end (code QA nit: no wrap back to the books the kid finished); without a bookmark, or
+ * one no longer listed, the first N in play order. Never "the first N" of the series: that would keep the books the
+ * kid finished while the one they are on streams.
  */
 fun storytelKeepSet(entry: Entry, readingOrder: List<String>, bookmarkKey: String?): Set<String> {
     val keep = linkedSetOf<String>()
@@ -64,9 +65,7 @@ fun storytelKeepSet(entry: Entry, readingOrder: List<String>, bookmarkKey: Strin
     if (entry.cache < 0) return keep.apply { addAll(order) }
     val from = bookmarkKey?.let { order.indexOf(it) }?.takeIf { it >= 0 }
     if (from == null) return keep.apply { addAll(order.take(entry.cache)) }
-    val count = maxOf(entry.cache, 2).coerceAtMost(order.size)
-    for (i in 0 until count) keep += order[(from + i) % order.size]
-    return keep
+    return keep.apply { addAll(order.drop(from).take(maxOf(entry.cache, 2))) }
 }
 
 /**
@@ -160,6 +159,24 @@ fun storedRowAwaitsBook(
  */
 fun noAudioBooks(errors: Map<String, Pair<String, Long>>, nowMs: Long): Set<String> =
     errors.filterValues { (code, at) -> code == NO_AUDIO && nowMs - at in 0 until RETRY_PERMANENT_MS }.keys
+
+/**
+ * The Storytel account's state as the phone keeps it (design 158 code QA M2): [stored] until [untilWallMs] - a `none` or
+ * `refused` past its end reads `ok`, so a stale state never blocks a stream for long; null = never recorded (`ok`).
+ */
+fun storytelStateNow(stored: String?, untilWallMs: Long, nowWallMs: Long): String = when {
+    stored == null || stored == "ok" -> "ok"
+    nowWallMs >= untilWallMs -> "ok"
+    else -> stored
+}
+
+/** The state a stream's own mint tells (design 158 code QA M2), with its end; null when it tells nothing of the account. */
+fun storytelStateOf(mint: Mint, nowWallMs: Long): Pair<String, Long?>? = when (mint) {
+    is Mint.Url -> "ok" to null
+    Mint.NotConfigured -> "none" to nowWallMs + 2 * 60_000L
+    is Mint.Refused -> "refused" to mint.untilWallMs
+    else -> null
+}
 
 /** The Storytel account's states that can't mint (design 158 D17, `StorytelAccount.state()`): no login, or the cooldown. */
 fun storytelCantMint(state: String): Boolean = state == "none" || state == "refused"

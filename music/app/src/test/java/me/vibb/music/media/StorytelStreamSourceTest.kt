@@ -91,6 +91,7 @@ class StorytelStreamSourceTest {
         open(e, cdn, "1")
         assertEquals("21 s on, 9 s before its expiry: minted again", 2, expiring.calls.get())
         assertEquals(1_800_000_030_000L, StreamUrls.expiresAtMs("https://x.example.invalid/a?exp=1800000030&t=1"))
+        assertEquals("CloudFront's Expires=", 1_800_000_030_000L, StreamUrls.expiresAtMs("https://x.example.invalid/a?Expires=1800000030&Signature=FAKE-SIG-1"))
         assertNull(StreamUrls.expiresAtMs("https://x.example.invalid/a?token=FAKE-SIG-1"))
     }
 
@@ -194,6 +195,14 @@ class StorytelStreamSourceTest {
         t.join(5_000)
         assertFalse(t.isAlive)
         assertTrue("$thrown", thrown is InterruptedIOException)
+    }
+
+    @Test
+    fun `code QA M1 - a sealed book's lost key is retried (the retry streams), a fatal open isn't`() {
+        assertFalse("lost: Media3 retries, the cache ignored", MediaCache.noRetry(IOException("load", SealLostException("lost"))))
+        assertTrue(MediaCache.noRetry(StorytelStreamException("no_audio", fatal = true)))
+        assertFalse(MediaCache.noRetry(StorytelStreamException("http_503", fatal = false)))
+        assertTrue(MediaCache.noRetry(SourceChangedException()))
     }
 
     @Test

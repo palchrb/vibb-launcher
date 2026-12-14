@@ -101,15 +101,23 @@ class StorytelSession(
     }
 
     /** The report's `storytel` (design 58 §5.2): `none` (off, or `off` answered), `refused` (the server's cooldown), `ok`. */
-    fun state(): String {
+    fun state(): String = stateUntil().first
+
+    /**
+     * [state] with the wall time it lasts until (design 158 code QA M2): `none` the `off` wait's end (2 minutes for a
+     * generation of 0, read again then), `refused` the cooldown's end; null for `ok`.
+     */
+    fun stateUntil(): Pair<String, Long?> {
         val g = generation()
         synchronized(lock) {
             settle(g)
             val now = elapsedMs()
+            val wall = wallMs()
             return when {
-                g == 0L || now < offUntil -> "none"
-                now < refusedUntil -> "refused"
-                else -> "ok"
+                g == 0L -> "none" to wall + OFF_WAIT_MS
+                now < offUntil -> "none" to wall + (offUntil - now)
+                now < refusedUntil -> "refused" to wall + (refusedUntil - now)
+                else -> "ok" to null
             }
         }
     }

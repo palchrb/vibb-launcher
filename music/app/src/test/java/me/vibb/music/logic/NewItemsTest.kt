@@ -532,6 +532,9 @@ class NewItemsTest {
         // three new books are not a burst: each in Nytt
         val three = sync(burst, listOf(a, b, st), played = true, listOf(listed(st, keys("s", 13))), now = 3 * day)
         assertEquals(setOf("s1", "s3", "s11", "s12", "s13"), three.tray.filter { it.entryId == st.id }.map { it.key }.toSet())
+        // the burst's one NY is the first that can play (code QA nit, as newEntryItem)
+        val later = sync(three, listOf(a, b, st), played = true, listOf(listed(st, keys("s", 17), unplayable = setOf("s14"))), now = 4 * day)
+        assertTrue("s15" in later.tray.map { it.key } && "s14" !in later.tray.map { it.key })
         // a podcast's burst is every episode, as before
         val pod = sync(used(), listOf(a, b), played = true, listOf(listed(a, keys("a", 20))), now = 2 * day)
         assertEquals(10, pod.tray.count { it.entryId == a.id })

@@ -675,6 +675,18 @@ class GuardsTest {
     }
 
     @Test
+    fun `design 158 code QA M1 - a Storytel failure on the phone pauses in place, a lost key and a done copy's gate too`() {
+        val onError = serviceBody("private fun onError(code: String, gated: Boolean = false, noNetwork: Boolean = false, lost: Boolean = false) {")
+        val branch = onError.substringAfter("!(copy != null && code == \"bad_media\")) {").substringBefore("moveOnAfterError(a, index)")
+        assertTrue("the lost key's bookkeeping kept", branch.contains("a.copies -= item.key") && branch.contains("Sync.nudge(this, settleS = 0)"))
+        assertTrue("a lost key pauses", branch.contains("if (lost || storytelPausesInPlace(code, gated)) {\n                renderer.pause()\n                return"))
+        assertTrue("before the shared rules, which drop a copy and move on", onError.indexOf("Source.STORYTEL && renderer.kind") < onError.indexOf("item.fileId != null || gated -> Unit"))
+        val start = serviceBody("private fun start(a: Active, plan: QueuePlan, play: Boolean = true, newChoice: Boolean = false) {")
+        assertTrue("the wait before the all-unplayable line", start.indexOf("storytelWaitsAt(a, index)") < start.indexOf("if (first == null && !isSpotify(a.entry)) {"))
+        assertTrue("a favourites run moves on (code QA L3)", service.contains("a.entry.source == Source.STORYTEL && renderer.kind.onPhone && a.mix == null &&"))
+    }
+
+    @Test
     fun `on the phone a Storytel place on a book that isn't downloaded starts nothing - every path (qa-26b-step4b-code M1)`() {
         fun body(start: String) = service.substringAfter(start).substringBefore("\n    }\n")
         // the cover tap, before any plan (coverTapPlan would start book 1 from 0)
@@ -695,7 +707,7 @@ class GuardsTest {
         assertEquals("restore's four callers", 4, Regex("""\brestore\(\)""").findAll(service).count() - 1)
         // the one place that says it: "Ikke lastet ned", nothing started or saved
         val awaits = body("private fun awaitsBook(")
-        assertTrue(awaits.contains("PlayerHub.mutableMessages.tryEmit(PlayerHub.Message.NOT_DOWNLOADED)"))
+        assertTrue(awaits.contains("PlayerHub.mutableMessages.tryEmit(storytelWaitMessage())"))
         for (move in listOf("start(", "saveNow(", "persistPlace", ".play()")) assertFalse(move, awaits.contains(move))
         // the screens agree: no switch for such a cover tap
         val switch = code("src/main/java/me/vibb/music/ui/UiModel.kt").substringAfter("fun playSwitch(").substringBefore("\n}\n")
@@ -733,7 +745,7 @@ class GuardsTest {
         assertTrue(sync.contains("e.id to listedOf(e, snap.listed[e.id].orEmpty(), snap.onPhone[e.id].orEmpty(), missing, errors[e.id].orEmpty())"))
         assertTrue(sync.contains("val storytelEntries = snap.library?.entries.orEmpty().filter { it.source == Source.STORYTEL }.map { it.id }.toSet()"))
         assertTrue(sync.contains("val states = reportWaiting(plan.states, storytelEntries, waiting, storytel, Downloads.freeBytes(context))"))
-        assertTrue(sync.contains("val storytel = StorytelAccount.get(context).state()"))
+        assertTrue(sync.contains("val (storytel, storytelUntil) = StorytelAccount.get(context).stateUntil()"))
         val downloads = code("src/main/java/me/vibb/music/sync/Downloads.kt")
         assertTrue("design 58 §5.3: the job comes back at the session's time", downloads.contains("val back = listOfNotNull(nextRetryAt, run.storytelBackAt).minOrNull()"))
         val work = downloads.substringAfter("override suspend fun doWork(): Result").substringBefore("private class WorkerIo")
@@ -830,7 +842,7 @@ class GuardsTest {
                 "if (sleepAtEnd && renderer.kind == RendererKind.LOCAL && renderer.durationMs() == null) {",
                 "renderer.kind == RendererKind.LOCAL && a.entry.source != Source.STORYTEL",
                 // design 158 D18: a Storytel book failing on the phone's own player pauses in place
-                "if (a.entry.source == Source.STORYTEL && renderer.kind == RendererKind.LOCAL && copy == null && !lost) {",
+                "if (a.entry.source == Source.STORYTEL && renderer.kind == RendererKind.LOCAL && !(copy != null && code == \"bad_media\")) {",
                 "if (renderer.kind != RendererKind.LOCAL || item.fileId != null || a.entry.source == Source.STORYTEL) return",
                 "val held = if (a == null || renderer.kind != RendererKind.LOCAL || renderer.itemCount() == 0) {",
                 "val a = activeFor(snap, rows, entry, plan.keys, plan.shuffled, RendererKind.SONOS, favourites) ?: return null",

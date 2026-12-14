@@ -13,6 +13,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import me.vibb.music.bridge.Bridge
+import me.vibb.music.data.Store
+import me.vibb.music.logic.storytelStateOf
 import me.vibb.music.logic.STORYTEL_ACCOUNT
 import me.vibb.music.logic.STORYTEL_LOGIN
 import me.vibb.music.logic.mintItemError
@@ -107,7 +109,7 @@ class StreamUrls(private val elapsedMs: () -> Long, private val wallMs: () -> Lo
         /** Never reused closer than this to its own expiry. */
         const val EXPIRY_MARGIN_MS = 10_000L
 
-        private val EXPIRES = Regex("""[?&](?:expires|exp)=(\d{9,12})(?:&|$)""")
+        private val EXPIRES = Regex("""[?&](?:expires|exp)=(\d{9,12})(?:&|$)""", RegexOption.IGNORE_CASE)
 
         /** A numeric `expires` or `exp` query parameter (epoch seconds) of [url], in wall ms; null without one. */
         fun expiresAtMs(url: String): Long? =
@@ -228,7 +230,10 @@ class StorytelStreamSource(private val http: DataSource, private val minter: Str
 
     override fun getResponseHeaders(): Map<String, List<String>> = http.responseHeaders
 
-    override fun close() = http.close()
+    override fun close() {
+        uri = null
+        http.close()
+    }
 
     private companion object {
         const val BOOK_PREFIX = "storytel:book:"
@@ -243,7 +248,12 @@ object StorytelStreams {
         minter ?: run {
             val app = context.applicationContext
             StreamMinter(
-                { cid, timeoutMs, deadlineMs -> StorytelAccount.get(app).mint(cid, timeoutMs, deadlineMs) },
+                { cid, timeoutMs, deadlineMs ->
+                    StorytelAccount.get(app).mint(cid, timeoutMs, deadlineMs).also { m ->
+                        // the account's state as the stream met it (code QA M2): the tiles and the queue follow
+                        storytelStateOf(m, System.currentTimeMillis())?.let { (state, until) -> Store.get(app).recordStorytelState(state, until) }
+                    }
+                },
                 StreamUrls(SystemClock::elapsedRealtime, System::currentTimeMillis),
                 { Bridge.config(app).storytelGeneration },
                 SystemClock::elapsedRealtime,

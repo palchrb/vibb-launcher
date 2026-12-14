@@ -271,6 +271,9 @@ object MediaCache {
     /** Did a sealed book fail for a lost key (design 117 §6)? "Ikke lastet ned", never retried. */
     fun sealLost(error: Throwable): Boolean = generateSequence(error) { it.cause }.take(8).any { it is SealLostException }
 
+    /** The player's load policy's "don't retry" ([SourceChangedPolicy]): a changed source, or a Storytel stream's fatal open. */
+    fun noRetry(error: Throwable): Boolean = sourceChanged(error) || storytelFatal(error)
+
     /** Did a Storytel stream fail for good at its open (design 158 D21: `no_audio`, the account, a fresh URL refused)? */
     fun storytelFatal(error: Throwable): Boolean =
         generateSequence(error) { it.cause }.take(8).any { it is StorytelStreamException && it.fatal }
@@ -382,16 +385,16 @@ class SourceChangedException : IOException("the source changed under a partial c
 /**
  * The player's load policy (qa-30-s3b-code L1): Media3's default, except that a changed source fails at once
  * - the default retries anything that isn't a parse error or the like after 0, 1 and 2 s, three more
- * requests the guard would close, before the player hears of it. A sealed book whose key is lost fails at
- * once too (design 117 §6, QA L5): another open would only unwrap again; and a Storytel stream's fatal open (design
- * 158 D21: `no_audio`, the account, a fresh URL refused) - another mint would get the same.
+ * requests the guard would close, before the player hears of it; and a Storytel stream's fatal open (design 158
+ * D21: `no_audio`, the account, a fresh URL refused) - another mint would get the same. A sealed book whose key is
+ * lost is retried since design 158 (code QA M1): every Storytel play has an upstream now, and the retry ignores the
+ * cache (`FLAG_IGNORE_CACHE_ON_ERROR`) and streams the book instead of failing it.
  */
 @OptIn(UnstableApi::class)
 class SourceChangedPolicy : DefaultLoadErrorHandlingPolicy() {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
         val e = loadErrorInfo.exception
-        val fatal = MediaCache.sourceChanged(e) || MediaCache.sealLost(e) || MediaCache.storytelFatal(e)
-        return if (fatal) C.TIME_UNSET else super.getRetryDelayMsFor(loadErrorInfo)
+        return if (MediaCache.noRetry(e)) C.TIME_UNSET else super.getRetryDelayMsFor(loadErrorInfo)
     }
 }
 

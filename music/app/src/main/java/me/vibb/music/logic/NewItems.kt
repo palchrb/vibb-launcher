@@ -164,7 +164,7 @@ fun entryNews(l: Listed, seen: Set<String>?, pending: Boolean, settling: Boolean
     val news = if (settling) emptyList() else fresh.filter { l.eligible == null || it in l.eligible }
     // Design 158 Q2: a burst of books (the listing's order is the reading order) is one NY.
     val burst = l.entry.source == Source.STORYTEL && news.size > STORYTEL_NEWS_BURST
-    return EntryNews(if (burst) news.take(1) else news, after, null)
+    return EntryNews(if (burst) news.filter { it !in l.unplayable }.take(1) else news, after, null)
 }
 
 /** [newsBefore]'s result: the rows after, the sticky closed flag after, the ids to reset. */

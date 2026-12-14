@@ -119,6 +119,7 @@ import me.vibb.music.logic.toggledMix
 import me.vibb.music.logic.failureMessage
 import me.vibb.music.logic.NO_AUDIO
 import me.vibb.music.logic.noAudioBooks
+import me.vibb.music.logic.storytelCantMint
 import me.vibb.music.logic.storytelFailureMessage
 import me.vibb.music.logic.storytelMintBlocked
 import me.vibb.music.logic.storytelPausesInPlace
@@ -1025,6 +1026,9 @@ class PlaybackService : MediaSessionService() {
             // design 158 D17: a book Storytel refused today isn't minted again on the phone
             val noAudio = if (kind.onPhone && entry.source == Source.STORYTEL) {
                 withContext(Dispatchers.IO) {
+                    // the account's state read afresh (code QA M2): a stale `none`/`refused` never blocks this queue
+                    val (state, until) = StorytelAccount.get(this@PlaybackService).stateUntil()
+                    store.recordStorytelState(state, until)
                     val errors = store.db.itemErrors().filter { it.entryId == entry.id }.associate { it.itemKey to (it.error to it.at) }
                     noAudioBooks(errors, System.currentTimeMillis())
                 }
@@ -1546,7 +1550,7 @@ class PlaybackService : MediaSessionService() {
             item != null && itemPlayable(renderer.kind, entry, item, key in copies, caps, streamMobileData, blocked)
         }
         if (!rule(entry, copies, snap.listed[entry.id].orEmpty().map { it.key }, playable)) return false
-        PlayerHub.mutableMessages.tryEmit(PlayerHub.Message.NOT_DOWNLOADED)
+        PlayerHub.mutableMessages.tryEmit(storytelWaitMessage())
         publish()
         return true
     }
@@ -1567,15 +1571,15 @@ class PlaybackService : MediaSessionService() {
         var index = plan.startIndex.coerceIn(a.items.indices)
         var pos = plan.startPosMs
         val first = playableFrom(a, index, forward = true, wrap = true)
+        if (first != index && storytelWaitsAt(a, index)) {
+            // design 158 D18: a Storytel book that can't stream now starts nothing - never another book
+            if (play) PlayerHub.mutableMessages.tryEmit(storytelWaitMessage())
+            updateHeld(loaded = true)
+            return
+        }
         if (first == null && !isSpotify(a.entry)) {
             if (play) PlayerHub.mutableMessages.tryEmit(PlayerHub.Message.NOT_DOWNLOADED)
             updateHeld(loaded = true) // the queue's claims end: it never loads
-            return
-        }
-        if (first != index && storytelWaitsAt(a, index)) {
-            // design 158 D18: a Storytel book that can't stream now starts nothing - never another book
-            if (play) PlayerHub.mutableMessages.tryEmit(PlayerHub.Message.NOT_DOWNLOADED)
-            updateHeld(loaded = true)
             return
         }
         if (first != null && first != index) {
@@ -1595,7 +1599,6 @@ class PlaybackService : MediaSessionService() {
         renderer.load(a.items.map { mediaItem(a, it) }, index, pos, playNow = false)
         updateHeld(loaded = true)
         wakeModeFor(a, index)
-        prefetchStorytel(a)
         if (play && (first != null || !refuseSpotify())) {
             renderer.play()
             startedPlaying(a, index)
@@ -1698,7 +1701,22 @@ class PlaybackService : MediaSessionService() {
      * (`no_audio`) can't play at all: the queue moves on past it (D21).
      */
     private fun storytelWaitsAt(a: Active, index: Int): Boolean =
-        a.entry.source == Source.STORYTEL && renderer.kind.onPhone && a.items.getOrNull(index)?.key?.let { it !in a.noAudio } == true
+        a.entry.source == Source.STORYTEL && renderer.kind.onPhone && a.mix == null &&
+            a.items.getOrNull(index)?.key?.let { it !in a.noAudio } == true
+
+    /**
+     * What the kid reads where a Storytel book waits (design 158 D17, code QA L1): "Kan ikke spilles nå" when the gate is
+     * open and the login can't mint (Wi-Fi wouldn't help), else "Ikke lastet ned - trenger Wi-Fi".
+     */
+    private fun storytelWaitMessage(): PlayerHub.Message =
+        if (streamAllowed(netCaps(this), store.streamMobileData) && storytelCantMint(store.storytelState)) {
+            PlayerHub.Message.CANT_PLAY
+        } else {
+            PlayerHub.Message.NOT_DOWNLOADED
+        }
+
+    /** The item a Storytel wait just spoke for (code QA nit): its load's own failure says nothing more. */
+    private var waitedOn: String? = null
 
     /** The first index from [index] on (or back) that can play now; null when none. A Spotify entry: [index] or null (§5.10). */
     private fun playableFrom(a: Active, index: Int, forward: Boolean, wrap: Boolean): Int? {
@@ -1722,7 +1740,7 @@ class PlaybackService : MediaSessionService() {
     private fun wakeModeFor(a: Active, index: Int) {
         val item = a.items.getOrNull(index) ?: return
         renderer.setWakeMode(if (hasCopy(a, item)) C.WAKE_MODE_LOCAL else C.WAKE_MODE_NETWORK)
-        if (!hasCopy(a, item)) prefetchStorytel(a)
+        prefetchStorytel(a, index)
     }
 
     /**
@@ -1730,8 +1748,11 @@ class PlaybackService : MediaSessionService() {
      * at each move to a book without a copy and on the 15 s save tick - so a seek an hour into a stream, or the next
      * book's open, finds a JWT and mints at once (`prefetchIfDue` asks only when it is due).
      */
-    private fun prefetchStorytel(a: Active) {
+    private fun prefetchStorytel(a: Active, index: Int) {
         if (a.entry.source != Source.STORYTEL || !renderer.kind.onPhone) return
+        // only when the current or the next book streams (code QA L2): copies alone ask nothing, offline too
+        val streams = listOf(index, index + 1).mapNotNull { a.items.getOrNull(it) }.any { !hasCopy(a, it) }
+        if (!streams) return
         val app = applicationContext
         scope.launch(Dispatchers.IO) { runCatching { StorytelAccount.get(app).prefetchIfDue() } }
     }
@@ -2219,7 +2240,7 @@ class PlaybackService : MediaSessionService() {
             reportNowPlaying(refresh = true)
             // The held window moves with the position (design 30 §1.6, qa-30-s3b-code L5: HELD_AHEAD_MS).
             updateHeld()
-            active?.let { prefetchStorytel(it) }
+            active?.let { prefetchStorytel(it, renderer.currentIndex()) }
             handler.postDelayed(this, 15_000)
         }
     }
@@ -2298,6 +2319,7 @@ class PlaybackService : MediaSessionService() {
             mixOf(a)?.failRunFrom = null
         }
         lastIndex = index
+        waitedOn = null
         mixOf(a)?.let { it.index = mixIndexNow(it, a) }
         wakeModeFor(a, index)
         wantArtSoon()
@@ -2309,7 +2331,8 @@ class PlaybackService : MediaSessionService() {
         } else if (!playable(a, index)) {
             if (storytelWaitsAt(a, index)) {
                 // design 158 D18: the next book can't stream now - paused there, never a later book with a copy
-                PlayerHub.mutableMessages.tryEmit(PlayerHub.Message.NOT_DOWNLOADED)
+                PlayerHub.mutableMessages.tryEmit(storytelWaitMessage())
+                waitedOn = "${a.entry.id}/${a.items[index].key}"
                 renderer.pause()
                 saveBookmark(a, index)
                 return
@@ -2442,12 +2465,22 @@ class PlaybackService : MediaSessionService() {
         // Design 158 D18, D21 (QA M5): a Storytel book failing on the phone without its done copy pauses at its place -
         // the gate, the network, a 5xx after Media3's retries, the JWT, the account - so the bookmark never jumps to a
         // later book with a copy; only a book that itself can't play (`no_audio`, a fresh URL refused) moves on.
-        if (a.entry.source == Source.STORYTEL && renderer.kind == RendererKind.LOCAL && copy == null && !lost) {
-            if (storytelRecordsError(code, gated)) scope.launch(writer) { ItemErrors.record(this@PlaybackService, entryId, item.key, code) }
+        // Code QA M1: every failure on the phone's own player but a done copy's `bad_media` (dropped below) - a lost key
+        // keeps its bookkeeping and pauses too, and a done copy that hit the gate offline pauses, never moves on.
+        if (a.entry.source == Source.STORYTEL && renderer.kind == RendererKind.LOCAL && !(copy != null && code == "bad_media")) {
+            if (lost) {
+                a.copies -= item.key
+                a.downloads -= item.key
+                Sync.nudge(this, settleS = 0)
+            } else if (storytelRecordsError(code, gated)) {
+                scope.launch(writer) { ItemErrors.record(this@PlaybackService, entryId, item.key, code) }
+            }
             if (code == NO_AUDIO) a.noAudio += item.key
-            PlayerHub.mutableMessages.tryEmit(storytelFailureMessage(code, gated))
+            val spoken = waitedOn == "$entryId/${item.key}"
+            waitedOn = null
+            if (!spoken) PlayerHub.mutableMessages.tryEmit(storytelFailureMessage(code, gated || lost))
             renderer.saveNow()
-            if (storytelPausesInPlace(code, gated)) {
+            if (lost || storytelPausesInPlace(code, gated)) {
                 renderer.pause()
                 return
             }
