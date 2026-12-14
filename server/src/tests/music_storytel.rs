@@ -1542,7 +1542,7 @@ async fn the_sweep_lists_a_series_like_a_feed() {
     )));
     assert!(page.contains("Storytel series"));
     assert!(page.contains("Storytel book"));
-    assert!(page.contains("<option value=\"-1\" selected>All books</option>"));
+    assert!(page.contains("<option value=\"3\" selected>3 books</option>"));
 }
 
 /// Check now reads a fresh shelf (QA L5); a book that leaves the shelf leaves the list (§2.4: no
