@@ -240,7 +240,8 @@ object LocateCommands {
                     explicit -> AttemptPath.LOCATE
                     else -> AttemptPath.CONFIRM
                 }
-                WifiPlaces.attempt(context, lm, path, places) { ZoneWatch.accept(context, it) }
+                // Design 159 D3: in the places slot; a wait that timed out takes the last-known path below.
+                WifiPlaces.syncAttempt(context, lm, path, places) { ZoneWatch.accept(context, it) }
             }
             action == LocationAction.FRESH_BALANCED -> balancedFirst(context, lm)
             else -> requestFreshFix(context, lm, preciseFix(explicit && action == LocationAction.FRESH))?.takeIf { ZoneWatch.accept(context, it) }
@@ -294,6 +295,8 @@ object LocateCommands {
      * the learned Wi-Fi places go. */
     fun clearCachedFix(context: Context) {
         com.kidslauncher.mdm.zones.MotionGate.markMoved()
+        // Design 159 D6 (L-1): the queue's fixes go, so the mirror of what the server judged goes too.
+        ZoneWatch.clearMirror(context)
         WifiPlaces.clear(context, "off")
         val prefs = PreferenceManager.getDefaultSharedPreferences(context)
         val key = LauncherPreferences.mdm().keys().cachedLocationJson()
@@ -342,8 +345,14 @@ object LocateCommands {
     suspend fun seriesFix(context: Context): Location? {
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         val fix = requestBalancedFix(context, lm)?.takeIf { ZoneWatch.accept(context, it) } ?: return null
-        saveLastActiveFetchAt(context, System.currentTimeMillis())
+        stampSeriesFetch(context)
         return fix
+    }
+
+    /** A series check's fix stamped as our own active fetch - the fused one ([seriesFix]) or the places attempt's
+     * (design 159 D2), one stamp site for both. */
+    fun stampSeriesFetch(context: Context) {
+        saveLastActiveFetchAt(context, System.currentTimeMillis())
     }
 
     /**

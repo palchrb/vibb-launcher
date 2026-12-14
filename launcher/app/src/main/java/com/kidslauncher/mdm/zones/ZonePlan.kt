@@ -775,10 +775,6 @@ fun lastKnownProviders(networkOff: Boolean): List<String> =
 fun ownLastKnown(fixElapsedMs: Long, ownNewestElapsedMs: Long?): Boolean =
     ownNewestElapsedMs != null && fixElapsedMs <= ownNewestElapsedMs
 
-/** Design 145 D9b: a series check's fix that only triggers - `fused` while the network provider is off (GPS of unknown
- * quality): never kept, promoted, queued or stamped; a side change takes the fence crossing's path. */
-fun seriesTriggerOnly(provider: String?, networkOff: Boolean): Boolean = provider == "fused" && networkOff
-
 // --- The moving series (§4.5): after a significant-motion fire, cheap checks timed by the distance ---
 
 /** The mean Earth radius (IUGG), the server's `zones::EARTH_RADIUS_M`. */
@@ -869,7 +865,14 @@ fun nextCheckDelay(cached: QueuedFix?, zones: List<PolicyZone>, nowMs: Long): Lo
 
 /** A running series (memory, elapsed realtime): when it began, the last motion fire, the checks
  * done and the delay the next one was given. */
-data class CheckSeries(val startedAtMs: Long, val lastMotionAtMs: Long, val checks: Int, val lastDelayMs: Long)
+data class CheckSeries(
+    val startedAtMs: Long,
+    val lastMotionAtMs: Long,
+    val checks: Int,
+    val lastDelayMs: Long,
+    /** Design 159 D6: the zones a check of this series already sent a NEWS for - at most one each. */
+    val newsSent: Set<Long> = emptySet(),
+)
 
 /** A motion fire: a new series whose first check is [firstDelayMs] away, or the running one told
  * the phone still moves. */
@@ -906,7 +909,26 @@ enum class CheckVerdict {
     /** Surely on the other side of a boundary than [previous]: sent now, and a confirming GPS fix
      * 2 min later. */
     SIDE_CHANGED,
+
+    /** Design 159 D6: the server's own rule ([newsOf], the mirror) would start or confirm a pending side with it: sent
+     * now, once per zone per series; a start gets the confirming fix too. */
+    NEWS,
 }
+
+/** Design 159 D4: whether a check's fix goes to the kept slot - on [CheckVerdict.KEEP] only a [fresh] one (never a cell or
+ * unchecked fix a `KEPT` beat would report past its own rules); a fix that is sent always. */
+fun seriesKeeps(verdict: CheckVerdict, fresh: Boolean): Boolean = verdict != CheckVerdict.KEEP || fresh
+
+/** Design 159 D3a: a series check with the network provider off scans nothing when the heartbeat is due within this. */
+const val HEARTBEAT_SOON_MS = 2 * 60_000L
+
+/**
+ * Design 159 D3a (L-6): the heartbeat, last at [lastBeatMs] (wall clock, `0` never) every [intervalMs], is due within
+ * [HEARTBEAT_SOON_MS] of [nowMs] - its scan, not the series', should have the throttle's budget. An overdue beat is not
+ * soon: it waits for a sync that may not come (offline the series is all there is).
+ */
+fun heartbeatSoon(lastBeatMs: Long, intervalMs: Long, nowMs: Long): Boolean =
+    lastBeatMs > 0 && lastBeatMs + intervalMs - nowMs in 0..HEARTBEAT_SOON_MS
 
 /**
  * A fix's side of [zone] by the server's own rule (decision 2): inside when `d + a <= r`, outside
@@ -938,11 +960,12 @@ const val COARSE_OUTSIDE_MIN_M = 20_000.0
  * A check's [fix] against the reported fix ([previous]; `null` = none) - qa-design-64-step2-code
  * F-1: sent only when the server can use it - the new fix [sureSide] of some zone, and on the
  * other side than [previous] (its sure side, or for an unsure one its plain distance against the
- * radius) - [CheckVerdict.SIDE_CHANGED]. An unsure fix, one without accuracy or no previous fix
- * never sends: [CheckVerdict.KEEP].
+ * radius), and newer than [previous] (design 159 D4) - [CheckVerdict.SIDE_CHANGED]. An unsure fix, one without
+ * accuracy, an older one or no previous fix: [CheckVerdict.KEEP] (the caller then asks [newsOf], design 159 D6).
  */
 fun checkVerdict(previous: QueuedFix?, fix: QueuedFix, zones: List<PolicyZone>): CheckVerdict {
-    if (previous == null) return CheckVerdict.KEEP
+    // Design 159 D4 (L7): only a fix newer than the reported one.
+    if (previous == null || fix.timeMs <= previous.timeMs) return CheckVerdict.KEEP
     fun before(z: PolicyZone) = sureSide(previous, z)
         ?: (distanceM(previous.latitude, previous.longitude, z.latitude, z.longitude) <= z.radiusM)
     val changed = zones.any { z -> sureSide(fix, z)?.let { it != before(z) } == true }

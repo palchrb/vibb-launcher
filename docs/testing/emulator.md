@@ -5317,3 +5317,22 @@ Branch `build-158`. Android 14 and 16 only, the owner's OK first; jelly36 for sc
   records what Doze does to the ask.
 - **S9 download while streaming**: "1 bok", stream the bookmarked book: the job downloads it meanwhile (the fake's log:
   the job's mint and the player's), the playback undisturbed.
+
+## 6dh. Design 159: zone checks without Google's network location (E1-E4) - written, owed
+
+Branch `build-159`. Android 14 and 16 only, the owner's OK first, timeboxed, the gate recipe; the debug launcher with
+`PlacesDebugReceiver` and §6bn/§6bs's setup (`emulator-runs-archive.md`), the network provider off as there. Logs:
+`adb logcat -s ZoneWatch WifiPlaces`. The rows are design 159 §8's:
+- **E1 a check gets a fix**: a zone around the emulator's position, a learned place there, `--es motion fire`: the check
+  at ~3 min logs `Series check: KEEP places=... fresh=yes`. A geo fix 1 km outside and a fire: the next check logs
+  `SIDE_CHANGED places=gps`, a `zone_check` report carries it, and the `zone_confirm` comes 2 min later.
+- **E2 offline**: the same with the network blocked (cgroup): no `apple asked=` line, the check uses GPS and own rows;
+  the report fails and the fix waits; with the network back it arrives as `extra_locations` and the PWA shows the
+  departure.
+- **E3 rule 2 and NEWS end to end**: a confirmed network on Home (§6bn's made-up connection, Bekreft). A geo fix surely
+  inside, then 2 min later a link-checked Wi-Fi fix ±100 with its centre inside: the arrival is created at that report
+  (the inbox, the push). With no confirmed network: no arrival until a sure fix. With an unsure confirm instead: the
+  next check logs `NEWS pair=second` once, the next after it `KEEP`. Location off: `Series check: no fix places`; the
+  heartbeat due within 2 min: `Series check: heartbeat due`.
+- **E4 busy and the provider on**: a series check landing while a sync's attempt runs logs `Series check: busy` and
+  starts no GPS of its own. The network provider on: the series takes the fused fix (no `WifiPlaces` attempt lines).

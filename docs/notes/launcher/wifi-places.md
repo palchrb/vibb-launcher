@@ -67,8 +67,12 @@
 - **Stands alone** (H2): after a motion fire (`motion` not `STILL`) a fix from fewer than three networks never stands
   alone - GPS runs in the same attempt; one network never gives a fix.
 - **The attempt** (D13, D14; `WifiPlaces.attempt`, from `LocateCommands.freshOrLastKnown` when
-  `places != null && WifiPlaces.networkOff(lm)`, inside `currentLocation`'s Location window; the plan is the pure
-  `attemptPlan`): the heartbeat's `FIX`, a
+  `places != null && WifiPlaces.networkOff(lm)`, inside `currentLocation`'s Location window, and since design 159 from
+  the moving series' check (`ZoneSeries`, `zones-and-power.md`); the plan is the pure `attemptPlan`). **The places
+  slot** (design 159 D3, `PlacesSlot`, a kotlinx `Mutex`): every own scan-and-GPS run is in it - the sync's attempt
+  waits up to 75 s (`WifiPlaces.syncAttempt`; on the timeout no attempt, the last-known path, logged `slot wait timed
+  out`), the series' attempt and the teaching fix only take it when free (`tryWithSlot`; the teaching fix logs
+  `teaching fix busy`). The paths: the heartbeat's `FIX`, a
   crossing's first fix and the low-battery fix (`Path.HEARTBEAT`) after a move (`MOVED`, `NO_SENSOR`) or with the daily
   refresh due (24 h without a GPS try of this design, `last_gps_try_ms`) scan and run GPS 15 s together and keep the
   better (GPS at equal or better accuracy; the lookup runs on the first scan beside GPS); otherwise the learned fix if it stands alone, else the zone link's renewal,
@@ -81,7 +85,8 @@
   design 124 D9's balanced path, unchanged. A Keystore failure skips the table: GPS as before.
 - **The teaching fix** (D11): a motion fire arms an exact while-idle alarm 2 min on (`WifiPlacesTeachReceiver`, request
   code 13; a later fire moves it, so it runs at the stop) - only on a Regularly phone with Location on and the network
-  provider off (`teachAllowed`, checked at the fire and at the alarm); it is skipped while an attempt of ours runs, and
+  provider off (`teachAllowed`, checked at the fire and at the alarm); it is skipped while an attempt of ours runs (the
+  places slot, design 159 D3), and
   at most 6 that taught count a local day (CE prefs `wifi_places` `teach_budget_v1`): a scan and the GPS stream until a
   teaching fix, 15 s or a fix over 3 m/s, a 45 s wake lock; no `goAsync` - the anchor keeps the process, the wake lock
   the CPU. On a zones phone the fix goes to the kept slot; it is no heartbeat try.
@@ -456,8 +461,8 @@ Pure rules in `places/PlacesPlan.kt` (`keepBetter`, `attemptKeep`, `streamPick`;
   a weak fix only off a linked router (D8, `teachKeeps`, `onLinkedRouter`; on one `teaching fix weak, not kept`). The
   last-known fallback reads `gps` alone and skips one at or before the newest fix of a run an attempt's keep held back
   (D9, `keepHeldGps` -> `stampHeld`, `ownLastKnown`; a stream never stamps by itself). The gnss check reads the
-  stream's most accurate fix; against a supported link the pick is strong first. A series check's `fused` fix is a trigger only (D9b,
-  `zones-and-power.md`).
+  stream's most accurate fix; against a supported link the pick is strong first. D9b's trigger-only series branch is gone: with the
+  network provider off a series check runs the places attempt itself (design 159, `zones-and-power.md`).
 - Logs: `gps held reason=weak|nosat sig= wifi= check= supported=yes|no`, `router fix fix at=.. acc=.. supported=`.
 
 ## GPS against Wi-Fi: the data step (design 146 §11, `docs/design/146-location-plausibility.md`)
