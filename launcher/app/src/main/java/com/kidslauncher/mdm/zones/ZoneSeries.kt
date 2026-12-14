@@ -52,7 +52,8 @@ private const val SERIES_ATTEMPT_MS = 70_000L
  * the heartbeat is due within 2 min ([heartbeatSoon]). A fix the server can use is sent now - promoted to the reported
  * fix and queued, so it rides the report the sync it asks for makes: surely on the other side of a boundary than the
  * reported fix ([checkVerdict], F-1), with the crossing's confirming GPS fix 2 min later; or one the server's own rule
- * would start or confirm a pending side with ([newsOf], the mirror; design 159 D6), once per zone per series. Else it
+ * would start or confirm a pending side with ([newsOf], the mirror; design 159 D6), once per zone, series and kind (a
+ * start, a confirm, a settle of an unknown side: G1, code QA M1). Else it
  * only goes to the kept slot when fresh (a due heartbeat's `KEPT` reports it, Q-1). The series ends after an hour, 20
  * checks, the day's budget, or when the sensor fired no more within twice the last delay ([seriesEnd]). The phone
  * decides nothing: the server's rule on the fixes does. State in memory only (a new process starts no series until the
@@ -162,7 +163,7 @@ object ZoneSeries {
         // Kept for the heartbeat (Q-1) only when fresh; a fix that is sent becomes the reported fix at once.
         if (seriesKeeps(verdict, fresh)) LocateCommands.keepFix(context, location)
         if (fresh) ZoneWatch.stampFreshFix(context, fix)
-        val pair = news?.let { " pair=${it.pair.wire}" }.orEmpty()
+        val pair = news?.let { " pair=${it.pair.wire}" + if (it.zones.isEmpty()) " settle" else "" }.orEmpty()
         Log.i(LOG_TAG, "Series check: $verdict$pair places=${fix.provider} fresh=${if (fresh) "yes" else "no"}")
         if (verdict != CheckVerdict.SIDE_CHANGED && fresh) {
             val moving = fixMoving(if (location.hasSpeed()) location.speed else null, fix, previousFresh, CHECK_MAX_DELAY_MS)
@@ -180,10 +181,11 @@ object ZoneSeries {
         ZoneWatch.enqueue(context, fix)
         SyncRunner.request(context, "zone_check")
         if (verdict == CheckVerdict.SIDE_CHANGED || news?.pair == NewsPair.START) ZoneWatch.armConfirm(context)
-        if (news != null) synchronized(this) { series = series?.let { it.copy(newsSent = it.newsSent + news.zones) } }
+        // Design 159 G1, code QA M1: spent per zone and kind - a start, a confirm, a settle.
+        if (news != null) synchronized(this) { series = series?.let { it.copy(newsSent = it.newsSent + news) } }
     }
 
-    private fun newsSent(): Set<Long> = synchronized(this) { series?.newsSent.orEmpty() }
+    private fun newsSent(): NewsSent = synchronized(this) { series?.newsSent ?: NewsSent() }
 
     /**
      * Design 159 D1-D3a: the check's fix and, from the Wi-Fi places, the attempt's [WifiPlaces.Ask]; `null` (logged) for

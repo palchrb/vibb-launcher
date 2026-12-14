@@ -224,6 +224,12 @@ data class QueuedFix(
     val satellites: Int? = null,
     /** Design 146 (code QA M3): a `link` Wi-Fi fix's D3 support (design 145), kept with it - never sent. */
     val supported: Boolean = false,
+    /** Design 160 (QA M2): a satellite fix's strongest C/N0 and its claimed accuracy (`null` none) - the floor judges a
+     * re-read fix as the stream did. Never sent. */
+    val maxCn0: Int? = null,
+    val claimedM: Float? = null,
+    /** Design 160 D3 (code QA L1): its satellites are its stream's sky's, not its own count. */
+    val sky: Boolean = false,
 ) {
     fun sameFix(other: QueuedFix) = timeMs == other.timeMs && latitude == other.latitude && longitude == other.longitude
 }
@@ -870,8 +876,9 @@ data class CheckSeries(
     val lastMotionAtMs: Long,
     val checks: Int,
     val lastDelayMs: Long,
-    /** Design 159 D6: the zones a check of this series already sent a NEWS for - at most one each. */
-    val newsSent: Set<Long> = emptySet(),
+    /** Design 159 D6, G1, code QA M1: the NEWS this series sent, per zone and kind - a start, a confirm and a settle at
+     * most once each. */
+    val newsSent: NewsSent = NewsSent(),
 )
 
 /** A motion fire: a new series whose first check is [firstDelayMs] away, or the running one told

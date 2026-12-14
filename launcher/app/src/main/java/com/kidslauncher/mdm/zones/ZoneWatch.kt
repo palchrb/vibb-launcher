@@ -627,6 +627,13 @@ fun Location.toQueued(provider: String? = this.provider): QueuedFix = QueuedFix(
         null
     },
     supported = fixSupported(),
+    maxCn0 = try {
+        extras?.getInt("maxCn0", -1)?.takeIf { it >= 0 }
+    } catch (e: Exception) {
+        null
+    },
+    claimedM = fixClaimedM(),
+    sky = fixSky(),
 )
 
 /** This fix's time on the trusted clock ([StillOrigin]'s base, code QA M3): now minus its age by elapsed realtime; now
@@ -653,6 +660,28 @@ fun Location.withFixCheck(check: String?): Location = apply {
     val bundle = extras ?: android.os.Bundle()
     if (check == null) bundle.remove(FIX_CHECK_EXTRA) else bundle.putString(FIX_CHECK_EXTRA, check)
     extras = bundle
+}
+
+/** Design 160 (D2): the extra a floored satellite fix carries the platform's claimed accuracy in (`WifiPlaces.floored`).
+ * Never sent. */
+const val FIX_CLAIMED_EXTRA = "vibb_claimed_m"
+
+/** This fix's claimed accuracy ([FIX_CLAIMED_EXTRA]), `null` when it was never floored. */
+fun Location.fixClaimedM(): Float? = try {
+    extras?.getFloat(FIX_CLAIMED_EXTRA, -1f)?.takeIf { it >= 0f }
+} catch (e: Exception) {
+    null
+}
+
+/** Design 160 D3: the extra an uncounted satellite fix carries when it took its stream's sky (`WifiPlaces.floorStream`)
+ * - its satellites are borrowed (code QA L1). Never sent. */
+const val FIX_SKY_EXTRA = "vibb_sky"
+
+/** Whether this fix's satellites are its stream's sky's ([FIX_SKY_EXTRA]). */
+fun Location.fixSky(): Boolean = try {
+    extras?.getBoolean(FIX_SKY_EXTRA, false) == true
+} catch (e: Exception) {
+    false
 }
 
 /** Design 146 (code QA M3): the extra a `link` Wi-Fi fix carries its D3 support in (design 145) to the cached and kept

@@ -103,22 +103,22 @@ class GpsVsTest {
     @Test
     fun `pairs - class, rest, networks, rounded distance, outside`() {
         val g = gps(170.0, 47f, 10)
-        val (p, pos) = vsPair(0, 4, g, 31, link, FixCheck.LINK, VsRest.FIX, AttemptPlan.TOGETHER, at)
+        val (p, pos) = vsPair(0, 4, g, 31, link, FixCheck.LINK, VsRest.FIX, VsPlan.TOGETHER, at)
         assertEquals("link/fix/n3:d170x", vsToken(p))
         assertEquals(listOf(10, 31, 47, 60), listOf(p.satellites, p.maxCn0, p.gpsAccuracyM, p.wifiAccuracyM))
         assertEquals(4, pos.askId)
         val apple = wifi(40.0, networks = 4, m = 150.0).copy(provider = PROVIDER_APPLE)
-        val near = vsPair(1, 4, g, null, apple, null, null, AttemptPlan.LOCATE, at).first
+        val near = vsPair(1, 4, g, null, apple, null, null, VsPlan.LOCATE, at).first
         assertEquals("apple/n4:d20", vsToken(near))
         assertEquals("link/fix/n3:d170x,apple/n4:d20", vsText(listOf(p, near)))
-        assertEquals("router/fix/n1:d170x", vsToken(vsPair(2, 4, g, null, wifi(60.0, 1).copy(router = true, neighbours = true), FixCheck.LINK, null, AttemptPlan.GPS_FIRST, at).first))
-        assertEquals("own/gnss/n3:d170x", vsToken(vsPair(3, 4, g, null, link, FixCheck.GNSS, VsRest.FIX, AttemptPlan.TOGETHER, at).first))
-        assertEquals("a link fix with no rest computed", "link/unknown/n3:d170x", vsToken(vsPair(4, 4, g, null, link, FixCheck.LINK, null, AttemptPlan.TOGETHER, at).first))
+        assertEquals("router/fix/n1:d170x", vsToken(vsPair(2, 4, g, null, wifi(60.0, 1).copy(router = true, neighbours = true), FixCheck.LINK, null, VsPlan.GPS_FIRST, at).first))
+        assertEquals("own/gnss/n3:d170x", vsToken(vsPair(3, 4, g, null, link, FixCheck.GNSS, VsRest.FIX, VsPlan.TOGETHER, at).first))
+        assertEquals("a link fix with no rest computed", "link/unknown/n3:d170x", vsToken(vsPair(4, 4, g, null, link, FixCheck.LINK, null, VsPlan.TOGETHER, at).first))
     }
 
     @Test
     fun `pairs - the next fresh fix of a later attempt says which side it agrees with`() {
-        val (p, pos) = vsPair(0, 4, gps(170.0, 47f, 10), 31, link, FixCheck.LINK, VsRest.FIX, AttemptPlan.TOGETHER, at)
+        val (p, pos) = vsPair(0, 4, gps(170.0, 47f, 10), 31, link, FixCheck.LINK, VsRest.FIX, VsPlan.TOGETHER, at)
         fun next(m: Double, acc: Float = 10f, boot: Int = 3, moved: Long = 0, after: Int = 3) = VsNext(north(m), 0.0, acc, at.atMin + after, boot, moved, gps = true)
         assertEquals(VsOutcome.WIFI, vsJudged(p, pos, next(10.0)).outcome)
         assertEquals(VsOutcome.GPS, vsJudged(p, pos, next(165.0)).outcome)
@@ -143,7 +143,7 @@ class GpsVsTest {
     @Test
     fun `ring - capped, numbered, a round trip, another version dropped, a dump without positions`() {
         val g = gps(170.0, 47f, 10)
-        val many = (0 until RING_MAX + 5).map { vsPair(it, 1, g, 31, link, FixCheck.LINK, VsRest.FIX, AttemptPlan.TOGETHER, at).first }
+        val many = (0 until RING_MAX + 5).map { vsPair(it, 1, g, 31, link, FixCheck.LINK, VsRest.FIX, VsPlan.TOGETHER, at).first }
         val ring = vsRingWith(VsRing(), many, at.atMin)
         assertEquals(RING_MAX, ring.pairs.size)
         assertEquals(RING_MAX + 5, ring.nextSeq)
@@ -152,7 +152,7 @@ class GpsVsTest {
         val bytes = encodeVsRing(judged).also { it[3] = (VS_FORMAT_VERSION + 1).toByte() }
         assertNull(decodeVsRing(bytes))
         val lines = vsDumpLines(VsCounts(routerDisagreed = 2, uncountedStreams = 1, passiveHeld = 3), judged, at.atMin)
-        assertEquals("gps-vs (design 146): extras=present uncounted_streams=1 router_disagreed=2 passive_held=3", lines[0])
+        assertEquals("gps-vs (design 146): extras=present uncounted_streams=1 router_disagreed=2 passive_held=3 gnss_by_weak=0", lines[0])
         assertTrue(lines.any { it.endsWith("plan=together sig=10/31@47 wifi=60 link/fix/n3:d170x -> gps by=gps") })
         assertTrue(vsDumpLines(VsCounts(uncountedStreams = 20, extrasAbsentSinceDay = 0), VsRing(), 0)[0].contains("extras=absent since=1970-01-01"))
     }
@@ -194,7 +194,7 @@ class GpsVsTest {
         assertTrue(glue.contains("GpsVs.noteStream(context, all.size, extrasSeen(all.map(::teachFix)))"))
         assertTrue(Regex("""StillPrints\.clear\(context, reason\)\s+// Design 146[^\n]*\s+GpsVs\.clear\(context\)""").containsMatchIn(glue))
         // The kept slot carries the satellites the heartbeat weighs.
-        assertTrue(source("server/LocateCommands.kt").contains("kept.bootCount, kept.check, kept.satellites, kept.supported)"))
+        assertTrue(source("server/LocateCommands.kt").contains("kept.bootCount, kept.check, kept.satellites, kept.supported, kept.maxCn0, kept.claimedM, kept.sky)"))
         // The dump: only with its argument.
         assertTrue(source("server/CommandListenerService.kt").contains("if (args?.contains(\"gps-vs\") == true) return com.kidslauncher.mdm.places.GpsVs.dump(applicationContext, writer)"))
         // No Log line of the new code takes a coordinate, key or name; the dump's lines none either.
@@ -211,5 +211,43 @@ class GpsVsTest {
         assertTrue(calls >= 4)
         val dump = Regex("""fun vsPairText\([\s\S]*?\n}\n""").find(text)!!.value + Regex("""fun vsDumpLines\([\s\S]*?\n}\n""").find(text)!!.value
         assertFalse(dump, Regex("""\blat\b|\blng\b|Lat\b|Lng\b""").containsMatchIn(dump))
+    }
+
+    // --- Design 160: the floor in the passive keep and the ring ---
+
+    /** A `gps` fix as teachFix makes it: [claim] the platform's, floored by its signal. */
+    private fun sat(m: Double, claim: Float, sats: Int?, cn0: Int?) = TeachFix(north(m), 0.0, gnssAccuracyFloor(claim, sats, cn0), 0f, 1_000, "gps", sats, false, cn0, claim)
+
+    @Test
+    fun `design 160 - a floored passive fix - weak against a supported link fix, by accuracy against the router alone`() {
+        assertEquals("weak", refusal(sat(20.0, 8f, 5, 26)))
+        assertNull("at +-50 against an unsupported link fix at 60: kept by accuracy", refusal(sat(20.0, 8f, 5, 26), q = reported(supported = false)))
+        assertEquals("accuracy", refusal(sat(20.0, 8f, 5, 26), q = reported(acc = 45f, supported = false)))
+        assertNull("off the router", refusal(sat(20.0, 8f, 5, 26), holds = RouterHolds.NO))
+        assertNull("a strong one as before", refusal(sat(20.0, 13f, 13, 31)))
+    }
+
+    @Test
+    fun `design 160 D6 - the teaching run's pair on the claim, floored, its own plan, the counter`() {
+        val g = sat(30.0, 8f, 5, 26)
+        val (p, pos) = vsPair(7, 9, g, g.maxCn0, wifi(60.0, networks = 5), null, null, VsPlan.TEACH, at)
+        assertEquals("the claim in all three places", 8, p.gpsAccuracyM)
+        assertEquals(8.0, pos.gpsAccuracyM, 0.0)
+        assertFalse("30 m: inside 8 + 60", p.outside)
+        assertTrue(vsPair(7, 9, g, 26, wifi(15.0, networks = 5), null, null, VsPlan.TEACH, at).first.outside)
+        assertTrue(p.floored)
+        assertEquals(9, pos.askId)
+        assertEquals("own/n5:d30", vsToken(p))
+        assertFalse(vsPair(1, 1, sat(30.0, 13f, 13, 31), 31, link, null, null, VsPlan.TOGETHER, at).first.floored)
+        assertEquals(VsPlan.GPS_FIRST, VsPlan.of(AttemptPlan.GPS_FIRST))
+        assertEquals("the attempt's plans keep their bytes", AttemptPlan.entries.map { it.name }, VsPlan.entries.take(AttemptPlan.entries.size).map { it.name })
+        // The codec: TEACH and the value 4 round-trip beside the other flags.
+        val judged = p.copy(outcome = VsOutcome.GPS, byGps = true)
+        val ring = vsRingWith(VsRing(), listOf(judged), at.atMin)
+        assertEquals(ring, decodeVsRing(encodeVsRing(ring)))
+        assertEquals("plan=teach sig=5/26@8f wifi=60 own/n5:d30 -> gps by=gps", vsPairText(judged))
+        assertTrue(vsDumpLines(VsCounts(gnssByWeak = 4), ring, at.atMin)[0].endsWith(" gnss_by_weak=4"))
+        // A weak fresh fix judges nothing (the glue skips GpsVs.afterFix for it).
+        assertTrue(source("places/WifiPlaces.kt").contains("val weak = fresh.provider == LocationManager.GPS_PROVIDER && gnssWeak(fresh.satellites, fresh.maxCn0) == true"))
     }
 }

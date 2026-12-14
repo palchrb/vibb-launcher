@@ -219,7 +219,8 @@ async fn two_parents(app: &TestApp) -> String {
     mamma
 }
 
-async fn pushed_to(app: &TestApp) -> Vec<String> {
+/// Sends the due pushes; the endpoints they went to, sorted.
+pub(super) async fn pushed_to(app: &TestApp) -> Vec<String> {
     crate::push::send_due(&app.state, Utc::now()).await.unwrap();
     let mut to: Vec<String> = app.pushes.take().into_iter().map(|r| r.endpoint).collect();
     to.sort();

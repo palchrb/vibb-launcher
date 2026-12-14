@@ -189,13 +189,15 @@ Moved from launcher/CLAUDE.md on 2026-11-01.
   coarse gap 10 min 10 s; CE prefs `zone_watch` `zone_mirror_v1`, per zone by its fence fingerprint, fed in
   `ZoneWatch.afterReport` by every fix a report carried, taken or not; cleared with the queue - `clearQueue`, the
   report's `locationOff`, `clearCachedFix`, `release`, `forget`) says the fix would start (`pair=start`, the confirm
-  follows) or confirm (`pair=second`) a pending side, for a zone not yet in the series' `newsSent` - once per zone per
-  series, with Google's location on too (the owner's Q1, 2026-12-14). NEWS is sent as a side change is (promoted,
+  follows) or confirm (`pair=second`) a pending side, with Google's location on too (the owner's Q1, 2026-12-14). The
+  series' `newsSent` (`NewsSent`) spends it per zone and kind: one start, one confirm and one settle a series (G1, the
+  gate on Android 14; build-160's code QA M1) - a pair on a side the mirror doesn't know yet only settles it (no event
+  on the server; still sent, logged `settle`), and a start whose confirm got no fix still lets a later confirm out. NEWS is sent as a side change is (promoted,
   queued, `zone_check`), without `markMoved`. KEEP keeps the fix only when fresh (`seriesKeeps`). A fresh KEEP or NEWS
   runs the fresh bookkeeping (`stampFreshFix`, `afterTry`, `MotionGate.afterFreshFix`, and for a places fix
   `WifiPlaces.afterFreshFix` - design 134's print), "on the move" measured from the last fresh fix (`fixMoving` from
   `ZoneWatch.lastFreshFix`, D8), so mid-ride the gate stays `MOVED`. Logged `Series check: <KEEP|SIDE_CHANGED|NEWS>
-  [pair=start|second] places=<provider> fresh=yes|no`.
+  [pair=start|second [settle]] places=<provider> fresh=yes|no`.
 - **The moving series** (§4.5, `ZoneSeries`, pure `nextCheckDelay`/`seriesOnMotion`/`seriesEnd`/`seriesAfterCheck`/
   `checkVerdict`): while the watch is on `MotionGate` keeps the trigger armed (re-armed at each fire), and a fire
   starts a series (memory only) or tells the running one. Its checks (`ZoneCheckReceiver`, exact while-idle alarm,
@@ -222,7 +224,8 @@ Moved from launcher/CLAUDE.md on 2026-11-01.
   Location Off or no zones the queue is emptied **before** the report, which then sends no extras (Q-5). Only the
   reports' fixes and a series' candidates are queued - a passive fix never is.
 - **The passive feed** (`PassiveFixes`, while the watch is on; removed when it ends and in the anchor's `onDestroy`):
-  `requestLocationUpdates(PASSIVE_PROVIDER, LocationRequest.Builder(60 s))`. `passiveFixWorth`: not mock in a release
+  `requestLocationUpdates(PASSIVE_PROVIDER, LocationRequest.Builder(60 s))`. Each fix is floored first (design 160:
+  a weak `gps` fix at `max(claim, 50 m)`, `WifiPlaces.floored`, `wifi-places.md`). `passiveFixWorth`: not mock in a release
   build, accuracy <= 200 m (`PASSIVE_ACCURACY_FLOOR_M`), newer than the newest fix known - then it goes to the **kept
   slot** (`LocateCommands.keepFix`, default prefs `zone_kept_fix`), **never the cached (reported) fix** (Q-1): every
   sync between beats re-sends the reported fix as before; only a due heartbeat's `KEPT` or a crossing's sync

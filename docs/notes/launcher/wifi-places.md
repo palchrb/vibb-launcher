@@ -10,7 +10,9 @@
   launcher's alone - and a synthetic town), glue `places/WifiPlaces.kt`, the moving-SSID list
   `assets/places/moving_ssids.json`; log tag `WifiPlaces`. GPL, not the MIT directories.
 - **Who teaches** (D1-D3): our own and passive `gps` fixes with `satellites` >= 5 in the extras (missing = no teach,
-  the Jelly Star's check 1), accuracy <= 25 m, speed <= 3 m/s or unknown, not mock in a release build; never `fused`
+  the Jelly Star's check 1), accuracy <= 25 m, speed <= 3 m/s or unknown, not mock in a release build, and not weak
+  (design 160: fewer than 6 satellites or a max C/N0 under 30 - refused `weak`, below; so the effective bar is now 6
+  satellites); never `fused`
   (until the Jelly Star shows it has no Wi-Fi path with GLA off), `network`, a balanced fix or our own `vibb_*`. Our own
   GPS runs as a **stream** (`requestLocationUpdates(gps, 1 s)`) and each scan result pairs with the stream fix nearest
   in elapsed time within a second (a teaching fix with no result that close takes one more scan); after its first fix
@@ -234,8 +236,9 @@ glue in `WifiPlaces.attempt`/`judged`.
   class - WPA2 and WPA3 personal are one (`LinkClass`), so a mesh node or a band that negotiates the other changes
   nothing - and `WifiInfo.getNetworkId()`, kept in the link row's device field, its first byte the class; another
   binding starts the row's occasions over, its strikes kept; D12's renewal needs the binding too), and the fix is surely
-  inside that zone; else `gnss` (`gnssConfirms`) - a `gps` fix of at most 50 m within 2 min (the attempt's own, or the
-  carried last one of this boot) within both accuracies. None: the Wi-Fi alone. The check rides on `QueuedFix.check`,
+  inside that zone; else `gnss` (`gnssConfirms`) - a `gps` fix claiming at most 50 m within 2 min (the attempt's own,
+  or the carried last one of this boot) within both accuracies - a weak one (design 160) only within the Wi-Fi fix's
+  own, and one whose extras count 0 satellites never (design 160 D-extra). None: the Wi-Fi alone. The check rides on `QueuedFix.check`,
   the cached and kept fix, the report's `location`/`extra_locations`, the shutdown fix (`PowerLocation.check`) and every
   renewal (the vouch's own, never upgraded).
 - **Ids after a boot** (code QA M1, `rebindAllowed`): Android may number its saved networks anew at a boot, so the first
@@ -462,7 +465,8 @@ Pure rules in `places/PlacesPlan.kt` (`keepBetter`, `attemptKeep`, `streamPick`;
   a weak fix only off a linked router (D8, `teachKeeps`, `onLinkedRouter`; on one `teaching fix weak, not kept`). The
   last-known fallback reads `gps` alone and skips one at or before the newest fix of a run an attempt's keep held back
   (D9, `keepHeldGps` -> `stampHeld`, `ownLastKnown`; a stream never stamps by itself). The gnss check reads the
-  stream's most accurate fix; against a supported link the pick is strong first. D9b's trigger-only series branch is gone: with the
+  stream's most accurate fix (design 160: of those that may check - never one counting 0 satellites); against a
+  supported link the pick is strong first. D9b's trigger-only series branch is gone: with the
   network provider off a series check runs the places attempt itself (design 159, `zones-and-power.md`).
 - Logs: `gps held reason=weak|nosat sig= wifi= check= supported=yes|no`, `router fix fix at=.. acc=.. supported=`.
 
@@ -482,3 +486,34 @@ Pure rules in `places/GpsVsPlan.kt` (`GpsVsTest`), store `places/GpsVs.kt`; phon
   reported fix's zone (`passiveRefusal`, `zones-and-power.md`).
 - Counters in CE prefs `gps_vs`; all of it cleared with the table. Dump: `dumpsys activity service
   me.vibb.launcher/com.kidslauncher.mdm.server.CommandListenerService gps-vs`.
+- Design 160: the GPS side on its claim; a floored fix flagged (`f` in the dump, flags value 4); the teaching run's
+  pairs (`plan=TEACH` in logcat, `plan=teach` in the dump); `gnss_by_weak`. A weak fresh fix judges no pair.
+
+## A GNSS signal floor (design 160, `docs/design/160-gnss-signal-floor.md`)
+
+Pure rules in `places/PlacesPlan.kt` (`gnssWeak`, `gnssAccuracyFloor`, `streamSky`/`streamWeak`, `teachFixOf`;
+`PlacesTest`'s design 160 tests and `checks` rows) and `GpsVsPlan.kt`; glue `WifiPlaces.floored`/`floorStream`.
+Launcher only, no wire change; the thresholds are provisional.
+
+- **Weak** (D1): a counted `gps` fix (`satellites` >= 1) with fewer than 6 satellites, or a max C/N0 (when present)
+  under 30 dB-Hz - judged from the signal only. Its accuracy is floored to `max(claim, 50 m)`. Uncounted fixes are 145
+  D1's.
+- **At the source** (D2): `WifiPlaces.floored` copies such a Location with the floored accuracy and the claim in the
+  extra `vibb_claimed_m` - our own stream (`GpsStream`), the passive feed (`PassiveFixes.offer`, first), the last-known
+  fallback's candidates and `requestFreshFix`'s fix. `TeachFix` carries `maxCn0` and `claimedM` (`claim()`); the kept
+  slot (`CachedFix`, `QueuedFix`) stores both, so a re-read kept fix judges the same (`teachFixOf`).
+- **Readers**: teaching refuses `weak` after today's reasons on the claim; "strong", the keep, the pick, the still vouch
+  and the report read the floored accuracy (reported at +-50). The **overrule** gates on the claim (<= 25 m, >= 6
+  satellites, C/N0 not read), its distance on the floored accuracy (D5). The **satellite check** reads the claim: a weak
+  checker confirms only within the Wi-Fi fix's own accuracy (D4; logged `wifi fix check=gnss by=weak`, counted
+  `gnss_by_weak` once an attempt when its reported fix carries it). `LastGnss` stores the claim and the signal (the jump gate reads the claim).
+- **A stream's sky** (D3): at `gpsTry`'s end an uncounted fix takes the signal of the first counted fix after it (else
+  the last before it); in a weak sky it is copied with that signal and floored (the log's `~`, the extra `vibb_sky`,
+  `TeachFix.sky`, kept in the slot). It checks as that sky (weak, within the Wi-Fi fix) but never counts as its own:
+  `nosat` for teaching, no overrule, and on a floored tie the fix with its own count is picked.
+- **The teaching run** (D6): one learned fix of its first scan, side-effect free (`learnedQuietly`), against its best
+  fix as a `teach` pair under an id of its own.
+- **D-extra** (the owner's log of 2026-12-14): a fix whose extras count 0 satellites never gives the `gnss` check and
+  is never `LastGnss`'s place (its speed still stamps); a fix without the extra at all is as before. The emulator's own
+  GNSS (`satellites=0`) so checks nothing; the debug feed (`--es gps`, an optional 6th field `maxCn0`) does.
+- Logs: `sig=5/26/24@8>50` (the claim, `>50` floored), `gps fixes=.. weak=N`, `Kept fix dropped ... cn0=`.

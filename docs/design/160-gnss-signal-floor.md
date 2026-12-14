@@ -214,7 +214,8 @@ Size: launcher **S-M**. Unit tests and the Jelly's check (§7); no emulator roun
   - **Judging (QA L4).** A weak fresh fix judges no pending pair (`afterFreshFix`, `WifiPlaces.kt:1774`, skips
     `GpsVs.afterFix` for it). At ±50 its verdict would say little. The pairs wait for the next fresh fix and age to
     `unjudged` as today.
-  - **Logs:** `gps vs=own/n5:d30 sig=5/26/24@8>50 plan=teach`; the dump's `plan=teach sig=5/26@8f`.
+  - **Logs:** logcat `gps vs=own/n5:d30 sig=5/26/24@8>50 plan=TEACH` (upper case, as the attempts' `plan=TOGETHER`);
+    the dump's `plan=teach sig=5/26@8f` (lower case, as every plan there).
 
   The distance is to a Wi-Fi fix, not to the truth; the owner's spot checks stay the ground truth.
 - **D7 - No extended teaching wait** (item 4: wait 2-3 s past the first passing fix and keep the best). Not built:
@@ -236,10 +237,31 @@ Size: launcher **S-M**. Unit tests and the Jelly's check (§7); no emulator roun
   - `signal()` shows the claim, plus `>50` when floored: `5/26/24@8>50`;
   - the `gps fixes=` line's `weak=N`;
   - `wifi fix check=gnss by=weak`;
-  - D6's `plan=teach` pairs;
+  - D6's `plan=TEACH` pairs (`plan=teach` in the dump);
   - `Kept fix dropped ... cn0=`.
 
   All of it is built in `places/`, so `PlacesTest`'s log scan covers it.
+
+- **D-extra - A fix that counts no satellite checks nothing** (added at the build, the coordinator's brief; the
+  owner's log of 2026-12-14 19:23: `gps vs=apple/gnss/n6:d10 sig=0/0/0@33`, then `wifi fix check=gnss`).
+  - Today `gnssConfirms` gives the `gnss` check from an uncounted fix. Under 159's Q2 a `gnss` check makes a GPS-backed
+    start, so a 0-satellite fix could start a server-side arrival.
+  - **The rule:** a fix whose extras carry `satellites` but count 0 never confirms (`gnssZeroCounted`), and is never
+    `LastGnss`'s stored place (its speed stamp still counts, as a coarse fix's does). A fix with no `satellites` extra
+    at all (a phone or version without them, 146's `extras=absent`) is checked as before.
+  - **The stream's checker:** the keep's `gnss` check reads the most accurate fix that may check (`checkerPick`), so a
+    0-satellite first fix no longer hides a counted sibling's check.
+  - **A weak checker** (>= 1 satellite) follows D4: its claim at most 50 m, and only within the Wi-Fi fix's accuracy.
+    An uncounted fix that took a weak sky (D3) carries that sky's signal, so it is a weak checker, not a 0-satellite one.
+  - **Cost:** the 14 emulator's own GNSS (`satellites=0` on every `geo fix`) gives no `gnss` check any more; the debug
+    feed's fixes (`--es gps`) still do. When the only recent satellite fixes count 0, the jump gate measures from an
+    older stored place. A 0-satellite fix that is itself reported (no Wi-Fi fix, or a refused one) is still `gps` and
+    still backs a server start - the older behaviour, out of scope here. Tests: `PlacesTest`'s D-extra rows and the
+    `checks` row of an uncounted fix.
+  - **A borrowed sky** (code QA L1, L2): a fix that took its stream's sky (D3, `TeachFix.sky`, kept in the slot) judges
+    weak and checks as that sky (a weak checker, within W), but never counts as its own: teaching says `nosat`, it never
+    overrules, and on a floored tie the pick and the checker take the fix with its own count. `gnss_by_weak` counts
+    once an attempt, when its reported fix carries the weak check (L3).
 
 ## 3. The two cases, replayed
 
@@ -453,7 +475,7 @@ home and one trip out, with `adb logcat -s WifiPlaces ZoneWatch`. Look for:
   lines);
 - a server `KEPT` row at ±50 for a weak kept fix off the linked router;
 - no ±8-class `gps` row while at home;
-- `plan=teach` pairs and `gnss_by_weak` in the `gps-vs` dump.
+- `plan=TEACH` on `gps vs=` lines in logcat; `plan=teach` pairs and `gnss_by_weak` in the `gps-vs` dump.
 
 **Emulator:** no round of its own. If 159's emulator gate runs anyway, fold in E1 on **16 only**: `base138`'s setup as
 in 145 §11 (Home 150 m, `Net-A` confirmed and connected, the network provider off). `geo fix` can't set the extras, so

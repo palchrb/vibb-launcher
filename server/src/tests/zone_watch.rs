@@ -1235,12 +1235,14 @@ async fn the_wifi_disagreements_are_a_quiet_line() {
 
 /// Design 159 D11 (rule 2), the owner's return of 2026-12-14 as reports: the crossing's `gps` fix
 /// surely inside, then the home router's `link` fix unsure by its accuracy (centre inside) 2 min
-/// later - the arrival at the second report, at the GPS fix's time. A blocked router is no
-/// confirmed one.
+/// later - the arrival at the second report, at the GPS fix's time, pushed (news: confirmed 12 min
+/// ago). A blocked router is no confirmed one.
 #[tokio::test]
 async fn a_link_fix_confirms_a_gps_started_arrival() {
     let app = TestApp::new().await;
     let (id, token) = app.enrolled_device("Anna").await;
+    let mamma = app.admin_cookie().await;
+    super::web_push::subscribe(&app, &mamma, super::web_push::ENDPOINT).await;
     set_location(&app, id, "interval", 10).await;
     let home = add_home(&app, id).await;
     sqlx::query(
@@ -1268,6 +1270,7 @@ async fn a_link_fix_confirms_a_gps_started_arrival() {
     // Only a blocked router on Home: the link fix confirms nothing.
     post(&app, &token, json!({"location": link(&at(18))})).await;
     assert!(events(&app).await.is_empty());
+    assert!(super::zones::pushed_to(&app).await.is_empty());
     // The router confirmed again: the next link fix, 8 min after the GPS fix, confirms.
     sqlx::query("UPDATE zone_networks SET blocked_at = NULL")
         .execute(&app.db)
@@ -1277,5 +1280,9 @@ async fn a_link_fix_confirms_a_gps_started_arrival() {
     assert_eq!(
         events(&app).await,
         [("zone_arrived".to_string(), stored(&first))]
+    );
+    assert_eq!(
+        super::zones::pushed_to(&app).await,
+        [super::web_push::ENDPOINT]
     );
 }

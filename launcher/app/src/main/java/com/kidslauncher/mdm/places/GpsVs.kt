@@ -16,6 +16,7 @@ private const val KEY_ROUTER_DISAGREED = "router_disagreed"
 private const val KEY_UNCOUNTED = "uncounted_streams"
 private const val KEY_EXTRAS_SINCE = "extras_absent_since_day"
 private const val KEY_PASSIVE_HELD = "passive_held"
+private const val KEY_GNSS_BY_WEAK = "gnss_by_weak"
 
 /** At most this many pairs wait in memory for the next fresh fix. */
 private const val PENDING_MAX = 50
@@ -103,6 +104,9 @@ internal object GpsVs {
     /** 145's keep refused a passive or kept satellite fix. */
     fun countPassiveHeld(context: Context) = bump(context, KEY_PASSIVE_HELD, null)
 
+    /** Design 160 D4: a Wi-Fi fix took the `gnss` check from a weak satellite fix. */
+    fun countGnssByWeak(context: Context) = bump(context, KEY_GNSS_BY_WEAK, null)
+
     private fun bump(context: Context, key: String, line: String?): Unit = synchronized(lock) {
         val p = prefs(context)
         val n = p.getInt(key, 0) + 1
@@ -111,7 +115,7 @@ internal object GpsVs {
     }
 
     private fun counts(context: Context): VsCounts = prefs(context).let {
-        VsCounts(it.getInt(KEY_ROUTER_DISAGREED, 0), it.getInt(KEY_UNCOUNTED, 0), it.getInt(KEY_EXTRAS_SINCE, -1), it.getInt(KEY_PASSIVE_HELD, 0))
+        VsCounts(it.getInt(KEY_ROUTER_DISAGREED, 0), it.getInt(KEY_UNCOUNTED, 0), it.getInt(KEY_EXTRAS_SINCE, -1), it.getInt(KEY_PASSIVE_HELD, 0), it.getInt(KEY_GNSS_BY_WEAK, 0))
     }
 
     /** With the Wi-Fi places' table (location Off, unenrolled, a new enrolment, a broken key): the ring, the counters and
