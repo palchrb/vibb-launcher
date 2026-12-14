@@ -1232,3 +1232,50 @@ async fn the_wifi_disagreements_are_a_quiet_line() {
             .unwrap();
     assert_eq!(after, (None, None));
 }
+
+/// Design 159 D11 (rule 2), the owner's return of 2026-12-14 as reports: the crossing's `gps` fix
+/// surely inside, then the home router's `link` fix unsure by its accuracy (centre inside) 2 min
+/// later - the arrival at the second report, at the GPS fix's time. A blocked router is no
+/// confirmed one.
+#[tokio::test]
+async fn a_link_fix_confirms_a_gps_started_arrival() {
+    let app = TestApp::new().await;
+    let (id, token) = app.enrolled_device("Anna").await;
+    set_location(&app, id, "interval", 10).await;
+    let home = add_home(&app, id).await;
+    sqlx::query(
+        "INSERT INTO zone_networks (zone_id, ssid, bssid, blocked_at) \
+         VALUES (?, 'Net-A', '00:00:5e:00:53:01', datetime('now'))",
+    )
+    .bind(home)
+    .execute(&app.db)
+    .await
+    .unwrap();
+    post(&app, &token, json!({"location": fix(AWAY, &at(90))})).await;
+    post(&app, &token, json!({"location": fix(AWAY, &at(85))})).await;
+    let link = |captured_at: &str| {
+        json!({"latitude": NEAR.0, "longitude": NEAR.1, "accuracy_meters": 140.0,
+               "captured_at": captured_at, "provider": "vibb_apple", "check": "link"})
+    };
+    let first = at(20);
+    post(
+        &app,
+        &token,
+        json!({"location": {"latitude": NEAR.0, "longitude": NEAR.1, "accuracy_meters": 22.0,
+               "captured_at": first, "provider": "gps"}}),
+    )
+    .await;
+    // Only a blocked router on Home: the link fix confirms nothing.
+    post(&app, &token, json!({"location": link(&at(18))})).await;
+    assert!(events(&app).await.is_empty());
+    // The router confirmed again: the next link fix, 8 min after the GPS fix, confirms.
+    sqlx::query("UPDATE zone_networks SET blocked_at = NULL")
+        .execute(&app.db)
+        .await
+        .unwrap();
+    post(&app, &token, json!({"location": link(&at(12))})).await;
+    assert_eq!(
+        events(&app).await,
+        [("zone_arrived".to_string(), stored(&first))]
+    );
+}

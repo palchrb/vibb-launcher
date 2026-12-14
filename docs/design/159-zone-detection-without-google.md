@@ -1,6 +1,7 @@
 # Design 159: Zone detection without Google's network location
 
-Status: design note, **revision 3**, 2026-12-14, on branch `design-159` (from `main` 02096124b). Revision 1:
+Status: **revision 4**, 2026-12-14: the owner answered §9 ("Enig i dine to anbefalinger": Q1 yes, Q2 yes) and the
+build is on branch `build-159`. Revision 3, on branch `design-159` (from `main` 02096124b). Revision 1:
 f2d9e69aa. Revision 2 (c116f8ba9, §5 corrected in e02b49504) took the design QA of rev 1 (1H 4M 10L, all taken; §11).
 Revision 3 takes the design QA of rev 2 (0H 2M 9L, all taken; §12): the phone runs the server's own rule. PLAN's inbox item "The moving series
 checks without Google's network location", approved by the owner 2026-12-14 ("Ja den må vi legge inn ja, jeg trodde
@@ -32,8 +33,8 @@ Buildable, no wire change, no migration, no contract or policy change. Four part
 4. **Server: a fix confirmed by the zone's own router can confirm an arrival that GPS started** (design 131's
    Wi-Fi-alone rule, extended). Such a fix (`fix_check = link`) whose centre lies inside a zone with a confirmed
    network counts as inside **that** zone whatever its accuracy, but only to confirm a pending inside that a `gps` fix
-   started 1-10 min (`CONFIRM_GAP`..`WIFI_CONFIRM_WITHIN`) earlier (whether a `gnss`-checked Wi-Fi start counts as GPS
-   is Q2). It never starts an arrival and never drops a
+   started 1-10 min (`CONFIRM_GAP`..`WIFI_CONFIRM_WITHIN`) earlier (a `gnss`-checked Wi-Fi start counts as GPS: Q2
+   answered yes). It never starts an arrival and never drops a
    pending outside. The stored fix doesn't name its zone, so the zone is worked out on the server (D11).
 
 The "Series check: no fix" line is already on `main` (1165d8780, 3c8954ae5) and stays for the fused path.
@@ -425,7 +426,11 @@ departure's time ("left Home 15:08").
   and starts no GPS of its own. With the network provider on, the series takes the fused fix (no `WifiPlaces` attempt
   lines).
 
-## 9. Questions to the owner
+## 9. Questions to the owner - answered 2026-12-14 ("Enig i dine to anbefalinger")
+
+Both recommendations taken: **Q1 yes** (NEWS with Google's location on too, not gated by `networkOff`) and **Q2 yes**
+(`zones::gps_start` and the phone's `gpsStart` = provider `gps` or `fix_check = 'gnss'`; from storage every fine row at
+the pending time must qualify, L-8). The questions as asked:
 
 - **Q1 - NEWS (D6) also with Google's location on?** The rule doesn't look at the source. With GLA on, a fused check
   can be NEWS when the mirror (the server's rule run on the phone) says it would start or confirm a pending side. The cost is bounded per zone and series:
