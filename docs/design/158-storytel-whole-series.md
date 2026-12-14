@@ -1,7 +1,11 @@
 # Design 158: Storytel - a whole series without the heart, and Storytel that streams
 
-Status: design note, **revision 3**, 2026-12-14, branch `design-158b`, read against `main` 257ed95bc. Not built.
-Revisions: 1 c712a5bdb; 2 daf3bcb2f (took the design QA of rev 1, §16; merged as a doc).
+Status: design note, **revision 4**, 2026-12-14, branch `design-158b`, read against `main` 257ed95bc. Not built.
+Revisions: 1 c712a5bdb; 2 daf3bcb2f (took the design QA of rev 1, §16; merged as a doc); 3 95d10990e.
+**Rev 4** takes the design QA of rev 3 (0H 5M 10L, all taken, §17): the stream's CDN client and the debug switch, the
+held books downloaded while they stream, every `itemPlayable` caller, the stream's own mint budget and the JWT kept
+warm while a book plays, and a Storytel failure mid-book that pauses instead of moving on. The owner's open points:
+D14, D15, Q2, Q3.
 **Rev 3** takes the owner's two decisions of 2026-12-14: every entry defaults to "Bare hjertede" and Storytel's "Bøker
 på telefonen" gets RSS's choices; **Storytel streams on the phone** as RSS does - its copy first, else a stream from a
 fresh mint at play. Rev 3 adds the music app's side (§8), migration 0193's cache fix, and new phone rows. Q1 is moot
@@ -133,10 +137,12 @@ The off-shelf mint is still unconfirmed; streaming makes it the first thing the 
   on the entry page, the library card's select (`save_offline`) and the add; `storytel::CACHE_CHOICES` and
   `cache_value` go, except in the Vibb import (vibb's 0 there still means all, -> -1). The library sends the stored
   value (music.rs 1131 loses `cache_value`). Migration 0193 rewrites a stored Storytel `0` to `-1` (what it meant).
-- **D14 - "N books" are kept from where the kid is.** `storytelKeepSet`: 0 none; -1 all; N - the bookmarked book and
-  the books after it in reading order, N in all (books 1-N without a bookmark), plus the book after the bookmark
-  (phase 1's rule, for N = 1). RSS's "newest N" has no meaning in a series, and with streaming "the first N" would pin
-  books the kid finished while the one they're on streams. The PWA's words: "Ingen", "1 bok", "3 bøker", ..., "Alle
+- **D14 - "N books" are kept from where the kid is** (open for the owner, recommended). `storytelKeepSet`: 0 none; -1
+  all; N - the bookmarked book and the books after it **in play order** (`playOrder`, wrapping as the queue does - the
+  order the kid hears, and phase 1's "the next" for N = 1, so one rule, not two), N in all, plus the one after the
+  bookmark for N = 1; without a bookmark (or one no longer listed) the first N in play order. RSS's "newest N" has no
+  meaning in a series, and with streaming "the first N" would pin books the kid finished while the one they're on
+  streams. `StorytelTest` pins it with reading order and with newest-first. The PWA's words: "Ingen", "1 bok", "3 bøker", ..., "Alle
   bøker". The download order (the bookmarked book first, then reading order), the 1.5 GB floor and the downloads
   switch are as today.
 - **D15 - A new Storytel entry starts at 3** (recommended; PLAN's line said the add keeps "Alle bøker", which predates
@@ -229,14 +235,24 @@ The rule (the owner, rev 3): **the copy first, else a stream** - as RSS. What 26
   is a refactor of 1b's call sites with no behaviour - not now). "N av M lastet ned" and the list's offline marks keep
   phase 1's rules over the visible (now all) books; `countedOrder`/"Del N av M" are unchanged (the two orders now
   agree).
-- **D17 - Playable = a copy, or a stream the gate allows.** `streamable(entry, item)` = `item.url != null ||
-  entry.source == STORYTEL` (as `fetchable`) feeds `itemPlayable`'s `hasUrl`; so `playability` is LOCAL with a copy,
-  STREAM when `streamAllowed(netCaps, streamMobileData)` (Wi-Fi, or mobile data with the streaming switch on, never
-  roaming), else NEEDS_NETWORK. A Storytel book with a permanent `no_audio` item error and no copy is not playable
-  until its day is up (as `newsListed` already reads it): the queue skips it instead of minting again on every pass.
-- **D18 - "Never another book" offline.** `bookNotOnPhone` (and the cover-tap and stored-row waits) becomes "no copy
-  and the stream gate shut": a place on such a book starts nothing and says "Ikke lastet ned - trenger Wi-Fi", never
-  another book (26b §5.6's rule kept). With the gate open the book streams.
+- **D17 - Playable = a copy, or a stream the gate allows.** `itemPlayable(kind, entry, item, hasCopy, caps,
+  streamMobileData)` takes the item and computes `streamable` itself (`item.url != null || entry.source == STORYTEL`, as
+  `fetchable`), so no caller can pass `url != null` again (QA M3): `ui/UiModel.kt` `unplayableNow` (:88, its comment at
+  :83 rewritten - a Storytel entry with no copy is dimmed only when the gate is shut) and `favouritesUi` (:145),
+  `PlaybackService` `mixPlayable` (:1161) and `playable` (:1649). `playability` is then LOCAL with a copy, STREAM when
+  `streamAllowed(netCaps, streamMobileData)` (Wi-Fi, or mobile data with the streaming switch on, never roaming), else
+  NEEDS_NETWORK. A Storytel book with a permanent `no_audio` item error and no copy is not playable until its day is up
+  (as `newsListed` reads it): the queue skips it instead of minting again. **A Storytel login that can't mint**
+  (`StorytelAccount.state()` `none` or `refused`, QA L9): every book without a copy is unplayable and its tile dimmed
+  ("Kan ikke spilles nå"); the state comes from `Store.storytelState`, which the sync writes where it reads `state()`
+  for the report (the UI never opens the managed config itself).
+- **D18 - "Never another book" offline.** `bookNotOnPhone` (and the cover-tap and stored-row waits, which reach
+  `UiModel.kt:246`) becomes "no copy and the book not playable now" (D17): a place on such a book starts nothing and says
+  "Ikke lastet ned - trenger Wi-Fi", never another book (26b §5.6's rule kept). With the gate open the book streams.
+  **Mid-book the same holds** (QA M5): for a Storytel book a gate refusal, a network failure, an `http_5xx`/408/429
+  after Media3's retries and an unreachable JWT pause at the place ("Ikke lastet ned - trenger Wi-Fi" for the gate,
+  "Trenger internett" otherwise; no move-on, no item error for the gate), so the bookmark never jumps to a later book
+  that has a copy. Only `no_audio` and a fresh URL the CDN refuses move on (the book itself can't play).
 - **D19 - The stream reads the sealed copy, writes nothing.** `mediaItem`: the uri stays the source id
   `storytel:book:<cid>`, the custom cache key the sealed key, `ItemTag(cacheKey, publicOnly = true)` - `copyOnly` goes
   (Storytel was its only user; `itemRoute` sends a sealed key or a Storytel source id to the Storytel route as today).
@@ -244,46 +260,77 @@ The rule (the owner, rev 3): **the copy first, else a stream** - as RSS. What 26
   (a partial or done copy's spans play from the phone), an upstream for the holes, and **no sink**. Writing the stream
   would make the player a second writer of a sealed book - the data key prepared at an open in the loader, racing the
   download job's `prepareSeal` - and design 117's "never one book under two keys" lives on one writer. A streamed book
-  is fetched again when the keep set wants it; "Bøker på telefonen" is the copies. `StorageFactoriesTest` pins it by
-  reflection (no sink on the stream factory, the seal reader on both).
+  is fetched again when the keep set wants it; "Bøker på telefonen" is the copies. The stream factory sets
+  `FLAG_IGNORE_CACHE_ON_ERROR` (QA L4): a sealed span that can't be read (a lost key on a partial copy) is skipped for
+  the stream, which goes on from the CDN - nothing is written, so nothing plain lands on the phone - and the sync's own
+  `dropLostBooks` check removes the copy as today; the copy-only player's "Ikke lastet ned" for a lost key is gone with
+  the copy-only player. `StorageFactoriesTest` pins it by reflection (no sink, the seal reader, the flag).
 - **D20 - The mint happens at each open.** The upstream is `StreamGate(StorytelStreamSource(http no-redirect))`:
   - `StorytelStreamSource.open(spec)` takes the cid from the `storytel:book:` uri, gets a URL and opens the CDN client
-    (the download's: public, no redirects, the `LengthGuard`) with `spec`'s position and length - so a Range resume, a
-    seek and a retry after a dropped connection each open with a valid URL;
-  - the URL: one minted for the same cid less than 60 s ago is reused (a scrub's several opens cost one mint), held in
-    memory only (`StreamUrls`, cid -> `Mint.Url` + elapsed time, dropped on a new Storytel generation, its `toString`
-    redacted); else `StorytelAccount.mint(cid, 6 s, now + 10 s)` (the room's budget). A reused URL answered 401, 403 or
-    410 at open is dropped and one fresh mint is tried in the same open; a fresh URL refused is the CDN's
-    `http_<status>`;
+    with `spec`'s position, length **and key** (the sealed key stays on the http `DataSpec`, so the `LengthGuard`
+    compares against the copy's stored length, `MediaCache.kt:409-415`; QA L2) - so a Range resume, a seek and a retry
+    after a dropped connection each open with a valid URL;
+  - **the client is the download's** (QA M1): `MediaCache`'s no-redirect http with `publicOnly =
+    StorytelEndpoints.publicDownloads()` - public-only in a release, the LAN client only with the debug switch on the
+    fake (10.0.2.2), else the guarded client refuses the fake's CDN and every emulator row fails. The new reader of
+    `publicDownloads()` is `ItemMediaSourceFactory.kt` (where the route builds the stream factory); `debugBase` keeps
+    its five readers (`publicDownloads` is one), and `SourceScanTest`'s reader map (`SourceScanTest.kt:376-381`) lists
+    `publicDownloads` as read by `Downloads.kt` and `ItemMediaSourceFactory.kt`; `StorytelEndpoints.kt:31`'s comment
+    names both;
+  - the URL: one minted for the same cid less than 60 s ago is reused (a scrub's several opens cost one mint) - and
+    never past the URL's own expiry when it carries one (a numeric `expires`/`exp` query parameter in epoch seconds:
+    reused only until 10 s before it; QA L3) - held in memory only (`StreamUrls`, cid -> `Mint.Url` + elapsed time,
+    dropped on a new Storytel generation, its `toString` redacted); else a mint (D22's budget). **Mints are single-flight
+    per cid** (QA L1): concurrent opens of one book wait for the one mint in flight. A reused URL answered 401, 403 or
+    410 at open is dropped and one fresh mint is tried in the same open (the single-use case, proven by the fake's new
+    `--single-use`, §11 S1); a fresh URL refused is the CDN's `http_<status>`;
+  - the blocking wait is `runBlocking` on the loader thread; an `InterruptedException` (Media3's cancel interrupts the
+    loader [media3]) is rethrown as `InterruptedIOException`, as `CacheDataSource` does (QA L1);
   - `getUri()` returns the source id, never the minted URL (no token in an error, a log or Media3's `exo_redir`, which
     `CacheDataSource` writes only through a sink anyway [media3]);
-  - the gate sits outside it: a shut gate mints nothing. The mint blocks the loader thread (allowed; Media3's loader
-    interrupts it on a cancel [media3], and the asset call is `runInterruptible`).
+  - the gate sits outside it: a shut gate mints nothing; the asset call itself is `runInterruptible`.
   - **Mid-book expiry**: a URL is used only for the open it was minted (or reused) for; a CDN connection that drops,
     times out or is cut when its token runs out is a load error, Media3 retries the load from where it was with a new
     open [media3], and that open mints. Position, bookmark and the queue are untouched.
 - **D21 - Mint failures at play.** `StorytelStreamSource` throws `StorytelStreamException(mint)` (an IOException):
   - `NoAudio` -> item error `no_audio` (recorded: `recordsItemError` gains Storytel), "Kan ikke spilles nå", the
     shared move-on to the next playable book (`onError`); the policy doesn't retry it;
-  - `Failed(status)` / `Unreachable` -> `http_<status>` / `network`, Media3's retries first (each a new mint), then the
-    same move-on; "Trenger internett" for an unreachable name as today;
-  - `NotConfigured`, `Refused`, `LoginFailed` (the account, not the book) -> no item error, no retry, no move-on: paused
-    at its place with "Trenger internett" for `LoginFailed` (the launcher or the server not reached) and "Kan ikke
-    spilles nå" for the others; the report's `storytel` already says why.
+  - `Failed(status)` / `Unreachable`, and a CDN `http_5xx`/408/429 -> Media3's retries first (each a new open, so a new
+    or reused mint), then **paused at the place** (D18, QA M5): `http_<status>` / `network` recorded as the item's
+    transient error, "Trenger internett"; a tap tries again;
+  - `LoginFailed("unreachable")` or `("deadline")` (the waiter's time ran out; the ask goes on and its answer is kept):
+    transient - Media3's next retry finds the kept JWT; if it fails again, paused at the place, "Trenger internett";
+  - `NotConfigured`, `Refused`, `LoginFailed("busy"/"key")` (the account, not the book) -> no item error, no retry, no
+    move-on: paused at its place, "Kan ikke spilles nå" (and D17 dims the tiles once the sync knows the state); the
+    report's `storytel` already says why;
+  - `NoAudio`, and a **fresh** URL the CDN refuses (401/403/404/410/451) -> the book can't play: item error, "Kan ikke
+    spilles nå", the shared move-on to the next playable book - the only two that move on.
   `SourceChangedPolicy` gains the fatal cases (`NoAudio`, the account's, a fresh URL refused); `MediaCache.errorCode`
-  maps the exception through `mintItemError`.
-- **D22 - The JWT is warm before a tap.** `StorytelAccount.prefetchIfDue()` (design 58 §5.1: an ask only when the kept
-  JWT has less than `min(10 min, life / 3)` left) is called off main when a Storytel queue loads on the phone and at
-  each move to a Storytel book without a copy - as the room does. **Latency at a tap**: with a kept JWT, the asset call
-  (one request, ~0.5 s [assumed]) then the CDN's first bytes; without one, the bridge's ask first (the launcher asks the
-  server, up to 10 s). Media3 shows buffering meanwhile. The next book's open happens near the end of the current one
-  (the playlist's preparation of the next item [media3]), so an advance rarely waits.
-- **D23 - Offline and the network.** No network or a shut gate: no mint (D18 says what the kid sees). The network up
-  but the server unreachable: the JWT ask fails -> `LoginFailed` -> paused, "Trenger internett" (D21). A copy always
-  plays, as today. `WAKE_MODE_NETWORK` while a book streams, `LOCAL` from its copy (today's rule by `hasCopy`).
-- **D24 - Downloads and the keep set** (D14): unchanged machinery; `storytelKeepSet` from the kid's place; the parser
-  no longer reads a Storytel 0 as -1 (no compatibility needed on the phones; the server never sends a vibb 0 after
-  0193). The music RC names this server release (`min_server`), so a 0 always means none.
+  maps the exception through `mintItemError`; `onError` gets a Storytel branch before its move-on (`PlayFailure`'s new
+  `storytelPausesInPlace(code, gated)`).
+- **D22 - The stream's mint budget, and the JWT warm** (QA M4). The room's `(6 s, now + 10 s)` would leave the JWT
+  wait 4 s (`StorytelSession.bearer`: `min(10 s, deadline - now - timeout)`, :155), and a slow bridge would turn into
+  `LoginFailed("unreachable")` and count an outage (the download's backoff, :186-187). The stream mints with **`(6 s,
+  now + 17 s)`**: the bridge's whole 10 s, then the asset call's 6 s. `StorytelAccount.prefetchIfDue()` (design 58 §5.1:
+  an ask only when the kept JWT has less than `min(10 min, life / 3)` left) is called off main when a Storytel queue
+  loads on the phone, at each move to a Storytel book without a copy, and **on the 15 s position-save tick while a
+  Storytel book streams** - a back-15-s seek an hour in mints, and the JWT may have run out by then. **Latency at a
+  tap**: with a kept JWT, the asset call (one request, ~0.5 s [assumed]) then the CDN's first bytes; without one, the
+  bridge's ask first. Media3 shows buffering meanwhile. The next book's open happens near the end of the current one
+  [media3], so an advance rarely waits. **Doze** [assumed]: the bridge's ask (a binder call; the launcher's request to
+  the server) with the screen off during a long stream is unverified - row S8.
+- **D23 - Offline and the network.** No network or a shut gate: no mint (D18 says what the kid sees, before and
+  mid-book). The network up but the server unreachable: D21's `LoginFailed` path. A copy always plays, as today.
+  `WAKE_MODE_NETWORK` while a book streams, `LOCAL` from its copy (today's rule by `hasCopy`).
+- **D24 - Downloads and the keep set** (D14): unchanged machinery but one: **the held skip doesn't apply to Storytel**
+  (QA M2). `downloadPlan` skips an item the player holds (`DownloadPlan.kt:101`; held = the current and the next
+  whenever a queue is loaded, `PlaybackService.kt:2790-2800`) because RSS's `ThroughSink` would hold the cache's lock;
+  the sinkless Storytel stream takes no lock (Media3's `openNextSource` releases the hole span when there is no cache
+  write source [media3]), so the bookmarked book and the next download while the kid streams them: `if (ref in held &&
+  !item.hls && !storytel) continue`. Held still means never pruned. The parser no longer reads a Storytel 0 as -1. **The
+  rollout gap** (QA L8): an older music app reads a Storytel 0 as all (`Library.kt:225`) - between the server release
+  and the music RC, a parent's "Ingen" downloads every book on such a phone; accepted under "no backwards
+  compatibility on the phones yet" (only emulators), and the RC names this server (`min_server`).
 - **D25 - Sonos unchanged.** A room already plays every listed book, minting at play (26b §5); the speaker fetches.
 - **D26 - What the parent sees for a refused book**: the entry page's phone row "{count} feiler (Storytel ga ingen lyd
   for denne boka)", from the item error the stream (D21) or the download records. Nothing new on the server.
@@ -298,7 +345,9 @@ The rule (the owner, rev 3): **the copy first, else a stream** - as RSS. What 26
 - **Every book of a Storytel entry shows** and plays: its copy if there is one, else a stream on Wi-Fi (or mobile data
   with the streaming switch). "Bøker på telefonen" decides the copies only, from where the kid is (D14).
 - **Offline**: a book with its copy plays; one without says "Ikke lastet ned - trenger Wi-Fi" and the place stays.
-- **A book Storytel refuses** shows and fails at play, "Kan ikke spilles nå", and the next book plays (D21).
+- **A book Storytel refuses** shows and fails at play, "Kan ikke spilles nå", and the next book plays (D21). **A
+  network or gate failure mid-book** pauses at the place (D18): the kid taps again, never lands in another book.
+- **A login that can't mint** (no login, or the refused-login cooldown): the books without a copy are dimmed (D17).
 - **Nytt**: a book Storytel releases in a whole series shows in Nytt at once (no longer after its download). After the
   update, tray items that were waiting for their download show at once too (a one-time step). An existing entry
   switched to "Hele serien" puts every unhearted book in the tray at once: Q2.
@@ -316,7 +365,9 @@ On the Jelly, Wi-Fi on:
    **unhearted** book: it plays (Storytel mints off the shelf). If it says "Kan ikke spilles nå" and the entry page's
    phone row says "feiler (Storytel ga ingen lyd for denne boka)": switch back to "Bare hjertede" and tell us.
 4. **Offline**: Wi-Fi off, mobile data off: a downloaded book plays; another says "Ikke lastet ned - trenger Wi-Fi".
-5. Later: a book Storytel releases in the series shows up without a heart.
+   Then, while a book streams, turn Wi-Fi off: it pauses where it was (not another book).
+5. **Screen off**: start a book streaming, lock the phone and let it play for over an hour: it plays on.
+6. Later: a book Storytel releases in the series shows up without a heart.
 
 ## 11. Tests, phone rows
 
@@ -327,6 +378,9 @@ purchase-only, one ebook-only, one locked, one id on both pages, one duration wi
   no `Authorization` with the claim and `store` in the URL, the bearer without it with one 401 re-login, the 300-book
   stop, a repeated or 257-character token `bad_series`, a differing total still lists);
   `the_store_claim_is_read_strictly` (and `LoginFacts.store`).
+- The cache-0 pins move (QA L6): `tests/music.rs` (:1979-1990, :4258, :4306) and `tests/music_storytel.rs` (the
+  entry page's choices) assert a Storytel 0 stays 0; `music.rs`'s own `storytel_cache_zero_is_all` becomes "0 is none,
+  the import's vibb 0 is all"; `storytel::tests`' `cache_value` case goes with the function.
 - `tests::music_storytel`: `a_whole_series_entry_lists_storytels_series` (no shelf read, `555` keeps its row; 404,
   empty, a page-2 503 each keep the list and leave the login row's `login_error` untouched);
   `switching_books_relists_at_once` (stored, `requested_at`, no check-request row, `assert_lands` `#settings`, back to
@@ -334,29 +388,40 @@ purchase-only, one ebook-only, one locked, one id on both pages, one duration wi
   `the_picker_defaults_to_hearted` (`shelf` selected, `series` stored when posted, `shelf` without the field, `cache`
   3); `storytel_takes_rsss_offline_choices` (0 and 3 saved on the page and the card, 0 sent as 0 in the library, an old
   vibb 0 in the import is -1).
-- The migration: `migrations_from_73_in_order`'s row; a Storytel row with cache 0 and an RSS row with cache 0 before
+- `music_import::tests`: the preview of a vibb Storytel 3 reads "3 bøker" (D14's words; QA L7).
+- The migration: `migrations_from_73_in_order`'s row (`src/tests/music_spotify.rs`, where that test lives); a Storytel row with cache 0 and an RSS row with cache 0 before
   0193 read -1 and 0 after (the migration test's own database); a row without the column reads `'shelf'`.
 - The existing suites cover words, the form and the scroll rule; the existing shelf tests run unchanged.
 
 **Music app (unit)**:
-- `StorytelTest`: `storytelKeepSet` from the bookmark (N = 1, 3, all, none, no bookmark, a bookmark not listed); the
-  waits (`bookNotOnPhone`) with the gate open and shut.
-- `RendererRulesTest`: a Storytel book without a copy is STREAM with the gate open, NEEDS_NETWORK shut, not playable
-  with a `no_audio` error; `recordsItemError` for Storytel.
+- `StorytelTest`: `storytelKeepSet` from the bookmark in play order (N = 1, 3, all, none, no bookmark, a bookmark not
+  listed, newest-first, the wrap at the end); the waits (`bookNotOnPhone`) with the book playable and not.
+- `StorytelDownloadTest`/`DownloadPlanTest`: a held Storytel book is planned and downloaded; a held RSS item still skipped
+  (QA M2).
+- `RendererRulesTest`: `itemPlayable(entry, item, ...)` - a Storytel book without a copy is STREAM with the gate open,
+  NEEDS_NETWORK shut, not playable with a `no_audio` error or a `refused`/`none` login; `recordsItemError` for Storytel.
+- `UiModelTest` (QA M3): a Storytel entry with no copy on Wi-Fi isn't dimmed (`unplayableNow`), is dimmed with the gate
+  shut and with a refused login; `favouritesUi` counts a streamable book; the cover-tap wait only when not playable.
 - `SnapshotTest`: every listed Storytel book visible on both renderers.
-- `StorytelStreamSourceTest` (against `TinyHttp` and a fake mint): a mint per open; a reuse inside 60 s; a reused URL's
-  403 -> one fresh mint in the same open; a fresh URL's 403 -> `http_403`; each `Mint` failure -> its exception and
-  code; `getUri()` the source id; a Range open keeps the position; an interrupt ends a blocked mint.
-- `StorageFactoriesTest`: the stream factory has no sink and reads through `SealDataSource`; the download factory
-  unchanged. `ItemMediaSourceFactoryTest`/`itemRoute`: a Storytel book routes to the stream factory.
-- `LibraryTest`: a Storytel cache of 0 parses as 0. `SourceScanTest`: `StreamUrls` redacted, no new `Authorization`.
-- `PlayFailureTest`: the account's failures pause without an item error; `no_audio` moves on.
+- `StorytelStreamSourceTest` (against `TinyHttp` and a fake mint): a mint per open; a reuse inside 60 s and never past
+  a URL's `expires`; a reused URL's 403 -> one fresh mint in the same open; a fresh URL's 403 -> `http_403`; each `Mint`
+  failure -> its exception and code; two concurrent opens -> one mint; `getUri()` the source id; a Range open keeps
+  the position and the http spec keeps the sealed key; an interrupt ends a blocked mint with `InterruptedIOException`;
+  the mint's budget is `(6 s, now + 17 s)`.
+- `StorageFactoriesTest`: the stream factory has no sink, reads through `SealDataSource` and sets
+  `FLAG_IGNORE_CACHE_ON_ERROR`; the download factory unchanged. `ItemMediaSourceFactoryTest`/`itemRoute`: a Storytel book routes to the stream factory.
+- `LibraryTest`: a Storytel cache of 0 parses as 0. `SourceScanTest`: `StreamUrls` redacted, no new `Authorization`,
+  `publicDownloads` read by `Downloads.kt` and `ItemMediaSourceFactory.kt` (QA M1).
+- `PlayFailureTest` (QA M5): for Storytel the gate, `network`, `http_503` after retries and the account's failures pause
+  in place (no move-on; no item error for the gate and the account); `no_audio` and a refused fresh URL move on; RSS
+  unchanged (it moves on).
 
 **Emulator rows** (Android 14 and 16 only; the owner's OK first; the fake Storytel with `--books`; jelly36 for
 screenshots):
 - **S1 - stream**: "Ingen" on the phone, tap a book on Wi-Fi: plays from the fake's CDN (its log: one mint, then the
-  `Range` opens of seeks each with their own `FAKE-SIG-n` - or the same one within 60 s); the position is saved; no new
-  cache resource for the book's key.
+  `Range` opens of seeks, the same `FAKE-SIG-n` within 60 s); the position is saved; no new cache resource for the
+  book's key. Again with the fake's new **`--single-use`** (a token answers one request, then 403; QA L3): each seek's
+  reused URL is refused and the same open mints afresh - the kid notices nothing.
 - **S2 - expiry and drops**: `--token-ttl 20 --drop-at 40`: the stream goes past 40 % with a new mint and a `Range`
   open; minutes of play past the token's life; no message to the kid.
 - **S3 - a copy first**: a book half-downloaded (`--drop-at`, the job stopped) then played: the first half from the
@@ -364,14 +429,22 @@ screenshots):
 - **S4 - refused**: `--locked <cid>`: "Kan ikke spilles nå", the next book plays; the report's item error `no_audio`;
   a second tap the same day doesn't mint.
 - **S5 - gates**: Wi-Fi off and the emulator on cellular, streaming switch off: "Ikke lastet ned - trenger Wi-Fi", the
-  place unmoved; switch on: it streams.
+  place unmoved; switch on: it streams. **Mid-book** (QA M5): with a later book downloaded, turn Wi-Fi off while a
+  book streams past its buffer: paused at the place, the bookmark on the same book, never the downloaded one.
 - **S6 - the JWT down**: `--jwt-down` with no kept JWT: paused at its place, "Trenger internett", no item error; the
   fake back: a tap plays.
 - **S7 - Nytt** (with Q2's rule if taken): a shelf entry switched to the whole series in the fake: the tray gains one
   item (rule) or every new book (no rule).
+- **S8 - screen off past the JWT** (QA M4): `--jwt-ttl 300`, a book streaming, the screen off and `adb shell dumpsys
+  deviceidle force-idle`; past the JWT's life, a Range reopen (`--drop-at`) mints through the bridge: plays on, or the
+  row records what Doze does to the ask.
+- **S9 - download while streaming** (QA M2): "1 bok", stream the bookmarked book: the job downloads it meanwhile (the
+  fake's log: the job's mint and the player's), the playback undisturbed.
 
 ## 12. Questions to the owner
 
+- **D14 - the kept books from where the kid is** and **D15 - a new entry at 3**: recommended above; say if you want
+  "the first N" (today's rule) or "Alle"/5.
 - **Q1 - moot.** It asked what a new "Hele serien" entry keeps on the phone; with "Bare hjertede" the default and
   streaming, a lower count hides nothing. D15 (a new entry starts at 3) replaces it - say if you want "Alle" or 5.
 - **Q2 - Nytt when you switch an existing entry to "Hele serien".** With streaming every new book is visible at once,
@@ -387,24 +460,30 @@ screenshots):
 ## 13. Files
 
 **Server (M-)**: `migrations/0193_storytel_whole_series.sql`; `src/storytel.rs` (§3; `CACHE_CHOICES` and `cache_value`
-out); `src/music_sweep.rs` (§4, `request_relist`); `src/music.rs` (the library's cache, the error texts);
-`src/music_import.rs` (vibb's 0 -> -1 there); `src/handlers/music.rs` (entry page, `save_entry`, `save_offline`, the
-picker, `add_storytel`, the card's note, `storytel_session`, `storytel_caches` -> the shared choices with book words);
-`templates/music_entry.html`, `templates/music_storytel.html`; `src/i18n/{en,nb}.json`; `src/tests/music_spotify.rs`;
-`testdata/storytel/series_page1.json`, `series_page2.json`.
+out); `src/music_sweep.rs` (§4, `request_relist`); `src/music.rs` (the library's cache, the error texts, its cache
+test); `src/music_import.rs` (vibb's 0 -> -1 there); `src/handlers/music_import.rs` (the preview's words, :92-93:
+`first_books` -> the entry page's book words; QA L7); `src/handlers/music.rs` (entry page, `save_entry`,
+`save_offline`, the picker, `add_storytel`, the card's note, `storytel_session`, `storytel_caches` -> the shared choices
+with book words); `templates/music_entry.html`, `templates/music_storytel.html`; `src/i18n/{en,nb}.json`;
+`src/tests/music.rs`, `src/tests/music_storytel.rs` (the cache pins), `src/tests/music_spotify.rs` (the migration list;
+QA L6); `testdata/storytel/series_page1.json`, `series_page2.json`.
 
-**Music app (M)**: `media/StorytelStreamSource.kt` (new: the source, `StreamUrls`, the exception);
-`media/MediaCache.kt` (`storytelStreamFactory`, `errorCode`, `SourceChangedPolicy`); `media/ItemMediaSourceFactory.kt`
-(`copyOnly` out, the route's factory); `data/Snapshot.kt` (D16); `playback/RendererRules.kt` (`streamable`,
-`recordsItemError`); `playback/PlaybackService.kt` (`mediaItem`, `playable`'s `no_audio`, the waits, `onError`'s
-account case, the prefetch); `logic/Storytel.kt` (`storytelKeepSet`, `bookNotOnPhone`); `logic/PlayFailure.kt`;
-`model/Library.kt` (the 0 rule out); with Q2 `logic/NewItems.kt`; their tests. Docs: `music/CLAUDE.md` and
+**Music app (M)**: `media/StorytelStreamSource.kt` (new: the source, `StreamUrls`, the single-flight mint, the
+exception); `media/MediaCache.kt` (`storytelStreamFactory`, `errorCode`, `SourceChangedPolicy`);
+`media/ItemMediaSourceFactory.kt` (`copyOnly` out, the route's factory, the new `publicDownloads()` reader);
+`storytel/StorytelEndpoints.kt` (the readers' comment); `data/Snapshot.kt` (D16); `data/Store.kt`
+(`storytelState`); `playback/RendererRules.kt` (`itemPlayable(entry, item, ...)`, `recordsItemError`);
+`playback/PlaybackService.kt` (`mediaItem`, `playable`/`mixPlayable`, the waits, `onError`'s Storytel branch, the
+prefetch on load, on a move and on the save tick); `ui/UiModel.kt` (`unplayableNow`, `favouritesUi`, the cover-tap
+wait; QA M3); `sync/DownloadPlan.kt` (the held skip; QA M2); `sync/Sync.kt` (writes `storytelState`);
+`logic/Storytel.kt` (`storytelKeepSet`, `bookNotOnPhone`); `logic/PlayFailure.kt` (`storytelPausesInPlace`);
+`model/Library.kt` (the 0 rule out); with Q2 `logic/NewItems.kt`; their tests and `SourceScanTest`. Docs: `music/CLAUDE.md` and
 `docs/notes/music/storytel.md` ("Storytel is download-only" becomes "the copy first, else a stream"; the stream
 factory; the mint at open), `docs/testing/emulator.md` (S1-S7).
 
 **Fake Storytel (S)**: `scripts/fake-storytel.py` - `GET /explore/lists/series/<id>` (no `Authorization` needed; one
-given must be the current JWT; the two fixture pages, else 404), the docstring, the selftest; the CDN already answers
-`Range` and `--token-ttl`/`--drop-at`.
+given must be the current JWT; the two fixture pages, else 404), `--single-use` (a CDN token answers one request), the
+docstring, the selftest; the CDN already answers `Range` and `--token-ttl`/`--drop-at`.
 
 **Docs**: `docs/notes/server/music.md` (the choice, the read, the switch, the counts), `data-model.md`.
 
@@ -427,6 +506,8 @@ given must be the current JWT; the two fixture pages, else 404), the docstring, 
   Storytel rate-limits asset calls [assumed], `Failed(429)` is transient and retried by Media3 with its back-off.
 - **Media3's behaviour** [media3]: that a dropped load reopens from its position (S2), that the loader's cancel
   interrupts a blocked mint, that no sink means no `exo_redir` - each a unit test or a row.
+- **Doze and the bridge** [assumed]: a JWT ask with the screen off during a long stream (S8); the 15 s prefetch keeps
+  the JWT fresh while the screen is on, so the ask with the screen off is the case left.
 - **The explore API is undocumented**: a moved field fails the check with a code and keeps the list.
 - **401 churn on the fallback** (no claim): one re-login per whole-series check; none with the claim.
 - **Offset paging** can skip a book inserted mid-read; the next sweep lists it.
@@ -450,3 +531,24 @@ given must be the current JWT; the two fixture pages, else 404), the docstring, 
 | Low | "Bøker" collides; (i) label; the picker's count | "Fra Storytel"; `common.more_info`; D12 |
 | Low | The entry page shows the stored value | D5 |
 | Low | 401 churn | §15 |
+
+## 17. Design QA of rev 3 (2026-12-14, on 95d10990e: 0H 5M 10L, all taken)
+
+| # | Finding | Taken |
+|---|---|---|
+| M1 | The stream's CDN client must take `publicDownloads()`, or the emulator's fake CDN is refused | D20: the download's client with `publicOnly = StorytelEndpoints.publicDownloads()`; the new reader `ItemMediaSourceFactory.kt`; `SourceScanTest`'s reader map and `StorytelEndpoints.kt`'s comment; §11, §13 |
+| M2 | `downloadPlan` skips held items, so the books being streamed never download | D24: the held skip excludes Storytel (no sink, no lock); held still never pruned; `DownloadPlanTest`/`StorytelDownloadTest`, row S9 |
+| M3 | `itemPlayable`'s callers still pass `url != null` | D17: `itemPlayable(entry, item, ...)` computes it; `UiModel.kt` (:83-88, :145, :246) and `PlaybackService` (:1161, :1649) named; `UiModelTest` |
+| M4 | The room's budget leaves the JWT 4 s; a slow bridge counts an outage; the JWT may expire mid-book | D22: `(6 s, now + 17 s)`; the prefetch also on the 15 s save tick; D21: a waiter's time running out is transient (one retry); row S8 (screen off, Doze) |
+| M5 | A failure mid-book moves on, often to a later book with a copy | D18, D21: for Storytel the gate, network, 5xx/408/429 after retries and an unreachable JWT pause in place; only `no_audio` and a refused fresh URL move on; `PlayFailureTest`, row S5 mid-book, §9, §10 |
+| L1 | `runBlocking` in `open`; concurrent mints | D20: `InterruptedIOException`; single-flight per cid; a test |
+| L2 | The http spec must keep the sealed key for `LengthGuard` | D20; a test |
+| L3 | The 60 s reuse unproven | D20: never past a URL's `expires`; the fake's `--single-use`, row S1 |
+| L4 | A lost key on a partial copy while streaming | D19: `FLAG_IGNORE_CACHE_ON_ERROR` on the stream factory (nothing is written, so nothing plain); the sync's `dropLostBooks` removes the copy |
+| L5 | "The next" in play order vs "after it" in reading order | D14: play order throughout (wrapping, newest-first honoured); tests for both orders |
+| L6 | The server's cache-0 pins live in `tests/music.rs` and `music_storytel.rs` | §11, §13 |
+| L7 | The import preview's words | `handlers/music_import.rs` :92-93 in §13; a `music_import::tests` case |
+| L8 | The rollout gap for an older app's 0 | D24: accepted under no phone back-compat; `min_server` |
+| L9 | A Storytel login in cooldown fails every tap | D17: dimmed from `Store.storytelState` (written by the sync), "Kan ikke spilles nå" |
+| L10 | `ContractFilesTest` | No change |
+
