@@ -88,9 +88,9 @@ fn cache_text(lang: Lang, source: &str, cache: i64) -> String {
     match cache {
         // Spotify streams (design 26c §3.2).
         _ if source == "spotify" => t(lang, "music.import.cache.streamed").to_string(),
-        // Storytel is download-only (design 26b §2.6): the first N books in reading order.
+        // Storytel's copies (design 158 D14): N books from where the child is.
         -1 if source == "storytel" => t(lang, "music.import.cache.every_book").to_string(),
-        _ if source == "storytel" => t_params(lang, "music.import.cache.first_books", &[("n", &n)]),
+        _ if source == "storytel" => t_count(lang, "music.import.cache.books", cache, &[]),
         -1 => t(lang, "music.import.cache.all").to_string(),
         0 => t(lang, "music.import.cache.nothing").to_string(),
         _ => t_params(lang, "music.import.cache.newest", &[("n", &n)]),
@@ -766,4 +766,20 @@ fn describe(
         ));
     }
     ImportResult { summary, lines }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Design 158 D14 (QA L7): a Vibb Storytel box reads in the entry page's book words.
+    #[test]
+    fn a_storytel_preview_reads_books() {
+        assert_eq!(cache_text(Lang::Nb, "storytel", 3), "3 bøker lastes ned");
+        assert_eq!(cache_text(Lang::En, "storytel", 1), "1 book downloaded");
+        assert_eq!(
+            cache_text(Lang::Nb, "storytel", -1),
+            t(Lang::Nb, "music.import.cache.every_book")
+        );
+    }
 }

@@ -37,7 +37,9 @@
 //!   on the shelf fails the check (`not_on_shelf`) and keeps the last good list. Inside the
 //!   refused-login cooldown the check fails `login_refused` without a request; a refused login or
 //!   an outage fails the check with its code (the sweep's read never falls back to a kept shelf).
-//!   Saving the login makes the entries that failed for want of one due at once.
+//!   Saving the login makes the entries that failed for want of one due at once. A series entry on
+//!   "Hele serien" (design 158 §4, `music_entries.storytel_books`) is listed from Storytel's series
+//!   list instead (`storytel::Account::series`, every page at every check), never `not_on_shelf`.
 //! - **Spotify** (design `26c-spotify.md` §3.3-§3.5, [spotify_check]): a playlist, album, track,
 //!   show or episode is listed with the Web API like a feed (one `ok` item per track or episode,
 //!   key = the Spotify id, no URL - the phone plays `spotify:<type>:<key>`), read with the first
@@ -371,6 +373,25 @@ pub async fn request_check(
     .execute(&mut *tx)
     .await?;
     tx.commit().await
+}
+
+/// Lists `entry_id` again at once (design 158 D6: "Fra Storytel" changed): due as a Check now, with
+/// no `music_check_requests` row - the parent's own Check now then waits its 15 minutes. The caller
+/// wakes the sweeper.
+pub async fn request_relist(
+    db: &sqlx::SqlitePool,
+    entry_id: i64,
+    now: DateTime<Utc>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO music_listings (entry_id, requested_at) VALUES (?, ?) \
+         ON CONFLICT(entry_id) DO UPDATE SET requested_at = excluded.requested_at",
+    )
+    .bind(entry_id)
+    .bind(stamp(now))
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -1579,12 +1600,13 @@ pub async fn check_entry(
     entry_id: i64,
     now: DateTime<Utc>,
 ) -> Result<Option<CheckReport>, sqlx::Error> {
-    let entry: Option<(String, String, Option<String>, String)> =
-        sqlx::query_as("SELECT name, source, target, play_order FROM music_entries WHERE id = ?")
-            .bind(entry_id)
-            .fetch_optional(&state.db)
-            .await?;
-    let Some((name, source_kind, Some(target), play_order)) = entry else {
+    let entry: Option<(String, String, Option<String>, String, String)> = sqlx::query_as(
+        "SELECT name, source, target, play_order, storytel_books FROM music_entries WHERE id = ?",
+    )
+    .bind(entry_id)
+    .fetch_optional(&state.db)
+    .await?;
+    let Some((name, source_kind, Some(target), play_order, storytel_books)) = entry else {
         return Ok(None);
     };
     let Some(link) = crate::music::entry_link(&source_kind, &target) else {
@@ -1618,7 +1640,17 @@ pub async fn check_entry(
         Err(err) => return Err(err),
     }
     state.music_sweep.set_current(Some(entry_id));
-    let outcome = run_check(state, entry_id, &link, &play_order, &old, mode, now).await;
+    let outcome = run_check(
+        state,
+        entry_id,
+        &link,
+        &play_order,
+        &storytel_books,
+        &old,
+        mode,
+        now,
+    )
+    .await;
     state.music_sweep.set_current(None);
     let (plan, result, requests) = outcome?;
     // Design 116 §2.1: an NRK or RSS listing's outcome (a recheck only lists nothing); Storytel's and Spotify's own
@@ -1670,12 +1702,15 @@ pub(crate) fn class_of(err: &CheckError) -> Option<crate::integration_health::Cl
     }
 }
 
-/// The work of a check, without writing anything.
+/// The work of a check, without writing anything. `books` is a Storytel entry's "Fra Storytel"
+/// (design 158 D1: `shelf` or `series`).
+#[allow(clippy::too_many_arguments)]
 async fn run_check(
     state: &AppState,
     entry_id: i64,
     link: &Link,
     play_order: &str,
+    books: &str,
     old: &Listing,
     mode: Mode,
     now: DateTime<Utc>,
@@ -1753,8 +1788,10 @@ async fn run_check(
             )
             .await
         }
-        Link::Storytel { .. } => {
-            storytel_check(state, &mut job, &mut plan, &link.target(), mode).await
+        Link::Storytel { kind, id } => {
+            let series = (*kind == crate::storytel::TargetKind::Series && books == "series")
+                .then_some(id.as_str());
+            storytel_check(state, &mut job, &mut plan, &link.target(), series, mode).await
         }
         Link::Spotify { kind, id } => {
             spotify_check(state, &mut job, &mut plan, *kind, id, old, mode).await?
@@ -2693,11 +2730,16 @@ async fn merge_feed(
 /// book in reading order, key = the consumable id, `url` NULL, the shelf's duration, the book's
 /// cover as `art_url` (the art pass stores it and lists its hash, step 4a); every book is listed,
 /// locked and geo-flagged ones too (the phone tries each).
+///
+/// `series` (design 158 §4: a series entry on "Hele serien") reads Storytel's series list instead
+/// of the shelf - every page, at every check, never `not_on_shelf` - and lists it the same way;
+/// past [crate::storytel::MAX_SERIES_BOOKS] the first ones, `plan.capped`.
 async fn storytel_check(
     state: &AppState,
     job: &mut Job<'_>,
     plan: &mut Plan,
     target: &str,
+    series: Option<&str>,
     mode: Mode,
 ) -> Result<(), CheckError> {
     let storytel_error = |err: crate::storytel::StorytelError| CheckError::Storytel(err.code());
@@ -2710,6 +2752,14 @@ async fn storytel_check(
     if job.spent() {
         return Err(CheckError::Timeout);
     }
+    if let Some(series_id) = series {
+        let (read, sent) = state.storytel.series(state, series_id).await;
+        job.requests += sent;
+        let read = read.map_err(storytel_error)?;
+        list_group(job.now, plan, &read.group);
+        plan.capped = read.capped;
+        return Ok(());
+    }
     let max_age = if mode.requested {
         Duration::ZERO
     } else {
@@ -2721,7 +2771,12 @@ async fn storytel_check(
     let Some(group) = shelf.iter().find(|g| g.target == target) else {
         return Err(CheckError::Storytel("not_on_shelf".to_string()));
     };
-    let now = job.now;
+    list_group(job.now, plan, group);
+    Ok(())
+}
+
+/// A Storytel group as the entry's list (the shelf's and the series list's alike).
+fn list_group(now: DateTime<Utc>, plan: &mut Plan, group: &crate::storytel::Group) {
     let items: Vec<Item> = group
         .books
         .iter()
@@ -2758,7 +2813,6 @@ async fn storytel_check(
     plan.capped = false;
     // The anchor is the start: a cut drops the end (QA L2); the play order is untouched.
     plan.keep_end = Some("first".to_string());
-    Ok(())
 }
 
 // ------------------------------------------------------------------------------------------------

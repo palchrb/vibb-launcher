@@ -126,6 +126,18 @@
             </select>
             {% if form.error_field == "order" %}{% if let Some(error) = form.error %}<p class="field-error" id="entry-error">{{ error }}</p>{% endif %}{% endif %}
         </div>
+        {% if storytel_series %}
+        {#- Design 158 §5: where a series' books come from - the family's shelf, or Storytel's whole series. -#}
+        <div class="field" data-field="books">
+            <label class="field-label" for="entry_books">{{ self.t("music.entry.storytel_books") }}</label>
+            <details class="info field-info"><summary aria-label="{{ self.t("common.more_info") }}"><svg class="info-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="8.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 9v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="10" cy="6.2" r="1.1" fill="currentColor"/></svg></summary><div class="info-panel"><p>{{ self.t("music.entry.storytel_books_info") }}</p></div></details>
+            <select id="entry_books" name="books"{% if form.error_field == "books" %} aria-invalid="true" aria-describedby="entry-error" autofocus{% endif %}>
+                <option value="shelf"{% if form.books == "shelf" %} selected{% endif %}>{{ self.t("music.entry.storytel_books_shelf") }}</option>
+                <option value="series"{% if form.books == "series" %} selected{% endif %}>{{ self.t("music.entry.storytel_books_series") }}</option>
+            </select>
+            {% if form.error_field == "books" %}{% if let Some(error) = form.error %}<p class="field-error" id="entry-error">{{ error }}</p>{% endif %}{% endif %}
+        </div>
+        {% endif %}
         <div class="field">
             <label class="field-label" for="entry_cache">{% if storytel %}{{ self.t("music.entry.books_on_phone") }}{% else %}{{ self.t("music.entry.kept_offline") }}{% endif %}</label>
             <details class="info field-info"><summary aria-label="{{ self.t("music.entry.offline_info_label") }}"><svg class="info-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="8.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 9v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="10" cy="6.2" r="1.1" fill="currentColor"/></svg></summary><div class="info-panel">{% if storytel %}<p>{{ self.t("music.entry.storytel_downloaded") }}</p>{% endif %}<p>{{ self.t("music.entry.offline_info") }}</p></div></details>

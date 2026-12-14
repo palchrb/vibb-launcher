@@ -27,8 +27,15 @@
 //!   L9); errors carry codes and statuses only, and `music_net` drops the URL from every transport
 //!   error.
 //!
+//! - **A whole series** (design 158 §3, "Hele serien"): [Account::series] reads Storytel's explore
+//!   list of a series, every page, under the pinned v21 `Accept` - with the login's `store` claim and
+//!   no `Authorization`, else the bearer. Its failures reach only the entry's card (D10).
+//!
 //! UPSTREAM: storytel-player, tag 1.3.0 (github.com/debba/storytel-player, `server/storytelApi.ts`,
-//! `server/passwordCrypt.ts`). Every URL, header and body quirk lives in the constants below.
+//! `server/passwordCrypt.ts`). Every URL, header and body quirk lives in the constants below. The
+//! series list (`/explore/lists/series/{id}`, `includeListDetails`, `includeFormats`, `kidsMode`,
+//! `orderBy`, `store`, `nextPageToken`, the v21 `Accept`) as jo1gi/audiobook-dl and
+//! music-assistant's Storytel provider call it, and one unauthenticated GET of it (2026-12-14).
 //!
 //! Ported in behaviour from palchrb/vibb `pi/vibb/storytel.py` (`_encrypt_password`,
 //! `parse_target`, `series_target`, `book_target`, `login`, `_bearer`, `_api`, `bookshelf`,
@@ -114,15 +121,19 @@ pub const PROBE_BUDGET: Duration = Duration::from_secs(45);
 /// so the page answers within this whatever the sweep is fetching.
 pub const READ_BUDGET: Duration = Duration::from_secs(45);
 
-/// A Storytel entry's offline choices (vibb `app.js` 513-535: download-only, so no "none"): all
-/// and the first 5, 10, 20 (the PWA words them). A stored or posted 0 means all ([cache_value]).
-pub const CACHE_CHOICES: [i64; 4] = [-1, 5, 10, 20];
-
-/// A Storytel entry's `cache`: 0 is all (vibb `library.py` 87-89: download-only, an entry that
-/// keeps nothing plays nothing).
-pub fn cache_value(cache: i64) -> i64 {
-    if cache == 0 { -1 } else { cache }
-}
+/// A series' whole list (design 158 §3, "Hele serien"): Storytel's explore API, the series' every
+/// book a page of ten at a time. Read with the pinned [SERIES_ACCEPT] only.
+pub const SERIES_LIST: &str = "https://api.storytel.net/explore/lists/series";
+/// The explore API's version the reader knows (design 158 §1, verified 2026-12-14).
+pub const SERIES_ACCEPT: &str = "application/vnd.storytel.explore-v21+json";
+/// Books kept from one series list (design 158 D8): past it the first ones, `plan.capped`.
+pub const MAX_SERIES_BOOKS: usize = 300;
+/// Pages asked for one series read: a bound on the requests, whatever the tokens say.
+pub const MAX_SERIES_PAGES: usize = 40;
+/// A `nextPageToken` longer than this is no token (`bad_series`).
+pub const MAX_PAGE_TOKEN: usize = 256;
+/// One whole series read, every page and the login it may need.
+pub const SERIES_BUDGET: Duration = Duration::from_secs(120);
 
 // --- AES for the login password (passwordCrypt.ts encryptPassword) ------------------------------
 
@@ -168,6 +179,8 @@ pub fn login_url(base: &str, email: &str, password: &str) -> String {
 pub struct Config {
     pub login_url: String,
     pub bookshelf: String,
+    /// The series list (design 158 §3): [SERIES_LIST], or `{base}/explore/lists/series`.
+    pub series: String,
     /// The fake's base while `STORYTEL_BASE` is set.
     pub fake_base: Option<String>,
     /// Why `STORYTEL_BASE` was ignored, for the start's log.
@@ -179,6 +192,7 @@ impl Default for Config {
         Config {
             login_url: LOGIN_URL.to_string(),
             bookshelf: BOOKSHELF.to_string(),
+            series: SERIES_LIST.to_string(),
             fake_base: None,
             warnings: Vec::new(),
         }
@@ -221,6 +235,7 @@ impl Config {
             Some(base) => Config {
                 login_url: format!("{base}/api/login.action"),
                 bookshelf: format!("{base}/libraries/bookshelf"),
+                series: format!("{base}/explore/lists/series"),
                 fake_base: Some(base),
                 warnings: Vec::new(),
             },
@@ -708,6 +723,181 @@ pub fn normalize_shelf(raw: &[u8]) -> Result<Vec<Group>, ShelfError> {
     Ok(groups)
 }
 
+// --- a whole series (design 158 §3: ours, from Storytel's explore API) ----------------------------
+
+/// One page of a series list, read (design 158 D4).
+#[derive(Clone, Debug, PartialEq)]
+pub struct SeriesPage {
+    /// The series' `title`.
+    pub name: Option<String>,
+    /// `listMetadata.imageUrl.url`.
+    pub cover: Option<String>,
+    /// The listable audiobooks of this page, in the page's order (deduped and sorted by the read).
+    pub books: Vec<Book>,
+    /// `nextPageToken`: `None` when absent or null - the last page.
+    pub next: Option<String>,
+    /// `totalCount`, as data (a total unlike it is logged, never a failure).
+    pub total: Option<u64>,
+    /// The items the page sent, listable or not (compared with `totalCount`).
+    pub items: usize,
+}
+
+/// `duration{hours,minutes,seconds}` as milliseconds (0 without one).
+fn duration_ms(item: &Value) -> i64 {
+    let Some(duration) = item.get("duration").filter(|d| d.is_object()) else {
+        return 0;
+    };
+    let part = |key: &str| {
+        duration
+            .get(key)
+            .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
+            .unwrap_or(0)
+            .clamp(0, 1_000_000)
+    };
+    ((part("hours") * 60 + part("minutes")) * 60 + part("seconds")) * 1000
+}
+
+/// D4: a book the family's subscription can play now - the `abook` format released and, when the
+/// format says how it is available, a `subscription` way whose `isReleased` isn't false.
+fn subscription_audiobook(item: &Value) -> Option<&Value> {
+    let format = item
+        .get("formats")
+        .and_then(Value::as_array)?
+        .iter()
+        .find(|f| f.get("type").and_then(Value::as_str) == Some("abook"))?;
+    if format.get("isReleased") == Some(&Value::Bool(false)) {
+        return None;
+    }
+    if let Some(ways) = format.get("availabilityInfo").filter(|v| !v.is_null()) {
+        let subscription = ways.as_array().is_some_and(|ways| {
+            ways.iter().any(|way| {
+                way.get("type").and_then(Value::as_str) == Some("subscription")
+                    && way.get("isReleased") != Some(&Value::Bool(false))
+            })
+        });
+        if !subscription {
+            return None; // purchase-only, or not yet in the subscription
+        }
+    }
+    Some(format)
+}
+
+/// One page of `GET /explore/lists/series/{id}` under [SERIES_ACCEPT] (design 158 D4), pure: per
+/// item the `abook` format released for the subscription ([subscription_audiobook]); the key is the
+/// item's `id` - the consumable id - never the format's `id`, `bookId` or `deepLink`. `items` absent
+/// or null is no books; anything else that isn't a list, or a body that isn't an object, fails.
+pub fn normalize_series_page(raw: &[u8]) -> Result<SeriesPage, ShelfError> {
+    let page: Value = serde_json::from_slice(raw).map_err(|_| ShelfError)?;
+    if !page.is_object() {
+        return Err(ShelfError);
+    }
+    let items: &[Value] = match page.get("items") {
+        None | Some(Value::Null) => &[],
+        Some(Value::Array(items)) => items,
+        Some(_) => return Err(ShelfError),
+    };
+    let next = match page.get("nextPageToken") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(token)) if token.is_empty() => None,
+        Some(Value::String(token)) => Some(token.clone()),
+        Some(Value::Number(n)) => Some(n.to_string()),
+        Some(_) => return Err(ShelfError),
+    };
+    let mut books = Vec::new();
+    for item in items {
+        if !item.is_object() {
+            continue;
+        }
+        let Some(format) = subscription_audiobook(item) else {
+            continue;
+        };
+        let Some(consumable_id) = item
+            .get("id")
+            .and_then(id_text)
+            .filter(|id| consumable_id_ok(id))
+        else {
+            tracing::warn!("storytel: a series book without a usable id, skipped");
+            continue;
+        };
+        let series = get_truthy(item, "seriesInfo").filter(|s| s.is_object());
+        books.push(Book {
+            title: item.get("title").and_then(text).unwrap_or_default(),
+            order: series
+                .and_then(|s| get_truthy(s, "orderInSeries"))
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0),
+            duration_ms: duration_ms(item),
+            cover: cover(item, format),
+            kids: item.get("kidsBook").is_some_and(truthy),
+            locked: format.get("isLockedContent").is_some_and(truthy),
+            geo: format.get("isGeoRestricted").is_some_and(truthy),
+            consumable_id,
+        });
+    }
+    Ok(SeriesPage {
+        name: page.get("title").and_then(text).filter(|t| !t.is_empty()),
+        cover: page
+            .get("listMetadata")
+            .and_then(|m| m.get("imageUrl"))
+            .and_then(|i| i.get("url"))
+            .and_then(Value::as_str)
+            .filter(|u| !u.is_empty())
+            .map(str::to_string),
+        books,
+        next,
+        total: page.get("totalCount").and_then(Value::as_u64),
+        items: items.len(),
+    })
+}
+
+/// The login's `store` claim (design 158 D3, D11): 1-32 of `[A-Za-z0-9-]` ("STHP-NO"), else none.
+/// Read from the JWT's payload, never logged.
+fn store_of(jwt: &str) -> Option<String> {
+    let payload = jwt_payload(jwt)?;
+    let store = payload.get("store")?.as_str()?;
+    ((1..=32).contains(&store.len())
+        && store.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+    .then(|| store.to_string())
+}
+
+/// One page's request (design 158 D2, D3): with the `store` claim no `Authorization` (the bearer
+/// isn't sent to one more API); without it the bearer and no `store`.
+fn series_request(
+    config: &Config,
+    bearer: Option<&Jwt>,
+    series_id: &str,
+    store: Option<&str>,
+    token: Option<&str>,
+) -> SourceRequest {
+    use reqwest::header::{ACCEPT, AUTHORIZATION};
+    let mut query = form_urlencoded::Serializer::new(String::new());
+    query
+        .append_pair("includeListDetails", "true")
+        .append_pair("includeFormats", "abook")
+        .append_pair("kidsMode", "false")
+        .append_pair("orderBy", "seriesOrder");
+    if let Some(store) = store {
+        query.append_pair("store", store);
+    }
+    if let Some(token) = token {
+        query.append_pair("nextPageToken", token);
+    }
+    let url = format!("{}/{series_id}?{}", config.series, query.finish());
+    let mut request = SourceRequest::new(url, Kind::Page, config.reach());
+    request.headers = vec![(ACCEPT, SERIES_ACCEPT.to_string())];
+    if let Some(jwt) = bearer {
+        request.headers.push((AUTHORIZATION, jwt.bearer()));
+    }
+    request
+}
+
+/// A whole series read: the series as a group (name, kids, cover, its books in reading order), and
+/// whether the books were cut at [MAX_SERIES_BOOKS].
+pub struct SeriesRead {
+    pub group: Group,
+    pub capped: bool,
+}
+
 // --- errors --------------------------------------------------------------------------------------
 
 /// What went wrong, as a code for the card and the sweep (`login_error` holds the code, never a
@@ -745,6 +935,12 @@ pub enum StorytelError {
     Status(u16),
     TooBig,
     BadShelf,
+    /// The series list answered 404 (design 158 D7).
+    SeriesGone,
+    /// The series list has no book a subscription can play now.
+    SeriesEmpty,
+    /// The series list can't be read: not the v21 shape, cut, or a bad or repeated page token.
+    BadSeries,
     Database(String),
 }
 
@@ -766,6 +962,9 @@ impl StorytelError {
             StorytelError::Fetch(err) => err.code().to_string(),
             StorytelError::TooBig => "too_big".to_string(),
             StorytelError::BadShelf => "bad_shelf".to_string(),
+            StorytelError::SeriesGone => "series_gone".to_string(),
+            StorytelError::SeriesEmpty => "series_empty".to_string(),
+            StorytelError::BadSeries => "bad_series".to_string(),
             StorytelError::Database(_) => "database".to_string(),
         }
     }
@@ -811,6 +1010,9 @@ impl StorytelError {
             }
             StorytelError::TooBig => "music.storytel.error.too_big",
             StorytelError::BadShelf => "music.storytel.error.bad_shelf",
+            StorytelError::SeriesGone => "music.check.storytel.series_gone",
+            StorytelError::SeriesEmpty => "music.check.storytel.series_empty",
+            StorytelError::BadSeries => "music.check.storytel.bad_series",
             StorytelError::Database(_) => "music.storytel.error.database",
         };
         crate::i18n::t(lang, key).to_string()
@@ -997,6 +1199,9 @@ pub(crate) fn class_of(err: &StorytelError) -> Option<crate::integration_health:
         | StorytelError::Cooldown { .. }
         | StorytelError::Backoff { .. }
         | StorytelError::Busy { .. }
+        | StorytelError::SeriesGone
+        | StorytelError::SeriesEmpty
+        | StorytelError::BadSeries
         | StorytelError::Database(_) => None,
     }
 }
@@ -1059,6 +1264,9 @@ pub struct LoginFacts {
     pub left_s: u64,
     pub claims: bool,
     pub has_email: Presence,
+    /// Whether the JWT carries a usable `store` claim (design 158 D11): the whole-series read sends
+    /// no bearer with it.
+    pub store: bool,
 }
 
 /// A login Storytel took: the JWT, how long it is used from now ([jwt_life]) and its facts. No
@@ -1136,6 +1344,7 @@ pub async fn login_with(
         left_s: life.left.as_secs(),
         claims: life.claims,
         has_email: payload_has_email(payload.as_ref(), email),
+        store: store_of(&jwt).is_some(),
     };
     drop(payload);
     if life.claims && life.left + Duration::from_secs(300) < life.life {
@@ -1148,11 +1357,12 @@ pub async fn login_with(
         );
     }
     tracing::info!(
-        "storytel: logged in (life_s={}, left_at_login_s={}, claims={}, payload_has_email={})",
+        "storytel: logged in (life_s={}, left_at_login_s={}, claims={}, payload_has_email={}, store={})",
         facts.life_s,
         facts.left_s,
         if facts.claims { "yes" } else { "no" },
-        facts.has_email.as_str()
+        facts.has_email.as_str(),
+        if facts.store { "yes" } else { "no" }
     );
     Ok(Login {
         jwt: Jwt(jwt),
@@ -1712,44 +1922,60 @@ impl Account {
         self.login(&state, &credentials, &mut 0).await
     }
 
-    /// vibb `bookshelf` through `_api`: the bearer, one re-login and one retry on a 401 while the
-    /// refused session is still the kept one, never two.
+    /// vibb `_api`: the bearer, one re-login and one retry on a 401 while the refused session is
+    /// still the kept one, never two. The answer as it came (a second 401 too); a transport failure
+    /// is returned unrecorded - the caller says what it records.
+    async fn fetch_authed(
+        &self,
+        state: &AppState,
+        credentials: &Credentials,
+        sent: &mut u32,
+        request: impl Fn(&Jwt) -> SourceRequest,
+    ) -> Result<crate::music_net::SourceResponse, StorytelError> {
+        let mut response = None;
+        let mut rejected: Option<String> = None;
+        for attempt in 0..2 {
+            let jwt = self
+                .bearer(state, credentials, rejected.as_deref(), sent)
+                .await?;
+            *sent += 1;
+            let answer = state
+                .music_fetch
+                .get(request(&jwt.jwt))
+                .await
+                .map_err(StorytelError::Fetch)?;
+            let unauthorized = answer.status == 401;
+            response = Some(answer);
+            if !unauthorized {
+                break;
+            }
+            tracing::info!(attempt, "storytel: 401, logging in again");
+            rejected = Some(jwt.session);
+        }
+        Ok(response.expect("at least one attempt"))
+    }
+
+    /// vibb `bookshelf` through `_api` ([Account::fetch_authed]).
     async fn fetch_shelf(
         &self,
         state: &AppState,
         session: &mut Session,
         credentials: &Credentials,
     ) -> Result<Vec<Group>, StorytelError> {
-        let mut response = None;
-        let mut rejected: Option<String> = None;
-        for attempt in 0..2 {
-            let jwt = self
-                .bearer(state, credentials, rejected.as_deref(), &mut session.sent)
-                .await?;
-            let request = shelf_request(&self.config, &jwt.jwt);
-            session.sent += 1;
-            let answer = state
-                .music_fetch
-                .get(request)
-                .await
-                .map_err(StorytelError::Fetch);
-            let answer = match answer {
-                Ok(answer) => answer,
-                Err(err) => {
-                    record(state, credentials.generation, Outcome::Failed(&err.code())).await;
-                    health(state, Err(&err)).await;
-                    return Err(err);
-                }
-            };
-            let unauthorized = answer.status == 401;
-            response = Some(answer);
-            if !unauthorized {
-                break;
+        let answer = self
+            .fetch_authed(state, credentials, &mut session.sent, |jwt| {
+                shelf_request(&self.config, jwt)
+            })
+            .await;
+        let response = match answer {
+            Ok(response) => response,
+            Err(err @ StorytelError::Fetch(_)) => {
+                record(state, credentials.generation, Outcome::Failed(&err.code())).await;
+                health(state, Err(&err)).await;
+                return Err(err);
             }
-            tracing::info!(attempt, "storytel: bookshelf 401, logging in again");
-            rejected = Some(jwt.session);
-        }
-        let response = response.expect("at least one attempt");
+            Err(err) => return Err(err),
+        };
         match read_shelf(response) {
             Ok(groups) => {
                 record(state, credentials.generation, Outcome::ShelfOk).await;
@@ -1763,6 +1989,157 @@ impl Account {
                 Err(err)
             }
         }
+    }
+
+    /// "Hele serien" (design 158 §3, D2-D10): every page of `series_id`'s list within
+    /// [SERIES_BUDGET], with the requests it sent (the sweep counts them against the check). The
+    /// JWT through `bearer` (a login when none is kept, counted) for its `store` claim; no session
+    /// lock, no cache. Never the login's row and never a health OK (D10): a transport failure, a
+    /// 5xx, 408 or 429 count as the health's Transient, every other failure only on the entry.
+    pub async fn series(
+        &self,
+        state: &AppState,
+        series_id: &str,
+    ) -> (Result<SeriesRead, StorytelError>, u32) {
+        let mut sent = 0;
+        let read =
+            tokio::time::timeout(SERIES_BUDGET, self.read_series(state, series_id, &mut sent))
+                .await;
+        let result = match read {
+            Ok(result) => result,
+            Err(_) => {
+                tracing::warn!("storytel: the series list took too long");
+                let err = StorytelError::Fetch(FetchError::Timeout);
+                health(state, Err(&err)).await;
+                Err(err)
+            }
+        };
+        (result, sent)
+    }
+
+    async fn read_series(
+        &self,
+        state: &AppState,
+        series_id: &str,
+        sent: &mut u32,
+    ) -> Result<SeriesRead, StorytelError> {
+        let credentials = credentials(state).await?;
+        let jwt = self.bearer(state, &credentials, None, sent).await?;
+        let store = store_of(jwt.jwt.secret());
+        drop(jwt);
+        let mut token: Option<String> = None;
+        let mut tokens: HashSet<String> = HashSet::new();
+        let mut keys: HashSet<String> = HashSet::new();
+        let mut books: Vec<Book> = Vec::new();
+        let (mut name, mut cover, mut total) = (None, None, None);
+        let mut items = 0usize;
+        let mut capped = false;
+        let mut pages = 0;
+        loop {
+            if pages == MAX_SERIES_PAGES {
+                // The request bound: what was read is listed, as past the book cap.
+                capped = true;
+                break;
+            }
+            pages += 1;
+            let answer = match &store {
+                Some(store) => {
+                    *sent += 1;
+                    let request = series_request(
+                        &self.config,
+                        None,
+                        series_id,
+                        Some(store),
+                        token.as_deref(),
+                    );
+                    state
+                        .music_fetch
+                        .get(request)
+                        .await
+                        .map_err(StorytelError::Fetch)
+                }
+                None => {
+                    self.fetch_authed(state, &credentials, sent, |jwt| {
+                        series_request(&self.config, Some(jwt), series_id, None, token.as_deref())
+                    })
+                    .await
+                }
+            };
+            let response = match answer {
+                Ok(response) => response,
+                Err(err) => {
+                    if matches!(err, StorytelError::Fetch(_)) {
+                        health(state, Err(&err)).await;
+                    }
+                    return Err(err);
+                }
+            };
+            match response.status {
+                200 => {}
+                404 => return Err(StorytelError::SeriesGone),
+                status => {
+                    let err = StorytelError::Status(status);
+                    health(state, Err(&err)).await;
+                    return Err(err);
+                }
+            }
+            if response.truncated {
+                return Err(StorytelError::BadSeries);
+            }
+            let page =
+                normalize_series_page(&response.body).map_err(|_| StorytelError::BadSeries)?;
+            if pages == 1 {
+                (name, cover, total) = (page.name, page.cover, page.total);
+            }
+            items += page.items;
+            for book in page.books {
+                if books.len() == MAX_SERIES_BOOKS {
+                    capped = true;
+                    break;
+                }
+                if keys.insert(book.consumable_id.clone()) {
+                    books.push(book);
+                }
+            }
+            let Some(next) = page.next else {
+                break;
+            };
+            if next.len() > MAX_PAGE_TOKEN || !tokens.insert(next.clone()) {
+                tracing::warn!("storytel: the series list's page token is bad or repeated");
+                return Err(StorytelError::BadSeries);
+            }
+            if capped {
+                break;
+            }
+            token = Some(next);
+        }
+        if !capped && total.is_some_and(|total| total != items as u64) {
+            tracing::info!(
+                total = total.unwrap_or_default(),
+                read = items,
+                "storytel: the series list's total differs from what it sent"
+            );
+        }
+        if books.is_empty() {
+            return Err(StorytelError::SeriesEmpty);
+        }
+        books.sort_by(|a, b| {
+            a.order
+                .total_cmp(&b.order)
+                .then_with(|| a.title.cmp(&b.title))
+        });
+        Ok(SeriesRead {
+            group: Group {
+                kind: TargetKind::Series,
+                series_id: Some(series_id.to_string()),
+                target: series_target(series_id),
+                name: name.unwrap_or_default(),
+                kids: books.iter().any(|b| b.kids),
+                cover: cover.or_else(|| books.iter().find_map(|b| b.cover.clone())),
+                books,
+            },
+            capped,
+        })
     }
 
     /// A fresh bookshelf (the picker): fetched now, kept as the last good shelf.
@@ -1960,6 +2337,7 @@ mod tests {
                 left_s: JWT_LIFE_FALLBACK.as_secs(),
                 claims: false,
                 has_email: Presence::Unknown,
+                store: false,
             },
         }
     }
@@ -2092,9 +2470,241 @@ mod tests {
         );
         assert_eq!(series_target("26175"), "storytel:series:26175");
         assert_eq!(book_target("160661"), "storytel:book:160661");
-        assert_eq!(cache_value(0), -1);
-        assert_eq!(cache_value(5), 5);
-        assert_eq!(cache_value(-1), -1);
+    }
+
+    /// Design 158 D4: a series page keeps the subscription's released audiobooks, keyed by the item's
+    /// id (never the format's, `bookId` or `deepLink`), with the duration's hours.
+    #[test]
+    fn normalize_series_page_keeps_playable_audiobooks() {
+        let page = normalize_series_page(&fixture("series_page1.json")).unwrap();
+        assert_eq!(page.name.as_deref(), Some("Tallserien"));
+        assert_eq!(
+            page.cover.as_deref(),
+            Some("http://c.example.invalid/series-4242.jpg")
+        );
+        assert_eq!(page.next.as_deref(), Some("10"));
+        assert_eq!(page.total, Some(14));
+        assert_eq!(page.items, 10);
+        let ids: Vec<&str> = page
+            .books
+            .iter()
+            .map(|b| b.consumable_id.as_str())
+            .collect();
+        // 558 unreleased, 559 purchase-only, 560 ebook-only: skipped; 557 locked and 561 without
+        // `availabilityInfo`: listed.
+        assert_eq!(
+            ids,
+            ["555", "556", "557", "561", "562", "563", "564"],
+            "{ids:?}"
+        );
+        let first = &page.books[0];
+        assert_eq!(first.title, "Tall og bokstaver");
+        assert_eq!(first.order, 1.0);
+        assert_eq!(first.duration_ms, 3_600_000);
+        assert_eq!(
+            first.cover.as_deref(),
+            Some("http://c.example.invalid/s555.jpg")
+        );
+        assert!(first.kids && !first.locked && !first.geo);
+        assert!(page.books[2].locked);
+        assert_eq!(page.books[1].duration_ms, (20 * 60 + 5) * 1000);
+        let last = normalize_series_page(&fixture("series_page2.json")).unwrap();
+        assert_eq!(last.next, None);
+        assert!(last.books.iter().any(|b| b.geo));
+        // `items` absent or null: no books; not a list, or not an object: unreadable.
+        for body in [&b"{}"[..], br#"{"items":null,"nextPageToken":null}"#] {
+            assert!(normalize_series_page(body).unwrap().books.is_empty());
+        }
+        for body in [
+            &b"[]"[..],
+            br#"{"items":{}}"#,
+            b"not json",
+            br#"{"items":[],"nextPageToken":{}}"#,
+        ] {
+            assert_eq!(normalize_series_page(body), Err(ShelfError));
+        }
+    }
+
+    /// D3, D11: the `store` claim is 1-32 of `[A-Za-z0-9-]`, else none.
+    #[test]
+    fn the_store_claim_is_read_strictly() {
+        let with = |store: serde_json::Value| claims_jwt(serde_json::json!({ "store": store }));
+        assert_eq!(
+            store_of(&with("STHP-NO".into())).as_deref(),
+            Some("STHP-NO")
+        );
+        for bad in [
+            serde_json::json!(""),
+            serde_json::json!("STHP NO"),
+            serde_json::json!("STHP-NO&x=1"),
+            serde_json::json!("A".repeat(33)),
+            serde_json::json!(7),
+            serde_json::json!(null),
+        ] {
+            assert_eq!(store_of(&with(bad.clone())), None, "{bad}");
+        }
+        assert_eq!(store_of("FAKE-JWT-1"), None);
+        assert_eq!(store_of(&claims_jwt(serde_json::json!({}))), None);
+    }
+
+    fn series_url(store: Option<&str>, token: Option<&str>) -> String {
+        let mut url = format!(
+            "{SERIES_LIST}/4242?includeListDetails=true&includeFormats=abook&kidsMode=false&orderBy=seriesOrder"
+        );
+        if let Some(store) = store {
+            url.push_str(&format!("&store={store}"));
+        }
+        if let Some(token) = token {
+            url.push_str(&format!("&nextPageToken={token}"));
+        }
+        url
+    }
+
+    /// Design 158 §3: every page joined and deduped; with the claim no `Authorization` and `store`
+    /// in the URL, without it the bearer with one 401 re-login; the 300-book stop; a bad or repeated
+    /// token; a total unlike `totalCount` still lists.
+    #[tokio::test]
+    async fn series_reads_every_page() {
+        // With the claim.
+        let jwt = claims_jwt(serde_json::json!({ "store": "STHP-NO" }));
+        let app = TestApp::new().await;
+        store(&app, EMAIL, PASSWORD, 1).await;
+        app.fetch
+            .answer(&login(EMAIL, PASSWORD), 200, login_body(&jwt));
+        app.fetch.answer(
+            &series_url(Some("STHP-NO"), None),
+            200,
+            fixture("series_page1.json"),
+        );
+        app.fetch.answer(
+            &series_url(Some("STHP-NO"), Some("10")),
+            200,
+            fixture("series_page2.json"),
+        );
+        let (read, sent) = app.state.storytel.series(&app.state, "4242").await;
+        let read = read.unwrap();
+        assert_eq!(sent, 3, "the login and two pages");
+        assert!(!read.capped);
+        let group = &read.group;
+        assert_eq!(group.target, "storytel:series:4242");
+        assert_eq!(group.name, "Tallserien");
+        assert!(group.kids);
+        let ids: Vec<&str> = group
+            .books
+            .iter()
+            .map(|b| b.consumable_id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            [
+                "555", "556", "557", "561", "562", "563", "564", "565", "566", "567"
+            ]
+        );
+        let requests = app.fetch.requests.lock().unwrap().clone();
+        for page in &requests[1..] {
+            assert_eq!(
+                page.header("authorization"),
+                None,
+                "no bearer with the claim"
+            );
+            assert_eq!(page.header("accept"), Some(SERIES_ACCEPT));
+            assert_eq!(page.method, "GET");
+        }
+        // Nothing of the series read reaches the login's row (D10): the login stamped it, no more.
+        let error: Option<String> =
+            sqlx::query_scalar("SELECT login_error FROM music_storytel WHERE id = 1")
+                .fetch_one(&app.db)
+                .await
+                .unwrap();
+        assert_eq!(error, None);
+
+        // A repeated token, and one of 257 characters: unreadable.
+        app.fetch.answer(
+            &series_url(Some("STHP-NO"), Some("10")),
+            200,
+            fixture("series_page1.json"),
+        );
+        let (read, _) = app.state.storytel.series(&app.state, "4242").await;
+        assert_eq!(read.err(), Some(StorytelError::BadSeries));
+        let long = String::from_utf8(fixture("series_page1.json"))
+            .unwrap()
+            .replace(
+                r#""nextPageToken": "10""#,
+                &format!(r#""nextPageToken": "{}""#, "9".repeat(257)),
+            );
+        app.fetch
+            .answer(&series_url(Some("STHP-NO"), None), 200, long);
+        let (read, _) = app.state.storytel.series(&app.state, "4242").await;
+        assert_eq!(read.err().map(|e| e.code()), Some("bad_series".to_string()));
+
+        // 404 is gone; a total unlike `totalCount` still lists (page 1 alone, its token null).
+        app.fetch
+            .answer(&series_url(Some("STHP-NO"), None), 404, "");
+        let (read, _) = app.state.storytel.series(&app.state, "4242").await;
+        assert_eq!(read.err(), Some(StorytelError::SeriesGone));
+        let alone = String::from_utf8(fixture("series_page1.json"))
+            .unwrap()
+            .replace(r#""nextPageToken": "10""#, r#""nextPageToken": null"#);
+        app.fetch
+            .answer(&series_url(Some("STHP-NO"), None), 200, alone);
+        let (read, sent) = app.state.storytel.series(&app.state, "4242").await;
+        assert_eq!(read.unwrap().group.books.len(), 7);
+        assert_eq!(sent, 1, "the kept JWT: no login");
+
+        // The 300-book stop: 31 pages of ten.
+        let page = |n: usize, next: Option<String>| {
+            let items: Vec<serde_json::Value> = (0..10)
+                .map(|i| {
+                    let id = 1000 + n * 10 + i;
+                    serde_json::json!({"id": id.to_string(), "title": format!("Bok {id}"),
+                        "seriesInfo": {"orderInSeries": n * 10 + i + 1},
+                        "formats": [{"type": "abook", "id": "x"}]})
+                })
+                .collect();
+            serde_json::json!({"title": "Lang", "items": items, "nextPageToken": next}).to_string()
+        };
+        for n in 0..31 {
+            let token = (n > 0).then(|| format!("t{n}"));
+            app.fetch.answer(
+                &series_url(Some("STHP-NO"), token.as_deref()),
+                200,
+                page(n, Some(format!("t{}", n + 1))),
+            );
+        }
+        let (read, sent) = app.state.storytel.series(&app.state, "4242").await;
+        let read = read.unwrap();
+        assert!(read.capped);
+        assert_eq!(read.group.books.len(), MAX_SERIES_BOOKS);
+        assert_eq!(read.group.books.last().unwrap().consumable_id, "1299");
+        assert_eq!(sent, 31);
+
+        // Without the claim: the bearer, no `store`, one re-login and one retry on a 401.
+        let app = TestApp::new().await;
+        store(&app, EMAIL, PASSWORD, 1).await;
+        app.fetch.answer(&login(EMAIL, PASSWORD), 200, LOGIN_OK);
+        app.fetch
+            .answer_once(&series_url(None, None), 401, "expired");
+        app.fetch
+            .answer(&series_url(None, None), 200, fixture("series_page1.json"));
+        app.fetch.answer(
+            &series_url(None, Some("10")),
+            200,
+            fixture("series_page2.json"),
+        );
+        let (read, sent) = app.state.storytel.series(&app.state, "4242").await;
+        assert_eq!(read.unwrap().group.books.len(), 10);
+        assert_eq!(sent, 5, "a login, the 401, a login, two pages");
+        assert_eq!(calls_to(&app, LOGIN_URL), 2);
+        let requests = app.fetch.requests.lock().unwrap().clone();
+        let pages: Vec<_> = requests
+            .iter()
+            .filter(|r| r.url.starts_with(SERIES_LIST))
+            .collect();
+        assert_eq!(pages.len(), 3);
+        for page in pages {
+            assert_eq!(page.header("authorization"), Some("Bearer FAKE-JWT-1"));
+            assert!(!page.url.contains("store="));
+        }
     }
 
     #[test]
@@ -2937,7 +3547,7 @@ mod tests {
         for line in &logged {
             assert!(
                 line.contains(
-                    "(life_s=3600, left_at_login_s=3600, claims=yes, payload_has_email=yes)"
+                    "(life_s=3600, left_at_login_s=3600, claims=yes, payload_has_email=yes, store=no)"
                 ),
                 "{line}"
             );
@@ -2960,7 +3570,8 @@ mod tests {
                 life_s: 3600,
                 left_s: 3600,
                 claims: true,
-                has_email: Presence::Yes
+                has_email: Presence::Yes,
+                store: false,
             })
         );
         assert_eq!(Account::default().facts(), None, "not known after a start");

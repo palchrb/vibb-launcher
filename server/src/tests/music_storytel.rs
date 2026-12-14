@@ -449,7 +449,7 @@ async fn picker_lists_groups() {
     assert!(at("value=\"storytel:series:4242\"") < at("value=\"storytel:book:777\""));
     assert!(!text.contains("storytel:book:999"));
     assert!(!text.contains("Voksenkrim"));
-    assert!(text.contains("Series · 3 books · for kids"));
+    assert!(text.contains("Series · 3 hearted books · for kids"));
     assert!(text.contains("Book · for kids"));
     assert!(text.contains("1 book marked locked by Storytel - each is tried anyway"));
     assert!(text.contains("1 book not available in this country (per Storytel)"));
@@ -584,7 +584,7 @@ async fn add_takes_only_shelf_targets() {
                 "storytel:series:26175".to_string(),
                 crate::music::state_key("storytel:series:26175"),
                 "auto".to_string(),
-                -1,
+                3,
                 true,
                 3,
             ),
@@ -593,7 +593,7 @@ async fn add_takes_only_shelf_targets() {
                 "storytel:book:777".to_string(),
                 crate::music::state_key("storytel:book:777"),
                 "auto".to_string(),
-                -1,
+                3,
                 true,
                 3,
             ),
@@ -809,15 +809,16 @@ async fn the_entry_page_offers_storytels_choices() {
         .await
         .text()
         .replace("&#39;", "'");
+    // Design 158 D13, D15: RSS's choices in book words, a new entry at 3.
     for choice in [
-        "<option value=\"-1\" selected>All books</option>",
-        "<option value=\"5\">The first 5</option>",
-        "<option value=\"10\">The first 10</option>",
-        "<option value=\"20\">The first 20</option>",
+        "<option value=\"0\">None</option>",
+        "<option value=\"1\">1 book</option>",
+        "<option value=\"3\" selected>3 books</option>",
+        "<option value=\"20\">20 books</option>",
+        "<option value=\"-1\">All books</option>",
     ] {
         assert!(page.contains(choice), "{choice}");
     }
-    assert!(!page.contains(">None</option>"));
     assert!(
         !page.contains("href=\"storytel:"),
         "the target isn't a link"
@@ -850,18 +851,17 @@ async fn the_entry_page_offers_storytels_choices() {
     };
     assert!(post("10").await.status.is_redirection());
     assert_eq!(cache().await, 10);
-    // 0 is "all" for Storytel (vibb library.py 87-89).
+    // 0 is none now (Storytel streams).
     assert!(post("0").await.status.is_redirection());
-    assert_eq!(cache().await, -1);
-    // A podcast's choice that isn't Storytel's: refused by the field.
-    let res = post("3").await;
+    assert_eq!(cache().await, 0);
+    let res = post("4").await;
     assert_eq!(res.status, StatusCode::BAD_REQUEST);
     assert!(
         res.text()
             .replace("&#39;", "'")
             .contains("Pick one of the offline choices.")
     );
-    // A stored value from elsewhere (an import) is offered and kept; a stored 0 shows as all.
+    // A stored value from elsewhere (an import) is offered and kept.
     sqlx::query("UPDATE music_entries SET cache = 7 WHERE id = ?")
         .bind(entry)
         .execute(&app.db)
@@ -872,19 +872,280 @@ async fn the_entry_page_offers_storytels_choices() {
         .await
         .text()
         .replace("&#39;", "'");
-    assert!(page.contains("<option value=\"7\" selected>The first 7 (from Vibb)</option>"));
+    assert!(page.contains("<option value=\"7\" selected>7 (from Vibb)</option>"));
     assert!(post("7").await.status.is_redirection());
-    sqlx::query("UPDATE music_entries SET cache = 0 WHERE id = ?")
+}
+
+/// The series list's URL in these tests (no `store` claim in the fixture's JWT: the bearer).
+fn series_page(token: Option<&str>) -> String {
+    let mut url = format!(
+        "{}/4242?includeListDetails=true&includeFormats=abook&kidsMode=false&orderBy=seriesOrder",
+        crate::storytel::SERIES_LIST
+    );
+    if let Some(token) = token {
+        url.push_str(&format!("&nextPageToken={token}"));
+    }
+    url
+}
+
+fn storytel_has_the_series(app: &TestApp) {
+    app.fetch
+        .answer(&series_page(None), 200, fixture("series_page1.json"));
+    app.fetch
+        .answer(&series_page(Some("10")), 200, fixture("series_page2.json"));
+}
+
+async fn books_of(app: &TestApp, entry: i64) -> String {
+    sqlx::query_scalar("SELECT storytel_books FROM music_entries WHERE id = ?")
+        .bind(entry)
+        .fetch_one(&app.db)
+        .await
+        .unwrap()
+}
+
+async fn save_books(app: &TestApp, cookie: &str, entry: i64, books: &str) -> super::TestResponse {
+    app.request_form(
+        Method::POST,
+        &format!("/music/entries/{entry}"),
+        Some(cookie),
+        &[
+            ("name", "Tallserien"),
+            ("category", "3"),
+            ("order", "auto"),
+            ("cache", "3"),
+            ("resume", "on"),
+            ("books", books),
+        ],
+    )
+    .await
+}
+
+/// Design 158 §4, D7, D10: "Hele serien" lists Storytel's series list, never the shelf - the hearted
+/// book keeps its row; a 404, an empty list and a page-2 503 each fail the check with the last list
+/// kept and leave the login's row alone.
+#[tokio::test]
+async fn a_whole_series_entry_lists_storytels_series() {
+    let app = TestApp::new().await;
+    let cookie = app.admin_cookie().await;
+    let (device, _) = app.enrolled_device("phone").await;
+    let entry = storytel_library(&app, &cookie, device, &[GEO_SERIES]).await[0];
+    let t0 = chrono::Utc::now();
+    check(&app, entry, t0).await;
+    let first_sighting = items(&app, entry).await[0].first_seen_at.clone();
+    assert_eq!(keys(&items(&app, entry).await), ["555"]);
+
+    storytel_has_the_series(&app);
+    sqlx::query("UPDATE music_entries SET storytel_books = 'series' WHERE id = ?")
         .bind(entry)
         .execute(&app.db)
         .await
         .unwrap();
+    app.fetch.clear_calls();
+    let report = check(&app, entry, t0 + TimeDelta::minutes(1)).await;
+    assert_eq!(report.error, None);
+    assert_eq!(report.new_items, 9);
+    assert!(
+        !app.fetch
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|u| u == BOOKSHELF),
+        "no shelf read"
+    );
+    let listed = items(&app, entry).await;
+    assert_eq!(
+        keys(&listed),
+        [
+            "555", "556", "557", "561", "562", "563", "564", "565", "566", "567"
+        ]
+    );
+    assert_eq!(listed[0].first_seen_at, first_sighting, "555 keeps its row");
+    assert!(listed.iter().all(|i| i.state == "ok" && i.url.is_none()));
+    assert_eq!(listed[0].duration_ms, Some(3_600_000));
+    let listing = sweep::load_listing(&app.db, entry).await.unwrap().unwrap();
+    assert!(!listing.capped);
+    assert_eq!(listing.title.as_deref(), Some("Tallserien"));
+
+    let login_row = || async {
+        sqlx::query_as::<_, (Option<String>, Option<String>)>(
+            "SELECT login_error, login_error_at FROM music_storytel WHERE id = 1",
+        )
+        .fetch_one(&app.db)
+        .await
+        .unwrap()
+    };
+    let before = login_row().await;
+    let mut at = t0 + TimeDelta::minutes(2);
+    for (code, answer) in [
+        ("series_gone", (series_page(None), 404, Vec::new())),
+        (
+            "series_empty",
+            (
+                series_page(None),
+                200,
+                br#"{"title":"Tallserien","items":[]}"#.to_vec(),
+            ),
+        ),
+        ("http_503", (series_page(Some("10")), 503, Vec::new())),
+    ] {
+        storytel_has_the_series(&app);
+        app.fetch.answer(&answer.0, answer.1, answer.2);
+        let report = check(&app, entry, at).await;
+        assert_eq!(report.error.as_deref(), Some(code));
+        assert_eq!(
+            keys(&items(&app, entry).await).len(),
+            10,
+            "{code}: the list kept"
+        );
+        assert_eq!(
+            login_row().await,
+            before,
+            "{code}: the login's row untouched"
+        );
+        at += TimeDelta::minutes(30);
+    }
+    // The card says why in words.
     let page = app
         .get_page(&format!("/music/entries/{entry}"), &cookie)
         .await
-        .text()
-        .replace("&#39;", "'");
-    assert!(page.contains("<option value=\"-1\" selected>All books</option>"));
+        .text();
+    assert!(!page.contains("http_503"));
+}
+
+/// Design 158 D5, D6: "Fra Storytel" on the entry page - stored, the entry listed again at once
+/// (no Check now spent), back to the shelf, refused for anything else and for a standalone book;
+/// a phone's library still reads (the column isn't in it).
+#[tokio::test]
+async fn switching_books_relists_at_once() {
+    let app = TestApp::new().await;
+    let cookie = app.admin_cookie().await;
+    let (device, token) = app.enrolled_device("phone").await;
+    let ids = storytel_library(&app, &cookie, device, &[GEO_SERIES, BOOK]).await;
+    let (entry, book) = (ids[0], ids[1]);
+    tick(&app, &cookie, device, entry, true).await;
+    assert_eq!(books_of(&app, entry).await, "shelf");
+    let page = app
+        .get_page(&format!("/music/entries/{entry}"), &cookie)
+        .await
+        .text();
+    assert!(page.contains("<option value=\"shelf\" selected>Hearted only</option>"));
+    assert!(page.contains("<option value=\"series\">Whole series</option>"));
+    let book_page = app
+        .get_page(&format!("/music/entries/{book}"), &cookie)
+        .await
+        .text();
+    assert!(
+        !book_page.contains("name=\"books\""),
+        "a book has no choice"
+    );
+
+    let res = save_books(&app, &cookie, entry, "series").await;
+    app.assert_lands(&res, &cookie).await;
+    assert_eq!(
+        res.location(),
+        Some(format!("/music/entries/{entry}#settings").as_str())
+    );
+    assert_eq!(books_of(&app, entry).await, "series");
+    let (requested, rows): (Option<String>, i64) = sqlx::query_as(
+        "SELECT (SELECT requested_at FROM music_listings WHERE entry_id = ?), \
+         (SELECT COUNT(*) FROM music_check_requests)",
+    )
+    .bind(entry)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    assert!(requested.is_some(), "listed again at once");
+    assert_eq!(rows, 0, "no Check now spent");
+    let due = sweep::schedule(&app.db, app.state.music_sweep.now())
+        .await
+        .unwrap();
+    assert!(
+        due.iter()
+            .any(|s| s.entry_id == entry && s.why == sweep::Why::CheckNow)
+    );
+    // Saved without the field: kept.
+    let res = app
+        .request_form(
+            Method::POST,
+            &format!("/music/entries/{entry}"),
+            Some(&cookie),
+            &[
+                ("name", "Tallserien"),
+                ("category", "3"),
+                ("order", "auto"),
+                ("cache", "3"),
+            ],
+        )
+        .await;
+    assert!(res.status.is_redirection());
+    assert_eq!(books_of(&app, entry).await, "series");
+    // Anything else, and a standalone book: refused on the field.
+    let res = save_books(&app, &cookie, entry, "other").await;
+    assert_eq!(res.status, StatusCode::BAD_REQUEST);
+    assert!(res.text().contains("id=\"entry_books\""));
+    let res = save_books(&app, &cookie, book, "series").await;
+    assert_eq!(res.status, StatusCode::BAD_REQUEST);
+    assert_eq!(books_of(&app, book).await, "shelf");
+    // Back to the shelf.
+    assert!(
+        save_books(&app, &cookie, entry, "shelf")
+            .await
+            .status
+            .is_redirection()
+    );
+    assert_eq!(books_of(&app, entry).await, "shelf");
+    // The phone's library still answers.
+    let res = device_get(&app, "/api/devices/music/library", &token, &[]).await;
+    assert_eq!(res.status, StatusCode::OK);
+}
+
+/// Design 158 D5, D12, D15: the picker's "Fra Storytel" defaults to "Bare hjertede"; the add stores
+/// the posted value for a series, `shelf` for a book and without the field, and three books.
+#[tokio::test]
+async fn the_picker_defaults_to_hearted() {
+    let app = TestApp::new().await;
+    let cookie = app.admin_cookie().await;
+    storytel_takes(&app, EMAIL, PASSWORD);
+    save(&app, &cookie, EMAIL, PASSWORD).await;
+    let page = app.get_page("/music/storytel", &cookie).await.text();
+    assert!(page.contains("<option value=\"shelf\" selected>Hearted only</option>"));
+    assert!(page.contains("Series · 3 hearted books"), "D12");
+    let res = app
+        .request_form(
+            Method::POST,
+            "/music/storytel/add",
+            Some(&cookie),
+            &[
+                ("target", SERIES),
+                ("target", BOOK),
+                ("category", ""),
+                ("books", "series"),
+            ],
+        )
+        .await;
+    assert!(res.status.is_redirection(), "{}", res.text());
+    let stored: Vec<(String, String, i64)> = sqlx::query_as(
+        "SELECT target, storytel_books, cache FROM music_entries WHERE source = 'storytel' ORDER BY sort",
+    )
+    .fetch_all(&app.db)
+    .await
+    .unwrap();
+    assert_eq!(
+        stored,
+        [
+            (SERIES.to_string(), "series".to_string(), 3),
+            (BOOK.to_string(), "shelf".to_string(), 3),
+        ]
+    );
+    add(&app, &cookie, &[GEO_SERIES]).await;
+    let books: String =
+        sqlx::query_scalar("SELECT storytel_books FROM music_entries WHERE target = ?")
+            .bind(GEO_SERIES)
+            .fetch_one(&app.db)
+            .await
+            .unwrap();
+    assert_eq!(books, "shelf", "without the field");
 }
 
 /// Every event the log filter for `rust_log` lets through, as "LEVEL target".
@@ -1207,7 +1468,11 @@ async fn the_sweep_lists_a_series_like_a_feed() {
     let entry = lib_entry(&library, series).unwrap();
     assert_eq!(entry["items"], serde_json::json!(version));
     assert_eq!(entry["cover"], serde_json::json!(listing.cover_hash));
-    assert_eq!(entry["cache"], serde_json::json!(-1));
+    assert_eq!(
+        entry["cache"],
+        serde_json::json!(3),
+        "design 158 D15: three books on the phone"
+    );
     assert_eq!(
         entry["order"],
         serde_json::json!("auto"),
@@ -2691,7 +2956,9 @@ async fn the_card_shows_the_sessions_facts() {
     let page = app.get_page("/music/settings", &cookie).await.text();
     // FAKE-JWT-1 has no dots: the fallback life, and nothing known of an e-mail in it.
     assert!(
-        page.contains("Session: lives 30 min; holds an e-mail address: unknown."),
+        page.contains(
+            "Session: lives 30 min; holds an e-mail address: unknown; holds the country: no."
+        ),
         "{page}"
     );
     assert_no_secret(&page, PASSWORD, "the card");
@@ -2734,5 +3001,41 @@ fn fake_login_fixtures_match() {
     assert_eq!(
         crate::storytel::classify_login(200, &body("no_jwt")).unwrap_err(),
         crate::storytel::StorytelError::NoJwt
+    );
+}
+
+/// Migration 0193 (design 158 §7): a Storytel cache of 0 (vibb's "all") becomes -1, a podcast's 0
+/// stays; every row reads "Bare hjertede".
+#[tokio::test]
+async fn migration_0193_keeps_all_and_starts_on_the_shelf() {
+    let (db, _dir) = super::cleanup::migrated_before(193).await;
+    for (source, target, sort) in [
+        ("storytel", "storytel:series:4242", 10),
+        ("rss", "https://example.org/feed.xml", 20),
+    ] {
+        sqlx::query(
+            "INSERT INTO music_entries (name, category_id, source, target, key, play_order, \
+             cache, resume, sort) VALUES ('E', 3, ?, ?, ?, 'auto', 0, 1, ?)",
+        )
+        .bind(source)
+        .bind(target)
+        .bind(crate::music::state_key(target))
+        .bind(sort)
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+    super::cleanup::finish(&db).await;
+    let rows: Vec<(String, i64, String)> =
+        sqlx::query_as("SELECT source, cache, storytel_books FROM music_entries ORDER BY sort")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    assert_eq!(
+        rows,
+        [
+            ("storytel".to_string(), -1, "shelf".to_string()),
+            ("rss".to_string(), 0, "shelf".to_string()),
+        ]
     );
 }

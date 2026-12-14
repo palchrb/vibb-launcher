@@ -197,10 +197,10 @@ fn row_of(entry: &serde_json::Map<String, Value>, spotify_user: bool) -> Row {
             name,
             target,
             order: order.clone(),
-            // Storytel is download-only: 0 is all (vibb library.py 87-89); Spotify streams only
-            // (design 26c §3.2: cache 0).
+            // vibb's Storytel was download-only: its 0 is all (vibb library.py 87-89; ours since design
+            // 158 means none, so it comes in as -1); Spotify streams only (design 26c §3.2: cache 0).
             cache: match source {
-                "storytel" => crate::storytel::cache_value(cache),
+                "storytel" if cache == 0 => -1,
                 "spotify" => 0,
                 _ => cache,
             },

@@ -15,9 +15,11 @@ and run `python3 -I scripts/fake-sonos.py --selftest` (CI does, `music.yml`). On
 fake speakers (docs/testing/emulator.md §6h; no multicast there, so no SSDP: the debug feed seeds the cache). Likewise
 `src/test/resources/storytel/` (the asset 302 and the locked 403) and `../contracts/music/storytel_token_answers.json` (the server's
 session route, `/fake/jwt`'s answers) are what `scripts/fake-storytel.py` answers from (`--selftest`, CI too; its login
-and bookshelf are the server's, `server/testdata/storytel/`): its options `--books cid:MB,...`, `--locked`, `--refuse`,
+and bookshelf are the server's, `server/testdata/storytel/`, and so is design 158's series list -
+`/explore/lists/series/4242`'s two pages, `series_page{1,2}.json`): its options `--books cid:MB,...`, `--locked`, `--refuse`,
 `--jwt-ttl`, `--off`, `--busy S`, `--jwt-down`, `--revoke-after K`, `--token-ttl`, `--drop-at`, `--slow-mint`,
-`--no-download` (minted but never on the phone, for a room) and `--print-listing ENTRY` (the debug feed's listing)
+`--no-download` (minted but never on the phone, for a room), `--single-use` (design 158: a CDN token answers one
+request, then 403) and `--print-listing ENTRY` (the debug feed's listing)
 drive docs/testing/emulator.md §6i; every value in it is fake (`FAKE-JWT-<n>`, sessions `1:<16 hex>`,
 `FAKE-SIG-<n>`, `k@example.invalid`, never `eyJ...`). `scripts/fake-audio.py` is a fake podcast
 host for design 30's checks (silent WAV episodes with Range; `--vary` serves another length per request, the

@@ -18,6 +18,7 @@ server's session route for the phone alone (/fake/jwt).
     python3 -I scripts/fake-storytel.py --jwt-ttl 120            # design 58: /fake/jwt's life (the room's prefetch)
     python3 -I scripts/fake-storytel.py --jwt-down | --off | --busy 30
     python3 -I scripts/fake-storytel.py --slow-mint 5 --no-download 222,333   # design 26b step 4b, with fake-sonos.py
+    python3 -I scripts/fake-storytel.py --single-use             # design 158: a CDN token answers one request
     python3 -I scripts/fake-storytel.py --print-listing 5 > debug-feed/items/5.json
     python3 -I scripts/fake-storytel.py --selftest
 
@@ -44,6 +45,11 @@ look like a real account.
                                                        --refuse: `refused` 409, --off: `off` 404, --busy S: `busy`
                                                        429 with S, --jwt-down: `unreachable` 502
     POST /libraries/bookshelf                          the current JWT checked (401 otherwise); bookshelf.json
+    GET /explore/lists/series/<id>[?...&nextPageToken=10]
+                                                       design 158's whole series: no Authorization needed (one given
+                                                       must be the current JWT, else 401); series 4242 answers the
+                                                       server's series_page1.json, with nextPageToken=10 its
+                                                       series_page2.json; any other series 404
     GET /assets/v2/consumables/<cid>/abook            the current JWT checked (401 without it or another one;
                                                        --revoke-after K: after the K-th accepted call the JWT is
                                                        revoked - 401 - until a login or a stale /fake/jwt issues
@@ -53,6 +59,8 @@ look like a real account.
     GET /cdn/<cid>.wav                                 a silent WAV of --books cid:MB; Range (206, 416 past the end);
                                                        the token valid --token-ttl seconds after its mint, then 403;
                                                        --drop-at P closes each book's first transfer at P %;
+                                                       --single-use: a token answers one request, then 403 (design
+                                                       158: a streamed seek's reused URL refused, a fresh mint heals);
                                                        a --no-download cid: 503 (it mints, but never reaches the
                                                        phone: a book not downloaded that a Sonos room still plays -
                                                        the fake speaker never fetches; step 4b's checks)
@@ -121,6 +129,12 @@ class Storytel:
         self.ok, self.no_jwt_answer = answers["ok"], answers["no_jwt"]
         with open(os.path.join(SERVER_FIXTURES, "bookshelf.json"), "rb") as f:
             self.shelf = f.read()
+        self.series = {}          # (series id, page token or None) -> the page's bytes (design 158)
+        for token, name in ((None, "series_page1.json"), ("10", "series_page2.json")):
+            with open(os.path.join(SERVER_FIXTURES, name), "rb") as f:
+                self.series[("4242", token)] = f.read()
+        self.single_use = getattr(args, "single_use", False)
+        self.used = set()         # tokens a --single-use CDN has answered
         self.asset = fixture("asset_302.json")
         self.locked_answer = fixture("asset_locked.json")
         first = self.ok["body"]["accountInfo"]["jwt"]
@@ -218,6 +232,9 @@ def handler_for(st):
                 return self.send(405)
             if url.path == "/fake/jwt":
                 return self.fake_jwt(query.get("stale", [None])[0])
+            s = re.match(r"^/explore/lists/series/([^/]+)$", url.path)
+            if s:
+                return self.series(s.group(1), query.get("nextPageToken", [None])[0])
             if m:
                 return self.mint(m.group(1))
             if c:
@@ -262,6 +279,21 @@ def handler_for(st):
             body["accountInfo"]["jwt"] = jwt
             log(f"login #{st.logins}: {st.ok['status']} jwt #{st.jwt_n}")
             self.send(st.ok["status"], json.dumps(body).encode(), [("Content-Type", "application/json")])
+
+        def series(self, sid, token):
+            """Design 158 §3: Storytel's series list, a page at a time (the server's fixtures)."""
+            given = self.headers.get("Authorization")
+            if given is not None and not st.bearer_ok(given):
+                log(f"series {sid}: 401 (a bearer that isn't the current JWT)")
+                return self.send(401)
+            if self.headers.get("Accept") != "application/vnd.storytel.explore-v21+json":
+                log(f"series {sid}: Accept {self.headers.get('Accept')!r} (not v21)")
+            page = st.series.get((sid, token))
+            if page is None:
+                log(f"series {sid} token={token or '-'}: 404")
+                return self.send(404)
+            log(f"series {sid} token={token or '-'}: 200 ({'bearer' if given else 'no bearer'})")
+            self.send(200, page, [("Content-Type", "application/json")])
 
         def fake_jwt(self, stale):
             """The server's session route for the phone alone (design 58 §5.6), from the shared answers' rows."""
@@ -328,6 +360,13 @@ def handler_for(st):
             if st.token_ttl and time.monotonic() - minted[1] > st.token_ttl:
                 log(f"cdn {cid}: 403 (token={token} expired)")
                 return self.send(403)
+            if st.single_use:
+                with st.lock:
+                    used = token in st.used
+                    st.used.add(token)
+                if used:
+                    log(f"cdn {cid}: 403 (token={token} used once already, --single-use)")
+                    return self.send(403)
             if cid in st.no_download:
                 log(f"cdn {cid}: 503 (--no-download: this book stays off the phone)")
                 return self.send(503)
@@ -418,7 +457,8 @@ def selftest():
     def start(**over):
         ns = argparse.Namespace(books="111:0.2,222:0.05,333:0.05", locked="", refuse=False, no_jwt=False, token_ttl=0.0,
                                 drop_at=0, slow_mint=0.0, advertise="127.0.0.1", port=0, no_download="",
-                                login_5xx=False, revoke_after=0, jwt_ttl=3540, off=False, busy=0, jwt_down=False)
+                                login_5xx=False, revoke_after=0, jwt_ttl=3540, off=False, busy=0, jwt_down=False,
+                                single_use=False)
         for k, v in over.items():
             setattr(ns, k, v)
         st = Storytel(ns)
@@ -598,6 +638,29 @@ def selftest():
         srv.shutdown()
     print("7. design 58: /fake/jwt answers the route's rows (--jwt-ttl, --refuse 409, --off 404, --busy 429, "
           "--jwt-down 502), a stale ask after a revoke FAKE-JWT-2, the JWT ages and renews below half its life OK")
+
+    # 8. design 158: the series list (no bearer needed, a wrong one 401, two pages, 404) and --single-use
+    st, srv = start(single_use=True)
+    try:
+        v21 = {"Accept": "application/vnd.storytel.explore-v21+json"}
+        base = "/explore/lists/series/4242?includeListDetails=true&includeFormats=abook&kidsMode=false&orderBy=seriesOrder"
+        status, _, body = get(st, base + "&store=FAKE-NO", v21)
+        first = json.loads(body)
+        assert status == 200 and first["nextPageToken"] == "10" and len(first["items"]) == 10, status
+        status, _, body = get(st, base + "&nextPageToken=10", dict(v21, **bearer))
+        assert status == 200 and json.loads(body)["nextPageToken"] is None, status
+        assert get(st, base, dict(v21, Authorization="Bearer FAKE-JWT-9"))[0] == 401
+        assert get(st, "/explore/lists/series/26175", v21)[0] == 404
+        loc = urllib.parse.urlsplit(get(st, "/assets/v2/consumables/111/abook", bearer)[1]["Location"])
+        cdn = f"{loc.path}?{loc.query}"
+        assert get(st, cdn, {"Range": "bytes=0-99"})[0] == 206
+        assert get(st, cdn, {"Range": "bytes=100-"})[0] == 403, "--single-use: the token answered once"
+        loc = urllib.parse.urlsplit(get(st, "/assets/v2/consumables/111/abook", bearer)[1]["Location"])
+        assert get(st, f"{loc.path}?{loc.query}", {"Range": "bytes=100-"})[0] == 206, "a fresh mint heals"
+    finally:
+        srv.shutdown()
+    print("8. design 158: the series list's two pages (no bearer needed, a wrong one 401, another series 404), "
+          "--single-use (a token once, a fresh mint heals) OK")
     print("\nFAKE STORYTEL SELFTEST OK - answers built from the same fixtures the JVM tests read.")
 
 
@@ -623,6 +686,8 @@ def main():
     p.add_argument("--jwt-down", action="store_true", help="/fake/jwt answers `unreachable` (502): the server's outage")
     p.add_argument("--token-ttl", type=float, default=0.0, help="seconds a minted token is valid (default: forever)")
     p.add_argument("--drop-at", type=int, default=0, help="close each book's first transfer at this percent")
+    p.add_argument("--single-use", action="store_true",
+                   help="a CDN token answers one request, then 403 (design 158: a stream's reused URL refused)")
     p.add_argument("--slow-mint", type=float, default=0.0, help="seconds before every 302 (step 4b's mint in flight)")
     p.add_argument("--no-download", default="",
                    help="cids the CDN answers 503: minted for a Sonos room, never on the phone (step 4b): 222,333")
