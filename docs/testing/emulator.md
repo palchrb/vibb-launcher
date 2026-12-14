@@ -5318,7 +5318,7 @@ Branch `build-158`. Android 14 and 16 only, the owner's OK first; jelly36 for sc
 - **S9 download while streaming**: "1 bok", stream the bookmarked book: the job downloads it meanwhile (the fake's log:
   the job's mint and the player's), the playback undisturbed.
 
-## 6dh. Design 159: zone checks without Google's network location (E1-E4) - written, owed
+## 6dh. Design 159: zone checks without Google's network location (E1-E4) - run 2026-12-14/15 (main cb8aaf580)
 
 Branch `build-159`. Android 14 and 16 only, the owner's OK first, timeboxed, the gate recipe; the debug launcher with
 `PlacesDebugReceiver` and §6bn/§6bs's setup (`emulator-runs-archive.md`), the network provider off as there. Logs:
@@ -5336,6 +5336,21 @@ Branch `build-159`. Android 14 and 16 only, the owner's OK first, timeboxed, the
   heartbeat due within 2 min: `Series check: heartbeat due`.
 - **E4 busy and the provider on**: a series check landing while a sync's attempt runs logs `Series check: busy` and
   starts no GPS of its own. The network provider on: the series takes the fused fix (no `WifiPlaces` attempt lines).
+
+Results:
+- **16 (`jelly36`)**: E1 pass. E2 pass - offline was `svc data disable` plus the Wi-Fi network forgotten inside the
+  emulator; the Apple lookups were off, so "no `apple asked=`" held trivially. E3 4 of 5: rule 2, NEWS, Location off
+  and the heartbeat due pass; "no confirmed network" not run (the timebox). E4 pass.
+- **14 (`compat34`)**: E1 pass. E2 partial - offline was the server unreachable (its relay stopped), the phone kept
+  internet; the 3 waiting fixes arrived in one report. E3 pass, "no confirmed network" included: the link fix at +-152
+  left the pending inside unconfirmed until a sure `gps` fix. E4 pass.
+- The push is not checkable here: the gate server had no push subscription.
+- Finding **G1** (14): a NEWS that only settled zone 1's unknown side spent the zone's one NEWS, so a later real
+  return logged `KEEP`. Fixed on `build-160` (design 159 §13).
+- Setup notes: neither AVD had a snapshot (a cold boot with `-wipe-data`). Start the outside feed just after the
+  check's `ZONE_CHECK` alarm fires, or the fence exit catches the move first. The made-up home router "heard" 1 km
+  away strikes its link (138 D7): use a fresh BSSID. Neighbours taught on one day are untrusted (`router fix
+  unplaced`).
 
 ## 6di. Design 160: a GNSS signal floor (E1) - written, not run
 
