@@ -37,11 +37,13 @@ import me.vibb.music.logic.showsCarousel
 import me.vibb.music.logic.skipTarget
 import me.vibb.music.logic.spotifyTileLine
 import me.vibb.music.logic.started
+import me.vibb.music.logic.storytelCantMint
 import me.vibb.music.logic.storytelMintBlocked
 import me.vibb.music.logic.swipeVia
 import me.vibb.music.model.Category
 import me.vibb.music.model.Entry
 import me.vibb.music.model.PlayItem
+import me.vibb.music.model.Source
 import me.vibb.music.logic.NetCaps
 import me.vibb.music.logic.Playability
 import me.vibb.music.logic.spotifyPlayability
@@ -133,7 +135,8 @@ fun entryUi(
         isNew(snap.news.filter { n -> visible.contains(n.key) }, entry.id),
         state,
         unplayableNow = dimmed,
-        needsWifi = refused && state == null,
+        // a Storytel login that can't mint dims the tile, but Wi-Fi wouldn't help (design 158 D17): no "Trenger Wi-Fi"
+        needsWifi = refused && state == null && !(entry.source == Source.STORYTEL && storytelCantMint(net?.storytelState.orEmpty())),
     )
 }
 
