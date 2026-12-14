@@ -35,8 +35,9 @@ Buildable, no wire change, no migration, no contract or policy change. Four part
 
 The "Series check: no fix" line is already on `main` (1165d8780, 3c8954ae5) and stays for the fused path.
 
-The missing "left" push (§5): both events of the return are Home's (zone 4), and the same parent got the arrival push.
-Left are that parent's **Drar** switch for Home (`zone_alerts.leave = 0`) or a failed or expired delivery.
+The missing "left" push (§5): the deliveries show the push service took it at 15:16 local, the same way as the arrival
+push. It was almost certainly delivered, but late: the fixes waited offline until the phone was home again. The cause
+is the late intake, not the push path.
 
 Size: launcher **M-** (rev 1: S-M; the record and the slot), server **S**. Emulator rows on 14 and 16 (§8).
 
@@ -272,45 +273,28 @@ The worst case is "arrived at Home 15:15" told a few minutes after the kid had w
 A spoofed router can't start an arrival through rule 2. It never starts a pending side, and the pending must be a
 `gps` fix's.
 
-## 5. The missing "left" push (M3)
+## 5. The missing "left" push (M3; the owner's delivery query, 2026-12-14)
 
 **What the code does [code]:**
 
-- `zone_left` for Home (zone 4) happened 14:08:07 UTC and was confirmed by 14:10:07. The three fixes arrived at
-  14:16:11, when Wi-Fi came back.
-- `event_of` compared the confirm with the intake: 6 min < `NEWS_FOR` (30 min) → `Push::Now` →
-  `parent_events::raise` → `push::queue`.
-- `push::queue` writes one delivery per subscription that is `active` in its account's current epoch, whose parent
-  isn't removed, has `push_zones` on (Notify me about › "Zones: arrived and left"), and has no `zone_alerts` row for
-  the event's link (`params.zone_id`) with `leave = 0`.
-- `send_due` folds more than three due normal pushes for one subscription. At 14:16:11 the intake raised one event,
-  so a fold is unlikely.
-- The tag is per event (`e<id>`), so the later arrival didn't replace it.
+- `zone_left` for Home (zone 4) happened 14:08:07 UTC and was confirmed by 14:10:07.
+- The three fixes were queued offline and reached the server at 14:16:11 UTC, when Wi-Fi came back at home.
+- `event_of` compared the confirm with the intake: 6 min < `NEWS_FOR` (30 min) → `Push::Now` → `push::queue`.
 
-**What that leaves:** the arrival push for the same zone came to the same parent, so the subscription is active and
-`push_zones` is on (one switch for both directions). Left:
+**What the deliveries say [log]:**
 
-1. that parent's **Drar** switch for Home (Locate › Home, "Kommer"/"Drar"; `zone_alerts.leave = 0` for that link);
-2. a delivery that failed or expired (TTL 1 h, the push service).
+- event 368 (`zone_left`, created 14:16:11) → `accepted`, reason `declarative`, `accepted_at` 14:16:11;
+- event 369 (`zone_arrived`, created 14:47:46) → `accepted`, `declarative`, `accepted_at` 14:47:46.
+- `receipt_at` is NULL on both, as for every declarative Web Push: the push service shows it without the worker.
+  The owner saw the arrival push, which went the same way.
 
-**To check (read-only, on the server's database, before retention takes the zone events after 7 days):**
+**Conclusion:** the "left" push was almost certainly delivered, at 15:16 local. By then the phone was home again
+(fence entering 15:15:27), because the fixes waited in the queue offline. So it looked like no "left" came, or it
+came as stale news beside the return. The cause is the late intake, not the push path. A switch, a fold or an
+expiry is ruled out by the deliveries.
 
-```sql
--- the day's zone events with their link
-SELECT id, kind, happened_at, created_at, json_extract(params, '$.zone_id') AS link
-  FROM parent_events WHERE kind IN ('zone_left', 'zone_arrived') AND created_at LIKE '2026-12-14%' ORDER BY id;
--- the "left" event's deliveries: none = a switch; else status/reason
-SELECT id, subscription_id, status, reason, http_status, created_at, accepted_at, receipt_at
-  FROM push_deliveries WHERE event_id = <the zone_left id>;
--- the per-zone switches for Home's link
-SELECT * FROM zone_alerts WHERE device_zone_id = <link>;
-```
-
-How to read the deliveries:
-
-- no delivery for the parent who got the arrival → the Drar switch;
-- `failed`/`expired` → the push service;
-- `accepted_at` set but no `receipt_at` → the push service took it and the phone's browser never ran the worker.
+The fix for a late intake on a phone without mobile data is outside this design; the push's own words carry the
+departure's time ("left Home 15:08").
 
 ## 6. Android 14-17
 
@@ -434,7 +418,7 @@ How to read the deliveries:
 | H1 | Rev 1's D6 sends at every check after an unsure reported fix (+ a GPS confirm each) | D6 rewritten: the `SentSides` record, NEWS only while the server may be waiting, once per zone per series; Q1 requoted with numbers |
 | M1 | D6's link-inside rule broader than server rule 2 | `sentSide`: a link fix is inside only 1-10 min after a sent `gps` fix inside (D6) |
 | M2 | Two attempts can overlap (shared scans, Apple waits, `readings`, the withheld beat); the teaching fix's check is racy | D3: one `PlacesSlot` - the sync waits, the series and the teaching fix skip; §1 corrected (the teaching fix is a `gpsTry`, the attempt has one caller) |
-| M3 | §5 wrong: the 14:08:07 `zone_left` is Home's; the 14:38 exit raised nothing | §1 and §5 rewritten: both events zone 4, Drar switch or a failed delivery left, a fold unlikely; §3: the first trip now gives left and arrived |
+| M3 | §5 wrong: the 14:08:07 `zone_left` is Home's; the 14:38 exit raised nothing | §1 and §5 rewritten: both events zone 4; the owner's delivery query then showed both pushes accepted, so the cause is the late intake (the fixes queued offline); §3: the first trip now gives left and arrived |
 | M4 | `fixMoving` sees no ride after a series fix is stamped | D8: measured from `previousFresh`; D9 claims "no print while moving" only with it |
 | L1 | The start guard must be real GPS | D10: `pending_gps` from the rows at the pending time; D11, §4 |
 | L2 | §4's wording on starting an arrival | D11 "Trust", §4: rule 2 adds no path to start one |
