@@ -134,26 +134,46 @@ fun mirrorAfter(book: Map<String, MirrorState>, zones: List<PolicyZone>, fixes: 
  * else `second`. */
 enum class NewsPair(val wire: String) { START("start"), SECOND("second") }
 
-/** A NEWS: the [pair], the [zones] (ids) whose pair would raise an event on the server, and the zones it only
- * [settles] - their side not known yet, so the pair sets the first side silently (design 159 G1). */
-data class News(val pair: NewsPair, val zones: Set<Long>, val settles: Set<Long> = emptySet())
+/** A NEWS: the [pair], the zones (ids) whose pair on a known side it would start ([starts]) or confirm ([seconds]) -
+ * an event on the server - and the zones it only [settles]: their side not known yet, so the pair sets the first side
+ * silently (design 159 G1). */
+data class News(val pair: NewsPair, val starts: Set<Long> = emptySet(), val seconds: Set<Long> = emptySet(), val settles: Set<Long> = emptySet()) {
+    /** The zones whose event this NEWS would make or confirm. */
+    val zones: Set<Long> get() = starts + seconds
+}
+
+/** The NEWS a series already sent, per zone and kind (design 159 G1, code QA M1): a start, a confirm, a settle - at most
+ * one of each. */
+data class NewsSent(val starts: Set<Long> = emptySet(), val seconds: Set<Long> = emptySet(), val settles: Set<Long> = emptySet()) {
+    operator fun plus(news: News) = NewsSent(starts + news.starts, seconds + news.seconds, settles + news.settles)
+}
 
 /**
  * Design 159 D6: [fix] is NEWS when, for a zone, the server's rule run on a copy of that zone's mirror would start or
- * confirm a pending side; `null` otherwise (only a drop, or nothing, or not newer than the cursor). Once per zone per
- * series each way (G1, the gate on Android 14): a pair on a known side raises an event - not for a zone in
- * [newsSent]; a pair on an unknown side only settles it - not for a zone in [settleSent]. A settling NEWS is still sent
- * (the server knowing the side makes the next crossing an event) but never spends the zone's event NEWS.
+ * confirm a pending side; `null` otherwise (only a drop, or nothing, or not newer than the cursor). Once per zone, per
+ * series and per kind ([sent]): a start and a confirm on a known side (an event), and a pair on an unknown side that only
+ * settles it - at most three, and no loop (a settled side is known; a pending side starts and confirms once). So a start
+ * whose one-shot confirm got no fix still lets a later check's confirm out (code QA M1), and a settling NEWS - still sent:
+ * the server knowing the side makes the next crossing an event - never spends the zone's event NEWS (G1).
  */
-fun newsOf(book: Map<String, MirrorState>, zones: List<PolicyZone>, fix: QueuedFix, newsSent: Set<Long>, settleSent: Set<Long> = emptySet()): News? {
-    val steps = zones.mapNotNull { zone ->
+fun newsOf(book: Map<String, MirrorState>, zones: List<PolicyZone>, fix: QueuedFix, sent: NewsSent = NewsSent()): News? {
+    val starts = mutableSetOf<Long>()
+    val seconds = mutableSetOf<Long>()
+    val settles = mutableSetOf<Long>()
+    var anyStart = false
+    for (zone in zones) {
         val state = book[mirrorKey(zone)] ?: MirrorState()
         val step = mirrorStep(state, zone, fix).second
-        if (step != MirrorStep.START && step != MirrorStep.SECOND) return@mapNotNull null
-        val settles = state.side == null
-        if (zone.id in (if (settles) settleSent else newsSent)) null else Triple(zone.id, step, settles)
+        if (step != MirrorStep.START && step != MirrorStep.SECOND) continue
+        val (into, spent) = when {
+            state.side == null -> settles to sent.settles
+            step == MirrorStep.START -> starts to sent.starts
+            else -> seconds to sent.seconds
+        }
+        if (zone.id in spent) continue
+        into += zone.id
+        if (step == MirrorStep.START) anyStart = true
     }
-    if (steps.isEmpty()) return null
-    val pair = if (steps.any { it.second == MirrorStep.START }) NewsPair.START else NewsPair.SECOND
-    return News(pair, steps.filter { !it.third }.map { it.first }.toSet(), steps.filter { it.third }.map { it.first }.toSet())
+    if (starts.isEmpty() && seconds.isEmpty() && settles.isEmpty()) return null
+    return News(if (anyStart) NewsPair.START else NewsPair.SECOND, starts, seconds, settles)
 }

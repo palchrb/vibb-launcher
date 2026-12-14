@@ -189,10 +189,10 @@ Moved from launcher/CLAUDE.md on 2026-11-01.
   coarse gap 10 min 10 s; CE prefs `zone_watch` `zone_mirror_v1`, per zone by its fence fingerprint, fed in
   `ZoneWatch.afterReport` by every fix a report carried, taken or not; cleared with the queue - `clearQueue`, the
   report's `locationOff`, `clearCachedFix`, `release`, `forget`) says the fix would start (`pair=start`, the confirm
-  follows) or confirm (`pair=second`) a pending side, for a zone not yet in the series' `newsSent` - once per zone per
-  series, with Google's location on too (the owner's Q1, 2026-12-14). A pair on a side the mirror doesn't know yet
-  only settles it (no event on the server): still sent, logged `settle`, but once per zone per series of its own
-  (`settleSent`) - it never spends the zone's event NEWS (G1, the gate on Android 14). NEWS is sent as a side change is (promoted,
+  follows) or confirm (`pair=second`) a pending side, with Google's location on too (the owner's Q1, 2026-12-14). The
+  series' `newsSent` (`NewsSent`) spends it per zone and kind: one start, one confirm and one settle a series (G1, the
+  gate on Android 14; build-160's code QA M1) - a pair on a side the mirror doesn't know yet only settles it (no event
+  on the server; still sent, logged `settle`), and a start whose confirm got no fix still lets a later confirm out. NEWS is sent as a side change is (promoted,
   queued, `zone_check`), without `markMoved`. KEEP keeps the fix only when fresh (`seriesKeeps`). A fresh KEEP or NEWS
   runs the fresh bookkeeping (`stampFreshFix`, `afterTry`, `MotionGate.afterFreshFix`, and for a places fix
   `WifiPlaces.afterFreshFix` - design 134's print), "on the move" measured from the last fresh fix (`fixMoving` from

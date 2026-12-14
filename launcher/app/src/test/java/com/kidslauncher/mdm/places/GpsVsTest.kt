@@ -194,7 +194,7 @@ class GpsVsTest {
         assertTrue(glue.contains("GpsVs.noteStream(context, all.size, extrasSeen(all.map(::teachFix)))"))
         assertTrue(Regex("""StillPrints\.clear\(context, reason\)\s+// Design 146[^\n]*\s+GpsVs\.clear\(context\)""").containsMatchIn(glue))
         // The kept slot carries the satellites the heartbeat weighs.
-        assertTrue(source("server/LocateCommands.kt").contains("kept.bootCount, kept.check, kept.satellites, kept.supported, kept.maxCn0, kept.claimedM)"))
+        assertTrue(source("server/LocateCommands.kt").contains("kept.bootCount, kept.check, kept.satellites, kept.supported, kept.maxCn0, kept.claimedM, kept.sky)"))
         // The dump: only with its argument.
         assertTrue(source("server/CommandListenerService.kt").contains("if (args?.contains(\"gps-vs\") == true) return com.kidslauncher.mdm.places.GpsVs.dump(applicationContext, writer)"))
         // No Log line of the new code takes a coordinate, key or name; the dump's lines none either.

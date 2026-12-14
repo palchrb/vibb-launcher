@@ -1216,7 +1216,7 @@ class PlacesTest {
     fun `design 131 - source - every re-send keeps the check, a renewal never upgrades it`() {
         val locate = source("server/LocateCommands.kt")
         assertTrue(locate.contains("QueuedFix(it.latitude, it.longitude, it.accuracy, it.timeMs, it.provider, it.mock, it.elapsedMs, it.bootCount, it.check, supported = it.supported)"))
-        assertTrue(locate.contains("QueuedFix(kept.latitude, kept.longitude, kept.accuracy, kept.timeMs, kept.provider, kept.mock, kept.elapsedMs, kept.bootCount, kept.check, kept.satellites, kept.supported, kept.maxCn0, kept.claimedM)"))
+        assertTrue(locate.contains("QueuedFix(kept.latitude, kept.longitude, kept.accuracy, kept.timeMs, kept.provider, kept.mock, kept.elapsedMs, kept.bootCount, kept.check, kept.satellites, kept.supported, kept.maxCn0, kept.claimedM, kept.sky)"))
         assertEquals(2, Regex("""check = location\.fixCheck\(\),""").findAll(locate).count())
         assertTrue(locate.contains("}.withFixCheck(cached.check)"))
         val sync = source("server/MdmSyncWorker.kt")
@@ -1498,7 +1498,47 @@ class PlacesTest {
         assertTrue(Regex("""private suspend fun requestFreshFix\([\s\S]*?\}\?\.let\(WifiPlaces::floored\)\n    }""").containsMatchIn(locate))
         val keep = Regex("""fun keepFix\([\s\S]*?\n    }""").find(locate)!!.value
         assertTrue(keep.contains("maxCn0 = location.extras?.getInt(\"maxCn0\", -1)?.takeIf { it >= 0 },") && keep.contains("claimedM = location.fixClaimedM(),"))
-        assertTrue(locate.contains("kept.check, kept.satellites, kept.supported, kept.maxCn0, kept.claimedM)"))
+        assertTrue(locate.contains("kept.check, kept.satellites, kept.supported, kept.maxCn0, kept.claimedM, kept.sky)"))
         assertTrue(glue.contains("private fun queuedTeachFix(q: com.kidslauncher.mdm.zones.QueuedFix) = teachFixOf(q)"))
+        // Code QA L4: floorStream's copy - the sky's satellites and max C/N0 (removed when the sky has none), the mark,
+        // then floored.
+        val floorStream = Regex("""private fun floorStream\([\s\S]*?\n    }""").find(glue)!!.value
+        assertTrue(Regex("""floored\(\s+Location\(l\)\.apply \{\s+extras = \(extras \?: android\.os\.Bundle\(\)\)\.apply \{\s+putInt\("satellites", t\[s\]\.satellites \?: 0\)\s+t\[s\]\.maxCn0\?\.let \{ putInt\("maxCn0", it\) \} \?: remove\("maxCn0"\)\s+intExtra\(fixes\[s\], "meanCn0"\)\?\.let \{ putInt\("meanCn0", it\) \} \?: remove\("meanCn0"\)\s+putBoolean\(FIX_SKY_EXTRA, true\)""").containsMatchIn(floorStream))
+        assertTrue(floorStream.contains("if (s == null || s == i || !weak[i] || l.provider != LocationManager.GPS_PROVIDER) {"))
+        assertTrue(glue.contains("sky = l.fixSky(),"))
+        // The weak check: judged logs `by=weak` and carries it; the keep logs the one it adds; counted once an attempt,
+        // when the result is the fix that carries it (code QA L3).
+        assertTrue(glue.contains("val weakCheck = check == FixCheck.GNSS && gnssWeak(gnssNow?.satellites, gnssNow?.maxCn0) == true"))
+        assertTrue(glue.contains("Log.i(LOG_TAG, \"wifi fix check=\${check?.wire ?: \"none\"}\${if (weakCheck) \" by=weak\" else \"\"} step=\${verdict.step}\")"))
+        assertTrue(glue.contains("return Judged(fix, check, verdict, supported, restClass, weakCheck)"))
+        assertTrue(glue.contains("val keepByWeak = j != null && j.check == null && k.check == FixCheck.GNSS && weakChecker"))
+        assertTrue(glue.contains("Kept.WIFI -> j?.let { jj -> report(jj, k.check)?.also { if (keepByWeak || (k.check == FixCheck.GNSS && jj.byWeak)) ask.weakChecked = it } } ?: gps"))
+        assertTrue(glue.contains("if (result != null && result === ask.weakChecked) runCatching { GpsVs.countGnssByWeak(app) }"))
+        assertEquals(1, Regex("""countGnssByWeak\(""").findAll(glue).count())
+    }
+
+    @Test
+    fun `design 160 code QA L1, L2 - a fix that took its stream's sky checks as that sky, never counts as its own`() {
+        val wifi = LearnedFix(lat0, lng0, 60.0, 3, 1_000, true, emptySet())
+        // An uncounted 0/0/0@9 that took a weak 5/26 sky: weak, floored, a weak checker - only within the Wi-Fi fix.
+        val borrowed = sat(9f, 5, 26, m = 55.0).copy(sky = true)
+        assertEquals(50f, borrowed.accuracyM!!, 0f)
+        assertFalse(gnssZeroCounted(borrowed))
+        assertTrue(gnssConfirms(borrowed, wifi, true))
+        assertFalse(gnssConfirms(borrowed.copy(lat = north(65.0)), wifi, true))
+        // Never its own count: nosat for teaching (not `weak`), no overrule on borrowed satellites.
+        assertEquals("nosat", teachRefusal(borrowed, true))
+        val far = sat(9f, 13, 29, m = 3_000.0)
+        assertTrue(gpsOverrules(far, wifi, true))
+        assertFalse(gpsOverrules(far.copy(sky = true), wifi, true))
+        // On a floored tie the fix with its own count is weighed and checks.
+        val stream = listOf(sat(9f, 5, 26).copy(sky = true), sat(8f, 5, 26))
+        assertEquals(1, streamPick(stream, preferCounted = true))
+        assertEquals(1, streamPick(stream, preferCounted = false))
+        assertEquals(1, checkerPick(stream))
+        assertEquals("more accurate still wins", 0, streamPick(listOf(sat(9f, 5, 26).copy(sky = true), sat(60f, 5, 26)), preferCounted = true))
+        // The kept slot keeps the mark.
+        val kept = com.kidslauncher.mdm.zones.QueuedFix(lat0, lng0, 50f, 1_000, "gps", satellites = 5, maxCn0 = 26, claimedM = 9f, sky = true)
+        assertTrue(teachFixOf(kept).sky)
     }
 }

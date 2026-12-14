@@ -515,11 +515,14 @@ the pending time must qualify, L-8). The questions as asked:
   - Later in the series a real return left a pending inside (offline: the `zone_confirm` got nothing). The next check's
     sure inside fix logged `KEEP`, since the zone had had its NEWS. The arrival waited for a Locate, else the heartbeat
     (up to 30 min).
-  - **Fix:** `newsOf` tells the two apart by the mirror's side. A pair on a known side raises an event and counts in
-    `newsSent`. A pair on an unknown side (a start or a confirm) only settles it, and counts in its own `settleSent`.
-    So a zone has at most two NEWS per series, one each way; it can't loop, because a settled side is no longer
-    unknown.
+  - **Fix:** `newsOf` tells the two apart by the mirror's side. A pair on a known side raises an event; a pair on an
+    unknown side (a start or a confirm) only settles it. Each kind is spent apart (`NewsSent`).
+- **M1 of build-160's code QA - a start spent the confirm** (the same symptom). A check's sure inside fix started a
+  pending inside: `NEWS pair=start`, the zone spent. The one-shot `zone_confirm` got no fix, and the next check's sure
+  inside fix logged `KEEP`, its confirm blocked. **Fix:** the budget is per zone and per kind - one start, one confirm
+  (`second`) and one settle a series, at most three NEWS a zone. It can't loop: a settled side is known, and a pending
+  side starts and confirms once.
   - **The settling NEWS is still sent** (logged `settle`). The server raises no event for it, but it learns the side.
     Without that, a departure in the same series would only set the server's first side silently, with no event and no
-    push. Tests: `ZonePlanTest`'s G1 row (the gate's sequence).
+    push. Tests: `ZonePlanTest`'s G1 row (the gate's sequence) and M1's row (a start, no confirm, then `second`).
 

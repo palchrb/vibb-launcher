@@ -859,52 +859,72 @@ class ZonePlanTest {
         // The mirror knows Home's side inside (a sent pair at 0 and 10 min).
         val atHome = book(north(30.0, time = 0), north(30.0, time = 10 * minute))
         // A sure fix outside would start a pending side: NEWS start (the confirm follows).
-        assertEquals(News(NewsPair.START, setOf(7L)), newsOf(atHome, zones, north(1000.0, time = 20 * minute), emptySet()))
+        assertEquals(News(NewsPair.START, starts = setOf(7L)), newsOf(atHome, zones, north(1000.0, time = 20 * minute)))
         // A second sure fix outside 2 min after a sent first: NEWS second (no confirm needed).
         val leaving = book(north(30.0, time = 0), north(30.0, time = 10 * minute), north(1000.0, time = 20 * minute))
-        assertEquals(News(NewsPair.SECOND, setOf(7L)), newsOf(leaving, zones, north(1000.0, time = 22 * minute), emptySet()))
-        // Once per zone per series.
-        assertNull(newsOf(leaving, zones, north(1000.0, time = 22 * minute), setOf(7L)))
+        assertEquals(News(NewsPair.SECOND, seconds = setOf(7L)), newsOf(leaving, zones, north(1000.0, time = 22 * minute)))
+        // Once per zone per series and kind.
+        assertNull(newsOf(leaving, zones, north(1000.0, time = 22 * minute), NewsSent(seconds = setOf(7L))))
+        assertNull(newsOf(atHome, zones, north(1000.0, time = 20 * minute), NewsSent(starts = setOf(7L))))
         // A fix that would only drop a pending side, or change nothing: no NEWS.
-        assertNull(newsOf(leaving, zones, north(30.0, time = 22 * minute), emptySet()))
-        assertNull(newsOf(atHome, zones, north(40.0, time = 20 * minute), emptySet()))
+        assertNull(newsOf(leaving, zones, north(30.0, time = 22 * minute)))
+        assertNull(newsOf(atHome, zones, north(40.0, time = 20 * minute)))
         // Never at or before the mirror's cursor.
-        assertNull(newsOf(atHome, zones, north(1000.0, time = 10 * minute), emptySet()))
-        assertNull(newsOf(atHome, zones, north(1000.0, time = 5 * minute), emptySet()))
+        assertNull(newsOf(atHome, zones, north(1000.0, time = 10 * minute)))
+        assertNull(newsOf(atHome, zones, north(1000.0, time = 5 * minute)))
         // An unsure fix only moves the cursor - but a link fix may confirm a GPS-started arrival (rule 2).
         val homeNet = home.copy(networks = listOf(com.kidslauncher.mdm.server.dto.ZoneNetwork(1, "Net-A", "00:00:5e:00:53:01")))
         val arriving = mirrorAfter(emptyMap(), listOf(homeNet), listOf(north(1000.0, time = 0), north(1000.0, time = 10 * minute), north(30.0, time = 20 * minute).copy(provider = "gps")))
         val linkFix = north(30.0, accuracy = 140f, time = 22 * minute).copy(provider = "vibb_apple", check = "link")
-        assertEquals(News(NewsPair.SECOND, setOf(7L)), newsOf(arriving, listOf(homeNet), linkFix, emptySet()))
-        assertNull(newsOf(arriving, listOf(homeNet), linkFix.copy(check = null), emptySet()))
+        assertEquals(News(NewsPair.SECOND, seconds = setOf(7L)), newsOf(arriving, listOf(homeNet), linkFix))
+        assertNull(newsOf(arriving, listOf(homeNet), linkFix.copy(check = null)))
+    }
+
+    /** A series' checks as ZoneSeries.check runs them: NEWS spends its kinds; a sent fix feeds the mirror. */
+    private class Series(var book: Map<String, MirrorState>, val zones: List<PolicyZone>) {
+        var sent = NewsSent()
+        fun check(fix: QueuedFix, reported: Boolean = true): News? = newsOf(book, zones, fix, sent)?.also { n ->
+            sent += n
+            if (reported) book = mirrorAfter(book, zones, listOf(fix))
+        }
     }
 
     @Test
     fun `design 159 G1 - a NEWS that only settles an unknown side never spends the zone's event NEWS`() {
         val zones = listOf(home)
         // The gate's series on Android 14: the mirror knows no side yet, a reported fix outside started a pending side.
-        var book = mirrorAfter(emptyMap(), zones, listOf(north(1000.0, time = 0)))
-        var series = CheckSeries(0, 0, 0, 0)
-        fun check(fix: QueuedFix): News? = newsOf(book, zones, fix, series.newsSent, series.settleSent)?.also { n ->
-            series = series.copy(newsSent = series.newsSent + n.zones, settleSent = series.settleSent + n.settles)
-            book = mirrorAfter(book, zones, listOf(fix))
-        }
+        val s = Series(mirrorAfter(emptyMap(), zones, listOf(north(1000.0, time = 0))), zones)
         // The first check confirms the first, silent side: sent, settling only.
-        assertEquals(News(NewsPair.SECOND, emptySet(), setOf(7L)), check(north(1000.0, time = 2 * minute)))
-        assertEquals(false, book[mirrorKey(home)]!!.side)
-        assertTrue(series.newsSent.isEmpty())
+        assertEquals(News(NewsPair.SECOND, settles = setOf(7L)), s.check(north(1000.0, time = 2 * minute)))
+        assertEquals(false, s.book[mirrorKey(home)]!!.side)
+        assertTrue(s.sent.starts.isEmpty() && s.sent.seconds.isEmpty())
         // The real return, offline: a reported fix inside leaves a pending inside (its zone_confirm got nothing).
-        book = mirrorAfter(book, zones, listOf(north(30.0, time = 20 * minute)))
+        s.book = mirrorAfter(s.book, zones, listOf(north(30.0, time = 20 * minute)))
         // The next check's sure fix inside confirms it - an arrival: NEWS, not KEEP.
-        assertEquals(News(NewsPair.SECOND, setOf(7L)), check(north(30.0, time = 25 * minute)))
-        assertEquals(setOf(7L), series.newsSent)
-        // Bounded: one each way per zone per series - a second settling pair (a moved mirror) is not sent again.
+        assertEquals(News(NewsPair.SECOND, seconds = setOf(7L)), s.check(north(30.0, time = 25 * minute)))
+        // Bounded: a second settling pair (a cleared mirror) is not sent again.
         val unknown = mirrorAfter(emptyMap(), zones, listOf(north(1000.0, time = 0)))
-        assertNull(newsOf(unknown, zones, north(1000.0, time = 2 * minute), emptySet(), settleSent = setOf(7L)))
-        assertEquals("a known side's pair isn't blocked by a settling one", News(NewsPair.START, setOf(7L)),
-            newsOf(book, zones, north(1000.0, time = 40 * minute), emptySet(), settleSent = setOf(7L)))
+        assertNull(newsOf(unknown, zones, north(1000.0, time = 2 * minute), NewsSent(settles = setOf(7L))))
+        assertEquals("a known side's pair isn't blocked by a settling one", News(NewsPair.START, starts = setOf(7L)),
+            newsOf(s.book, zones, north(1000.0, time = 40 * minute), NewsSent(settles = setOf(7L))))
         // A start on an unknown side settles too: its confirm sets the first side silently.
-        assertEquals(News(NewsPair.START, emptySet(), setOf(7L)), newsOf(emptyMap(), zones, north(1000.0, time = 0), emptySet()))
+        assertEquals(News(NewsPair.START, settles = setOf(7L)), newsOf(emptyMap(), zones, north(1000.0, time = 0)))
+    }
+
+    @Test
+    fun `design 159 code QA M1 - a start whose confirm got no fix still lets a later confirm out`() {
+        val zones = listOf(home)
+        // The mirror knows Home's side outside.
+        val s = Series(mirrorAfter(emptyMap(), zones, listOf(north(1000.0, time = 0), north(1000.0, time = 10 * minute))), zones)
+        // A check's sure inside fix starts a pending inside: NEWS start, sent (the mirror holds the pending inside).
+        assertEquals(News(NewsPair.START, starts = setOf(7L)), s.check(north(30.0, time = 20 * minute)))
+        // The one-shot zone_confirm gets no fix. The next check's sure inside fix: NEWS second, not KEEP.
+        assertEquals(News(NewsPair.SECOND, seconds = setOf(7L)), s.check(north(30.0, time = 23 * minute)))
+        assertEquals(NewsSent(starts = setOf(7L), seconds = setOf(7L)), s.sent)
+        // At most three a zone a series: a later start and confirm (the phone left and came back) are spent.
+        assertNull(s.check(north(1000.0, time = 30 * minute)))
+        val left = mirrorAfter(s.book, zones, listOf(north(1000.0, time = 30 * minute)))
+        assertNull(newsOf(left, zones, north(1000.0, time = 33 * minute), s.sent))
     }
 
     @Test
@@ -1214,8 +1234,8 @@ class ZonePlanTest {
         assertFalse(series.contains("seriesTriggerOnly"))
         // NEWS: only when no side change; its zones once per series.
         assertTrue(series.contains("val newer = previous == null || fix.timeMs > previous.timeMs"))
-        assertTrue(series.contains("val news = if (sideChanged == CheckVerdict.KEEP && newer) newsOf(ZoneWatch.mirror(context), zones, fix, newsSent(), settleSent()) else null"))
-        assertTrue(series.contains("if (news != null) synchronized(this) { series = series?.let { it.copy(newsSent = it.newsSent + news.zones, settleSent = it.settleSent + news.settles) } }"))
+        assertTrue(series.contains("val news = if (sideChanged == CheckVerdict.KEEP && newer) newsOf(ZoneWatch.mirror(context), zones, fix, newsSent()) else null"))
+        assertTrue(series.contains("if (news != null) synchronized(this) { series = series?.let { it.copy(newsSent = it.newsSent + news) } }"))
         // D3: the sync waits for the slot, the teaching fix skips when it is held.
         val places = File("src/main/java/com/kidslauncher/mdm/places/WifiPlaces.kt").readText()
         assertTrue(locate.contains("WifiPlaces.syncAttempt(context, lm, path, places) { ZoneWatch.accept(context, it) }"))

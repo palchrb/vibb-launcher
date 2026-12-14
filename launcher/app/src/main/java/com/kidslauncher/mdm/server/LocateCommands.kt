@@ -33,6 +33,7 @@ import com.kidslauncher.mdm.preferences.LauncherPreferences
 import com.kidslauncher.mdm.zones.ZoneWatch
 import com.kidslauncher.mdm.zones.fixCheck
 import com.kidslauncher.mdm.zones.fixClaimedM
+import com.kidslauncher.mdm.zones.fixSky
 import com.kidslauncher.mdm.zones.fixSupported
 import com.kidslauncher.mdm.zones.withFixCheck
 import com.kidslauncher.mdm.zones.withFixSupported
@@ -89,6 +90,8 @@ private data class CachedFix(
     /** Design 160 (QA M2): a kept satellite fix's strongest C/N0 and claimed accuracy (`null` none), beside its satellites. */
     val maxCn0: Int? = null,
     val claimedM: Float? = null,
+    /** Design 160 D3 (code QA L1): its satellites borrowed from its stream's sky. */
+    val sky: Boolean = false,
 )
 
 /**
@@ -462,6 +465,7 @@ object LocateCommands {
             satellites = location.extras?.getInt("satellites", -1)?.takeIf { it >= 0 },
             maxCn0 = location.extras?.getInt("maxCn0", -1)?.takeIf { it >= 0 },
             claimedM = location.fixClaimedM(),
+            sky = location.fixSky(),
         )
         PreferenceManager.getDefaultSharedPreferences(context).edit()
             .putString(KEPT_FIX_KEY, ServerJson.encodeToString(kept)).commit()
@@ -494,7 +498,7 @@ object LocateCommands {
         val kept = keptFix() ?: return null
         val cached = cachedFixTimeMs()
         if (cached != null && kept.timeMs <= cached) return null
-        return com.kidslauncher.mdm.zones.QueuedFix(kept.latitude, kept.longitude, kept.accuracy, kept.timeMs, kept.provider, kept.mock, kept.elapsedMs, kept.bootCount, kept.check, kept.satellites, kept.supported, kept.maxCn0, kept.claimedM)
+        return com.kidslauncher.mdm.zones.QueuedFix(kept.latitude, kept.longitude, kept.accuracy, kept.timeMs, kept.provider, kept.mock, kept.elapsedMs, kept.bootCount, kept.check, kept.satellites, kept.supported, kept.maxCn0, kept.claimedM, kept.sky)
     }
 
     /** The reported (cached) fix and the kept fix newer than it ([keptUnreported]), read together under the writers'

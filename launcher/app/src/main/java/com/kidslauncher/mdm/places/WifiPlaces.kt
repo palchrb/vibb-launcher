@@ -44,11 +44,13 @@ import com.kidslauncher.mdm.server.createMdmApi
 import com.kidslauncher.mdm.server.currentPolicyDecision
 import com.kidslauncher.mdm.zones.CONFIRM_DELAY_MS
 import com.kidslauncher.mdm.zones.FIX_CLAIMED_EXTRA
+import com.kidslauncher.mdm.zones.FIX_SKY_EXTRA
 import com.kidslauncher.mdm.zones.Motion
 import com.kidslauncher.mdm.zones.MotionGate
 import com.kidslauncher.mdm.zones.ZoneWatch
 import com.kidslauncher.mdm.zones.distanceM
 import com.kidslauncher.mdm.zones.fixClaimedM
+import com.kidslauncher.mdm.zones.fixSky
 import com.kidslauncher.mdm.zones.withFixCheck
 import com.kidslauncher.mdm.zones.withFixSupported
 import java.io.File
@@ -217,6 +219,10 @@ object WifiPlaces {
 
         /** Design 146 D4: a Wi-Fi fix of this attempt lay surely outside the connected router's zone (counted once). */
         @Volatile internal var routerDisagreed = false
+
+        /** Design 160 D4 (code QA L3): the Wi-Fi fix this attempt reported with the `gnss` check of a weak satellite fix -
+         * `gnss_by_weak` counts once, when it is the attempt's result. */
+        @Volatile internal var weakChecked: Location? = null
     }
 
     /** Design 146: [Ask.id]'s source. */
@@ -1111,11 +1117,9 @@ object WifiPlaces {
             mock = l.isMock,
             maxCn0 = maxCn0,
             claimedM = claim,
+            sky = l.fixSky(),
         )
     }
-
-    /** Design 160 D3: the extra an uncounted fix carries when it took its stream's sky ([floorStream]) - the log's `~`. */
-    private const val SKY_EXTRA = "vibb_sky"
 
     /**
      * Design 160 D2: a `gps` fix the floor raises ([gnssAccuracyFloor]: weak, claiming under 50 m) as a copy with the
@@ -1157,7 +1161,7 @@ object WifiPlaces {
                             putInt("satellites", t[s].satellites ?: 0)
                             t[s].maxCn0?.let { putInt("maxCn0", it) } ?: remove("maxCn0")
                             intExtra(fixes[s], "meanCn0")?.let { putInt("meanCn0", it) } ?: remove("meanCn0")
-                            putBoolean(SKY_EXTRA, true)
+                            putBoolean(FIX_SKY_EXTRA, true)
                         }
                     },
                 )
@@ -1178,7 +1182,7 @@ object WifiPlaces {
         val t = teachFix(l)
         val claim = t.claimedM?.toInt()?.toString() ?: "-"
         val floor = t.accuracyM?.takeIf { a -> t.claimedM.let { it != null && a > it } }?.let { ">${it.toInt()}" } ?: ""
-        val sky = if (l.extras?.getBoolean(SKY_EXTRA, false) == true) "~" else ""
+        val sky = if (l.fixSky()) "~" else ""
         return "$sky${extra("satellites")}/${extra("maxCn0")}/${extra("meanCn0")}@$claim$floor"
     }
 
@@ -1678,8 +1682,11 @@ object WifiPlaces {
                     // Design 146 §6: the weighed fix against every Wi-Fi fix the attempt had, before the keep decides.
                     if (gps != null) pairs(app, ask, gps, had.toList(), asPlan)
                     val k = attemptKeep(asPlan, j?.verdict?.step, j?.fix, j?.check, gps?.let(::teachFix), release, j?.supported == true, gnss?.let(::teachFix), GpsVs.extras(app))
-                    // Design 160 D4: the keep gave a Wi-Fi fix the gnss check from a weak satellite fix - logged and counted.
-                    if (j != null && j.check == null && k.check == FixCheck.GNSS) gnss?.let(::teachFix)?.let { g -> byWeak(app, g) }
+                    // Design 160 D4: the keep gave a Wi-Fi fix the gnss check from a weak satellite fix - logged here, counted
+                    // once at the attempt's end when that fix is its result (code QA L3).
+                    val weakChecker = gnss?.let(::teachFix)?.let { gnssWeak(it.satellites, it.maxCn0) == true } == true
+                    val keepByWeak = j != null && j.check == null && k.check == FixCheck.GNSS && weakChecker
+                    if (keepByWeak) Log.i(LOG_TAG, "wifi fix check=gnss by=weak")
                     // Code QA M1: only a run the keep held back is a last-known the fallback skips (D9).
                     if (run != null && keepHeldGps(k, gps != null)) stampHeld(run)
                     if (k.disagreed) {
@@ -1695,7 +1702,7 @@ object WifiPlaces {
                     }
                     return when (k.kept) {
                         Kept.GPS -> gps
-                        Kept.WIFI -> j?.let { report(it, k.check) } ?: gps
+                        Kept.WIFI -> j?.let { jj -> report(jj, k.check)?.also { if (keepByWeak || (k.check == FixCheck.GNSS && jj.byWeak)) ask.weakChecked = it } } ?: gps
                         Kept.RENEW -> renew() ?: gps
                         Kept.NONE -> null
                     }
@@ -1774,6 +1781,8 @@ object WifiPlaces {
                     cellOnly(app, store, snap.await(), ask, plan == AttemptPlan.LOCATE, accept)
                 }
                 shadow(app, store, print, ask, ended, result)
+                // Design 160 D4 (code QA L3): once an attempt, when its result carries a weak fix's gnss check.
+                if (result != null && result === ask.weakChecked) runCatching { GpsVs.countGnssByWeak(app) }
                 Log.i(LOG_TAG, "attempt path=$plan result=${if (ask.renewed) "renewed" else result?.provider ?: "none"}")
                 result
             }
@@ -1818,12 +1827,6 @@ object WifiPlaces {
         }
     }
 
-    /** Design 160 D4: a `gnss` check given by the weak satellite fix [g] - logged `by=weak` and counted. */
-    private fun byWeak(context: Context, g: TeachFix) {
-        if (gnssWeak(g.satellites, g.maxCn0) != true) return
-        Log.i(LOG_TAG, "wifi fix check=gnss by=weak")
-        runCatching { GpsVs.countGnssByWeak(context) }
-    }
 
     /**
      * Design 134 at an attempt's end, with its last scan [s]: a conclusive answer's material for a print (D8); then, with
@@ -1932,7 +1935,7 @@ object WifiPlaces {
     }
 
     /** A Wi-Fi fix with what confirmed it and its verdict (design 131); [rest] design 146's class of a link fix's rest. */
-    private class Judged(val fix: LearnedFix, val check: FixCheck?, val verdict: WifiVerdict, val supported: Boolean = false, val rest: VsRest? = null)
+    private class Judged(val fix: LearnedFix, val check: FixCheck?, val verdict: WifiVerdict, val supported: Boolean = false, val rest: VsRest? = null, val byWeak: Boolean = false)
 
     /**
      * Design 131: [fix]'s check - the link ([linkConfirms]: the connection now, the table as it is now) or the last
@@ -1989,7 +1992,6 @@ object WifiPlaces {
         if (jump == Jump.IMPOSSIBLE || (v != null && distanceM(v.latitude, v.longitude, fix.lat, fix.lng) > fix.accuracyM + (v.accuracy ?: 0f))) ask.elsewhere = true
         val weakCheck = check == FixCheck.GNSS && gnssWeak(gnssNow?.satellites, gnssNow?.maxCn0) == true
         Log.i(LOG_TAG, "wifi fix check=${check?.wire ?: "none"}${if (weakCheck) " by=weak" else ""} step=${verdict.step}")
-        if (weakCheck) runCatching { GpsVs.countGnssByWeak(context) }
         // Design 138 D6: the learned link's teach from this fix, at the attempt's end when nothing disagreed.
         if (store != null && router != null && !fix.router) ask.teachLater = { teachFromWifi(context, snap, fix, check, verdict.step, rest) }
         if (verdict.disagreed) {
@@ -1998,7 +2000,7 @@ object WifiPlaces {
         }
         // Design 145 D3: the neighbours, the router left out, place it inside - a learned fix's rest, a router fix's own.
         val supported = check == FixCheck.LINK && (if (fix.router) fix.neighbours else rest is Rest.Fix)
-        return Judged(fix, check, verdict, supported, restClass)
+        return Judged(fix, check, verdict, supported, restClass, weakCheck)
     }
 
     /** D12: the cap try may renew the vouch - motion `STILL`, no refresh due, the vouched fix surely inside a zone whose

@@ -11,7 +11,8 @@
   `assets/places/moving_ssids.json`; log tag `WifiPlaces`. GPL, not the MIT directories.
 - **Who teaches** (D1-D3): our own and passive `gps` fixes with `satellites` >= 5 in the extras (missing = no teach,
   the Jelly Star's check 1), accuracy <= 25 m, speed <= 3 m/s or unknown, not mock in a release build, and not weak
-  (design 160: fewer than 6 satellites or a max C/N0 under 30 - refused `weak`, below); never `fused`
+  (design 160: fewer than 6 satellites or a max C/N0 under 30 - refused `weak`, below; so the effective bar is now 6
+  satellites); never `fused`
   (until the Jelly Star shows it has no Wi-Fi path with GLA off), `network`, a balanced fix or our own `vibb_*`. Our own
   GPS runs as a **stream** (`requestLocationUpdates(gps, 1 s)`) and each scan result pairs with the stream fix nearest
   in elapsed time within a second (a teaching fix with no result that close takes one more scan); after its first fix
@@ -486,7 +487,7 @@ Pure rules in `places/GpsVsPlan.kt` (`GpsVsTest`), store `places/GpsVs.kt`; phon
 - Counters in CE prefs `gps_vs`; all of it cleared with the table. Dump: `dumpsys activity service
   me.vibb.launcher/com.kidslauncher.mdm.server.CommandListenerService gps-vs`.
 - Design 160: the GPS side on its claim; a floored fix flagged (`f` in the dump, flags value 4); the teaching run's
-  pairs (`plan=teach`); `gnss_by_weak`. A weak fresh fix judges no pair.
+  pairs (`plan=TEACH` in logcat, `plan=teach` in the dump); `gnss_by_weak`. A weak fresh fix judges no pair.
 
 ## A GNSS signal floor (design 160, `docs/design/160-gnss-signal-floor.md`)
 
@@ -505,9 +506,11 @@ Launcher only, no wire change; the thresholds are provisional.
   and the report read the floored accuracy (reported at +-50). The **overrule** gates on the claim (<= 25 m, >= 6
   satellites, C/N0 not read), its distance on the floored accuracy (D5). The **satellite check** reads the claim: a weak
   checker confirms only within the Wi-Fi fix's own accuracy (D4; logged `wifi fix check=gnss by=weak`, counted
-  `gnss_by_weak`). `LastGnss` stores the claim and the signal (the jump gate reads the claim).
+  `gnss_by_weak` once an attempt when its reported fix carries it). `LastGnss` stores the claim and the signal (the jump gate reads the claim).
 - **A stream's sky** (D3): at `gpsTry`'s end an uncounted fix takes the signal of the first counted fix after it (else
-  the last before it); in a weak sky it is copied with that signal and floored (the log's `~`).
+  the last before it); in a weak sky it is copied with that signal and floored (the log's `~`, the extra `vibb_sky`,
+  `TeachFix.sky`, kept in the slot). It checks as that sky (weak, within the Wi-Fi fix) but never counts as its own:
+  `nosat` for teaching, no overrule, and on a floored tie the fix with its own count is picked.
 - **The teaching run** (D6): one learned fix of its first scan, side-effect free (`learnedQuietly`), against its best
   fix as a `teach` pair under an id of its own.
 - **D-extra** (the owner's log of 2026-12-14): a fix whose extras count 0 satellites never gives the `gnss` check and

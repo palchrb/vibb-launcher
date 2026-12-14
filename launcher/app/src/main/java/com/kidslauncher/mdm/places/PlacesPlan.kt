@@ -377,6 +377,10 @@ data class TeachFix(
     val mock: Boolean,
     val maxCn0: Int? = null,
     val claimedM: Float? = null,
+    /** Design 160 D3 (code QA L1): an uncounted fix whose [satellites] and [maxCn0] are its stream's sky's - it judges
+     * weak and checks as that sky, but never counts as its own: no overrule, `nosat` for teaching, a tie goes to the
+     * fix that counted. */
+    val sky: Boolean = false,
 )
 
 /** Design 160 (D2): the accuracy the platform claimed - a positional [TeachFix] (no claim of its own) reads its
@@ -409,7 +413,7 @@ fun gnssWeak(satellites: Int?, maxCn0: Int?): Boolean? {
 fun teachFixOf(q: com.kidslauncher.mdm.zones.QueuedFix): TeachFix {
     val claim = q.claimedM ?: q.accuracy
     val acc = if (q.provider == "gps") gnssAccuracyFloor(claim, q.satellites, q.maxCn0) else q.accuracy
-    return TeachFix(q.latitude, q.longitude, acc, null, q.elapsedMs ?: 0L, q.provider, q.satellites, q.mock, q.maxCn0, claim)
+    return TeachFix(q.latitude, q.longitude, acc, null, q.elapsedMs ?: 0L, q.provider, q.satellites, q.mock, q.maxCn0, claim, q.sky)
 }
 
 /** Design 160 D1: the floored accuracy - `max(claim, 50 m)` for a weak fix ([gnssWeak]), else the [claim]; a missing
@@ -440,8 +444,9 @@ fun streamWeak(fixes: List<TeachFix>): List<Boolean> =
  */
 fun teaches(fix: TeachFix, release: Boolean): Boolean = teachRefusal(fix, release) == null
 
-/** Why [fix] doesn't teach (D1, code QA M4's counts) - `provider`, `mock`, `coarse`, `nosat`, `fast` on the claim
- * ([claim]), then design 160's `weak` ([gnssWeak], QA L3: only the fixes the floor alone takes out) - or `null`. */
+/** Why [fix] doesn't teach (D1, code QA M4's counts) - `provider`, `mock`, `coarse`, `nosat` (a borrowed sky too:
+ * design 160 code QA L2), `fast` on the claim ([claim]), then design 160's `weak` ([gnssWeak], QA L3: only the fixes the
+ * floor alone takes out) - or `null`. */
 fun teachRefusal(fix: TeachFix, release: Boolean): String? {
     val acc = fix.claim()?.takeIf { it.isFinite() && it >= 0f }
     val speed = fix.speedMps?.takeIf { it.isFinite() }
@@ -449,7 +454,7 @@ fun teachRefusal(fix: TeachFix, release: Boolean): String? {
         fix.provider != "gps" -> "provider"
         fix.mock && release -> "mock"
         acc == null || acc > TEACH_ACCURACY_MAX_M -> "coarse"
-        (fix.satellites ?: 0) < TEACH_SATELLITES_MIN -> "nosat"
+        (fix.satellites ?: 0) < TEACH_SATELLITES_MIN || fix.sky -> "nosat"
         speed != null && speed > TEACH_SPEED_MAX_MPS -> "fast"
         gnssWeak(fix.satellites, fix.maxCn0) == true -> "weak"
         else -> null
@@ -1225,15 +1230,20 @@ fun gnssConfirms(g: TeachFix?, fix: LearnedFix, release: Boolean): Boolean {
 /** Design 160 D-extra: the index of the fix a stream checks a Wi-Fi fix with - the most accurate (145 code QA L1) of
  * those that may check ([gnssZeroCounted] never); `null` for none. */
 fun checkerPick(fixes: List<TeachFix>): Int? =
-    fixes.withIndex().filter { !gnssZeroCounted(it.value) }.minByOrNull { it.value.acc() ?: Double.MAX_VALUE }?.index
+    fixes.withIndex().filter { !gnssZeroCounted(it.value) }.minWithOrNull(byAccuracyOwnFirst)?.index
+
+/** Design 160 (code QA L1): the most accurate (floored) first; on a tie a fix with its own count before one that took
+ * its stream's sky ([TeachFix.sky]). */
+private val byAccuracyOwnFirst: Comparator<IndexedValue<TeachFix>> = compareBy({ it.value.acc() ?: Double.MAX_VALUE }, { it.value.sky })
 
 /** Good satellites overrule a far Wi-Fi fix: [g] - `gps`, not mock in a release build, claiming <= 25 m from
- * >= [GNSS_WEAK_SATELLITES] satellites (design 160 D5: on the claim, C/N0 not read) - further than
+ * >= [GNSS_WEAK_SATELLITES] satellites of its own (design 160 D5: on the claim, C/N0 not read; never a borrowed sky,
+ * code QA L1) - further than
  * `max(500 m, 3 x (accGps + accWifi))`, the floored accuracy. Any other pair is the usual choice ([gpsWins]) - indoor
  * satellite fixes that claim more than they hold never win. */
 fun gpsOverrules(g: TeachFix, fix: LearnedFix, release: Boolean): Boolean {
     val claim = g.claimAcc() ?: return false
-    if (g.provider != "gps" || (g.mock && release) || claim > TEACH_ACCURACY_MAX_M || (g.satellites ?: 0) < GNSS_WEAK_SATELLITES) return false
+    if (g.provider != "gps" || (g.mock && release) || claim > TEACH_ACCURACY_MAX_M || g.sky || (g.satellites ?: 0) < GNSS_WEAK_SATELLITES) return false
     val acc = g.acc() ?: return false
     return distanceM(g.lat, g.lng, fix.lat, fix.lng) > maxOf(GPS_OVERRULES_MIN_M, 3 * (acc + fix.accuracyM))
 }
@@ -1294,7 +1304,7 @@ fun keepBetter(
  * ([gpsStrong]) before that. `null` for none.
  */
 fun streamPick(fixes: List<TeachFix>, preferCounted: Boolean, strongFirst: Boolean = false, release: Boolean = true): Int? {
-    fun best(of: List<IndexedValue<TeachFix>>) = of.minByOrNull { it.value.acc() ?: Double.MAX_VALUE }?.index
+    fun best(of: List<IndexedValue<TeachFix>>) = of.minWithOrNull(byAccuracyOwnFirst)?.index
     val all = fixes.withIndex().toList()
     return (if (strongFirst) best(all.filter { gpsStrong(it.value, release) }) else null)
         ?: (if (preferCounted || strongFirst) best(all.filter { gpsCounted(it.value) }) else null)
