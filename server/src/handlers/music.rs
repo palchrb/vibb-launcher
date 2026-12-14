@@ -1655,7 +1655,8 @@ pub async fn delete_category(
 // ------------------------------------------------------------------------------------------------
 
 /// The Storytel card's session facts (design 58 §2.7): how long the server's session lives and
-/// whether Storytel put an e-mail address in it - a word, never the value.
+/// whether Storytel put an e-mail address in it, and the country (design 158 D11) - words, never
+/// the values.
 fn storytel_session(lang: Lang, facts: Option<crate::storytel::LoginFacts>) -> String {
     use crate::i18n::{t, t_params};
     match facts {
@@ -1674,6 +1675,18 @@ fn storytel_session(lang: Lang, facts: Option<crate::storytel::LoginFacts>) -> S
                             crate::storytel::Presence::Unknown => {
                                 "music.settings.session_email.unknown"
                             }
+                        },
+                    ),
+                ),
+                // Design 158 D11: whether the whole-series read can go without the bearer.
+                (
+                    "store",
+                    t(
+                        lang,
+                        if facts.store {
+                            "music.settings.session_email.yes"
+                        } else {
+                            "music.settings.session_email.no"
                         },
                     ),
                 ),
@@ -1965,9 +1978,11 @@ pub struct PickerBook {
 /// One group of the shelf (a series or a standalone book).
 pub struct PickerRow {
     pub index: usize,
+    /// A series (not a standalone book).
+    pub series: bool,
     pub target: String,
     pub name: String,
-    /// "Series · 5 books" or "Book".
+    /// "Series · 5 hearted books" or "Book".
     pub what: String,
     pub kids: bool,
     pub checked: bool,
@@ -1998,6 +2013,10 @@ struct StorytelPickerTemplate {
     full: bool,
     max_entries: i64,
     form_error: Option<String>,
+    /// A series is listed: the "Fra Storytel" select (design 158 §5) shows.
+    any_series: bool,
+    /// Its choice: `shelf` ("Bare hjertede", the default) or `series`.
+    books: String,
 }
 crate::i18n::words!(StorytelPickerTemplate);
 
@@ -2028,6 +2047,8 @@ struct PickerView {
     form_error: Option<String>,
     category: Option<i64>,
     ticked: std::collections::HashSet<String>,
+    /// The posted "Fra Storytel" (a refused add brings it back).
+    books: Option<String>,
 }
 
 async fn render_picker(
@@ -2064,7 +2085,7 @@ async fn render_picker(
                 (false, Some(text), Default::default())
             }
         };
-        let rows = groups
+        let rows: Vec<PickerRow> = groups
             .iter()
             .enumerate()
             .filter(|(_, g)| view.all || g.kids)
@@ -2090,6 +2111,7 @@ async fn render_picker(
                 }
                 PickerRow {
                     index,
+                    series: g.kind == TargetKind::Series,
                     target: g.target.clone(),
                     name: if g.name.trim().is_empty() {
                         g.target.clone()
@@ -2136,7 +2158,6 @@ async fn render_picker(
             title: crate::i18n::t(lang, "music.storytel.title").to_string(),
             no_login,
             error,
-            rows,
             shelf_total: groups.len(),
             all: view.all,
             categories: categories.iter().map(|c| (c.id, c.name.clone())).collect(),
@@ -2145,6 +2166,12 @@ async fn render_picker(
             full: view.full,
             max_entries: MAX_ENTRIES,
             form_error: view.form_error,
+            any_series: rows.iter().any(|r| r.series),
+            books: view
+                .books
+                .filter(|b| b == "series")
+                .unwrap_or_else(|| "shelf".to_string()),
+            rows,
         })
     }
     .await;
@@ -2171,13 +2198,18 @@ pub async fn storytel_shelf(
         form_error: None,
         category: None,
         ticked: Default::default(),
+        books: None,
     };
     render_picker(&state, StatusCode::OK, shelf, view, lang).await
 }
 
-/// `POST /music/storytel/add` (`target` repeated, `category`, `all`): each ticked group of the
-/// shelf becomes a library entry (source `storytel`, order `auto` = oldest first, every book
-/// downloaded, resume on), skipped when already in the library, within the entry limit. A target
+/// A new Storytel entry's "Bøker på telefonen" (design 158 D15): three books from the child's place;
+/// the others stream.
+pub const STORYTEL_NEW_CACHE: i64 = 3;
+
+/// `POST /music/storytel/add` (`target` repeated, `category`, `all`, `books`): each ticked group of
+/// the shelf becomes a library entry (source `storytel`, order `auto` = oldest first,
+/// [STORYTEL_NEW_CACHE] books on the phone, resume on, a series' "Fra Storytel" as posted), skipped when already in the library, within the entry limit. A target
 /// that isn't on the shelf refuses the whole form (vibb 4c: a raw target is privileged). No phone
 /// is ticked by itself (design 20 decision 6).
 pub async fn add_storytel(
@@ -2214,6 +2246,12 @@ pub async fn add_storytel(
     };
     let all = value("all") == "1";
     let picked = value("category").to_string();
+    // Design 158 D5: "Bare hjertede" unless "Hele serien" is posted; for a series only.
+    let books = if value("books") == "series" {
+        "series"
+    } else {
+        "shelf"
+    };
     let shelf = state
         .storytel
         .shelf(&state, crate::storytel::SHELF_TTL)
@@ -2225,6 +2263,7 @@ pub async fn add_storytel(
         form_error: Some(error),
         category: picked.trim().parse().ok(),
         ticked: targets.iter().cloned().collect(),
+        books: Some(books.to_string()),
     };
     let groups = match &shelf {
         Ok(groups) => groups.clone(),
@@ -2290,16 +2329,23 @@ pub async fn add_storytel(
             )
             .to_string()
         });
-        // The limit is the INSERT's own condition (phase 1).
+        let books = match group.kind {
+            crate::storytel::TargetKind::Series => books,
+            crate::storytel::TargetKind::Book => "shelf",
+        };
+        // The limit is the INSERT's own condition (phase 1). Three books on the phone (design 158
+        // D15: the others stream).
         let inserted: Result<Option<i64>, sqlx::Error> = sqlx::query_scalar(&format!(
             "INSERT INTO music_entries (name, category_id, source, target, key, play_order, \
-             cache, resume, sort) SELECT ?, ?, 'storytel', ?, ?, 'auto', -1, 1, {NEXT_SORT} \
-             {BELOW_ENTRY_LIMIT} RETURNING id"
+             cache, resume, storytel_books, sort) SELECT ?, ?, 'storytel', ?, ?, 'auto', ?, 1, ?, \
+             {NEXT_SORT} {BELOW_ENTRY_LIMIT} RETURNING id"
         ))
         .bind(&name)
         .bind(category)
         .bind(&group.target)
         .bind(music::state_key(&group.target))
+        .bind(STORYTEL_NEW_CACHE)
+        .bind(books)
         .bind(MAX_ENTRIES)
         .fetch_optional(&state.db)
         .await;
@@ -2359,6 +2405,8 @@ pub struct EntryForm {
     pub order: String,
     pub cache: i64,
     pub resume: bool,
+    /// A Storytel series' "Fra Storytel" (design 158 D1): `shelf` or `series`.
+    pub books: String,
     pub error: Option<String>,
     pub error_field: &'static str,
 }
@@ -2380,8 +2428,10 @@ struct EntryTemplate {
     /// The kind's key (`music::kind_key`).
     kind: &'static str,
     own: bool,
-    /// A Storytel entry: its own offline choices (books in reading order), the target as text.
+    /// A Storytel entry: its own offline choices (books from the child's place), the target as text.
     storytel: bool,
+    /// A Storytel series: "Fra Storytel" (design 158 §5).
+    storytel_series: bool,
     /// A Spotify entry (design 26c §3.6): no offline choice (it streams), the link back to
     /// Spotify; in context mode no play order either (Spotify picks it).
     spotify: bool,
@@ -2532,17 +2582,14 @@ async fn render_entry(
             .as_ref()
             .is_some_and(|r| r.kind == crate::spotify::LinkKind::Artist);
         let spotify_link = spotify_ref.map(|r| r.open_url());
+        let stored_books = storytel_books(&state.db, id).await?;
         let form = entered.form.unwrap_or_else(|| EntryForm {
             name: entry.name.clone(),
             category: entry.category_id,
             order: entry.play_order.clone(),
-            // A stored 0 is "all" for Storytel (vibb library.py 87-89).
-            cache: if storytel {
-                crate::storytel::cache_value(entry.cache)
-            } else {
-                entry.cache
-            },
+            cache: entry.cache,
             resume: entry.resume,
+            books: stored_books,
             error: None,
             error_field: "",
         });
@@ -2578,6 +2625,7 @@ async fn render_entry(
             kind: music::kind_key(&entry.source, entry.target.as_deref()),
             own: entry.source == "own",
             storytel,
+            storytel_series: storytel_series(&entry),
             spotify,
             spotify_context,
             spotify_artist,
@@ -2610,36 +2658,53 @@ async fn render_entry(
     }
 }
 
-/// A Storytel entry's offline choices (vibb's: all, the first 5, 10, 20), plus its own value when it
-/// is none of them (an import keeps the Vibb box's); a stored 0 is "all".
+/// A Storytel entry's "Bøker på telefonen" (design 158 D13, D14): RSS's choices in book words -
+/// "Ingen", "1 bok", "3 bøker", ..., "Alle bøker" - plus its own value when it is none of them (an
+/// import keeps the Vibb box's).
 fn storytel_caches(lang: Lang, stored: i64) -> Vec<(i64, String)> {
-    let first = |n: i64| crate::i18n::t_params(lang, "music.cache.first", &[("n", &n.to_string())]);
-    let mut caches: Vec<(i64, String)> = crate::storytel::CACHE_CHOICES
+    let mut caches: Vec<(i64, String)> = CACHE_CHOICES
         .iter()
         .map(|value| {
             let label = match value {
+                0 => crate::i18n::t(lang, "music.cache.none").to_string(),
                 -1 => crate::i18n::t(lang, "music.cache.all_books").to_string(),
-                n => first(*n),
+                n => crate::i18n::t_count(lang, "music.cache.books", *n, &[]),
             };
             (*value, label)
         })
         .collect();
-    let stored = crate::storytel::cache_value(stored);
-    if !caches.iter().any(|(value, _)| *value == stored) {
+    if !music::valid_cache(stored) {
         caches.push((
             stored,
-            crate::i18n::t_params(
-                lang,
-                "music.cache.first_from_vibb",
-                &[("n", &stored.to_string())],
-            ),
+            crate::i18n::t_params(lang, "music.cache.from_vibb", &[("n", &stored.to_string())]),
         ));
     }
     caches
 }
 
+/// A Storytel series entry's "Fra Storytel" (design 158 D1): `shelf` (the family's shelf, the
+/// default) or `series` (Storytel's whole series list). Read where it is used: it is no
+/// `MusicEntry` field, so the phones' library never carries it.
+async fn storytel_books(db: &sqlx::SqlitePool, id: i64) -> Result<String, sqlx::Error> {
+    sqlx::query_scalar("SELECT storytel_books FROM music_entries WHERE id = ?")
+        .bind(id)
+        .fetch_one(db)
+        .await
+}
+
+/// Whether a Storytel target is a series (the only kind "Fra Storytel" applies to).
+fn storytel_series(entry: &MusicEntry) -> bool {
+    entry.source == "storytel"
+        && entry
+            .target
+            .as_deref()
+            .and_then(crate::storytel::parse_target)
+            .is_some_and(|(kind, _)| kind == crate::storytel::TargetKind::Series)
+}
+
 /// `POST /music/entries/{id}`: name, category, play order and offline depth (not for own files:
-/// always in order, always all; for Storytel vibb's choices, 0 saved as -1) and resume.
+/// always in order, always all) and resume; for a Storytel series "Fra Storytel" (`books`: `shelf`
+/// or `series`, kept without the field; a change lists the entry again at once, design 158 D6).
 pub async fn save_entry(
     State(state): State<AppState>,
     lang: Lang,
@@ -2655,7 +2720,6 @@ pub async fn save_entry(
         Err(err) => return server_error(lang, err, "music entry lookup failed"),
     };
     let own = entry.source == "own";
-    let storytel = entry.source == "storytel";
     let spotify = entry.source == "spotify";
     let name_text = field(&form, "name");
     let category = field(&form, "category").trim().parse::<i64>().unwrap_or(-1);
@@ -2671,17 +2735,26 @@ pub async fn save_entry(
         // Spotify streams: nothing is kept offline (design 26c §3.2).
         0
     } else {
-        let cache = field(&form, "cache")
+        field(&form, "cache")
             .trim()
             .parse::<i64>()
-            .unwrap_or(i64::MIN);
-        // Download-only: an entry that keeps nothing plays nothing (vibb library.py 87-89).
-        if storytel {
-            crate::storytel::cache_value(cache)
-        } else {
-            cache
-        }
+            .unwrap_or(i64::MIN)
     };
+    let stored_books = match storytel_books(&state.db, id).await {
+        Ok(books) => books,
+        Err(err) => return server_error(lang, err, "music entry lookup failed"),
+    };
+    // Design 158 D5: without the field the stored value; anything but the two words is refused.
+    // A non-series entry has no such field: whatever is posted is ignored (code QA L4).
+    let posted_books = form
+        .get("books")
+        .map(|v| v.trim().to_string())
+        .filter(|_| storytel_series(&entry));
+    let books_ok = matches!(posted_books.as_deref(), None | Some("shelf" | "series"));
+    let books = posted_books
+        .clone()
+        .filter(|_| books_ok)
+        .unwrap_or_else(|| stored_books.clone());
     let resume = form.get("resume").is_some_and(|v| v == "on");
     let refuse = |error: String, error_field: &'static str| EntryEntered {
         form: Some(EntryForm {
@@ -2690,6 +2763,7 @@ pub async fn save_entry(
             order: order.clone(),
             cache,
             resume,
+            books: books.clone(),
             error: Some(error),
             error_field,
         }),
@@ -2699,6 +2773,13 @@ pub async fn save_entry(
         let entered = refuse(name_refusal(lang), "name");
         return render_entry(&state, id, StatusCode::BAD_REQUEST, entered, lang).await;
     };
+    if !books_ok {
+        let entered = refuse(
+            crate::i18n::t(lang, "music.error.pick_books").to_string(),
+            "books",
+        );
+        return render_entry(&state, id, StatusCode::BAD_REQUEST, entered, lang).await;
+    }
     let category_exists: bool =
         match sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM music_categories WHERE id = ?)")
             .bind(category)
@@ -2723,12 +2804,7 @@ pub async fn save_entry(
         return render_entry(&state, id, StatusCode::BAD_REQUEST, entered, lang).await;
     }
     // One of the choices, or the value it already has (an import keeps the Vibb box's, 21a).
-    let choice = if storytel {
-        crate::storytel::CACHE_CHOICES.contains(&cache)
-    } else {
-        music::valid_cache(cache)
-    };
-    if !own && !spotify && !choice && cache != entry.cache {
+    if !own && !spotify && !music::valid_cache(cache) && cache != entry.cache {
         let entered = refuse(
             crate::i18n::t(lang, "error.music_pick_offline").to_string(),
             "cache",
@@ -2737,20 +2813,36 @@ pub async fn save_entry(
     }
     let updated = sqlx::query(
         "UPDATE music_entries SET name = ?, category_id = ?, play_order = ?, cache = ?, \
-         resume = ? WHERE id = ?",
+         resume = ?, storytel_books = ? WHERE id = ?",
     )
     .bind(&name)
     .bind(category)
     .bind(&order)
     .bind(cache)
     .bind(resume)
+    .bind(&books)
     .bind(id)
     .execute(&state.db)
     .await;
     if let Err(err) = updated {
         return server_error(lang, err, "couldn't save a music entry");
     }
-    if order != entry.play_order {
+    if books != stored_books {
+        // Design 158 D6: the new list at once (no Check now spent; that one then waits its 15
+        // minutes) - but within Check now's own limit (code QA L3): while it is blocked, the change
+        // is saved and lists at the entry's next check.
+        let now = state.music_sweep.now();
+        let relist = match crate::music_sweep::check_now_blocked_until(&state.db, id, now).await {
+            Ok(blocked) => blocked.is_none(),
+            Err(err) => return server_error(lang, err, "music check lookup failed"),
+        };
+        if relist {
+            if let Err(err) = crate::music_sweep::request_relist(&state.db, id, now).await {
+                return server_error(lang, err, "couldn't list a music entry again");
+            }
+            state.music_sweep.wake();
+        }
+    } else if order != entry.play_order {
         // An NRK series' window follows its order: the refill shouldn't wait (QA 1c #10).
         state.music_sweep.wake();
     }
@@ -2760,10 +2852,19 @@ pub async fn save_entry(
             .await
             .unwrap_or_default(),
     );
-    log_event(
-        &state,
-        &admin,
-        "music_entry_changed",
+    let detail = if storytel_series(&entry) {
+        security::Detail::words(
+            "security.detail.music.entry_changed_series",
+            &[
+                ("id", &id.to_string()),
+                ("name", &name),
+                ("order", &order.to_string()),
+                ("cache", &cache.to_string()),
+                ("resume", &resume.to_string()),
+                ("books", &books),
+            ],
+        )
+    } else {
         security::Detail::words(
             "security.detail.music.entry_changed",
             &[
@@ -2774,7 +2875,12 @@ pub async fn save_entry(
                 ("resume", &resume.to_string()),
             ],
         )
-        .with_facts(format!("entry {id}")),
+    };
+    log_event(
+        &state,
+        &admin,
+        "music_entry_changed",
+        detail.with_facts(format!("entry {id}")),
     )
     .await;
     Redirect::to(&format!("/music/entries/{id}#settings")).into_response()
@@ -3924,7 +4030,14 @@ impl SweepView {
                 .target
                 .as_deref()
                 .is_some_and(|t| t.contains("/serie/"));
-            if listing.capped {
+            if listing.capped && storytel {
+                // Design 158 D8: a whole series past the cap, the kept count.
+                notes.push(t_params(
+                    lang,
+                    "music.card.capped_first_books",
+                    &[("cap", &listing.item_count.to_string())],
+                ));
+            } else if listing.capped {
                 let cap = if entry.source == "rss" {
                     crate::music_sweep::MAX_RSS_ITEMS
                 } else {
@@ -3952,12 +4065,9 @@ impl SweepView {
                 ));
             }
         }
-        // A Storytel entry offers vibb's choices (all, the first 5, 10, 20; a stored 0 is all).
+        // A Storytel entry offers RSS's choices in book words (design 158 D13).
         let (cache, caches) = if storytel {
-            (
-                crate::storytel::cache_value(entry.cache),
-                storytel_caches(lang, entry.cache),
-            )
+            (entry.cache, storytel_caches(lang, entry.cache))
         } else {
             (entry.cache, cache_choices(lang, entry.cache))
         };
@@ -4340,8 +4450,8 @@ pub async fn check_now(
 }
 
 /// `POST /music/entries/{id}/offline` (`cache`): the card's offline select; back to the card. A
-/// Storytel entry takes vibb's choices only, 0 saved as all (design 26b §2.3, QA M3); a Spotify
-/// entry has no select and is always saved as 0 (design 26c §3.2).
+/// Storytel entry takes RSS's choices (design 158 D13); a Spotify entry has no select and is always
+/// saved as 0 (design 26c §3.2).
 pub async fn save_offline(
     State(state): State<AppState>,
     lang: Lang,
@@ -4366,11 +4476,6 @@ pub async fn save_offline(
     let (cache, allowed) = if entry.source == "spotify" {
         // Spotify streams: nothing is ever kept offline, whatever is posted (design 26c §3.2).
         (0, true)
-    } else if entry.source == "storytel" {
-        let cache = crate::storytel::cache_value(posted);
-        let allowed = crate::storytel::CACHE_CHOICES.contains(&cache)
-            || cache == crate::storytel::cache_value(entry.cache);
-        (cache, allowed)
     } else {
         (posted, music::valid_cache(posted) || posted == entry.cache)
     };

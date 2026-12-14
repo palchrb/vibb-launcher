@@ -47,6 +47,9 @@ class StorytelAccount private constructor(
     /** The report's `storytel`: `none`, `refused` or `ok` (design 58 §5.2). Off main: it reads the managed config. */
     fun state(): String = session.state()
 
+    /** [state] with its end on the wall clock (design 158 code QA M2), for `Store.recordStorytelState`. Off main. */
+    fun stateUntil(): Pair<String, Long?> = session.stateUntil()
+
     companion object {
         /** What the one instance was built for: the endpoints and the client kind (they change only with the debug switch). */
         private var builtFor: Pair<Endpoints, Boolean>? = null

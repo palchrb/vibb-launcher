@@ -45,7 +45,9 @@ The test fixtures the emulator fakes answer from, and every fake value's shape: 
   queue moves on. The download job follows the other switch, "Download on mobile data" (design 30 §1.1:
   `streamAllowed`/`downloadAllowed` in `logic/NetGate.kt`, one formula, `Store.streamMobileData` /
   `downloadMobileData`). The player's upstream asks the streaming switch again at every open (`StreamGate`, design
-  30 §1.6): a copy's holes and the preloaded next item too; its refusal is "Ikke lastet ned", never an item error.
+  30 §1.6): a copy's holes and the preloaded next item too; its refusal is "Ikke lastet ned", never an item error. A
+  Storytel book streams the same way (design 158) but a failure without its copy pauses at its place instead of
+  moving on (`storytelPausesInPlace`), unless the book itself can't play.
 - **A stream is written to the cache as it plays** (design 30; ours, not vibb's), never for Sonos, Storytel or
   Spotify; a cache error never fails playback; the player's **held set** (`PlayerHub.heldLocal`) is never pruned,
   evicted, swept or settled - every removal reads it again right before it removes. **A Storytel book is sealed**:
@@ -94,7 +96,7 @@ above keeps the stack, build and test, and the rules that bind everything, the l
 - `docs/notes/music/test-fakes.md` - the test fixtures `fake-sonos.py`, `fake-storytel.py`, `fake-audio.py` and `fake-spotify.py` answer from, their options, and the fake values rule
 - `docs/notes/music/stack-by-package.md` - Stack and layout in full: `model/`, `logic/`, `data/`, `sync/`, `media/`, `playback/`, `sonos/` (26a), `storytel/` (26b), `spotify/` (26c), `bluetooth/` (design 52), `ui/`, `src/debug/`
 - `docs/notes/music/renderers-and-sonos.md` - Rules: the renderer axis (26a §0, §3-§4); Sonos threading; renderer.json; the DIDL is vibb's; nothing starts by itself on Sonos; the Sonos event socket (design 53); never a guess in Room; the phone's lifecycle on a room; volume; Bluetooth headphones (design 52); calls (26a §6.7); room scope; grouping in "Spill av på"; discovery never on a timer; the instant switch on a room
-- `docs/notes/music/storytel.md` - Rules: Storytel is download-only on the phone; the account and the mint (26b, design 58); downloads; secrets; the debug switch; Storytel on a room
+- `docs/notes/music/storytel.md` - Rules: Storytel on the phone, the copy first, else a stream minted at each open (design 158); the account and the mint (26b, design 58); downloads; secrets; the debug switch; Storytel on a room
 - `docs/notes/music/spotify.md` - Rules: Spotify is the third renderer; only our tracks are ours; nothing starts by itself; context mode; the streaming switch; the lines and the word; no source on the kid's screens; the web player's WebView; the token; secrets; the debug switch; owed for Spotify
 - `docs/notes/music/episode-art-and-lists.md` - Rules: episode pictures (design 27); the episode list's pictures and the order flip (design 39); shuffle and repeat (design 49); the player and library picks (design 50 + 46 §1.4)
 - `docs/notes/music/library-ui.md` - Rules: a new entry is news (design 29); rows that fit 320 dp (`ui/Fit.kt`); the library's height (design 34 P10 b); quiet look (design 34 P10 a, c)

@@ -42,7 +42,7 @@ class MixTest {
     }
 
     @Test
-    fun `mixView - the phone holds a book and an own file only with a copy, Spotify in - a room every book and Spotify, no own file, no withdrawn item`() {
+    fun `mixView - the phone holds every book (design 158), an own file only with a copy, Spotify in - a room every book and Spotify, no own file, no withdrawn item`() {
         val s = snapshot(
             library(listOf(pod, series, own, list), files = listOf(file(30, 3), file(31, 3))),
             items(1, listOf("p1", "p2"), gone = setOf("p2")) + items(2, listOf("b1", "b2"), gone = setOf("b1", "b2")) +
@@ -53,8 +53,8 @@ class MixTest {
         val ownKeys = s.listed[3]!!.map { it.key }
         val order = listOf(ref(pod, "p1"), ref(pod, "p2"), ref(series, "b1"), ref(series, "b2"), ref(own, ownKeys[0]), ref(own, ownKeys[1]), ref(list, "t1"))
         assertEquals(
-            "the phone: no withdrawn item without a copy, the downloaded book, the copied own file, the Spotify track",
-            listOf(ref(pod, "p1"), ref(series, "b1"), ref(own, ownKeys[0]), ref(list, "t1")),
+            "the phone: no withdrawn item without a copy, every book (it streams), the copied own file, the Spotify track",
+            listOf(ref(pod, "p1"), ref(series, "b1"), ref(series, "b2"), ref(own, ownKeys[0]), ref(list, "t1")),
             mixView(order) { s.holds(it) },
         )
         val room = s.forRenderer(true)

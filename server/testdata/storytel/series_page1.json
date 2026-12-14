@@ -1,0 +1,435 @@
+{
+ "id": "4242",
+ "trackingId": "series_4242",
+ "title": "Tallserien",
+ "subtitle": null,
+ "deepLink": "storytel://vertical-list/explore/lists/series/4242",
+ "totalCount": 14,
+ "items": [
+  {
+   "resultType": "book",
+   "id": "555",
+   "deepLink": "storytel://book-details-page/books/70555",
+   "title": "Tall og bokstaver",
+   "bookId": 70555,
+   "formats": [
+    {
+     "id": "9555",
+     "type": "abook",
+     "releaseDate": "2020-01-01T00:00:00Z",
+     "isReleased": true,
+     "cover": {
+      "url": "http://c.example.invalid/s555.jpg",
+      "width": 640,
+      "height": 640
+     },
+     "availabilityInfo": [
+      {
+       "type": "subscription",
+       "isReleased": true,
+       "releaseDate": "2020-01-01T00:00:00Z"
+      },
+      {
+       "type": "purchase",
+       "isReleased": true,
+       "releaseDate": "2020-01-01T00:00:00Z"
+      }
+     ],
+     "isLockedContent": false,
+     "isGeoRestricted": false
+    }
+   ],
+   "seriesInfo": {
+    "id": "4242",
+    "name": "Tallserien",
+    "orderInSeries": 1
+   },
+   "duration": {
+    "hours": 1,
+    "minutes": 0,
+    "seconds": 0
+   },
+   "kidsBook": true
+  },
+  {
+   "resultType": "book",
+   "id": "556",
+   "deepLink": "storytel://book-details-page/books/70556",
+   "title": "Tall og farger",
+   "bookId": 70556,
+   "formats": [
+    {
+     "id": "9556",
+     "type": "abook",
+     "releaseDate": "2020-01-01T00:00:00Z",
+     "isReleased": true,
+     "cover": {
+      "url": "http://c.example.invalid/s556.jpg",
+      "width": 640,
+      "height": 640
+     },
+     "availabilityInfo": [
+      {
+       "type": "subscription",
+       "isReleased": true,
+       "releaseDate": "2020-01-01T00:00:00Z"
+      },
+      {
+       "type": "purchase",
+       "isReleased": true,
+       "releaseDate": "2020-01-01T00:00:00Z"
+      }
+     ],
+     "isLockedContent": false,
+     "isGeoRestricted": false
+    }
+   ],
+   "seriesInfo": {
+    "id": "4242",
+    "name": "Tallserien",
+    "orderInSeries": 2
+   },
+   "duration": {
+    "hours": 0,
+    "minutes": 20,
+    "seconds": 5
+   },
+   "kidsBook": true
+  },
+  {
+   "resultType": "book",
+   "id": "557",
+   "deepLink": "storytel://book-details-page/books/70557",
+   "title": "Tall i skogen",
+   "bookId": 70557,
+   "formats": [
+    {
+     "id": "9557",
+     "type": "abook",
+     "releaseDate": "2020-01-01T00:00:00Z",
+     "isReleased": true,
+     "cover": {
+      "url": "http://c.example.invalid/s557.jpg",
+      "width": 640,
+      "height": 640
+     },
+     "availabilityInfo": [
+      {
+       "type": "subscription",
+       "isReleased": true,
+       "releaseDate": "2020-01-01T00:00:00Z"
+      },
+      {
+       "type": "purchase",
+       "isReleased": true,
+       "releaseDate": "2020-01-01T00:00:00Z"
+      }
+     ],
+     "isLockedContent": true,
+     "isGeoRestricted": false
+    }
+   ],
+   "seriesInfo": {
+    "id": "4242",
+    "name": "Tallserien",
+    "orderInSeries": 3
+   },
+   "duration": {
+    "hours": 0,
+    "minutes": 20,
+    "seconds": 5
+   },
+   "kidsBook": true
+  },
+  {
+   "resultType": "book",
+   "id": "558",
+   "deepLink": "storytel://book-details-page/books/70558",
+   "title": "Tall som ikke er ute",
+   "bookId": 70558,
+   "formats": [
+    {
+     "id": "9558",
+     "type": "abook",
+     "releaseDate": "2020-01-01T00:00:00Z",
+     "isReleased": false,
+     "cover": {
+      "url": "http://c.example.invalid/s558.jpg",
+      "width": 640,
+      "height": 640
+     },
+     "availabilityInfo": [
+      {
+       "type": "subscription",
+       "isReleased": true,
+       "releaseDate": "2020-01-01T00:00:00Z"
+      },
+      {
+       "type": "purchase",
+       "isReleased": true,
+       "releaseDate": "2020-01-01T00:00:00Z"
+      }
+     ],
+     "isLockedContent": false,
+     "isGeoRestricted": false
+    }
+   ],
+   "seriesInfo": {
+    "id": "4242",
+    "name": "Tallserien",
+    "orderInSeries": 4
+   },
+   "duration": {
+    "hours": 0,
+    "minutes": 20,
+    "seconds": 5
+   },
+   "kidsBook": true
+  },
+  {
+   "resultType": "book",
+   "id": "559",
+   "deepLink": "storytel://book-details-page/books/70559",
+   "title": "Tall til salgs",
+   "bookId": 70559,
+   "formats": [
+    {
+     "id": "9559",
+     "type": "abook",
+     "releaseDate": "2020-01-01T00:00:00Z",
+     "isReleased": true,
+     "cover": {
+      "url": "http://c.example.invalid/s559.jpg",
+      "width": 640,
+      "height": 640
+     },
+     "availabilityInfo": [
+      {
+       "type": "purchase",
+       "isReleased": true,
+       "releaseDate": "2020-01-01T00:00:00Z"
+      }
+     ],
+     "isLockedContent": false,
+     "isGeoRestricted": false
+    }
+   ],
+   "seriesInfo": {
+    "id": "4242",
+    "name": "Tallserien",
+    "orderInSeries": 5
+   },
+   "duration": {
+    "hours": 0,
+    "minutes": 20,
+    "seconds": 5
+   },
+   "kidsBook": true
+  },
+  {
+   "resultType": "book",
+   "id": "560",
+   "deepLink": "storytel://book-details-page/books/70560",
+   "title": "Tall bare som tekst",
+   "bookId": 70560,
+   "formats": [
+    {
+     "id": "9560",
+     "type": "ebook",
+     "isReleased": true
+    }
+   ],
+   "seriesInfo": {
+    "id": "4242",
+    "name": "Tallserien",
+    "orderInSeries": 6
+   },
+   "duration": {
+    "hours": 0,
+    "minutes": 20,
+    "seconds": 5
+   },
+   "kidsBook": true
+  },
+  {
+   "resultType": "book",
+   "id": "561",
+   "deepLink": "storytel://book-details-page/books/70561",
+   "title": "Tall på tur",
+   "bookId": 70561,
+   "formats": [
+    {
+     "id": "9561",
+     "type": "abook",
+     "releaseDate": "2020-01-01T00:00:00Z",
+     "isReleased": true,
+     "cover": {
+      "url": "http://c.example.invalid/s561.jpg",
+      "width": 640,
+      "height": 640
+     },
+     "availabilityInfo": null,
+     "isLockedContent": false,
+     "isGeoRestricted": false
+    }
+   ],
+   "seriesInfo": {
+    "id": "4242",
+    "name": "Tallserien",
+    "orderInSeries": 7
+   },
+   "duration": {
+    "hours": 0,
+    "minutes": 20,
+    "seconds": 5
+   },
+   "kidsBook": true
+  },
+  {
+   "resultType": "book",
+   "id": "562",
+   "deepLink": "storytel://book-details-page/books/70562",
+   "title": "Tall i regnet",
+   "bookId": 70562,
+   "formats": [
+    {
+     "id": "9562",
+     "type": "abook",
+     "releaseDate": "2020-01-01T00:00:00Z",
+     "isReleased": true,
+     "cover": {
+      "url": "http://c.example.invalid/s562.jpg",
+      "width": 640,
+      "height": 640
+     },
+     "availabilityInfo": [
+      {
+       "type": "subscription",
+       "isReleased": true,
+       "releaseDate": "2020-01-01T00:00:00Z"
+      },
+      {
+       "type": "purchase",
+       "isReleased": true,
+       "releaseDate": "2020-01-01T00:00:00Z"
+      }
+     ],
+     "isLockedContent": false,
+     "isGeoRestricted": false
+    }
+   ],
+   "seriesInfo": {
+    "id": "4242",
+    "name": "Tallserien",
+    "orderInSeries": 8
+   },
+   "duration": {
+    "hours": 0,
+    "minutes": 20,
+    "seconds": 5
+   },
+   "kidsBook": true
+  },
+  {
+   "resultType": "book",
+   "id": "563",
+   "deepLink": "storytel://book-details-page/books/70563",
+   "title": "Tall på hytta",
+   "bookId": 70563,
+   "formats": [
+    {
+     "id": "9563",
+     "type": "abook",
+     "releaseDate": "2020-01-01T00:00:00Z",
+     "isReleased": true,
+     "cover": {
+      "url": "http://c.example.invalid/s563.jpg",
+      "width": 640,
+      "height": 640
+     },
+     "availabilityInfo": [
+      {
+       "type": "subscription",
+       "isReleased": true,
+       "releaseDate": "2020-01-01T00:00:00Z"
+      },
+      {
+       "type": "purchase",
+       "isReleased": true,
+       "releaseDate": "2020-01-01T00:00:00Z"
+      }
+     ],
+     "isLockedContent": false,
+     "isGeoRestricted": false
+    }
+   ],
+   "seriesInfo": {
+    "id": "4242",
+    "name": "Tallserien",
+    "orderInSeries": 9
+   },
+   "duration": {
+    "hours": 0,
+    "minutes": 20,
+    "seconds": 5
+   },
+   "kidsBook": true
+  },
+  {
+   "resultType": "book",
+   "id": "564",
+   "deepLink": "storytel://book-details-page/books/70564",
+   "title": "Tall ved sjøen",
+   "bookId": 70564,
+   "formats": [
+    {
+     "id": "9564",
+     "type": "abook",
+     "releaseDate": "2020-01-01T00:00:00Z",
+     "isReleased": true,
+     "cover": {
+      "url": "http://c.example.invalid/s564.jpg",
+      "width": 640,
+      "height": 640
+     },
+     "availabilityInfo": [
+      {
+       "type": "subscription",
+       "isReleased": true,
+       "releaseDate": "2020-01-01T00:00:00Z"
+      },
+      {
+       "type": "purchase",
+       "isReleased": true,
+       "releaseDate": "2020-01-01T00:00:00Z"
+      }
+     ],
+     "isLockedContent": false,
+     "isGeoRestricted": false
+    }
+   ],
+   "seriesInfo": {
+    "id": "4242",
+    "name": "Tallserien",
+    "orderInSeries": 10
+   },
+   "duration": {
+    "hours": 0,
+    "minutes": 20,
+    "seconds": 5
+   },
+   "kidsBook": true
+  }
+ ],
+ "showTotalCount": true,
+ "nextPageToken": "10",
+ "listMetadata": {
+  "description": "En serie bare testene kjenner.",
+  "imageUrl": {
+   "url": "http://c.example.invalid/series-4242.jpg",
+   "width": 640,
+   "height": 640
+  },
+  "type": "series"
+ }
+}

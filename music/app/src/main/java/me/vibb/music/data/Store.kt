@@ -18,6 +18,7 @@ import me.vibb.music.bridge.storageLimit
 import me.vibb.music.logic.ItemPosition
 import me.vibb.music.logic.ListArt
 import me.vibb.music.logic.Repeat
+import me.vibb.music.logic.storytelStateNow
 import me.vibb.music.logic.listArtAfter
 import me.vibb.music.logic.newestFirst
 import me.vibb.music.logic.SpotifyContextTrack
@@ -102,6 +103,21 @@ class Store private constructor(context: Context) {
     var downloadMobileData: Boolean
         get() = Bridge.config(app).takeIf { it.managed }?.downloadMobileData ?: unmanagedSwitch(RestrictionKeys.DOWNLOAD_MOBILE_DATA)
         set(value) = prefs.edit().putBoolean(RestrictionKeys.DOWNLOAD_MOBILE_DATA, value).apply()
+
+    /**
+     * The Storytel account's state as the last sync read it (`StorytelAccount.state()`: `none`, `refused` or `ok`; design
+     * 158 D17): the tiles and the queue dim a book without a copy while it can't be minted. The sync writes it where it
+     * reads the state for the report, a Storytel queue's load and a stream's own mint ([recordStorytelState]), so the UI
+     * never opens the managed config for it; "ok" until one has, and again once a `none`/`refused` is past its end.
+     */
+    val storytelState: String
+        get() = storytelStateNow(prefs.getString(STORYTEL_STATE, null), prefs.getLong(STORYTEL_STATE_UNTIL, 0), System.currentTimeMillis())
+
+    /** Records [state] until [untilWallMs] (null: `ok`, no end) - the sync's read, a queue's load and a stream's mint. */
+    fun recordStorytelState(state: String, untilWallMs: Long?) {
+        if (prefs.getString(STORYTEL_STATE, null) == state && prefs.getLong(STORYTEL_STATE_UNTIL, 0) == (untilWallMs ?: 0)) return
+        prefs.edit().putString(STORYTEL_STATE, state).putLong(STORYTEL_STATE_UNTIL, untilWallMs ?: 0).apply()
+    }
 
     /** The parent's music storage limit in GB, null = none (design 30 §1.8). Read live like [streamMobileData];
      * unmanaged, the debug feed's (0 = none), else 2 GB. */
@@ -344,6 +360,10 @@ class Store private constructor(context: Context) {
 
     companion object {
         @Volatile private var instance: Store? = null
+
+        /** [storytelState]'s pref (design 158 D17). */
+        private const val STORYTEL_STATE = "storytel_state"
+        private const val STORYTEL_STATE_UNTIL = "storytel_state_until"
 
         fun get(context: Context): Store = instance ?: synchronized(this) {
             instance ?: Store(context).also { instance = it }

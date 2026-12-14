@@ -173,6 +173,26 @@ class UiModelTest {
     }
 
     @Test
+    fun `d158 D17 - a Storytel entry with no copy dims only with the gate shut or a login that can't mint (QA M3)`() {
+        val st = entry(7, Source.STORYTEL, target = "storytel:series:4242")
+        val books = listOf("b1", "b2")
+        val s = snapshot(library(listOf(st)), items(7, books, gone = books.toSet()))
+        assertFalse("streams on Wi-Fi", entryUi(s, st, net = net(wifi)).unplayableNow)
+        assertTrue("the gate shut", entryUi(s, st, net = net(cell)).unplayableNow)
+        assertFalse("the streaming switch on", entryUi(s, st, net = net(cell, stream = true)).unplayableNow)
+        val refused = entryUi(s, st, net = net(wifi).copy(storytelState = "refused"))
+        assertTrue("a refused login", refused.unplayableNow)
+        assertFalse("Wi-Fi wouldn't help: no Trenger Wi-Fi", refused.needsWifi)
+        assertTrue(entryUi(s, st, net = net(cell)).needsWifi)
+        val one = snapshot(library(listOf(st)), items(7, books, gone = books.toSet()), downloads = listOf(me.vibb.music.Fixtures.done(7, "b1", url = "storytel:book:b1")))
+        assertFalse("a copy plays offline", entryUi(one, st, net = net(offline)).unplayableNow)
+        // the favourites tile counts a streamable book
+        val hearted = s.copy(favourites = mapOf(st.key to setOf("b2")))
+        assertFalse(favouritesUi(hearted, hearted.favouritesOrder(), net(wifi))!!.dimmed)
+        assertTrue(favouritesUi(hearted, hearted.favouritesOrder(), net(offline))!!.dimmed)
+    }
+
+    @Test
     fun `d50 - one line - Trenger Wi-Fi in the hint's place, the account line first, ASK_ADULT dims too`() {
         val offlineFeed = entryUi(snap, feed, net = net(offline))
         assertTrue(offlineFeed.needsWifi)

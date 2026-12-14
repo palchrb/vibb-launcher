@@ -165,15 +165,15 @@ data class Snapshot(
     fun repeatOf(entry: Entry): Repeat = if (canRepeat(entry)) repeat[entry.key] ?: Repeat.OFF else Repeat.OFF
 
     /**
-     * This snapshot for a renderer: [remote] true for a Sonos room (the speaker fetches a Storytel book
-     * from the CDN itself, so every book shows), false for the phone (a Storytel book only with its
-     * copy: download-only). Every other source shows the same on both.
+     * This snapshot for a renderer: [remote] true for a Sonos room, false for the phone. Since design 158 (D16) every
+     * source shows the same on both - a Storytel book streams on the phone too - and the axis stays for the call
+     * sites (removing it is a refactor with no behaviour).
      */
     fun forRenderer(remote: Boolean): Snapshot = if (remote == this.remote) this else copy(remote = remote)
 
     /**
      * [entry]'s items that show and play, oldest first (21b §6: a withdrawn item without a copy is
-     * hidden; design 26b §3.2: a Storytel book, listed without a url, only with its copy - or on a room;
+     * hidden; design 158 D16: every listed Storytel book, on both renderers - its copy, else a stream;
      * design 26c §4.2: a listed Spotify item in both views - it streams, a room's queue drops it - once
      * [spotifyPlayable], and nowhere before; a context-mode entry's one synthetic item, §5.9, in both
      * views too - a room's queue drops it as it drops every Spotify item).
@@ -181,7 +181,8 @@ data class Snapshot(
     fun visible(entry: Entry): List<PlayItem> {
         val all = listed[entry.id].orEmpty()
         if (entry.source == Source.SPOTIFY) return if (spotifyPlayable && entry.spotifyMode in SPOTIFY_MODES) all else emptyList()
-        if (remote && entry.source == Source.STORYTEL) return all
+        // Design 158 D16: a Storytel book shows on both renderers - its copy, else a stream (the phone mints at play).
+        if (entry.source == Source.STORYTEL) return all
         val copies = onPhone[entry.id].orEmpty()
         // An own file has no url: it plays only from its copy (the phone never reaches the server).
         val keys = visibleKeys(all.map { KeepItem(it.key, it.url != null) }, copies).toSet()

@@ -1,0 +1,201 @@
+{
+ "id": "4242",
+ "trackingId": "series_4242",
+ "title": "Tallserien",
+ "subtitle": null,
+ "deepLink": "storytel://vertical-list/explore/lists/series/4242",
+ "totalCount": 14,
+ "items": [
+  {
+   "resultType": "book",
+   "id": "564",
+   "deepLink": "storytel://book-details-page/books/70564",
+   "title": "Tall ved sjøen",
+   "bookId": 70564,
+   "formats": [
+    {
+     "id": "9564",
+     "type": "abook",
+     "releaseDate": "2020-01-01T00:00:00Z",
+     "isReleased": true,
+     "cover": {
+      "url": "http://c.example.invalid/s564.jpg",
+      "width": 640,
+      "height": 640
+     },
+     "availabilityInfo": [
+      {
+       "type": "subscription",
+       "isReleased": true,
+       "releaseDate": "2020-01-01T00:00:00Z"
+      },
+      {
+       "type": "purchase",
+       "isReleased": true,
+       "releaseDate": "2020-01-01T00:00:00Z"
+      }
+     ],
+     "isLockedContent": false,
+     "isGeoRestricted": false
+    }
+   ],
+   "seriesInfo": {
+    "id": "4242",
+    "name": "Tallserien",
+    "orderInSeries": 10
+   },
+   "duration": {
+    "hours": 0,
+    "minutes": 20,
+    "seconds": 5
+   },
+   "kidsBook": true
+  },
+  {
+   "resultType": "book",
+   "id": "565",
+   "deepLink": "storytel://book-details-page/books/70565",
+   "title": "Tall i byen",
+   "bookId": 70565,
+   "formats": [
+    {
+     "id": "9565",
+     "type": "abook",
+     "releaseDate": "2020-01-01T00:00:00Z",
+     "isReleased": true,
+     "cover": {
+      "url": "http://c.example.invalid/s565.jpg",
+      "width": 640,
+      "height": 640
+     },
+     "availabilityInfo": [
+      {
+       "type": "subscription",
+       "isReleased": true,
+       "releaseDate": "2020-01-01T00:00:00Z"
+      },
+      {
+       "type": "purchase",
+       "isReleased": true,
+       "releaseDate": "2020-01-01T00:00:00Z"
+      }
+     ],
+     "isLockedContent": false,
+     "isGeoRestricted": false
+    }
+   ],
+   "seriesInfo": {
+    "id": "4242",
+    "name": "Tallserien",
+    "orderInSeries": 11
+   },
+   "duration": {
+    "hours": 0,
+    "minutes": 20,
+    "seconds": 5
+   },
+   "kidsBook": true
+  },
+  {
+   "resultType": "book",
+   "id": "566",
+   "deepLink": "storytel://book-details-page/books/70566",
+   "title": "Tall om natta",
+   "bookId": 70566,
+   "formats": [
+    {
+     "id": "9566",
+     "type": "abook",
+     "releaseDate": "2020-01-01T00:00:00Z",
+     "isReleased": true,
+     "cover": {
+      "url": "http://c.example.invalid/s566.jpg",
+      "width": 640,
+      "height": 640
+     },
+     "availabilityInfo": [
+      {
+       "type": "subscription",
+       "isReleased": true,
+       "releaseDate": "2020-01-01T00:00:00Z"
+      },
+      {
+       "type": "purchase",
+       "isReleased": true,
+       "releaseDate": "2020-01-01T00:00:00Z"
+      }
+     ],
+     "isLockedContent": false,
+     "isGeoRestricted": true
+    }
+   ],
+   "seriesInfo": {
+    "id": "4242",
+    "name": "Tallserien",
+    "orderInSeries": 12
+   },
+   "duration": {
+    "hours": 0,
+    "minutes": 20,
+    "seconds": 5
+   },
+   "kidsBook": true
+  },
+  {
+   "resultType": "book",
+   "id": "567",
+   "deepLink": "storytel://book-details-page/books/70567",
+   "title": "Tall til slutt",
+   "bookId": 70567,
+   "formats": [
+    {
+     "id": "9567",
+     "type": "abook",
+     "releaseDate": "2020-01-01T00:00:00Z",
+     "isReleased": true,
+     "cover": {
+      "url": "http://c.example.invalid/s567.jpg",
+      "width": 640,
+      "height": 640
+     },
+     "availabilityInfo": [
+      {
+       "type": "subscription",
+       "isReleased": true,
+       "releaseDate": "2020-01-01T00:00:00Z"
+      },
+      {
+       "type": "purchase",
+       "isReleased": true,
+       "releaseDate": "2020-01-01T00:00:00Z"
+      }
+     ],
+     "isLockedContent": false,
+     "isGeoRestricted": false
+    }
+   ],
+   "seriesInfo": {
+    "id": "4242",
+    "name": "Tallserien",
+    "orderInSeries": 13
+   },
+   "duration": {
+    "hours": 0,
+    "minutes": 20,
+    "seconds": 5
+   },
+   "kidsBook": true
+  }
+ ],
+ "showTotalCount": true,
+ "nextPageToken": null,
+ "listMetadata": {
+  "description": "En serie bare testene kjenner.",
+  "imageUrl": {
+   "url": "http://c.example.invalid/series-4242.jpg",
+   "width": 640,
+   "height": 640
+  },
+  "type": "series"
+ }
+}

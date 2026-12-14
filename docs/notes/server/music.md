@@ -192,9 +192,12 @@ Moved verbatim from server/CLAUDE.md on 2026-10-19; the core file's 'Where the r
   reads a repeated `target` as `Form<Vec<(String, String)>>` (`FormMap` keeps one; more than 200 fields is a 400) and
   adds only groups on the shelf - one target that isn't refuses the whole form (vibb 4c: a raw target is privileged);
   its shelf is `Account::shelf(300 s)`, which falls back to the last good shelf of the generation (vibb's "stale beats
-  dead" - the picker's only fallback). Entries: source `storytel`, order `auto` (oldest first for Storytel), cache -1,
-  resume on, Lydbøker by default. A Storytel entry's offline choices are all / the first 5, 10, 20 (on the entry page
-  and the card's select); a 0 is saved and sent as -1 (vibb 87-89).
+  dead" - the picker's only fallback). Entries: source `storytel`, order `auto` (oldest first for Storytel), cache 3
+  (`STORYTEL_NEW_CACHE`, design 158 D15), resume on, Lydbøker by default, a series' "Fra Storytel" as posted (D5). A
+  Storytel entry's "Bøker på telefonen" takes RSS's choices (`music::CACHE_CHOICES` in book words: Ingen, 1 bok, 3
+  bøker, ..., Alle bøker; the entry page, the card's select, the add) and is stored and sent as it is - 0 is no copies
+  (Storytel streams on the phone, design 158 D13); only the Vibb import still reads vibb's 0 as -1. Migration 0193
+  rewrote every stored Storytel 0 to -1.
 - **The listing** (step 2b, `music_sweep::storytel_check`; vibb `sync` minus the downloads): **the row's cooldown is
   read first** (`storytel::credentials(..).cooldown_until(now)`: inside it the check fails `login_refused` with no
   request), then `Account::shelf_counted(300 s)` - `0` for Check now, so a book added in Storytel's app a minute ago
@@ -211,6 +214,25 @@ Moved verbatim from server/CLAUDE.md on 2026-10-19; the core file's 'Where the r
   whose last error (`storytel_off`, `login_refused`, `storytel_key`, `no_jwt`) is older than `music_storytel.saved_at`,
   and wakes the sweep. Texts: `entry_error_text` (the phone's codes: `no_audio`, `not_on_shelf`, ...) and
   `sweep_error_text(source, code)` ("Storytel couldn't be reached", "the Storytel shelf is too big").
+- **A whole series** (design 158 §3-§5, migration 0193): a Storytel series entry's "Fra Storytel"
+  (`music_entries.storytel_books`, read by its own queries, never in the phones' library) - "Bare hjertede" (`shelf`,
+  the default everywhere) lists the shelf as above; "Hele serien" (`series`) lists Storytel's explore list of the
+  series, `storytel::Account::series`: every page (`nextPageToken`) under the pinned `Accept:
+  application/vnd.storytel.explore-v21+json`, `orderBy=seriesOrder`, within `SERIES_BUDGET` 120 s, at most
+  `MAX_SERIES_PAGES` 40 and `MAX_SERIES_BOOKS` 300 kept (past it `plan.capped`, the card's "de første N bøkene"). With
+  the login's `store` claim (`LoginFacts.store`, the card's session line and the login's log line say whether it is
+  there) the request carries `store` and **no `Authorization`**; without it the bearer and `fetch_authed`'s one 401
+  re-login. Listed (`normalize_series_page`): the item `id` (the consumable id, never the format's id, `bookId` or
+  `deepLink`) of each item whose `abook` format is released and, when it says how, has a released `subscription` way;
+  `duration{h,m,s}`, the format's cover, the flags as data; a key seen twice once; sorted as the shelf. Failures keep
+  the last list with the entry's code (`series_gone` 404, `series_empty`, `bad_series` - unreadable, cut, a token over
+  256 or repeated) and never reach the login's row; transport, timeout and 5xx/408/429 record the health's Transient.
+  A change of the field on the entry page sets `requested_at` (`music_sweep::request_relist`: no Check now spent) and
+  wakes the sweep; the picker's add stores it for a series (`shelf` for a book). The picker's series line counts
+  hearted books. Tests: `storytel::tests` (`normalize_series_page_*`, `series_reads_every_page`,
+  `the_store_claim_is_read_strictly`), `tests::music_storytel` (`a_whole_series_entry_lists_storytels_series`,
+  `switching_books_relists_at_once`, `the_picker_defaults_to_hearted`, `migration_0193_*`); fixtures
+  `testdata/storytel/series_page{1,2}.json` (fake titles, series 4242), which `scripts/fake-storytel.py` serves too.
 - **The gate** (§2.7): `storytel_gate!()` (an exported macro, `concat!`ed into the SQL) in `LIBRARY_ENTRIES` (its
   `IN` takes `'storytel'`), `device_listing`, `cover_in_library` (both entry branches) and `art_in_library`: a phone
   gets Storytel entries, listings and covers only while its `music_storytel` switch is on and a login is stored

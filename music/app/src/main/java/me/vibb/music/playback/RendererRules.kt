@@ -10,6 +10,7 @@ import me.vibb.music.logic.isSpotifyContext
 import me.vibb.music.logic.playability
 import me.vibb.music.logic.spotifyPlayability
 import me.vibb.music.model.Entry
+import me.vibb.music.model.PlayItem
 import me.vibb.music.model.Source
 import me.vibb.music.spotify.SPOTIFY_MODE_CONTEXT
 import me.vibb.music.spotify.spotifyTarget
@@ -51,14 +52,25 @@ fun claimsQueue(kind: RendererKind, entry: Entry): Boolean = kind == RendererKin
  * Whether an item of [entry] can play now (§5.10 `playable`, QA H1): on a room ([kind] not `onPhone`)
  * always (the speaker fetches by itself and its queue holds only what it can play); a Spotify item by the
  * network gate alone (`spotifyPlayability`: never `GONE`, it has no copy and no url by design); every other
- * item from its copy, else streamed through the gate. [streamMobileData] is design 30's streaming switch -
- * a stream's, Spotify's included; the downloads switch never decides whether something plays.
+ * item from its copy, else streamed through the gate - a listed url, or a Storytel book, which the phone mints
+ * at play (design 158 D17: [streamable] reads it from [item], so no caller passes `url != null` again), unless its
+ * mint is [mintBlocked] (`storytelMintBlocked`: a login that can't mint, or `no_audio` within its day).
+ * [streamMobileData] is design 30's streaming switch - a stream's, Spotify's included; the downloads switch
+ * never decides whether something plays.
  */
-fun itemPlayable(kind: RendererKind, entry: Entry, hasCopy: Boolean, hasUrl: Boolean, caps: NetCaps?, streamMobileData: Boolean): Boolean = when {
+fun itemPlayable(
+    kind: RendererKind, entry: Entry, item: PlayItem, hasCopy: Boolean, caps: NetCaps?, streamMobileData: Boolean, mintBlocked: Boolean,
+): Boolean = when {
     !kind.onPhone -> true
     isSpotify(entry) -> spotifyPlayability(caps, streamMobileData) == Playability.STREAM
-    else -> playability(hasCopy, hasUrl, caps, streamMobileData).let { it == Playability.LOCAL || it == Playability.STREAM }
+    else -> {
+        val streams = streamable(entry, item) && !(mintBlocked && entry.source == Source.STORYTEL)
+        playability(hasCopy, streams, caps, streamMobileData).let { it == Playability.LOCAL || it == Playability.STREAM }
+    }
 }
+
+/** Can [item] of [entry] stream on the phone: a listed url, or a Storytel book (minted at play, design 158 D17). */
+fun streamable(entry: Entry, item: PlayItem): Boolean = item.url != null || entry.source == Source.STORYTEL
 
 /**
  * The first index of [entry]'s queue of [size] from [index] (forward or back, [wrap]ped or not) that can
@@ -129,7 +141,8 @@ fun stepsOnWebPlayer(entry: Entry): Boolean = isSpotifyContext(entry)
 
 /**
  * Whether a failed item that is neither an own file nor a copy (those have their own rules in `onError`: nothing,
- * or the broken copy dropped) goes into `item_errors` (21b §6; §5.10 `onError`): a listed url's stream, and a
- * Spotify track the account can't play (`unplayable`, §5.8) though it has no url; never a withdrawn item.
+ * or the broken copy dropped) goes into `item_errors` (21b §6; §5.10 `onError`): a listed url's stream, a
+ * Spotify track the account can't play (`unplayable`, §5.8) though it has no url, and a streamed Storytel book
+ * (design 158 D21: `storytelRecordsError` says which of its failures); never a withdrawn item.
  */
-fun recordsItemError(entry: Entry, hasUrl: Boolean): Boolean = hasUrl || isSpotify(entry)
+fun recordsItemError(entry: Entry, hasUrl: Boolean): Boolean = hasUrl || isSpotify(entry) || entry.source == Source.STORYTEL

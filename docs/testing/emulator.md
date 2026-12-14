@@ -5290,3 +5290,30 @@ Seen, not findings:
 
 Each emulator was shut down (`sync`, `emu kill`) right after its last row (14 at 07:24:32, 16 at 07:48:29 UTC), the lock
 released, the server stopped, and the AVD copies, the cargo target dir and the worktree deleted.
+
+## 6dg. Design 158: Storytel streams on the phone, and a whole series (S1-S9) - written, owed
+
+Branch `build-158`. Android 14 and 16 only, the owner's OK first; jelly36 for screenshots. The fake Storytel
+(`scripts/fake-storytel.py`, §6i's chain: the debug feed's `storytel_base`, the server under `STORYTEL_BASE`) with
+`--books`; the rows are design 158 §11's, in short:
+- **S1 stream**: "Bøker på telefonen" Ingen, tap a book on Wi-Fi: it plays from the fake's CDN (its log: one mint, then
+  the seeks' `Range` opens with the same `FAKE-SIG-n` within 60 s); the position is saved; no new cache resource for
+  the book's sealed key. Again with `--single-use`: each seek's reused URL gets 403 and the same open mints afresh.
+- **S2 expiry and drops**: `--token-ttl 20 --drop-at 40`: past 40 % with a new mint and a `Range` open; minutes past
+  the token's life; no message to the kid.
+- **S3 a copy first**: a half-downloaded book (`--drop-at`, the job stopped) played: the first half from the sealed
+  copy (no CDN request for it), the rest streamed; the job later finishes the copy.
+- **S4 refused**: `--locked <cid>`: "Kan ikke spilles nå", the next book plays; the report's item error `no_audio`; a
+  second tap the same day mints nothing.
+- **S5 gates**: Wi-Fi off, cellular, streaming switch off: "Ikke lastet ned - trenger Wi-Fi", the place unmoved; switch
+  on: it streams. Mid-book, with a later book downloaded: Wi-Fi off past the buffer pauses at the place, the bookmark
+  on the same book.
+- **S6 the JWT down**: `--jwt-down` with no kept JWT: paused at its place, "Trenger internett", no item error; the fake
+  back: a tap plays.
+- **S7 Nytt**: a shelf entry switched to "Hele serien" in the PWA (series 4242, the fake's series list): the tray gains
+  one item (design 158 Q2's rule), every book of the series shows.
+- **S8 screen off past the JWT**: `--jwt-ttl 300`, a book streaming, the screen off and `adb shell dumpsys deviceidle
+  force-idle`; past the JWT's life a `Range` reopen (`--drop-at`) mints through the bridge: plays on, or the row
+  records what Doze does to the ask.
+- **S9 download while streaming**: "1 bok", stream the bookmarked book: the job downloads it meanwhile (the fake's log:
+  the job's mint and the player's), the playback undisturbed.

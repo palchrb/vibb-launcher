@@ -131,7 +131,7 @@ fun MusicRoot(vm: MusicViewModel, actions: Actions, onContent: () -> Unit = {}) 
             }
         }
         val playEntry = { id: Long ->
-            vm.switching = playSwitch(s, id, null, current, SystemClock.elapsedRealtime(), onRoom)
+            vm.switching = playSwitch(s, id, null, current, SystemClock.elapsedRealtime(), onRoom, vm.netNow(onRoom))
             actions.playEntry(id)
             vm.screen = Screen.PLAYER
         }
@@ -142,7 +142,7 @@ fun MusicRoot(vm: MusicViewModel, actions: Actions, onContent: () -> Unit = {}) 
             vm.screen = Screen.PLAYER
         }
         val playItem = { id: Long, key: String ->
-            vm.switching = playSwitch(s, id, key, current, SystemClock.elapsedRealtime(), onRoom)
+            vm.switching = playSwitch(s, id, key, current, SystemClock.elapsedRealtime(), onRoom, vm.netNow(onRoom))
             actions.playItem(id, key)
             vm.screen = Screen.PLAYER
         }

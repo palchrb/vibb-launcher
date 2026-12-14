@@ -21,10 +21,10 @@ import me.vibb.music.model.Source
 
 /**
  * The keys of a listing that may join the Nytt tray when new: those that can play once fetched
- * ([fetchable]: a url, or a Storytel book, whose url is minted per download - design 26b §3.4, vibb
- * `_mark_new_seen(newest_book_id)`), and a listed Spotify item, which streams (design 26c §4.3). A
- * withdrawn episode without a url never does. The tray and the notification show only visible
- * items, so a new book appears there once it is on the phone.
+ * ([fetchable]: a url, or a Storytel book, whose url is minted at play and per download - design 26b
+ * §3.4, vibb `_mark_new_seen(newest_book_id)`), and a listed Spotify item, which streams (design 26c
+ * §4.3). A withdrawn episode without a url never does. The tray and the notification show only visible
+ * items; a Storytel book is visible once listed (design 158 D16: it streams), so a new book shows at once.
  */
 fun newsEligible(entry: Entry, items: List<ListingItem>, spotifyPlayable: Boolean = SPOTIFY_PLAYABLE): Set<String> =
     items.filter { eligible(entry, it.url, spotifyPlayable) }.map { it.key }.toSet()
@@ -42,6 +42,13 @@ private fun eligible(entry: Entry, url: String?, spotifyPlayable: Boolean): Bool
 
 /** The Nytt tray holds at most this many items (newest first). */
 const val NEWS_MAX = 30
+
+/**
+ * Design 158 Q2 (the owner, 2026-12-14): more new books than this at once to a Storytel entry the phone already had -
+ * a switch to "Hele serien", or several books hearted at once - are all seen, and only the first of them in reading
+ * order joins Nytt: one NY, not the whole series in the tray.
+ */
+const val STORYTEL_NEWS_BURST = 3
 
 /** One item in the Nytt tray. [seq]: higher = newer. */
 data class NewsItem(val entryId: Long, val key: String, val seq: Long)
@@ -155,7 +162,9 @@ fun entryNews(l: Listed, seen: Set<String>?, pending: Boolean, settling: Boolean
     }
     val (fresh, after) = markNewSeen(seen, l.oldestFirst)
     val news = if (settling) emptyList() else fresh.filter { l.eligible == null || it in l.eligible }
-    return EntryNews(news, after, null)
+    // Design 158 Q2: a burst of books (the listing's order is the reading order) is one NY.
+    val burst = l.entry.source == Source.STORYTEL && news.size > STORYTEL_NEWS_BURST
+    return EntryNews(if (burst) news.filter { it !in l.unplayable }.take(1) else news, after, null)
 }
 
 /** [newsBefore]'s result: the rows after, the sticky closed flag after, the ids to reset. */

@@ -597,6 +597,10 @@ pub fn storytel_check_message(lang: Lang, code: &str) -> String {
         "login_backoff" => "music.check.storytel.login_backoff",
         "short_life" => "music.check.storytel.short_life",
         "bad_shelf" => "music.check.storytel.bad_shelf",
+        // Design 158 D7: a whole series' list.
+        "series_gone" => "music.check.storytel.series_gone",
+        "series_empty" => "music.check.storytel.series_empty",
+        "bad_series" => "music.check.storytel.bad_series",
         "too_big" => "music.check.storytel.too_big",
         "timeout" => "music.check.storytel.timeout",
         "network" => "music.check.storytel.network",
@@ -1123,12 +1127,11 @@ pub async fn library_for(
                     row.listing_keep_end.as_deref(),
                 ),
                 target: e.target,
-                // Own files are all on the phone; a Storytel entry's 0 is all (vibb library.py
-                // 87-89: download-only).
-                // Spotify streams only: nothing is ever downloaded (§3.2).
+                // Own files are all on the phone; a Storytel entry's value as stored (design 158
+                // D13: it streams, so 0 is no copies). Spotify streams only: nothing is ever
+                // downloaded (§3.2).
                 cache: match e.source.as_str() {
                     "own" => -1,
-                    "storytel" => crate::storytel::cache_value(e.cache),
                     "spotify" => 0,
                     _ => e.cache,
                 },
@@ -1905,6 +1908,9 @@ pub fn entry_error_text(lang: Lang, code: &str) -> String {
         "storytel_key" => "music.entry_error.storytel_key",
         "no_jwt" => "music.entry_error.no_jwt",
         "bad_shelf" => "music.entry_error.bad_shelf",
+        "series_gone" => "music.entry_error.series_gone",
+        "series_empty" => "music.entry_error.series_empty",
+        "bad_series" => "music.entry_error.bad_series",
         other => {
             return match other.strip_prefix("http_") {
                 Some(status) => t_params(lang, "music.entry_error.status", &[("status", status)]),
@@ -2731,11 +2737,11 @@ mod tests {
         );
     }
 
-    /// vibb `storytel_sync.py` 7 / `library.py` 87-89: a Storytel entry's cache 0 is "all"
-    /// (download-only) on save, in the card's offline select, in the import and in the library; a
-    /// podcast keeps its 0.
+    /// Design 158 D13: Storytel streams, so its cache 0 is no copies - saved, offered and sent as 0
+    /// like a podcast's, with RSS's choices; only a Vibb import's 0 (vibb `library.py` 87-89:
+    /// download-only) still comes in as all.
     #[tokio::test]
-    async fn storytel_cache_zero_is_all() {
+    async fn storytel_cache_zero_is_none_but_a_vibb_zero_is_all() {
         use axum::http::{Method, StatusCode};
         let app = crate::tests::TestApp::new().await;
         let cookie = app.admin_cookie().await;
@@ -2771,7 +2777,7 @@ mod tests {
             }
         };
 
-        // The library: a stored 0 goes out as -1 for Storytel only.
+        // The library: a stored 0 goes out as 0.
         for id in [storytel, podcast] {
             sqlx::query("INSERT INTO device_music_entries (device_id, entry_id) VALUES (?, ?)")
                 .bind(device)
@@ -2799,10 +2805,10 @@ mod tests {
                 .find(|e| e["id"] == id)
                 .map(|e| e["cache"].clone())
         };
-        assert_eq!(cache(storytel), Some(serde_json::json!(-1)));
+        assert_eq!(cache(storytel), Some(serde_json::json!(0)));
         assert_eq!(cache(podcast), Some(serde_json::json!(0)));
 
-        // The card's offline select (QA M3): Storytel's choices, 0 saved as -1.
+        // The card's offline select: RSS's choices, 0 saved as 0.
         let offline = |id: i64, value: &'static str| {
             let app = &app;
             let cookie = cookie.clone();
@@ -2819,14 +2825,17 @@ mod tests {
         assert!(offline(storytel, "10").await.status.is_redirection());
         assert_eq!(cache_of(storytel).await, 10);
         assert!(offline(storytel, "0").await.status.is_redirection());
-        assert_eq!(cache_of(storytel).await, -1);
-        assert_eq!(offline(storytel, "3").await.status, StatusCode::BAD_REQUEST);
-        assert_eq!(cache_of(storytel).await, -1);
+        assert_eq!(cache_of(storytel).await, 0);
+        assert!(offline(storytel, "3").await.status.is_redirection());
+        assert_eq!(cache_of(storytel).await, 3);
+        assert_eq!(offline(storytel, "4").await.status, StatusCode::BAD_REQUEST);
+        assert_eq!(cache_of(storytel).await, 3);
         assert!(offline(podcast, "0").await.status.is_redirection());
         assert_eq!(cache_of(podcast).await, 0);
-        // The card offers Storytel's choices.
+        // The card offers the choices in book words.
         let page = app.get_page("/music", &cookie).await.text();
-        assert!(page.contains("<option value=\"20\">The first 20</option>"));
+        assert!(page.contains("<option value=\"20\">20 books</option>"));
+        assert!(page.contains("<option value=\"1\">1 book</option>"));
 
         // The save (the entry page, step 2a's half).
         let res = app
@@ -2844,7 +2853,7 @@ mod tests {
             )
             .await;
         assert!(res.status.is_redirection());
-        assert_eq!(cache_of(storytel).await, -1);
+        assert_eq!(cache_of(storytel).await, 0);
 
         // The import (design 21a): a Vibb box's 0 is all for Storytel, kept for a podcast.
         let file = serde_json::json!({"sections": [{"name": "Bøker", "entries": [

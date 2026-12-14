@@ -520,4 +520,24 @@ class NewItemsTest {
         assertFalse(repickWanted(tray, 5, "222", NO_AUDIO))
         assertFalse(repickWanted(tray, 6, "111", NO_AUDIO))
     }
+
+    @Test
+    fun `d158 Q2 - more than 3 new books at once to a Storytel entry the phone had - all seen, the first in reading order in Nytt`() {
+        val st = entry(4, Source.STORYTEL, key = "st", target = "storytel:series:4242")
+        val start = sync(used(), listOf(a, b, st), played = true, listOf(listed(st, keys("s", 2))))
+        // "Hele serien": eight more books at once - one NY, the first new one in the listing's (reading) order
+        val burst = sync(start, listOf(a, b, st), played = true, listOf(listed(st, keys("s", 10))), now = 2 * day)
+        assertEquals("the new entry's own item, then one NY for the burst", setOf("s1", "s3"), burst.tray.filter { it.entryId == st.id }.map { it.key }.toSet())
+        assertEquals("all seen", keys("s", 10).toSet(), burst.seen[st.id])
+        // three new books are not a burst: each in Nytt
+        val three = sync(burst, listOf(a, b, st), played = true, listOf(listed(st, keys("s", 13))), now = 3 * day)
+        assertEquals(setOf("s1", "s3", "s11", "s12", "s13"), three.tray.filter { it.entryId == st.id }.map { it.key }.toSet())
+        // the burst's one NY is the first that can play (code QA nit, as newEntryItem)
+        val later = sync(three, listOf(a, b, st), played = true, listOf(listed(st, keys("s", 17), unplayable = setOf("s14"))), now = 4 * day)
+        assertTrue("s15" in later.tray.map { it.key } && "s14" !in later.tray.map { it.key })
+        // a podcast's burst is every episode, as before
+        val pod = sync(used(), listOf(a, b), played = true, listOf(listed(a, keys("a", 20))), now = 2 * day)
+        assertEquals(10, pod.tray.count { it.entryId == a.id })
+    }
+
 }

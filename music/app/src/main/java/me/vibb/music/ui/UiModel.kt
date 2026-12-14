@@ -37,10 +37,13 @@ import me.vibb.music.logic.showsCarousel
 import me.vibb.music.logic.skipTarget
 import me.vibb.music.logic.spotifyTileLine
 import me.vibb.music.logic.started
+import me.vibb.music.logic.storytelCantMint
+import me.vibb.music.logic.storytelMintBlocked
 import me.vibb.music.logic.swipeVia
 import me.vibb.music.model.Category
 import me.vibb.music.model.Entry
 import me.vibb.music.model.PlayItem
+import me.vibb.music.model.Source
 import me.vibb.music.logic.NetCaps
 import me.vibb.music.logic.Playability
 import me.vibb.music.logic.spotifyPlayability
@@ -74,18 +77,26 @@ data class EntryUi(
 /** The cover's play arrow means "tap to play" (design 46 §1.4): on every tile but a dimmed one (design 50 §1.4). */
 fun showsPlayMark(e: EntryUi): Boolean = !e.unplayableNow
 
-/** What the network allows now, for the tiles (design 50 §1.4): read when the library (re)appears and on each change. */
-data class NetNow(val caps: NetCaps?, val streamMobileData: Boolean, val onRoom: Boolean)
+/**
+ * What the network allows now, for the tiles (design 50 §1.4): read when the library (re)appears and on each change.
+ * [storytelState]: the Storytel account's (`Store.storytelState`, written by the sync, design 158 D17).
+ */
+data class NetNow(val caps: NetCaps?, val streamMobileData: Boolean, val onRoom: Boolean, val storytelState: String = "ok")
+
+/** Can [item] of [entry] play on the phone now under [net] ([itemPlayable] with the Storytel account's state). */
+fun playableOnPhone(entry: Entry, item: PlayItem, hasCopy: Boolean, net: NetNow): Boolean =
+    itemPlayable(RendererKind.LOCAL, entry, item, hasCopy, net.caps, net.streamMobileData, storytelMintBlocked(entry, net.storytelState, noAudio = false))
 
 /**
  * Can't [entry] play on the phone right now (design 50 §1.4)? NRK/RSS with no visible item on the phone ([onPhone])
  * that the streaming gate would let through, and Spotify under `spotifyPlayability`'s refusal - every renderer rule's
- * own `itemPlayable`, so the tile says what a tap would meet. Storytel and own entries show only with a copy, so
- * they always play. The phone's gate only: on a room ([NetNow.onRoom]) [entryUi] dims nothing - the one room guard.
+ * own `itemPlayable`, so the tile says what a tap would meet. Own entries show only with a copy, so they always play;
+ * a Storytel entry with no copy on the phone is dimmed only while the gate is shut or its login can't mint (design 158
+ * D17, QA M3). The phone's gate only: on a room ([NetNow.onRoom]) [entryUi] dims nothing - the one room guard.
  */
 fun unplayableNow(entry: Entry, items: List<PlayItem>, onPhone: Set<String>, net: NetNow): Boolean = when {
     isSpotify(entry) -> spotifyPlayability(net.caps, net.streamMobileData) != Playability.STREAM
-    else -> items.none { itemPlayable(RendererKind.LOCAL, entry, it.key in onPhone, it.url != null, net.caps, net.streamMobileData) }
+    else -> items.none { playableOnPhone(entry, it, it.key in onPhone, net) }
 }
 
 /**
@@ -124,7 +135,8 @@ fun entryUi(
         isNew(snap.news.filter { n -> visible.contains(n.key) }, entry.id),
         state,
         unplayableNow = dimmed,
-        needsWifi = refused && state == null,
+        // a Storytel login that can't mint dims the tile, but Wi-Fi wouldn't help (design 158 D17): no "Trenger Wi-Fi"
+        needsWifi = refused && state == null && !(entry.source == Source.STORYTEL && storytelCantMint(net?.storytelState.orEmpty())),
     )
 }
 
@@ -142,7 +154,7 @@ fun favouritesUi(snap: Snapshot, order: List<MixRef>, net: NetNow?): FavouritesU
     val refused = net != null && !onRoom && mixView(order) { snap.holds(it) }.none { ref ->
         val entry = snap.entryByKey(ref.entryKey) ?: return@none false
         val item = snap.visible(entry).firstOrNull { it.key == ref.itemKey } ?: return@none false
-        itemPlayable(RendererKind.LOCAL, entry, item.fileId != null || snap.hasCopy(entry.id, item.key), item.url != null, net.caps, net.streamMobileData)
+        playableOnPhone(entry, item, item.fileId != null || snap.hasCopy(entry.id, item.key), net)
     }
     return FavouritesUi(order.size, refused, refused)
 }
@@ -230,20 +242,27 @@ data class Switch(val request: PlayRequest, val view: NowView)
  * [onRoom]: a Sonos room renders (design 26a §4.2): its queue holds only what a speaker can play
  * (`PlayBodies.speakerPlayable`) and a start the speaker can't play moves on to the next it can, from 0 (`PlayBodies.speakerPlan`, as the service builds it); nothing a speaker can play is no switch (the
  * service says "Kan ikke spilles på Sonos").
- * The entry and its order are read in the renderer's view, `snap.forRenderer(onRoom)` (design 26b §3.2, §5.6): on a
- * room every Storytel book (the speaker fetches it from the CDN), on the phone only the books with a copy - what the
- * service's queue for that renderer holds. Until step 4b the speaker filter drops every Storytel book (no url), so a
- * Storytel tap on a room is no switch, as the service's "Kan ikke spilles på Sonos"; 4b's filter lets them through
- * and the view then counts the whole series, as the room's queue does.
+ * The entry and its order are read in the renderer's view, `snap.forRenderer(onRoom)` (design 26b §3.2, §5.6): every
+ * Storytel book on both (design 158 D16: on the phone its copy, else a stream) - what the service's queue for that
+ * renderer holds. [net]: the phone's gate now (null: assumed open), for the cover tap's wait on a book that can't
+ * play now (design 158 D18).
  */
-fun playSwitch(snap: Snapshot, entryId: Long, itemKey: String?, current: NowView?, atMs: Long, onRoom: Boolean = false): Switch? {
+fun playSwitch(
+    snap: Snapshot, entryId: Long, itemKey: String?, current: NowView?, atMs: Long, onRoom: Boolean = false, net: NetNow? = null,
+): Switch? {
     val shown = snap.forRenderer(onRoom)
     val entry = shown.entries.firstOrNull { it.id == entryId } ?: return null
     val play = shown.order(entry)
     val visible = play.map { it.key }
     val bookmark = snap.bookmarks[entry.key]
-    // the phone waits for the bookmark's book (design 26b §5.6, qa-26b-step4b-code M1): the service starts nothing
-    if (itemKey == null && coverTapAwaitsBook(entry, bookmark, visible, shown.listed[entry.id].orEmpty().map { it.key })) return null
+    // the phone waits for the bookmark's book when it can't play now (design 26b §5.6, design 158 D18): the service
+    // starts nothing, never another book
+    val copies = snap.onPhone[entry.id].orEmpty()
+    val playable = { key: String ->
+        val item = shown.item(entry.id, key)
+        onRoom || net == null || (item != null && playableOnPhone(entry, item, key in copies, net))
+    }
+    if (itemKey == null && coverTapAwaitsBook(entry, bookmark, copies, shown.listed[entry.id].orEmpty().map { it.key }, playable)) return null
     val order = if (onRoom) play.filter { PlayBodies.speakerPlayable(entry, it) } else play
     if (order.isEmpty()) return null
     val keys = order.map { it.key }

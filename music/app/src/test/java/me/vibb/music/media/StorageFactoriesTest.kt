@@ -49,9 +49,16 @@ class StorageFactoriesTest {
         val tee = field(download, "cacheWriteDataSource")!!
         assertTrue("the write path is the sealing sink", field(tee, "dataSink") is SealDataSink)
         assertTrue(field(download, "cacheReadDataSource") is SealDataSource)
-        val play = MediaCache.storytelFactory(cache, null, CacheKeyFactory { "sealed:e7:111" }, keys).createDataSource()
-        assertNull("the player's copy-only path has no write path at all", field(play, "cacheWriteDataSource"))
+    }
+
+    @Test
+    fun `the Storytel stream factory reads the copy sealed, streams the holes, writes nothing and skips a span it can't read`() {
+        // design 158 D19 (QA L4): no sink - the download job stays the sealed book's one writer
+        val play = MediaCache.storytelStreamFactory(cache, upstream, CacheKeyFactory { "sealed:e7:111" }, keys).createDataSource()
+        assertNull("the player's stream has no write path at all", field(play, "cacheWriteDataSource"))
         assertTrue(field(play, "cacheReadDataSource") is SealDataSource)
+        assertTrue("an upstream for the holes", field(play, "upstreamDataSource") != null)
+        assertEquals("FLAG_IGNORE_CACHE_ON_ERROR", true, field(play, "ignoreCacheOnError"))
     }
 
     private fun spec(key: String?): DataSpec {
@@ -95,7 +102,7 @@ class StorageFactoriesTest {
         assertEquals(ItemRoute.STORYTEL, itemRoute(null, "sealed:e7:111", "storytel:book:111"))
         assertEquals("a sealed custom key alone", ItemRoute.STORYTEL, itemRoute(null, "sealed:e7:111", "null"))
         assertEquals("a Storytel source id alone", ItemRoute.STORYTEL, itemRoute(null, "e7:111", "storytel:book:111"))
-        assertEquals(ItemRoute.STORYTEL, itemRoute(ItemTag("e7:111", false, true, copyOnly = true), "e7:111", "storytel:book:111"))
+        assertEquals(ItemRoute.STORYTEL, itemRoute(ItemTag("sealed:e7:111", false, true), "sealed:e7:111", "storytel:book:111"))
         assertEquals(ItemRoute.STORYTEL, itemRoute(ItemTag("sealed:e7:111", false, true), null, "null"))
         assertEquals(ItemRoute.LOCAL, itemRoute(ItemTag(null, false, false), null, "file:///own/1"))
         assertEquals(ItemRoute.UNCACHED, itemRoute(ItemTag("e1:k1", false, true, uncached = true), null, "https://cdn.example.org/k1.mp3"))

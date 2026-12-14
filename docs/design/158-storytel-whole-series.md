@@ -1,7 +1,12 @@
 # Design 158: Storytel - a whole series without the heart, and Storytel that streams
 
-Status: design note, **revision 4**, 2026-12-14, branch `design-158b`, read against `main` 257ed95bc. Not built.
-Revisions: 1 c712a5bdb; 2 daf3bcb2f (took the design QA of rev 1, §16; merged as a doc); 3 95d10990e.
+Status: design note, **revision 5**, 2026-12-14: **built** on branch `build-158` (server, PWA, music app, fake Storytel);
+emulator rows S1-S9 (§11, Android 14 and 16) and the owner's Jelly check (§10) owed. **Q3 is not in this build**: the
+pasted series link waits for the owner's Jelly check (§10 step 3) - designed here, not built.
+**Rev 5** records the owner's answers of 2026-12-14 (§12): yes to D14, D15, Q2 (in this build) and Q3 (after §10 step
+3); the defaults as recommended ("Bare hjertede" everywhere, the field "Fra Storytel", RSS's cache list, migration 0193 -
+still the next free on `main`). What the build changed in the note: §18.
+Revisions: 1 c712a5bdb; 2 daf3bcb2f (took the design QA of rev 1, §16; merged as a doc); 3 95d10990e; 4 d39d2bb7b.
 **Rev 4** takes the design QA of rev 3 (0H 5M 10L, all taken, §17): the stream's CDN client and the debug switch, the
 held books downloaded while they stream, every `itemPlayable` caller, the stream's own mint budget and the JWT kept
 warm while a book plays, and a Storytel failure mid-book that pauses instead of moving on. The owner's open points:
@@ -138,8 +143,8 @@ The off-shelf mint is still unconfirmed; streaming makes it the first thing the 
   `cache_value` go, except in the Vibb import (vibb's 0 there still means all, -> -1). The library sends the stored
   value (music.rs 1131 loses `cache_value`). Migration 0193 rewrites a stored Storytel `0` to `-1` (what it meant).
 - **D14 - "N books" are kept from where the kid is** (open for the owner, recommended). `storytelKeepSet`: 0 none; -1
-  all; N - the bookmarked book and the books after it **in play order** (`playOrder`, wrapping as the queue does - the
-  order the kid hears, and phase 1's "the next" for N = 1, so one rule, not two), N in all, plus the one after the
+  all; N - the bookmarked book and the books after it **in play order** (`playOrder` - the order the kid hears, and
+  phase 1's "the next" for N = 1, so one rule, not two; as built never past the series' end, §18), N in all, plus the one after the
   bookmark for N = 1; without a bookmark (or one no longer listed) the first N in play order. RSS's "newest N" has no
   meaning in a series, and with streaming "the first N" would pin books the kid finished while the one they're on
   streams. `StorytelTest` pins it with reading order and with newest-first. The PWA's words: "Ingen", "1 bok", "3 bøker", ..., "Alle
@@ -441,7 +446,11 @@ screenshots):
 - **S9 - download while streaming** (QA M2): "1 bok", stream the bookmarked book: the job downloads it meanwhile (the
   fake's log: the job's mint and the player's), the playback undisturbed.
 
-## 12. Questions to the owner
+## 12. Questions to the owner - answered 2026-12-14
+
+The owner: yes to D14 (the copies counted from the bookmark onward, in play order), yes to D15 (a new Storytel entry at
+3), yes to Q2 (the music app's Nytt rule, in this build), yes to Q3 but **not in this build** (the pasted link after the
+Jelly's §10 step 3 confirms the off-shelf mint); the defaults as recommended. The questions as they were asked:
 
 - **D14 - the kept books from where the kid is** and **D15 - a new entry at 3**: recommended above; say if you want
   "the first N" (today's rule) or "Alle"/5.
@@ -552,3 +561,71 @@ docstring, the selftest; the CDN already answers `Range` and `--token-ttl`/`--dr
 | L9 | A Storytel login in cooldown fails every tap | D17: dimmed from `Store.storytelState` (written by the sync), "Kan ikke spilles nå" |
 | L10 | `ContractFilesTest` | No change |
 
+## 18. As built (rev 5, branch `build-158`)
+
+Built as designed, with these choices the note left open or the code asked for:
+- **The account's and the JWT's failures carry words of their own** (`STORYTEL_ACCOUNT`, `STORYTEL_LOGIN` in
+  `logic/PlayFailure.kt`): never an `item_errors` code, so the report's validator never sees them. `http_416` and
+  `bad_media` on a stream count as the book's (move on), as `no_audio` and a fresh URL refused do. The mint's own
+  `Failed(401)` (a fresh JWT refused too) is the account's, not the book's: paused, "Kan ikke spilles nå", no item error
+  - so the CDN's 401 on a fresh URL (the book's) and the asset call's never share a code.
+- **The kid's place waits at a start and at a natural advance too** (D18): `start` with its book unable to stream now,
+  and an advance to such a book, pause there with "Ikke lastet ned" instead of moving to a later book with a copy (a
+  book refused today, `no_audio`, is moved past). A step (next/previous) goes to the next book that can play, as for
+  every source.
+- **The stream's open is `openStream`**, a function free of Media3's types: the unit tests can't build an
+  `android.net.Uri` (no Robolectric), so `StorytelStreamSourceTest` drives it with a fake CDN and a fake mint; the
+  adapter's spec (position, length, key) and `getUri()` are pinned by a source check there.
+- **The single-flight mint is a per-book `Mutex`**: a second open waits for the first, then reuses its URL (one mint);
+  a failed mint is tried again by the next open.
+- **`no_audio` within its day** is read when a queue is built (`Active.noAudio`, from `item_errors`) and added on the
+  failure; the favourites tile's run picker reads the account's state only (the run's own queue skips the book).
+- **The prefetch** runs at a Storytel queue's load (whatever the first book), at each move to a book without a copy and
+  on the 15 s tick while a Storytel queue is loaded - `prefetchIfDue` asks only when the JWT is due.
+- **The picker's top (i)**: "Enkeltbøker fra en serie kan ikke velges." (its old second half named "de første N
+  bøkene", gone with D13) and the field's first sentence (`..._info_add`). A refused `books` value re-renders the
+  entry page with the error on the field (`music.error.pick_books`, "Velg et av valgene.").
+- **The import's preview** says "{n} bøker lastes ned" (`music.import.cache.books`), the entry page's book words in
+  the preview's own phrase.
+- **The fake's series list** answers the server's fixtures (series 4242, two pages) - one source of truth with the
+  server's tests; `--single-use` makes a CDN token answer one request.
+
+
+### The code QA of the build (server 0H 1M 5L + nits; music 0H 2M 4L + 4 nits), all fixed
+
+Server:
+- **M1** - the series reads have their own health scope, `storytel`/`series`: OK after a read whose pages all
+  answered 200 (an empty or unreadable list too), Transient for a transport failure, a timeout or a 5xx/408/429. The
+  login's scope is never touched by them. `SERIES_BUDGET` starts after `bearer()` returns, so our own login and the
+  fetch gate's wait never count as Storytel's timeout.
+- **L1** - a series listing is marked (`music_listings.parser` = `STORYTEL_SERIES_LIST`; Storytel's listings have no
+  feed parser). Back on "Bare hjertede" with no hearted book left, a shelf read that finds no group lists nothing - the
+  phones drop the books, as the (i) says. A shelf listing that loses its group still fails `not_on_shelf` and keeps.
+- **L2** - one re-login per whole series read (`fetch_authed`'s `relogged`); a later 401 is `http_401`.
+- **L3** - a "Fra Storytel" change is saved, but lists again at once only while Check now isn't blocked for the
+  entry; otherwise at its next check.
+- **L4** - `books` posted for a standalone book (or any non-series entry) is ignored, the stored value kept.
+- **L5** - the tests assert the card's words for `series_gone`, `series_empty` and a 503, the `series` health row after
+  a good and a failed read, and that a failed read leaves the login's row and scope as they were.
+- Nits: a seen key is skipped before the cap; a capped read stops before the token check; **a short read** - uncapped,
+  fewer raw items than `totalCount` - fails `bad_series` and keeps the last list (a partial list would prune books,
+  copies and hearts); the fake answers 406 on another `Accept` and has `--store-claim` (its login JWT holds a `store`
+  claim, its JSON opened with a space so it never starts like a real JWT); the "Bøker på telefonen" (i)'s streaming
+  sentence shows on a series only.
+
+Music app:
+- **M1** - a sealed book's lost key is retried now (`MediaCache.noRetry` no longer names it): every Storytel play has an
+  upstream, so the retry ignores the cache and streams. `onError`'s Storytel branch takes every failure on the
+  phone's own player except a done copy's `bad_media`: a lost key keeps its bookkeeping (the copy uncounted, a sync)
+  and pauses; a done copy that hit the gate offline pauses - never a move-on.
+- **M2** - `Store.storytelState` is kept with its end (`recordStorytelState`; `none`/`refused` read `ok` past it,
+  `storytelStateNow`), written by the sync, by a Storytel queue's load (`StorytelAccount.stateUntil()` off main) and
+  by the stream's own mint (`storytelStateOf`: a URL is `ok`).
+- **L1** - a wait on a book the login can't mint (the gate open) says "Kan ikke spilles nå" (`storytelWaitMessage`).
+- **L2** - the JWT is prefetched (at a move, a load and the 15 s tick) only when the current or the next book has no
+  copy; `start` asks once.
+- **L3** - a favourites run moves on past a book that can't stream (the wait is an entry's own queue's).
+- **L4** - the expiry parameter is read case-insensitively (CloudFront's `Expires=`).
+- Nits: the burst's one NY is the first that can play; **the keep set never wraps past the series' end** (D14 as
+  answered: from the bookmark onward - the finished books are not kept); a wait's message is said once (its load's
+  own failure stays quiet); `StorytelStreamSource.close()` clears its uri.

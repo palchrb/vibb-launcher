@@ -17,8 +17,9 @@ import me.vibb.music.storytel.Mint
  * §4.3, §4.5, §5.3, §5.4, §5.7. Pure; StorytelRulesTest.
  *
  * A Storytel book is listed with `url: null` (a signed URL expires, so it is never listed): it is
- * minted per download attempt and per Sonos play, and it plays on the phone only from its copy. Its
- * marker `storytel:book:<cid>` stands in for the URL wherever one would be stored.
+ * minted per download attempt, per Sonos play and, on the phone, at each open of a stream (design 158
+ * D20: the copy first, else a stream). Its marker `storytel:book:<cid>` stands in for the URL wherever
+ * one would be stored.
  */
 
 /** `TARGET_RE`. */
@@ -50,24 +51,21 @@ fun fetchable(entry: Entry, item: PlayItem): Boolean =
     entry.source != Source.SPOTIFY && (item.url != null || entry.source == Source.STORYTEL)
 
 /**
- * The books a Storytel entry keeps (vibb `sync`: `books[:count]`): the first [Entry.cache] of the
- * reading order ([readingOrder], the listing's order whatever the entry's play order), all for -1,
- * plus [bookmarkKey] and the book after it in play order (phase 1's rule for every entry); nothing at
- * depth 0 (the parser reads a Storytel 0 as -1, so only a hand-made entry gets here).
+ * The books a Storytel entry keeps on the phone (design 158 D14, the owner's yes of 2026-12-14): its copies only -
+ * every other book streams. 0 none; -1 all; N the bookmarked book and the books after it in play order ([playOrder]
+ * over [readingOrder] - the order the kid hears), N in all, plus the one after the bookmark for N = 1 (phase 1's "the
+ * next"); never past the series' end (code QA nit: no wrap back to the books the kid finished); without a bookmark, or
+ * one no longer listed, the first N in play order. Never "the first N" of the series: that would keep the books the
+ * kid finished while the one they are on streams.
  */
 fun storytelKeepSet(entry: Entry, readingOrder: List<String>, bookmarkKey: String?): Set<String> {
     val keep = linkedSetOf<String>()
-    when {
-        entry.cache == 0 -> return keep
-        entry.cache < 0 -> keep += readingOrder
-        else -> keep += readingOrder.take(entry.cache)
-    }
-    if (bookmarkKey != null && bookmarkKey in readingOrder) {
-        keep += bookmarkKey
-        val order = playOrder(entry, readingOrder)
-        if (order.size > 1) keep += order[(order.indexOf(bookmarkKey) + 1) % order.size]
-    }
-    return keep
+    if (entry.cache == 0 || readingOrder.isEmpty()) return keep
+    val order = playOrder(entry, readingOrder)
+    if (entry.cache < 0) return keep.apply { addAll(order) }
+    val from = bookmarkKey?.let { order.indexOf(it) }?.takeIf { it >= 0 }
+    if (from == null) return keep.apply { addAll(order.take(entry.cache)) }
+    return keep.apply { addAll(order.drop(from).take(maxOf(entry.cache, 2))) }
 }
 
 /**
@@ -132,27 +130,64 @@ fun sonosMintCode(mint: Mint): String? = when (mint) {
 }
 
 /**
- * Does the phone wait for [key]'s copy (design 26b §5.6, qa-26b-step4b-code M1)? A Storytel book that
- * is listed ([listed]) but not in the phone's view ([shown]: no copy) - heard on a room, or not fetched
- * yet. Where the kid's place is such a book, the phone starts nothing and says "Ikke lastet ned": never
- * another book (vibb's book 1 from 0 is an accident, §9), and the entry's bookmark stays on it (the
- * keep set fetches it first, §3.3). False for every other source, an unknown key, or a book that left
- * the list (then the phone's own rules pick the start).
+ * Does the phone wait for [key]'s copy (design 26b §5.6, qa-26b-step4b-code M1; design 158 D18)? A Storytel book
+ * that is listed ([listed]), has no copy on the phone ([copies]) and can't stream now ([playable]: the streaming
+ * gate shut, or a login that can't mint, D17). Where the kid's place is such a book, the phone starts nothing and
+ * says "Ikke lastet ned - trenger Wi-Fi": never another book (vibb's book 1 from 0 is an accident, §9), and the
+ * entry's bookmark stays on it. With the gate open the book streams. False for every other source, an unknown key,
+ * or a book that left the list (then the phone's own rules pick the start).
  */
-fun bookNotOnPhone(entry: Entry, key: String?, shown: Collection<String>, listed: Collection<String>): Boolean =
-    entry.source == Source.STORYTEL && key != null && key !in shown && key in listed
+fun bookNotOnPhone(entry: Entry, key: String?, copies: Collection<String>, listed: Collection<String>, playable: (String) -> Boolean): Boolean =
+    entry.source == Source.STORYTEL && key != null && key !in copies && key in listed && !playable(key)
 
-/** A cover tap on the phone ([coverTapPlan]: resume on, at the bookmark): waits when the bookmark's book isn't on the phone. */
-fun coverTapAwaitsBook(entry: Entry, bookmark: Bookmark?, shown: Collection<String>, listed: Collection<String>): Boolean =
-    entry.resume && bookNotOnPhone(entry, bookmark?.itemKey, shown, listed)
+/** A cover tap on the phone ([coverTapPlan]: resume on, at the bookmark): waits when the bookmark's book can't play now. */
+fun coverTapAwaitsBook(entry: Entry, bookmark: Bookmark?, copies: Collection<String>, listed: Collection<String>, playable: (String) -> Boolean): Boolean =
+    entry.resume && bookNotOnPhone(entry, bookmark?.itemKey, copies, listed, playable)
 
 /**
  * The stored queue on the phone (RESUME, `restoreThen`, a headset's play: [storedPlan]) waits when the
- * row's current item ([stored] at [rowIndex]) is a book that isn't on the phone - [restoredQueue] would
+ * row's current item ([stored] at [rowIndex]) is a book that can't play now - [restoredQueue] would
  * skip to the next one there.
  */
-fun storedRowAwaitsBook(entry: Entry, stored: List<String>, rowIndex: Int, shown: Collection<String>, listed: Collection<String>): Boolean =
-    bookNotOnPhone(entry, stored.getOrNull(rowIndex), shown, listed)
+fun storedRowAwaitsBook(
+    entry: Entry, stored: List<String>, rowIndex: Int, copies: Collection<String>, listed: Collection<String>, playable: (String) -> Boolean,
+): Boolean = bookNotOnPhone(entry, stored.getOrNull(rowIndex), copies, listed, playable)
+
+/**
+ * The books whose `no_audio` is within its day (design 158 D17: as the download's retry reads it): [errors] item key ->
+ * (code, wall ms it was recorded). The queue skips them instead of minting again.
+ */
+fun noAudioBooks(errors: Map<String, Pair<String, Long>>, nowMs: Long): Set<String> =
+    errors.filterValues { (code, at) -> code == NO_AUDIO && nowMs - at in 0 until RETRY_PERMANENT_MS }.keys
+
+/**
+ * The Storytel account's state as the phone keeps it (design 158 code QA M2): [stored] until [untilWallMs] - a `none` or
+ * `refused` past its end reads `ok`, so a stale state never blocks a stream for long; null = never recorded (`ok`).
+ */
+fun storytelStateNow(stored: String?, untilWallMs: Long, nowWallMs: Long): String = when {
+    stored == null || stored == "ok" -> "ok"
+    nowWallMs >= untilWallMs -> "ok"
+    else -> stored
+}
+
+/** The state a stream's own mint tells (design 158 code QA M2), with its end; null when it tells nothing of the account. */
+fun storytelStateOf(mint: Mint, nowWallMs: Long): Pair<String, Long?>? = when (mint) {
+    is Mint.Url -> "ok" to null
+    Mint.NotConfigured -> "none" to nowWallMs + 2 * 60_000L
+    is Mint.Refused -> "refused" to mint.untilWallMs
+    else -> null
+}
+
+/** The Storytel account's states that can't mint (design 158 D17, `StorytelAccount.state()`): no login, or the cooldown. */
+fun storytelCantMint(state: String): Boolean = state == "none" || state == "refused"
+
+/**
+ * Can a Storytel book without a copy not be minted now (design 158 D17)? The account can't ([storytelCantMint]
+ * [state]), or the book got `no_audio` within its day ([noAudio]): the queue skips it instead of minting again, and a
+ * tile is dimmed. False for every other source.
+ */
+fun storytelMintBlocked(entry: Entry, state: String, noAudio: Boolean): Boolean =
+    entry.source == Source.STORYTEL && (storytelCantMint(state) || noAudio)
 
 /** `DISK_FLOOR`: no Storytel book starts below this much free space (vibb's own floor, Storytel's only). */
 const val STORYTEL_FREE_FLOOR = 1_500_000_000L

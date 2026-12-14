@@ -100,8 +100,9 @@ fun downloadPlan(snap: Snapshot, rows: List<DownloadRow>, nowMs: Long, held: Set
         for (key in order) {
             val item = byKey.getValue(key)
             val source = sourceId(entry, item) ?: continue // fetchable: a url or a Storytel book
-            // Busy (design 30 §1.6): the player holds it open and the downloader would block on its lock.
-            if (ItemRef(entry.id, key) in held && !item.hls) continue
+            // Busy (design 30 §1.6): the player holds it open and the downloader would block on its lock - but not a
+            // Storytel book (design 158 D24): its stream has no sink, takes no lock, and the book being heard downloads.
+            if (ItemRef(entry.id, key) in held && !item.hls && !storytel) continue
             val row = rowOf[key]
             if (row == null || mayRetry(row.failedUrl, row.failedCode, row.failedAt, row.attempts, source, nowMs, delay)) {
                 wanted += WantedDownload(entry, item)

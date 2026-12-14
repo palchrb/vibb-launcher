@@ -306,7 +306,9 @@ object Sync {
         val storageLow = store.ownDir.parentFile!!.usableSpace < LOW_STORAGE_BYTES
         val waiting = downloadWaiting(netCaps(context), store.downloadMobileData, storageLow)
         // The phone's Storytel session: none (off), refused (the server's cooldown) or ok (design 58 §5.2).
-        val storytel = StorytelAccount.get(context).state()
+        val (storytel, storytelUntil) = StorytelAccount.get(context).stateUntil()
+        // design 158 D17: the tiles and the queue read it from here (the UI never opens the managed config itself)
+        store.recordStorytelState(storytel, storytelUntil)
         val storytelEntries = snap.library?.entries.orEmpty().filter { it.source == Source.STORYTEL }.map { it.id }.toSet()
         val states = reportWaiting(plan.states, storytelEntries, waiting, storytel, Downloads.freeBytes(context))
         val errors = store.db.itemErrors().map { ItemError(it.entryId, it.version, it.itemKey, it.error) }

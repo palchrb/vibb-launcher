@@ -453,7 +453,7 @@ class MusicViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** What the network allows the tiles now (design 50 §1.4); [onRoom]: a Sonos room renders, nothing dims. */
-    fun netNow(onRoom: Boolean): NetNow = NetNow(netCaps(getApplication()), store.streamMobileData, onRoom)
+    fun netNow(onRoom: Boolean): NetNow = NetNow(netCaps(getApplication()), store.streamMobileData, onRoom, store.storytelState)
 
     var screen by mutableStateOf(Screen.LIBRARY)
     var sheet by mutableStateOf<SheetKind?>(null)

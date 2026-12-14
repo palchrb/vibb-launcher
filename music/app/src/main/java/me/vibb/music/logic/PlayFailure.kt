@@ -44,6 +44,39 @@ fun roomUnreachable(error: Throwable): Boolean =
         it is ConnectException || it is NoRouteToHostException || it is SocketTimeoutException || (it is InterruptedIOException && it.message == "timeout")
     }
 
+/** A Storytel stream failed for the account, not the book (design 158 D21: `NotConfigured`, `Refused`, `LoginFailed` busy
+ * or key): no item error, no retry, no move-on - "Kan ikke spilles nå". Never an `item_errors` code. */
+const val STORYTEL_ACCOUNT = "storytel_account"
+
+/** A Storytel stream's JWT couldn't be had in time (design 158 D21: `LoginFailed` unreachable or deadline): no item
+ * error, paused, "Trenger internett". Never an `item_errors` code. */
+const val STORYTEL_LOGIN = "storytel_login"
+
+/** The codes of a Storytel book itself refused (design 158 D21): `no_audio`, a fresh URL the CDN refused, media that isn't. */
+private val BOOK_REFUSED = setOf(NO_AUDIO, "http_401", "http_403", "http_404", "http_410", "http_451", "http_416", "bad_media")
+
+/** Did the Storytel book itself fail ([code]): it can't play, so the queue moves on (design 158 D21)? */
+fun storytelBookRefused(code: String): Boolean = code in BOOK_REFUSED
+
+/**
+ * Design 158 D18, D21 (QA M5): a Storytel book that fails on the phone without its copy pauses at its place - the
+ * streaming gate ([gated]), the network, a 5xx/408/429 after Media3's retries, a JWT not had, the account - so the
+ * bookmark never jumps to a later book that has a copy; only a book that itself can't play ([storytelBookRefused])
+ * moves on.
+ */
+fun storytelPausesInPlace(code: String, gated: Boolean): Boolean = gated || !storytelBookRefused(code)
+
+/** Whether a failed Storytel stream's [code] is recorded as the item's error: never the gate's, the account's or the JWT's. */
+fun storytelRecordsError(code: String, gated: Boolean): Boolean = !gated && code != STORYTEL_ACCOUNT && code != STORYTEL_LOGIN
+
+/** The kid's line for a failed Storytel stream: the gate "Ikke lastet ned", the book or the account "Kan ikke spilles nå",
+ * else "Trenger internett". */
+fun storytelFailureMessage(code: String, gated: Boolean): PlayerHub.Message = when {
+    gated -> PlayerHub.Message.NOT_DOWNLOADED
+    storytelBookRefused(code) || code == STORYTEL_ACCOUNT -> PlayerHub.Message.CANT_PLAY
+    else -> PlayerHub.Message.NO_NETWORK
+}
+
 /** The player's line for a failed item: the streaming gate's [offline] first, then [noNetwork], else today's words. */
 fun failureMessage(offline: Boolean, noNetwork: Boolean): PlayerHub.Message = when {
     offline -> PlayerHub.Message.NOT_DOWNLOADED
