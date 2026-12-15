@@ -451,6 +451,9 @@ suspend fun performMdmSync(context: Context): Boolean = syncMutex.withLock {
         if (!zoneQueueDone) afterZoneReport(context, extraFixes, location.fix, accepted = false, locationOff = queueOff)
     }
 
+    // Design 161 D12: the finished days of screen time counted and the unsent ones posted, after the report.
+    com.kidslauncher.mdm.timerules.ScreenUseHistory.countAndSend(context, api, policyAccepted = decision.policy != null)
+
     // `locate` is answered after the report that carries the fix, with the fix's accuracy and age.
     ranCommand?.takeIf { it.command == "locate" }?.let { command ->
         val (ok, message) = locateResultMessage(location.action, location.accuracyMeters, location.ageSeconds)
@@ -675,6 +678,13 @@ private fun statusReportOf(
             com.kidslauncher.mdm.setup.SetupReadings.report(context).json()
         } catch (e: Exception) {
             Log.w(LOG_TAG, "Setup report failed: ${e.javaClass.simpleName}")
+            null
+        },
+        // Design 161 D25: today's screen time so far, a heartbeat field (read again at most every 15 minutes).
+        screenToday = try {
+            com.kidslauncher.mdm.timerules.ScreenTimeToday.forReport(context)
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "Screen time today failed: ${e.javaClass.simpleName}")
             null
         },
     )

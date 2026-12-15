@@ -1119,4 +1119,33 @@
         <item quantity="one">%d step left</item>
         <item quantity="other">%d steps left</item>
     </plurals>
+    <!-- Design 161: the kid's Skjermtid row, page and Monday notice. Non-breaking spaces as the PWA's. -->
+    <string name="kid_settings_screen_time">Screen time</string>
+    <string name="screen_time_this_week">This week</string>
+    <string name="screen_time_last_week">Last week</string>
+    <string name="screen_time_week_before">Week before</string>
+    <string name="screen_time_week_after">Week after</string>
+    <string name="screen_time_per_day">a day</string>
+    <string name="screen_time_today">today</string>
+    <string name="screen_time_total">Total %s</string>
+    <string name="screen_time_less">%d %% less than the week before</string>
+    <string name="screen_time_more">%d %% more than the week before</string>
+    <string name="screen_time_same">Same as the week before</string>
+    <string name="screen_time_day">%1$s · %2$s</string>
+    <string name="screen_time_other">Other</string>
+    <string name="screen_time_groups">Groups</string>
+    <string name="screen_time_top">Most used</string>
+    <string name="screen_time_vibb_home">Home</string>
+    <string name="screen_time_vibb_messages">Messages</string>
+    <string name="screen_time_vibb_phone">Phone</string>
+    <string name="screen_time_vibb_calendar">Calendar</string>
+    <string name="screen_time_missing_spoken">not counted</string>
+    <string name="screen_time_min">%d min</string>
+    <string name="screen_time_h">%d h</string>
+    <string name="screen_time_h_min">%1$d h %2$d min</string>
+    <string name="screen_time_letters">M,T,W,T,F,S,S</string>
+    <string name="screen_time_date_pattern">d MMM</string>
+    <string name="screen_time_notice_title">Screen time last week</string>
+    <string name="screen_time_notice_text">%s a day</string>
+    <string name="notification_channel_screen_time">Screen time</string>
 </resources>

@@ -1027,4 +1027,33 @@
         <item quantity="one">%d steg igjen</item>
         <item quantity="other">%d steg igjen</item>
     </plurals>
+    <!-- Design 161: the kid's Skjermtid row, page and Monday notice. Non-breaking spaces as the PWA's. -->
+    <string name="kid_settings_screen_time">Skjermtid</string>
+    <string name="screen_time_this_week">Denne uka</string>
+    <string name="screen_time_last_week">Forrige uke</string>
+    <string name="screen_time_week_before">Uka før</string>
+    <string name="screen_time_week_after">Uka etter</string>
+    <string name="screen_time_per_day">om dagen</string>
+    <string name="screen_time_today">i dag</string>
+    <string name="screen_time_total">Totalt %s</string>
+    <string name="screen_time_less">%d %% mindre enn uka før</string>
+    <string name="screen_time_more">%d %% mer enn uka før</string>
+    <string name="screen_time_same">Som uka før</string>
+    <string name="screen_time_day">%1$s · %2$s</string>
+    <string name="screen_time_other">Annet</string>
+    <string name="screen_time_groups">Grupper</string>
+    <string name="screen_time_top">Mest brukt</string>
+    <string name="screen_time_vibb_home">Hjem</string>
+    <string name="screen_time_vibb_messages">Meldinger</string>
+    <string name="screen_time_vibb_phone">Telefon</string>
+    <string name="screen_time_vibb_calendar">Kalender</string>
+    <string name="screen_time_missing_spoken">ikke målt</string>
+    <string name="screen_time_min">%d min</string>
+    <string name="screen_time_h">%d t</string>
+    <string name="screen_time_h_min">%1$d t %2$d min</string>
+    <string name="screen_time_letters">M,T,O,T,F,L,S</string>
+    <string name="screen_time_date_pattern">d. MMM</string>
+    <string name="screen_time_notice_title">Skjermtid forrige uke</string>
+    <string name="screen_time_notice_text">%s om dagen</string>
+    <string name="notification_channel_screen_time">Skjermtid</string>
 </resources>

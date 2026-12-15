@@ -45,4 +45,9 @@
          kid Settings' slider literal). -->
     <color name="kid_page_handle">@color/kid_sheet_handle</color>
     <color name="kid_page_track">#66FFFFFF</color>
+    <!-- Design 161 §4.2: the kid's Skjermtid bars - the week's three largest groups in rank order, and Annet. -->
+    <color name="kid_page_chart_1">@color/kid_accent</color>
+    <color name="kid_page_chart_2">#FF7C9CCB</color>
+    <color name="kid_page_chart_3">#FF6FC7C0</color>
+    <color name="kid_page_chart_other">#40FFFFFF</color>
 </resources>

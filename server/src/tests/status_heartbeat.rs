@@ -305,3 +305,33 @@ async fn the_switch_turns_heartbeats_off() {
         contract["answers"]["full_report"]
     );
 }
+
+/// Design 161 D25: today's screen time is a heartbeat field - a heartbeat carrying a changed `screen_today` is expanded
+/// (no full report asked for), and the newest row holds the new value.
+#[tokio::test]
+async fn a_changed_screen_today_rides_the_heartbeat() {
+    let app = TestApp::new().await;
+    let (device, token) = app.enrolled_device("phone").await;
+    let contract = contract();
+    let today = crate::screen_time::server_today(&app.db)
+        .await
+        .format("%Y-%m-%d")
+        .to_string();
+    let mut full = contract["full"].clone();
+    full["screen_today"]["day"] = json!(today);
+    let res = post(&app, &token, &full).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.text());
+    let mut beat = contract["heartbeat"].clone();
+    beat["screen_today"]["day"] = json!(today);
+    let res = post(&app, &token, &beat).await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT, "{}", res.text());
+    let newest: String = sqlx::query_scalar(
+        "SELECT screen_today_json FROM device_status WHERE device_id = ? ORDER BY id DESC LIMIT 1",
+    )
+    .bind(device)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    let newest: Value = serde_json::from_str(&newest).unwrap();
+    assert_eq!(newest["total_s"], 3120);
+}

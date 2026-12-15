@@ -1860,6 +1860,8 @@ struct DeviceTimeTemplate {
     group_notice: Option<&'static str>,
     /// Design 114's lines (the `groups` section's: "Data om appbruk er av").
     setup_warnings: crate::setup_status::Warnings,
+    /// Design 161 §7.2: Ukesrapport's "Child sees screen time" (`device_policy.screen_time_kid`).
+    screen_time_kid: bool,
 }
 crate::i18n::words!(DeviceTimeTemplate);
 
@@ -2206,6 +2208,7 @@ async fn render_device_time(
                 _ => None,
             },
             setup_warnings,
+            screen_time_kid: policy.screen_time_kid,
             device,
         },
         if refused {

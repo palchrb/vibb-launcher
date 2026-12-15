@@ -36,7 +36,7 @@ import java.util.zip.GZIPOutputStream
  * by the contract). */
 val HEARTBEAT_FIELDS: List<String> = listOf(
     "lock_reason", "battery", "time_state", "location", "extra_locations", "zone_watch", "server_tls", "data_roaming",
-    "mobile_data",
+    "mobile_data", "screen_today",
 )
 
 /** The name of [HEARTBEAT_FIELDS] a heartbeat carries (`fields_tag`, the server's `status_heartbeat::fields_tag`): the

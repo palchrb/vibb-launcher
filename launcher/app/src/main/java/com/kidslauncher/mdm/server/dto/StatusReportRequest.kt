@@ -170,6 +170,9 @@ data class StatusReportRequest(
      * [com.kidslauncher.mdm.setup.SetupReport.json] (a reading Android refused is `null`, one that doesn't apply left
      * out). A full-report field. Pinned by `setup_steps.json`'s `report` rows (`SetupStepsTest`). */
     val setup: kotlinx.serialization.json.JsonObject? = null,
+    /** Design 161 D25: today's screen time so far ([com.kidslauncher.mdm.timerules.ScreenTimeToday], minutes rounded
+     * down); left out without usage access or before `history_from`. A heartbeat field (`HEARTBEAT_FIELDS`). */
+    val screenToday: ScreenDay? = null,
 )
 
 /**

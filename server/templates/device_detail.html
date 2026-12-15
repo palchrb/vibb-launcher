@@ -430,6 +430,63 @@
         {% endif %}
     </section>
 
+    {#- Design 161 §7.1: Skjermtid - the week's average and its bars, stacked by the week's three largest groups and
+        Annet, then Grupper and Mest brukt; ‹ › and the bars are plain GET links (static/screen-week.js swaps them in
+        place). Usage access off: the setup step's own line. Nothing sent yet: one grey line. -#}
+    {% if let Some(card) = screen_week %}
+    <section id="screen-week" aria-labelledby="screen-week-title">
+        <h2 class="group-header" id="screen-week-title">{{ self.t("device.screen_week.title") }}</h2>
+        {% for line in setup_warnings.at("screen-week") %}{% include "partials/setup_warning.html" %}{% endfor %}
+        <div class="group st-card" data-screen-week>
+            {% if card.empty %}
+            <div class="row" data-row="screen-week-empty"><span class="row-label st-quiet">{{ self.t("device.screen_week.empty") }}</span></div>
+            {% else %}
+            <div class="st-week">
+                {% if let Some(href) = card.prev_href %}<a class="st-nav" href="{{ href }}" aria-label="{{ self.t("device.screen_week.prev") }}" data-st-link>&lsaquo;</a>{% else %}<span class="st-nav" aria-hidden="true"></span>{% endif %}
+                <span class="st-week-label" data-st-week>{{ card.week_label }}</span>
+                {% if let Some(href) = card.next_href %}<a class="st-nav" href="{{ href }}" aria-label="{{ self.t("device.screen_week.next") }}" data-st-link>&rsaquo;</a>{% else %}<span class="st-nav" aria-hidden="true"></span>{% endif %}
+            </div>
+            <div class="st-numbers">
+                <p class="st-big"><span class="st-big-value">{{ card.big }}</span>{% if !card.big_sub.is_empty() %} <span class="st-big-sub">{{ card.big_sub }}</span>{% endif %}</p>
+                {% if let Some(line) = card.line %}<p class="st-line" data-st-line>{{ line }}</p>{% endif %}
+            </div>
+            <div class="st-bars"{% if let Some(avg) = card.avg_pct %} style="--st-avg: {{ avg }}"{% endif %}>
+                {% if card.avg_pct.is_some() %}<span class="st-avg" aria-hidden="true"></span>{% endif %}
+                {% for bar in card.bars %}
+                {% if let Some(href) = bar.href %}<a class="st-bar{% if bar.selected %} st-selected{% endif %}{% if bar.dimmed %} st-dimmed{% endif %}" href="{{ href }}" aria-label="{{ bar.aria }}" data-st-link>{% else %}<span class="st-bar{% if bar.dimmed %} st-dimmed{% endif %}" aria-label="{{ bar.aria }}" role="img">{% endif %}
+                    <span class="st-stack">{% if bar.missing %}<span class="st-missing" aria-hidden="true">&ndash;</span>{% endif %}{% for seg in bar.segments %}<span class="st-seg {{ seg.tone }}" style="height: {{ seg.pct }}%"></span>{% endfor %}</span>
+                    <span class="st-letter" aria-hidden="true">{{ bar.letter }}</span>
+                {% if bar.href.is_some() %}</a>{% else %}</span>{% endif %}
+                {% endfor %}
+            </div>
+            {% if !card.legend.is_empty() %}
+            <p class="st-legend">{% for (name, tone) in card.legend %}<span class="st-key"><span class="st-dot {{ tone }}" aria-hidden="true"></span>{{ name }}</span>{% endfor %}</p>
+            {% endif %}
+            {% endif %}
+        </div>
+        {% if !card.groups.is_empty() %}
+        <h3 class="group-header">{{ self.t("device.screen_week.groups") }}</h3>
+        <div class="group" data-st-groups>
+            {% for row in card.groups %}
+            <div class="row"><span class="row-label">{{ row.name }}</span><span class="row-value">{{ row.time }}</span></div>
+            {% endfor %}
+        </div>
+        {% endif %}
+        {% if !card.apps.is_empty() %}
+        <h3 class="group-header">{{ self.t("device.screen_week.top_apps") }}</h3>
+        <div class="group" data-st-apps>
+            {% for row in card.apps %}
+            <div class="row">{% if let Some(src) = row.logo %}<span class="app-tile app-tile-small st-app" aria-hidden="true">{{ row.letter }}<img class="app-tile-logo" src="{{ src }}" alt="" decoding="async"></span>{% else %}<span class="app-tile app-tile-small st-app" aria-hidden="true">{{ row.letter }}</span>{% endif %}<span class="row-label">{{ row.name }}</span><span class="row-value">{{ row.time }}</span></div>
+            {% endfor %}
+        </div>
+        {% endif %}
+        <div class="group-footer"><details class="info">
+            <summary aria-label="{{ self.t("common.more_info") }}"><svg class="info-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="8.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 9v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="10" cy="6.2" r="1.1" fill="currentColor"/></svg></summary>
+            <div class="info-panel"><p>{{ self.t("device.screen_week.info") }}</p></div>
+        </details></div>
+    </section>
+    {% endif %}
+
     {#- Apps the phone keeps hidden even when allowed under Apps (design 24b): each with why and
         when, its package and key behind the row's ⓘ; Allow these apps… names them (M6) and sends
         the keys shown. Shown for its flash too, so the redirect always finds its group. -#}
@@ -646,6 +703,7 @@
     <span hidden data-waits></span>
     {% endif %}
     <script src="/static/quick-sheets.js?v=4" defer data-swap-ready></script>
+    <script src="/static/screen-week.js?v=1" defer data-swap-ready></script>
     </div>
 </main>
 {#- Pull down to refresh (2026-10-25): on the Devices list and a phone's summary only (static/pull-refresh.js), never a page with a map. -#}

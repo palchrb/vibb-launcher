@@ -994,6 +994,7 @@ pub(crate) async fn build_policy(
             lock_weather: policy.lock_weather,
             lock_front_reads: policy.lock_front_reads,
             home_portrait: policy.home_portrait,
+            screen_time_kid: policy.screen_time_kid,
         },
         time_policy,
         location_policy,
@@ -2115,6 +2116,16 @@ async fn status_intake(
     // Design 114 §4.2: the setup readings no other field carries, and the hold's end by the earlier of its clocks.
     let setup_json = report.setup.as_ref().and_then(crate::setup_status::clean);
     let setup_hold_until_ms = crate::setup_status::hold_until(setup_json.as_deref(), arrived_ms);
+    // Design 161 D25: today's screen time so far, through the days' own checks (one that fails is dropped, never the
+    // report).
+    let screen_today_json = match &report.screen_today {
+        Some(value) => crate::screen_time::sanitize_today(
+            value,
+            crate::screen_time::server_today(&state.db).await,
+            &crate::screen_time::group_ids(&state.db, device.id).await,
+        ),
+        None => None,
+    };
     // Design 64 step 2: the phone's zone watch, known keys only.
     let zone_watch_json = report
         .zone_watch
@@ -2154,8 +2165,8 @@ async fn status_intake(
           write_settings_granted, zone_watch_json, tailnet_joined, sms_state_json, data_roaming_json, \
           mobile_data_json, airplane_mode_json, shortcuts_json, captive_portal_json, login_browser_json, \
           notification_channels_json, up_held, setup_json, setup_hold_until_ms, vpn_filter_json, \
-          notification_listeners_json) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+          notification_listeners_json, screen_today_json) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(device.id)
     .bind(&report.lock_reason)
@@ -2225,9 +2236,23 @@ async fn status_intake(
     .bind(setup_hold_until_ms)
     .bind(&vpn_filter_json)
     .bind(&notification_listeners_json)
+    .bind(&screen_today_json)
     .execute(&state.db)
     .await
     .ok();
+    // Design 161 §6: today's screen time lives on the newest row only, so the 48 hours of rows hold one today.
+    if let Err(err) = sqlx::query(
+        "UPDATE device_status SET screen_today_json = NULL WHERE device_id = ? \
+         AND screen_today_json IS NOT NULL \
+         AND id < (SELECT MAX(id) FROM device_status WHERE device_id = ?)",
+    )
+    .bind(device.id)
+    .bind(device.id)
+    .execute(&state.db)
+    .await
+    {
+        tracing::error!(device_id = device.id, %err, "can't clear the older rows' screen time");
+    }
     // Design 69 §4.2: which calendars the phone has (its own sanitizer), never an event.
     crate::calendar::store_report(&state.db, device.id, report.calendar.as_ref()).await;
     // Design 87: which logo each app has on this phone; a package gone from the report loses its row.

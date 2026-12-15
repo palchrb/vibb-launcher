@@ -1011,6 +1011,8 @@ object PinLockRuntime {
             if (intent.action != Intent.ACTION_USER_PRESENT) return
             // Design 105 (code QA L1): Android's keyguard is gone - a rule's clocks leave the list (whatever the face).
             if (LockTaskChrome.ruleClockPins.isNotEmpty()) refreshChrome(context.applicationContext)
+            // Design 161 D21: every unlock reaches the kid's Monday notice (it counts the due days first, off this thread).
+            com.kidslauncher.mdm.timerules.ScreenUseHistory.onUnlock(context.applicationContext)
             if (!AndroidLock.faceOn) return
             val app = context.applicationContext
             // S3-2: Android's keyguard is done only with the screen on - a late broadcast after a screen-off (it

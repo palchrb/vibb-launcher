@@ -43,6 +43,9 @@ async fn launcher_settings(app: &TestApp, token: &str) -> serde_json::Value {
     // Design 157: always sent; Advanced › Startskjerm sets it, never this form.
     assert!(ui["home_portrait"].is_boolean());
     ui.as_object_mut().unwrap().remove("home_portrait");
+    // Design 161: always sent; Device › Time's Ukesrapport sets it, never this form.
+    assert!(ui["screen_time_kid"].is_boolean());
+    ui.as_object_mut().unwrap().remove("screen_time_kid");
     ui.as_object_mut().unwrap().remove("wallpapers");
     ui.as_object_mut().unwrap().remove("app_display");
     ui.as_object_mut().unwrap().remove("lock_wallpaper");

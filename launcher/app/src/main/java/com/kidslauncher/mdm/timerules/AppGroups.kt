@@ -197,6 +197,9 @@ data class FoldOut(
  * while the screen is interactive and the keyguard unlocked (the gate), so a state at `to` that says "not counting"
  * turns to counting at `to` (the live check). The spans count only
  * when [count] (false on a first fold and during the setup hold: the state moves, nothing is added).
+ *
+ * Design 161 D6: the event loop is [foldEvents], shared with [screenUse]; this function's output is unchanged (the
+ * oracle in AppGroupsTest compares it with the loop as it was).
  */
 fun groupScreenMs(
     events: List<UsageEv>,
@@ -207,6 +210,50 @@ fun groupScreenMs(
     count: Boolean,
     skip: Set<String> = emptySet(),
 ): FoldOut {
+    val spans = groups.associate { it.id to mutableListOf<LongRange>() }
+    val state = foldEvents(events, plan, carry, skip, recent = null) { from, end, screenOn, keyguardHidden, on, _ ->
+        if (count && screenOn && keyguardHidden) {
+            for (g in groups) {
+                if (g.apps.none { it in on }) continue
+                addSpan(spans.getValue(g.id), from, end)
+            }
+        }
+    }
+    // The live check (QA H2, M2): the fold runs only while the screen is on and unlocked, so a missed device event
+    // can't stop the count for good.
+    val carryOut = if (live) state.carry.copy(screenOn = true, keyguardHidden = true) else state.carry
+    return FoldOut(
+        spans = if (count) spans.filterValues { it.isNotEmpty() } else emptyMap(),
+        carry = carryOut,
+        appliedKeys = state.applied,
+    )
+}
+
+/** [list]'s last span extended to [end] when it ends at [from], else a new span `[from, end)`. */
+private fun addSpan(list: MutableList<LongRange>, from: Long, end: Long) {
+    val last = list.lastOrNull()
+    if (last != null && last.last + 1 == from) list[list.size - 1] = last.first until end else list += from until end
+}
+
+/** What [foldEvents] ends with: the carry at `to` (before any live check), the events it applied, and the packages
+ * on at `to` in the order they were last resumed or paused, oldest first ([screenUse]'s front, design 161 D2). */
+private class FoldState(val carry: FoldCarry, val applied: List<Pair<Long, String>>, val recent: List<String>)
+
+/**
+ * The fold's event loop (§4.1; design 161 D6 took it out of [groupScreenMs] unchanged): each stretch `[from, end)` of
+ * `[spanFrom, to)` between two events is handed to [sink] with the state it had - the screen, the keyguard, the
+ * packages on and the front one ([recent]'s order: the package most recently resumed among those on and not paused,
+ * else the most recently paused one; `null` with none on). [recent]: the order at the carry's point (`null`: the carry's
+ * own order).
+ */
+private fun foldEvents(
+    events: List<UsageEv>,
+    plan: ReadPlan,
+    carry: FoldCarry,
+    skip: Set<String>,
+    recent: List<String>?,
+    sink: (from: Long, end: Long, screenOn: Boolean, keyguardHidden: Boolean, on: Map<String, OnPackage>, front: () -> String?) -> Unit,
+): FoldState {
     val window = events.filter { it.timeMs >= plan.queryFrom && it.timeMs < plan.to }
     // A first fold rebuilds the state from nothing, so it applies every event it reads.
     val doneKeys = if (plan.first) emptySet() else skip + carry.applied
@@ -237,20 +284,21 @@ fun groupScreenMs(
     var screenOn = start.screenOn
     var keyguardHidden = start.keyguardHidden
     val pending = start.pending.filter { it.pkg in on && on[it.pkg]?.paused == false }.toMutableList()
+    // Design 161 D2: when each package was last resumed or paused (a sequence); the carry's packages before any event.
+    val touched = HashMap<String, Long>()
+    var seq = 0L
+    (recent?.filter { it in on } ?: on.keys.toList()).forEach { touched[it] = seq++ }
+    on.keys.filter { it !in touched }.forEach { touched[it] = seq++ }
+    fun front(): String? = on.values.filter { !it.paused }.maxByOrNull { touched[it.pkg] ?: -1L }?.pkg
+        ?: on.values.filter { it.paused }.maxByOrNull { touched[it.pkg] ?: -1L }?.pkg
 
-    val spans = groups.associate { it.id to mutableListOf<LongRange>() }
     var cursor = plan.spanFrom
     fun countTo(t: Long) {
         val end = minOf(t, plan.to)
-        if (end > cursor && count && screenOn && keyguardHidden) {
-            for (g in groups) {
-                if (g.apps.none { it in on }) continue
-                val list = spans.getValue(g.id)
-                val last = list.lastOrNull()
-                if (last != null && last.last + 1 == cursor) list[list.size - 1] = last.first until end else list += cursor until end
-            }
+        if (end > cursor) {
+            sink(cursor, end, screenOn, keyguardHidden, on, ::front)
+            cursor = end
         }
-        if (end > cursor) cursor = end
     }
     fun allOff() {
         on.clear()
@@ -279,8 +327,14 @@ fun groupScreenMs(
         // (code QA M1): a dying app's activities stop one after another, newest first - no sign of life.
         if (e.kind != UsageKind.STOPPED) pending.removeAll { it.pkg == e.pkg }
         when (e.kind) {
-            UsageKind.RESUMED -> on[e.pkg] = OnPackage(e.pkg, resumedClass = e.cls)
-            UsageKind.PAUSED -> on[e.pkg] = OnPackage(e.pkg, paused = true, pausedClass = e.cls)
+            UsageKind.RESUMED -> {
+                on[e.pkg] = OnPackage(e.pkg, resumedClass = e.cls)
+                touched[e.pkg] = seq++
+            }
+            UsageKind.PAUSED -> {
+                on[e.pkg] = OnPackage(e.pkg, paused = true, pausedClass = e.cls)
+                touched[e.pkg] = seq++
+            }
             UsageKind.STOPPED -> {
                 val state = on[e.pkg]
                 when {
@@ -323,27 +377,62 @@ fun groupScreenMs(
         }
     }
     countTo(plan.to)
-    // The live check (QA H2, M2): the fold runs only while the screen is on and unlocked, so a missed device event
-    // can't stop the count for good.
-    if (live) {
-        screenOn = true
-        keyguardHidden = true
-    }
     // Revision 6: the keys the next read's overlap skips - every event handled (now or before, a backward step's too)
     // in the last LATE_OVERLAP_MS before `to`; past APPLIED_CARRY_MAX the oldest give way to a floor.
     val keep = plan.to - LATE_OVERLAP_MS
-    var recent = (start.applied + window.filter { it.key in doneKeys }.map { it.key } + applied.map { it.second })
+    var recentKeys = (start.applied + window.filter { it.key in doneKeys }.map { it.key } + applied.map { it.second })
         .filter { keyTime(it) >= keep }.distinct().sortedBy { keyTime(it) }
     var newFloor = if (start.appliedFloor >= keep) start.appliedFloor else Long.MIN_VALUE
-    if (recent.size > APPLIED_CARRY_MAX) {
-        newFloor = maxOf(newFloor, keyTime(recent[recent.size - APPLIED_CARRY_MAX]))
-        recent = recent.filter { keyTime(it) > newFloor }
+    if (recentKeys.size > APPLIED_CARRY_MAX) {
+        newFloor = maxOf(newFloor, keyTime(recentKeys[recentKeys.size - APPLIED_CARRY_MAX]))
+        recentKeys = recentKeys.filter { keyTime(it) > newFloor }
     }
-    return FoldOut(
-        spans = if (count) spans.filterValues { it.isNotEmpty() } else emptyMap(),
-        carry = FoldCarry(on.values.toList(), screenOn, keyguardHidden, pending.toList(), recent, newFloor),
-        appliedKeys = applied,
+    return FoldState(
+        carry = FoldCarry(on.values.toList(), screenOn, keyguardHidden, pending.toList(), recentKeys, newFloor),
+        applied = applied,
+        recent = on.keys.sortedBy { touched[it] ?: -1L },
     )
+}
+
+/** Design 161 D3: the key a stretch of one of Vibb's own screens that isn't use carries ([vibbScreenOf] `null`): the
+ * time isn't counted at all, not even in the total. */
+const val VIBB_NOT_COUNTED = "vibb:-"
+
+/**
+ * Design 161: [screenUse]'s result - the total's spans (the screen on and unlocked, D1), each front key's spans (D2),
+ * the carry at `to` and the on packages' order there (the next read's [screenUse] `recent`).
+ */
+data class UseOut(
+    val total: List<LongRange>,
+    val front: Map<String, List<LongRange>>,
+    val carry: FoldCarry,
+    val recent: List<String>,
+)
+
+/**
+ * Design 161 D1, D2, D6, D24: the phone's use in `[plan.spanFrom, plan.to)` from [events] (already re-keyed,
+ * [rekey]) over [carry] and its order [recent]. Time counts while the screen is interactive and the keyguard hidden
+ * ([noKeyguard]: interactive alone, D24) and the front isn't one of Vibb's not-counted screens ([VIBB_NOT_COUNTED]);
+ * each counted stretch goes to the front package, or to none ("no app", the total only). No live check (a replay).
+ * Pure.
+ */
+fun screenUse(
+    events: List<UsageEv>,
+    plan: ReadPlan,
+    carry: FoldCarry,
+    noKeyguard: Boolean,
+    recent: List<String> = emptyList(),
+): UseOut {
+    val total = mutableListOf<LongRange>()
+    val front = HashMap<String, MutableList<LongRange>>()
+    val state = foldEvents(events, plan, carry, emptySet(), recent) { from, end, screenOn, keyguardHidden, _, frontOf ->
+        if (!screenOn || !(keyguardHidden || noKeyguard)) return@foldEvents
+        val pkg = frontOf()
+        if (pkg == VIBB_NOT_COUNTED) return@foldEvents
+        addSpan(total, from, end)
+        if (pkg != null) addSpan(front.getOrPut(pkg) { mutableListOf() }, from, end)
+    }
+    return UseOut(total, front, state.carry, state.recent)
 }
 
 /** The time [UsageEv.key] starts with. */

@@ -17,7 +17,7 @@ enum class StepReadBy { PHONE, SERVER, PARENT }
 /** §2.3: when a step applies. */
 enum class StepWhen {
     ALWAYS, CALLS_MANAGED, CALLS_UNMANAGED, WRITE_SETTINGS_USED, AIRPLANE, AIRPLANE_ROLE, ANDROID_LOCK, MAP_LINKS, LINK_GATE,
-    LOCATION_INTERVAL, GROUPS_OR_FRONT_READS, UPDATE_STORE, KEYBOARD, KEYBOARD_READY,
+    LOCATION_INTERVAL, UPDATE_STORE, KEYBOARD, KEYBOARD_READY,
 }
 
 enum class StepSummary { COUNT, OWN_ROW }
@@ -99,10 +99,10 @@ enum class SetupStep(
     ),
     // Design 139 §5.3: Android's "App usage data" for Vibb One - the app groups count with it, and without it their apps
     // are closed (D6). Design 144 §7.10: the lock screen reads what is in front with it too. Its own page (`package:`),
-    // then the list.
+    // then the list. Design 161 D20: the screen time history counts with it, so it applies on every phone.
     USAGE_ACCESS(
-        "usage_access", StepNeed.REQUIRED, StepReadBy.PHONE, StepWhen.GROUPS_OR_FRONT_READS, StepSummary.COUNT, StepLevel.ACTION,
-        listOf("app_groups", "lock_front"), listOf("android.settings.USAGE_ACCESS_SETTINGS"),
+        "usage_access", StepNeed.REQUIRED, StepReadBy.PHONE, StepWhen.ALWAYS, StepSummary.COUNT, StepLevel.ACTION,
+        listOf("app_groups", "lock_front", "screen_week"), listOf("android.settings.USAGE_ACCESS_SETTINGS"),
         R.string.setup_step_usage_access, R.string.setup_how_usage_access,
     ),
     ASSISTANT(
@@ -319,9 +319,6 @@ fun setupApplies(step: SetupStep, inputs: SetupInputs, readings: Map<String, Boo
     StepWhen.MAP_LINKS -> inputs.mapLinksOn && inputs.mapAppInstalled
     StepWhen.LINK_GATE -> inputs.linkGate
     StepWhen.LOCATION_INTERVAL -> inputs.locationInterval
-    // Design 144 §7.10: the app groups, or the lock screen's reads while Android's lock is in use (no Child PIN, no
-    // glance: no line for it; the reads off are the parent's choice: no line either).
-    StepWhen.GROUPS_OR_FRONT_READS -> inputs.appGroups || (inputs.frontReads && inputs.androidLock)
     StepWhen.UPDATE_STORE -> inputs.updateStore
     StepWhen.KEYBOARD -> inputs.keyboard
     // Design 154 §3.7 (QA M3): the dictionary's dialog waits for a switched-on HeliBoard - as `airplane_role`, it reads

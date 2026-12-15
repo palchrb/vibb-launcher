@@ -34,6 +34,15 @@ class TrustedClockScanTest {
         "timerules/AppGroupUsage.kt" to listOf(
             "val planned = planRead(ledger.foldPoint, System.currentTimeMillis(), SystemClock.elapsedRealtime(), BootClock.bootCount(), checked)",
         ),
+        // Design 161: Android's usage events are stamped by the wall clock, so the history's days, today's fold and
+        // history's start are read on it too (a day is the phone's own local date, D5)
+        "timerules/ScreenUseHistory.kt" to listOf(
+            "val now = System.currentTimeMillis()",
+            "val now = System.currentTimeMillis()",
+            "val now = System.currentTimeMillis()",
+            "val today = LocalDate.now(ZoneId.systemDefault()).let { if (debugMonday) mondayOf(it) else it }",
+            "val today = LocalDate.now(ZoneId.systemDefault()).toString()",
+        ),
         // Android's call log stamps (an emergency call) and the route's own stamps
         "assistant/AirplaneRoute.kt" to listOf(
             "val now = System.currentTimeMillis()",

@@ -25,6 +25,8 @@ pub enum Feature {
     Sms,
     /// `calls_mode == "managed"`: Vibb is the dialer.
     Calls,
+    /// Design 161: `screen_time_kid` - the kid sees screen time, so the Monday notice is posted.
+    ScreenTime,
 }
 
 impl Feature {
@@ -34,6 +36,7 @@ impl Feature {
         match self {
             Feature::Sms => "sms",
             Feature::Calls => "calls",
+            Feature::ScreenTime => "screen_time",
         }
     }
 }
@@ -214,6 +217,17 @@ pub const CHANNELS: &[Channel] = &[
         attention: false,
         effect: None,
     },
+    // Design 161 §4.3: the kid's quiet Monday notice, while the kid sees screen time.
+    Channel {
+        key: "screen_time",
+        id: "launcher:screen_time",
+        nb: "Skjermtid",
+        en: "Screen time",
+        feature: Some(Feature::ScreenTime),
+        orange: false,
+        attention: false,
+        effect: None,
+    },
 ];
 
 /// The channel with `key`.
@@ -269,6 +283,7 @@ fn in_use(policy: &DevicePolicy, feature: Option<Feature>) -> bool {
         None => true,
         Some(Feature::Sms) => policy.sms_mode == "managed",
         Some(Feature::Calls) => policy.calls_mode == "managed",
+        Some(Feature::ScreenTime) => policy.screen_time_kid,
     }
 }
 

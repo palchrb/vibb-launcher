@@ -26,7 +26,7 @@ use sqlx::SqlitePool;
 
 /// What a heartbeat carries and the hash leaves out: the fields that move on an idle phone (the screen time, the
 /// battery, the lock, the location the phone re-sends, the certificate check's `seen.at_ms` of every sync, the mobile
-/// network's state). Every other field changing makes the phone send a full report. Sent in the policy
+/// network's state, today's screen time so far). Every other field changing makes the phone send a full report. Sent in the policy
 /// (`status_heartbeat_fields`); a change here is safe across versions: a launcher with another list sends no heartbeat,
 /// and a heartbeat naming another list ([fields_tag]) is answered with a full-report request.
 pub const HEARTBEAT_FIELDS: &[&str] = &[
@@ -39,6 +39,8 @@ pub const HEARTBEAT_FIELDS: &[&str] = &[
     "server_tls",
     "data_roaming",
     "mobile_data",
+    // Design 161 D25: today's screen time so far moves on every sync, so it never makes a full report.
+    "screen_today",
 ];
 
 /// Every top-level key of `models::StatusReportRequest` (`the_report_keys_are_the_structs` reads the struct): the only
@@ -100,6 +102,7 @@ pub const REPORT_KEYS: &[&str] = &[
     "notification_listeners",
     "unified_push",
     "map_links",
+    "screen_today",
 ];
 
 /// A kept body older than this is never expanded (the phone sends a full report every 6 h anyway); retention deletes it.

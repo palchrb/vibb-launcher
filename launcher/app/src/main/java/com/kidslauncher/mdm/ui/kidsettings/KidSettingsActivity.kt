@@ -74,6 +74,8 @@ import com.kidslauncher.mdm.shortcuts.ShortcutsNotification
 import com.kidslauncher.mdm.shortcuts.ShortcutsRuntime
 import com.kidslauncher.mdm.shortcuts.pickerStart
 import com.kidslauncher.mdm.shortcuts.shortcutCandidates
+import com.kidslauncher.mdm.timerules.ScreenTimeToday
+import com.kidslauncher.mdm.timerules.durationWords
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -138,6 +140,7 @@ class KidSettingsActivity : UIObjectActivity() {
     private var soundValuesJob: Job? = null
     private var pickerOpening = false
     private var shortcutsJob: Job? = null
+    private var screenTimeJob: Job? = null
     /** The look the preview is drawn in ([renderLook]); null before the first draw. */
     private var previewLook: LookMode? = null
 
@@ -279,6 +282,12 @@ class KidSettingsActivity : UIObjectActivity() {
                 ShortcutsPickerActivity.start(this)
             }
         }
+        binding.kidSettingsScreenTimeRow.setOnClickListener {
+            if (!pickerOpening) {
+                pickerOpening = true
+                startActivity(Intent(this, ScreenTimeActivity::class.java))
+            }
+        }
         binding.kidSettingsHiddenRow.setOnClickListener {
             hiddenOpen = !hiddenOpen
             renderHidden()
@@ -384,6 +393,7 @@ class KidSettingsActivity : UIObjectActivity() {
         renderLook()
         renderControls(section)
         renderShortcuts()
+        renderScreenTime()
         binding.kidSettingsLocationLine.visibility = if (model.sharesLocation) View.VISIBLE else View.GONE
         renderHidden()
         loginCard.load()
@@ -476,6 +486,20 @@ class KidSettingsActivity : UIObjectActivity() {
                 read.second.isEmpty() -> getString(R.string.kid_settings_shortcuts_none)
                 else -> read.second.joinToString(", ") { getString(ShortcutsNotification.fullNameRes(it)) }
             }
+        }
+    }
+
+    /** Design 161 §4.2 (D22): the Skjermtid row while the parent's switch is on (gone at once when it goes off), today's
+     * total as its value - read off the main thread, "–" when it can't be read; the newest read wins. */
+    private fun renderScreenTime() {
+        screenTimeJob?.cancel()
+        val on = (cachedPolicy() as? CachedPolicy.Ok)?.policy?.launcherUi?.screenTimeKid == true
+        binding.kidSettingsScreenTimeRow.visibility = if (on) View.VISIBLE else View.GONE
+        if (!on) return
+        val app = applicationContext
+        screenTimeJob = lifecycleScope.launch {
+            val today = withContext(Dispatchers.IO) { runCatching { ScreenTimeToday.refresh(app) }.getOrNull() }
+            binding.kidSettingsScreenTimeValue.text = today?.let { durationWords(this@KidSettingsActivity, it.totalS) } ?: "\u2013"
         }
     }
 

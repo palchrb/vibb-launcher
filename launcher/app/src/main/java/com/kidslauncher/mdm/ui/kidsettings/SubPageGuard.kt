@@ -61,6 +61,7 @@ internal class SubPageGuard(
             page,
             mask = (cached as? CachedPolicy.Ok)?.policy?.quickControlsMask,
             soundWritable = page == SubPage.SOUND_PICKER && KidSounds.canWrite(activity),
+            screenTimeKid = (cached as? CachedPolicy.Ok)?.policy?.launcherUi?.screenTimeKid == true,
         )
         when (gate) {
             SubPageGate.OPEN -> return false

@@ -19,7 +19,11 @@ class PageTokensScanTest {
     private val pageClasses: List<File> by lazy {
         fun dir(path: String) = File(java, path).listFiles { f -> f.extension == "kt" }.orEmpty().toList()
         val files = dir("ui/day") + dir("ui/messages").filterNot { it.name == "PictureActivity.kt" } + dir("ui/quickcontrols") +
-            dir("ui/kidsettings").filter { it.name.startsWith("KidSoundPicker") || it.name.startsWith("ShortcutsPicker") } +
+            dir("ui/kidsettings").filter {
+                it.name.startsWith("KidSoundPicker") || it.name.startsWith("ShortcutsPicker") ||
+                    // Design 161 §4.2: Skjermtid and its bars.
+                    it.name.startsWith("ScreenTime") || it.name.startsWith("WeekBars")
+            } +
             listOf("PhoneBookActivity.kt", "PhoneBookAdapter.kt", "ContactRequestForm.kt", "RecentCallsAdapter.kt", "RecentBadgeSpan.kt")
                 .map { File(java, "calls/$it") } +
             // The search's highlight, on the phone book's and Meldinger's rows (code QA M1).
@@ -173,7 +177,7 @@ class PageTokensScanTest {
         assertEquals(
             setOf(
                 "ui/day/DayListAdapter.kt", "ui/messages/ThreadActivity.kt", "calls/PhoneBookAdapter.kt", "ui/search/KidSearchField.kt",
-                "calls/RecentCallsAdapter.kt",
+                "calls/RecentCallsAdapter.kt", "ui/kidsettings/WeekBarsView.kt",
             ),
             naming.toSet(),
         )

@@ -38,6 +38,7 @@ pub mod quick_actions;
 pub mod rule_pause;
 pub mod rules_now;
 pub mod schedules;
+pub mod screen_time;
 pub mod settings;
 pub mod settings_hub;
 pub mod setup_page;

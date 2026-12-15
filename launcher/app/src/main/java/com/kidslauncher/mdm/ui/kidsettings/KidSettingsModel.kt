@@ -97,7 +97,7 @@ fun bluetoothPageAllowed(section: ControlsSection): Boolean = (section as? Contr
 fun wifiPageAllowed(section: ControlsSection): Boolean = (section as? ControlsSection.Rows)?.wifi == true
 
 /** Kid Settings' four sub-pages (design 111): each is opened only from Kid Settings' own rows, in its task. */
-enum class SubPage { WIFI, BLUETOOTH, SOUND_PICKER, SHORTCUTS }
+enum class SubPage { WIFI, BLUETOOTH, SOUND_PICKER, SHORTCUTS, SCREEN_TIME }
 
 /** What a sub-page does at its gate ([subPageGate]). */
 enum class SubPageGate {
@@ -126,6 +126,7 @@ fun subPageGate(
     page: SubPage,
     mask: Long? = null,
     soundWritable: Boolean = false,
+    screenTimeKid: Boolean = false,
 ): SubPageGate {
     if (lockReason != LockReason.NONE) return SubPageGate.REDIRECT
     val open = when (page) {
@@ -133,6 +134,8 @@ fun subPageGate(
         SubPage.BLUETOOTH -> bluetoothPageAllowed(section)
         SubPage.SOUND_PICKER -> soundPicksState((section as? ControlsSection.Rows)?.sound == true, soundWritable)?.writable == true
         SubPage.SHORTCUTS -> section != ControlsSection.NotOwner && mask != null && mask and QuickControlFeature.SHORTCUTS != 0L
+        // Design 161 §4.2: Skjermtid, while the parent's "Child sees screen time" is on.
+        SubPage.SCREEN_TIME -> screenTimeKid
     }
     return if (open) SubPageGate.OPEN else SubPageGate.FINISH
 }

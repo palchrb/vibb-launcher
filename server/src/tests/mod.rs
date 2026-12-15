@@ -83,6 +83,8 @@ mod rename_phone;
 mod rotation;
 mod rule_pause;
 mod safety_changes;
+mod screen_time;
+mod screen_week;
 pub(crate) mod seeded_family;
 mod server_tls;
 mod settings_log;
@@ -314,6 +316,7 @@ impl TestApp {
                 pushes.clone(),
             )),
             kid_writes: Default::default(),
+            screen_week: Default::default(),
             server_release: Default::default(),
             launcher_check: Default::default(),
             // MET through its own real gate, answered by the canned fetch; a short wait so a slow fetch's test takes

@@ -502,6 +502,9 @@ class KidPaletteTest {
             "kid_page_focus" to "#80F0A884", "kid_page_accent_edge" to "#73F0A884", "kid_page_field_edge" to "@color/kid_sheet_button",
             // The brightness sheet (2026-11-19): the kid sheets' handle, kid Settings' empty slider track.
             "kid_page_handle" to "@color/kid_sheet_handle", "kid_page_track" to "#66FFFFFF",
+            // Design 161 §4.2: the Skjermtid bars' tones - the peach, a blue, the teal, a quiet white.
+            "kid_page_chart_1" to "@color/kid_accent", "kid_page_chart_2" to "#FF7C9CCB", "kid_page_chart_3" to "#FF6FC7C0",
+            "kid_page_chart_other" to "#40FFFFFF",
         )
         assertEquals(today, pageNight)
         assertEquals("#FF8A8A", resolve("kid_emergency_text").uppercase())

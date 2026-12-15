@@ -69,6 +69,11 @@ interface MdmApi {
     @POST("api/devices/status")
     suspend fun sendStatus(@Body report: okhttp3.RequestBody, @Header("Content-Encoding") encoding: String?): Response<ResponseBody>
 
+    /** Design 161 §5: the counted days of screen time, answered per day (`ScreenDaysAnswer`); 400/413 for a whole body
+     * the server can't take (the caller splits it, D12). */
+    @POST("api/devices/screen-time")
+    suspend fun sendScreenTime(@Body body: com.kidslauncher.mdm.server.dto.ScreenDaysBody): Response<com.kidslauncher.mdm.server.dto.ScreenDaysAnswer>
+
     /** One wanted logo, the raw `image/png` (design 87 §4.3) - see [com.kidslauncher.mdm.appdisplay.AppLogos.upload]. */
     @POST("api/devices/app-logos/{hash}")
     suspend fun uploadAppLogo(@Path("hash") hash: String, @Body png: okhttp3.RequestBody): Response<Unit>

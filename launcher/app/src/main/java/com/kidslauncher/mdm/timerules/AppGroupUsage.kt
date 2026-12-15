@@ -159,7 +159,7 @@ object AppGroupUsage {
     }
 
     /** `queryEvents(begin, end)`: the kinds the fold reads, in Android's order (never re-sorted, QA L5). */
-    private fun readEvents(context: Context, from: Long, to: Long): List<UsageEv> {
+    internal fun readEvents(context: Context, from: Long, to: Long): List<UsageEv> {
         val usm = context.getSystemService(UsageStatsManager::class.java) ?: error("no UsageStatsManager")
         val result = usm.queryEvents(from, to) ?: error("no events object")
         val out = ArrayList<UsageEv>()

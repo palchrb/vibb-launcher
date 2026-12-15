@@ -3,6 +3,8 @@ package com.kidslauncher.mdm.server
 import com.kidslauncher.mdm.server.dto.BatteryReport
 import com.kidslauncher.mdm.server.dto.InstalledApp
 import com.kidslauncher.mdm.server.dto.PolicyResponse
+import com.kidslauncher.mdm.server.dto.ScreenApp
+import com.kidslauncher.mdm.server.dto.ScreenDay
 import com.kidslauncher.mdm.server.dto.StatusReportRequest
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
@@ -47,11 +49,14 @@ class StatusReportsTest {
         appVersionCode = 400009,
         battery = BatteryReport(80, charging = false, low = false),
         serverTls = tls,
+        // Design 161 D25: today's screen time, a heartbeat field.
+        screenToday = ScreenDay("2026-12-15", 2520, emptyList(), listOf(ScreenApp("org.example.app", "Example", 2400)), 120),
     )
     private val moved = report.copy(
         lockReason = "TIME_RULE",
         battery = BatteryReport(79, charging = true, low = false),
         serverTls = tls.copy(seen = tls.seen!!.copy(atMs = 1794561800000)),
+        screenToday = ScreenDay("2026-12-15", 3120, emptyList(), listOf(ScreenApp("org.example.app", "Example", 3000)), 120),
     )
 
     @Test
@@ -62,7 +67,8 @@ class StatusReportsTest {
         val json = reportJson(report)
         val hash = reportHash(json)
         assertEquals(contract["full"], fullBody(json, hash))
-        // The heartbeat fields moved, the hash didn't: the contract's heartbeat names the full report.
+        // The heartbeat fields moved - today's screen time among them (design 161 D25) -, the hash didn't: the contract's
+        // heartbeat names the full report.
         val movedJson = reportJson(moved)
         assertEquals(hash, reportHash(movedJson))
         assertEquals(contract["heartbeat"], heartbeatBody(movedJson, hash))

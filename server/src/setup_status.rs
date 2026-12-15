@@ -60,9 +60,6 @@ pub enum When {
     LinkGate,
     /// Location is Regularly (`location_mode` `interval`): design 125's Wi-Fi places learn there.
     LocationInterval,
-    /// Design 144 §7.10: the phone has an app group with a limit on some day (design 139 §5.3), or the lock screen's
-    /// usage reads are on (`launcher_ui.lock_front_reads`) with Android's lock in use.
-    GroupsOrFrontReads,
     /// Design 150 §2.6: Aurora Store (the update store) is installed and allowlisted.
     UpdateStore,
     /// Design 154 §3.7: HeliBoard is installed and allowlisted ([keyboard_input]).
@@ -261,15 +258,16 @@ pub const STEPS: &[Step] = &[
         Some("setup.warn.write_settings")
     ),
     // Design 139 §5.3: Android's "App usage data" for Vibb One - the app groups count with it, and without it their
-    // apps are closed (D6). Design 144 §7.10: the lock screen reads the front with it while its reads are on.
+    // apps are closed (D6). Design 144 §7.10: the lock screen reads the front with it while its reads are on. Design
+    // 161 D20: the screen time history counts with it, so it applies on every phone.
     step!(
         "usage_access",
         Required,
         Phone,
-        GroupsOrFrontReads,
+        Always,
         Count,
         Action,
-        ["app_groups", "lock_front"],
+        ["app_groups", "lock_front", "screen_week"],
         "setup.step.usage_access",
         "setup.how.usage_access",
         Some("setup.warn.usage_access")
@@ -681,6 +679,12 @@ pub const FEATURES: &[Feature] = &[
         page: "apps",
         anchor: "allowed",
     },
+    // Design 161 D26: the summary's Skjermtid card.
+    Feature {
+        key: "screen_week",
+        page: "summary",
+        anchor: "screen-week",
+    },
 ];
 
 /// The need rule's inputs (§2.3), from the policy and, for `map_links`, the installed apps.
@@ -748,9 +752,6 @@ pub fn applies(step: &Step, inputs: &Inputs, readings: &Readings) -> bool {
         When::MapLinks => inputs.map_links_on && inputs.map_app_installed,
         When::LinkGate => inputs.link_gate,
         When::LocationInterval => inputs.location_interval,
-        When::GroupsOrFrontReads => {
-            inputs.app_groups || (inputs.front_reads && inputs.android_lock)
-        }
         When::UpdateStore => inputs.update_store,
         When::Keyboard => inputs.keyboard,
         When::KeyboardReady => {
@@ -1641,7 +1642,6 @@ mod tests {
             When::MapLinks => "map_links",
             When::LinkGate => "link_gate",
             When::LocationInterval => "location_interval",
-            When::GroupsOrFrontReads => "groups_or_front_reads",
             When::UpdateStore => "update_store",
             When::Keyboard => "keyboard",
             When::KeyboardReady => "keyboard_ready",
@@ -1829,7 +1829,8 @@ mod tests {
             lock_front_reads: false,
             ..policy.clone()
         };
-        assert!(!keys(&off, &latest).contains(&"usage_access"));
+        // Design 161 D20: the screen time history counts with it, so it is missing on every phone.
+        assert!(keys(&off, &latest).contains(&"usage_access"));
         let with_groups = DeviceStatus {
             time_state_json: Some(r#"{"usage_access":true}"#.to_string()),
             ..latest.clone()

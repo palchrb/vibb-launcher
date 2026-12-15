@@ -239,6 +239,9 @@ pub struct DevicePolicy {
     /// Advanced › Startskjerm's "Always upright" (design 157, migrations/0192, default on), sent as
     /// `launcher_ui.home_portrait`: Home stays upright, or (off) turns with the phone when the kid's auto-rotate is on.
     pub home_portrait: bool,
+    /// Device › Time's "Child sees screen time" (design 161 §7.2, migrations/0194, default off), sent as
+    /// `launcher_ui.screen_time_kid`: the kid's Skjermtid row, page and Monday notice.
+    pub screen_time_kid: bool,
     /// The zone whose centre stands in for the weather when the phone has no fresh fix (design 75 D5): since design 135
     /// (migrations/0182) a family zone, linked to this phone or not; `None` by default. Never in the policy JSON. The
     /// old `weather_zone_id` (0122) stays in the table, NULL and unread.
@@ -366,6 +369,9 @@ pub struct LauncherUi {
     /// Design 157: Home stays upright (on, the default) or turns with the phone when the kid's auto-rotate is on. Always
     /// sent and never null (a null would fail the launcher's whole decode, D8); a launcher reads a missing key as on.
     pub home_portrait: bool,
+    /// Design 161 D17: the kid's Skjermtid row, page and Monday notice (Device › Time's "Child sees screen time").
+    /// Always sent and never null; off by default (migration 0194); a launcher reads a missing key as off.
+    pub screen_time_kid: bool,
 }
 
 /// One allowed wallpaper in `launcher_ui.wallpapers` - every key always present.
@@ -611,6 +617,10 @@ pub struct DeviceStatus {
     /// `notification_listeners::report`.
     #[sqlx(default)]
     pub notification_listeners_json: Option<String>,
+    /// Design 161 D25 (migration 0194): the report's `screen_today`, checked (`screen_time::sanitize_today`); only on
+    /// the phone's newest row.
+    #[sqlx(default)]
+    pub screen_today_json: Option<String>,
     /// The report's `call_state` (migrations/0022_calls.sql), its known keys (`device_api::CALL_STATE_FIELDS`). Read
     /// by handlers::calls::call_report on its own; design 98's Oppsett card reads the screening roles from it here.
     #[sqlx(default)]
@@ -1810,6 +1820,10 @@ pub struct StatusReportRequest {
     /// reach}`), raw - the integration cleans it (`integrations::map_links::clean`). A full-report field.
     #[serde(default)]
     pub map_links: Option<serde_json::Value>,
+    /// Design 161 D25: today so far, a `ScreenDay` (`contracts/core/screen_time.json`'s `today`), raw - checked by
+    /// `screen_time::sanitize_today` into the newest row's `screen_today_json`. A heartbeat field.
+    #[serde(default)]
+    pub screen_today: Option<serde_json::Value>,
     /// Design 76: the launcher's certificate check (`contracts/core/server_tls_report.json`'s `report`), raw - read
     /// within limits by `server_tls::sanitize`, so nothing in it can fail the report.
     #[serde(default)]

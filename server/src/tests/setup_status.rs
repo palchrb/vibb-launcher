@@ -521,8 +521,9 @@ async fn usage_access_warns_at_the_lock_screens_reads_while_on() {
         !page.contains(r#"data-setup-warning="usage_access""#),
         "{page}"
     );
+    // Design 161 D20: the step itself stays on every phone (the screen time history counts with it).
     let page = app.get_page(&setup, &cookie).await.text();
-    assert!(!page.contains(r#"id="step-usage_access""#), "{page}");
+    assert!(page.contains(r#"id="step-usage_access""#), "{page}");
 }
 
 /// Code QA M2: before the first report the summary's Oppsett row has no value - never "Complete" for a phone nothing
