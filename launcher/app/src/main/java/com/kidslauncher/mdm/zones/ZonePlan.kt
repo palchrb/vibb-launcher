@@ -122,7 +122,9 @@ fun fenceSide(fix: QueuedFix, zone: PolicyZone): Boolean? =
  * fix at rest), the registration is this process's ([processStartElapsedMs] .. [nowElapsedMs]: an older one had a gap
  * nothing watched), and no fire or other evidence of a move came after it - none in this process ([fires] 0: the gate's
  * own start stamp is no move) or the last one ([movedAtElapsedMs]) before the registration. The trigger is armed in the
- * same pass as the registration, and every gap in its watch (a refused arm, a disarm) counts as a move.
+ * same pass as the registration, and every gap in its watch (a refused arm, a disarm) counts as a move - so does a
+ * `STILL` kept across our self-update ([restored], [restoredMotion]) until its next fresh fix: the gap before the
+ * registration had no watch, and the first "entering" may be a move made in it.
  */
 fun stillSinceRegistration(
     motion: Motion,
@@ -131,7 +133,8 @@ fun stillSinceRegistration(
     nowElapsedMs: Long,
     fires: Int,
     movedAtElapsedMs: Long,
-): Boolean = motion == Motion.STILL &&
+    restored: Boolean = false,
+): Boolean = motion == Motion.STILL && !restored &&
     registeredAtElapsedMs in processStartElapsedMs..nowElapsedMs &&
     (fires == 0 || movedAtElapsedMs < registeredAtElapsedMs)
 
@@ -445,7 +448,8 @@ fun reportStill(
     stillVouched(motion, nowMs, lastFreshFixMs, capFails, cachedIsVouch, ceilingFromMs)
 
 /**
- * The motion gate's state (design 124 D3), in memory only: a new process starts moved.
+ * The motion gate's state (design 124 D3), in memory; a new process starts moved - or, right after our own self-update,
+ * as the old process left it at the commit ([restoredMotion], the owner's Jelly 2026-12-15).
  * [movedSinceFresh]: the trigger fired (or we don't know) since our last genuinely fresh fix;
  * [movedSinceTry]: since our last heartbeat try; [fires] counts every fire and mark, so an attempt
  * compares it with the count read before its LocationManager call (M1: a fire during the attempt is
@@ -454,7 +458,10 @@ fun reportStill(
  * says the phone was moving ([fixMoving]) - a car the sensor may not hear, so no `STILL` or `QUIET`
  * until a fresh fix at rest; [movedAtElapsedMs]: when (elapsed realtime) the last fire or mark came - design 125 D9
  * uses no scan result from before it; [mismatchSinceFresh]: design 134 D16 - a scan mismatch ended `STILL` and no fire
- * came since the vouch, so the next fresh fix is still design 124 D7's evidence (D18).
+ * came since the vouch, so the next fresh fix is still design 124 D7's evidence (D18); [restored]: kept across our
+ * self-update ([restoredMotion]) - the gap nothing watched: no D7 contradiction and no fence echo until the next fresh
+ * fix or a move; [selfUpdateAtElapsedMs]: the restored flags say `MOVED` until this process's trigger is armed within
+ * [SELF_UPDATE_RESTORE_MAX_MS] of the commit's stamp ([armed]); 0 = not waiting.
  */
 data class MotionFlags(
     val movedSinceFresh: Boolean = true,
@@ -464,10 +471,12 @@ data class MotionFlags(
     val movingAtFresh: Boolean = false,
     val movedAtElapsedMs: Long = 0,
     val mismatchSinceFresh: Boolean = false,
+    val restored: Boolean = false,
+    val selfUpdateAtElapsedMs: Long = 0,
 ) {
     /** A fire, or other evidence of a move (a crossing, a side change, Off, the anchor gone), at [atElapsedMs]. */
     fun moved(atElapsedMs: Long): MotionFlags =
-        copy(movedSinceFresh = true, movedSinceTry = true, fires = fires + 1, movedAtElapsedMs = atElapsedMs, mismatchSinceFresh = false)
+        copy(movedSinceFresh = true, movedSinceTry = true, fires = fires + 1, movedAtElapsedMs = atElapsedMs, mismatchSinceFresh = false, restored = false, selfUpdateAtElapsedMs = 0)
 
     /**
      * Design 134 D16 (revision 3): the cap try's conclusive scan clearly isn't the vouch's place - `STILL` ends as if
@@ -488,7 +497,7 @@ data class MotionFlags(
      */
     fun afterTry(firesAtStart: Int, freshFixMs: Long?, heartbeat: Boolean, nowMs: Long, moving: Boolean = false, withheld: Boolean = false): MotionFlags = when {
         fires != firesAtStart -> this
-        freshFixMs != null -> copy(movedSinceFresh = false, movedSinceTry = false, stillSinceMs = freshFixMs, movingAtFresh = moving, mismatchSinceFresh = false)
+        freshFixMs != null -> copy(movedSinceFresh = false, movedSinceTry = false, stillSinceMs = freshFixMs, movingAtFresh = moving, mismatchSinceFresh = false, restored = false, selfUpdateAtElapsedMs = 0)
         !heartbeat || withheld || !movedSinceTry -> this
         else -> copy(movedSinceTry = false, stillSinceMs = nowMs)
     }
@@ -498,11 +507,71 @@ data class MotionFlags(
      * fix on the move is `MOVED` whatever the trigger said: every due beat fixes. */
     fun motion(sensor: Boolean, anchor: Boolean): Motion = when {
         !sensor -> Motion.NO_SENSOR
-        !anchor || movedSinceTry || movingAtFresh -> Motion.MOVED
+        !anchor || movedSinceTry || movingAtFresh || selfUpdateAtElapsedMs > 0 -> Motion.MOVED
         movedSinceFresh -> Motion.STILL_SINCE_TRY
         else -> Motion.STILL
     }
+
+    /** This process's trigger armed at [nowElapsedMs]: restored flags vouch from here when the arm came within
+     * [SELF_UPDATE_RESTORE_MAX_MS] of the self-update's stamp, else they are a move (a gap nothing watched). */
+    fun armed(nowElapsedMs: Long): MotionFlags = when {
+        selfUpdateAtElapsedMs <= 0 -> this
+        nowElapsedMs - selfUpdateAtElapsedMs in 0..SELF_UPDATE_RESTORE_MAX_MS -> copy(selfUpdateAtElapsedMs = 0)
+        else -> moved(nowElapsedMs)
+    }
+
+    /** The self-update's stamp ([restoredMotion]), with this boot's count and elapsed realtime at the commit. */
+    fun kept(bootCount: Int, elapsedMs: Long): KeptMotion =
+        KeptMotion(movedSinceFresh, movedSinceTry, stillSinceMs, movingAtFresh, bootCount, elapsedMs)
 }
+
+/** Our own self-update's restart (the Jelly's took about 10 s): the new process keeps the old one's flags only when
+ * it reads the stamp and arms its trigger within this of the commit (elapsed realtime, the same boot). */
+const val SELF_UPDATE_RESTORE_MAX_MS = 3 * 60_000L
+
+/**
+ * The heartbeat's flags as the launcher left them right before committing its own update (CE prefs `zone_watch`
+ * `motion_flags_v1`, written with `commit`, removed by the next change, a failed commit or the new process's read), with
+ * the boot ([bootCount], `Settings.Global.BOOT_COUNT`) and elapsed realtime ([elapsedMs]) of the stamp. Not kept: the
+ * fire count (each process compares its own), [MotionFlags.movedAtElapsedMs] (a new process starts it at its start: no
+ * scan from before the gap vouches, design 125 D9) and [MotionFlags.mismatchSinceFresh] (D18 would make the next fresh
+ * fix D7 evidence across a gap nothing watched).
+ */
+@Serializable
+data class KeptMotion(
+    val movedSinceFresh: Boolean,
+    val movedSinceTry: Boolean,
+    val stillSinceMs: Long,
+    val movingAtFresh: Boolean,
+    val bootCount: Int,
+    val elapsedMs: Long,
+)
+
+/**
+ * A new process's flags (the owner's Jelly, 2026-12-15: lying still from 22:06, the self-update at 11:01 started moved,
+ * and its first beat reported a ±158 m router fix as fresh over the ±18 m vouch): the self-update's stamp ([kept]) when
+ * it is this boot's ([nowBoot] known and the stamp's) and at most [SELF_UPDATE_RESTORE_MAX_MS] old by elapsed realtime -
+ * [MotionFlags.restored], `MOVED` until the trigger is armed ([MotionFlags.armed]); else moved at [nowElapsedMs], as
+ * before (a crash, the low-memory killer, a reboot: a gap nothing watched).
+ */
+fun restoredMotion(kept: KeptMotion?, nowBoot: Int, nowElapsedMs: Long): MotionFlags {
+    val fresh = MotionFlags(movedAtElapsedMs = nowElapsedMs)
+    if (kept == null || nowBoot < 0 || kept.bootCount != nowBoot || kept.elapsedMs <= 0) return fresh
+    if (nowElapsedMs - kept.elapsedMs !in 0..SELF_UPDATE_RESTORE_MAX_MS) return fresh
+    return fresh.copy(
+        movedSinceFresh = kept.movedSinceFresh,
+        movedSinceTry = kept.movedSinceTry,
+        stillSinceMs = kept.stillSinceMs,
+        movingAtFresh = kept.movingAtFresh,
+        restored = true,
+        selfUpdateAtElapsedMs = kept.elapsedMs,
+    )
+}
+
+/** The flags when the gate first loads at [nowElapsedMs]: [current] stands once anything moved it in this process (a
+ * fire or mark before the load is a move); else [restoredMotion]. */
+fun loadedMotion(current: MotionFlags, kept: KeptMotion?, nowBoot: Int, nowElapsedMs: Long): MotionFlags =
+    if (current.fires != 0) current else restoredMotion(kept, nowBoot, nowElapsedMs)
 
 /** A fire is the start of the still time only when the trigger was armed again this soon after it (the zones' series
  * re-arms at once); a later arm leaves a gap nothing watched, and the still time starts at that arm ([StillOrigin]). */
@@ -643,12 +712,20 @@ fun fixMoving(speedMps: Float?, fix: QueuedFix, previousFresh: QueuedFix?, windo
  * it compares after, [MotionFlags.stillSinceMs] for the back-off and [MotionFlags.movedAtElapsedMs] for design 125's
  * scan rule; [mismatched]: design 134 D18 - `STILL_SINCE_TRY` only because a scan mismatch ended `STILL`, no fire since
  * the vouch: design 124 D7 checks a fresh fix as if `STILL`. */
-data class MotionSnapshot(val motion: Motion, val fires: Int, val stillSinceMs: Long, val movedAtElapsedMs: Long = 0, val mismatched: Boolean = false)
+data class MotionSnapshot(
+    val motion: Motion,
+    val fires: Int,
+    val stillSinceMs: Long,
+    val movedAtElapsedMs: Long = 0,
+    val mismatched: Boolean = false,
+    val restored: Boolean = false,
+)
 
 /** Design 134 D18: a fresh fix taken now is design 124 D7's evidence - the gate said `STILL`, or `STILL_SINCE_TRY` only
- * because a scan mismatch ended it with no fire since the vouch ([MotionFlags.mismatchSinceFresh]). */
-fun d7Applies(motion: Motion, mismatchSinceFresh: Boolean): Boolean =
-    motion == Motion.STILL || (motion == Motion.STILL_SINCE_TRY && mismatchSinceFresh)
+ * because a scan mismatch ended it with no fire since the vouch ([MotionFlags.mismatchSinceFresh]); never while the
+ * flags are [MotionFlags.restored] - nothing watched the gap, so a fix elsewhere proves no lie. */
+fun d7Applies(motion: Motion, mismatchSinceFresh: Boolean, restored: Boolean = false): Boolean =
+    !restored && (motion == Motion.STILL || (motion == Motion.STILL_SINCE_TRY && mismatchSinceFresh))
 
 /** A sensor caught lying is distrusted this long, and two contradictions count within it (D7). */
 const val MOTION_DISTRUST_MS = 7 * 24 * 60 * 60_000L

@@ -241,7 +241,7 @@ class StillPlanTest {
         assertTrue(sync.contains("val mismatch = places.mismatch?.takeIf { capTry && fresh == null }"))
         assertTrue(Regex("""if \(mismatch != null\) \{\s+MotionGate\.scanMismatch\(context, motionNow\.fires, now\)\s+ZoneWatch\.stampStillCapFails\(context, 0\)\s+Log\.i\(ZONE_LOG_TAG, "Location heartbeat: STILL ended by a scan mismatch clause=\$\{mismatch\.wire\}"\)""").containsMatchIn(sync))
         assertTrue(sync.contains("capResend = mismatch == null &&"))
-        assertTrue(sync.contains("val vouched = lastFreshQueued?.takeIf { d7Applies(motion, motionNow?.mismatched == true) && it.provider in VOUCHING_PROVIDERS }"))
+        assertTrue(sync.contains("val vouched = lastFreshQueued?.takeIf { d7Applies(motion, motionNow?.mismatched == true, motionNow?.restored == true) && it.provider in VOUCHING_PROVIDERS }"))
         assertFalse(sync.contains("mismatch") && Regex("""mismatch[\s\S]{0,80}noteContradiction""").containsMatchIn(sync))
         assertTrue(sync.contains("if (fresh != null) WifiPlaces.afterFreshFix(context, places, fresh.toQueued(LocateCommands.providerOf(fresh)), moving)"))
         // D14: the drops - GLA on, the rule off, distrust, something not fresh reported; P4: the clears with the table.

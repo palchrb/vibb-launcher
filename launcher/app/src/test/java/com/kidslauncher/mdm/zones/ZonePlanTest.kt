@@ -1061,7 +1061,7 @@ class ZonePlanTest {
         // and only when no fire came during the attempt (QA L1).
         assertTrue(sync.contains("val lastFreshQueued = if (motionNow != null && action.fresh) LocateCommands.cachedQueued()?.takeIf { it.timeMs == lastFreshFix } else null"))
         // Design 125 D15: only a satellite fix vouches, and a learned fix never contradicts; design 134 D18: after a mismatch too.
-        assertTrue(sync.contains("val vouched = lastFreshQueued?.takeIf { d7Applies(motion, motionNow?.mismatched == true) && it.provider in VOUCHING_PROVIDERS }"))
+        assertTrue(sync.contains("val vouched = lastFreshQueued?.takeIf { d7Applies(motion, motionNow?.mismatched == true, motionNow?.restored == true) && it.provider in VOUCHING_PROVIDERS }"))
         assertTrue(sync.contains("if (held && fresh != null && satellite && motionContradiction(vouched, fresh.toQueued())) ZoneWatch.noteContradiction(context)"))
         assertTrue(sync.contains("private val VOUCHING_PROVIDERS = setOf(\"gps\", \"fused\")"))
         assertTrue(watch.contains("motionSensor = MotionGate.hasSensor(app) && motionTrusted(app),"))
@@ -1075,7 +1075,7 @@ class ZonePlanTest {
         assertTrue(Regex("""fun clearCachedFix\(context: Context\) \{\s+com\.kidslauncher\.mdm\.zones\.MotionGate\.markMoved\(\)""").containsMatchIn(source("server/LocateCommands.kt")))
         // A refused registration marks moved: nothing watches, nothing may vouch.
         // Since when it is still: the arm and the refusal move the origin too.
-        assertTrue(Regex("""if \(armed\) \{[\s\S]{0,300}\} else \{[\s\S]{0,80}flags = flags\.moved\(SystemClock\.elapsedRealtime\(\)\)\s+moveOrigin\(context\.applicationContext\) \{ it\.unwatched\(\) \}\s+Log\.w\(LOG_TAG, "Motion trigger refused"\)""").containsMatchIn(sensorsSource))
+        assertTrue(Regex("""if \(armed\) \{[\s\S]{0,500}\} else \{[\s\S]{0,80}flags = flags\.moved\(SystemClock\.elapsedRealtime\(\)\)\s+moveOrigin\(context\.applicationContext\) \{ it\.unwatched\(\) \}\s+unstamp\(context\)\s+Log\.w\(LOG_TAG, "Motion trigger refused"\)""").containsMatchIn(sensorsSource))
         // D9: balanced first only with the network provider on (and fused there), GPS when it isn't good enough.
         val balancedFirst = Regex("""private suspend fun balancedFirst\([\s\S]*?\n    }""").find(source("server/LocateCommands.kt"))!!.value
         assertTrue(balancedFirst.contains("val balanced = if (balancedOn) requestBalancedFix(context, lm)?.takeIf { ZoneWatch.accept(context, it) } else null"))
@@ -1158,7 +1158,7 @@ class ZonePlanTest {
         // G9: a passive mock fix is counted.
         assertTrue(sensors.contains("FixVerdict.MOCK -> ZoneWatch.countMock(context, location)"))
         // Q-6: the trigger's fire and the arm share one monitor.
-        assertTrue(Regex("""fun afterTry\(context: Context, firesAtStart: Int, freshFixMs: Long\?, heartbeat: Boolean, nowMs: Long, moving: Boolean, withheld: Boolean = false\): Boolean \{\s+val held = synchronized\(this\) \{\s+flags = flags\.afterTry\(firesAtStart, freshFixMs, heartbeat, nowMs, moving, withheld\)\s+flags\.fires == firesAtStart""").containsMatchIn(sensors))
+        assertTrue(Regex("""fun afterTry\(context: Context, firesAtStart: Int, freshFixMs: Long\?, heartbeat: Boolean, nowMs: Long, moving: Boolean, withheld: Boolean = false\): Boolean \{\s+val held = synchronized\(this\) \{\s+origin\(context\.applicationContext\)\s+val before = flags\s+flags = flags\.afterTry\(firesAtStart, freshFixMs, heartbeat, nowMs, moving, withheld\)\s+if \(flags != before\) unstamp\(context\)\s+flags\.fires == firesAtStart""").containsMatchIn(sensors))
         assertTrue(Regex("""synchronized\(this\) \{\s+flags = flags\.moved\(SystemClock\.elapsedRealtime\(\)\)\s+listener = null""").containsMatchIn(sensors))
         // The mock rule on our own fixes too, fresh and last-known.
         val locate = source("server/LocateCommands.kt")
@@ -1246,7 +1246,7 @@ class ZonePlanTest {
         val watch = File("src/main/java/com/kidslauncher/mdm/zones/ZoneWatch.kt").readText()
         assertTrue(watch.contains("if (locationOff) clearMirror(context) else feedMirror(context, sent, location)"))
         assertTrue(watch.contains("p.edit().remove(KEY_QUEUE).remove(KEY_MIRROR).commit()"))
-        assertTrue(watch.contains(".remove(KEY_STILL_ORIGIN).remove(KEY_MIRROR)"))
+        assertTrue(watch.contains(".remove(KEY_STILL_ORIGIN).remove(KEY_MOTION_FLAGS).remove(KEY_MIRROR)"))
         assertTrue(locate.contains("ZoneWatch.clearMirror(context)"))
         assertTrue(locate.contains(".filter { !(networkOff && WifiPlaces.ownLastKnown(it.elapsedRealtimeNanos / 1_000_000)) }"))
     }
