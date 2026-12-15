@@ -1,16 +1,21 @@
 # Design 161: Screen time history and the Monday report
 
-Status: design note, **revision 2**, 2026-12-15, branch `design-161` (from `main` f8db20f32). Not built.
-Revision 1: ca84096a1. Revision 2 takes the design QA of rev 1 (0H 7M 12L, test gaps and nits, all taken; §15) and
-records Q1 and Q2 of rev 1 as settled by the approved mockups (D22, D23).
+Status: design note, **revision 3**, 2026-12-15, branch `design-161c` (from `main` 2efa14ee9). Not built. The owner's
+questions are answered (§13): **ready to build**.
+Revision 1: ca84096a1. Revision 2 (f51707f84) takes the design QA of rev 1 (0H 7M 12L, test gaps and nits, all taken;
+§15) and records Q1 and Q2 of rev 1 as settled by the approved mockups (D22, D23). Revision 3 folds in the owner's
+answers to Q3-Q6 (2026-12-15): the parent's Monday push is one Notify Me About switch per account, not a per-phone
+switch (D18); usage access is required on every phone (D20); "Ukesrapport" is Device › Tid's last group (§7.2); a call
+held to the ear counts (D1).
 PLAN's inbox item "Screen time history and a Monday report", asked 2026-12-15 (the owner: "Teller vi skjermtid per dag
 og lagrer det btw? ... med alternativet om å gi en ukentlig update hver mandag til både barn og forelder ... akkurat som
 iphone gjør"), answered and its mockups approved the same day ("Ser bra ut!"): per group **and** top apps ("begge deler
 er bra"); **all** screen-on time counts ("det handler jo om hvor mye telefonen blir brukt"); days kept 12 weeks; the
-parent's Monday push its own per-phone switch "Varsel til deg" (on); one per-phone switch "Barnet ser skjermtiden"
-(off) gives the kid a Skjermtid page under Kid Settings and a plain Monday notification. The mockups (five screens: the
-PWA card, the "Ukesrapport" group, the parent's push, the kid's notification, the kid's page) are described here in
-words and copy tables.
+parent's Monday push on by default (the mockup's per-phone switch moved to Notify Me About by Q3's answer); one
+per-phone switch "Barnet ser skjermtiden" (off) gives the kid a Skjermtid page under Kid Settings and a plain Monday
+notification. The mockups (five screens: the PWA card, the "Ukesrapport" group, the parent's push, the kid's
+notification, the kid's page) are described here in words and copy tables; the "Ukesrapport" mockup's parent switch is
+superseded by D18.
 
 Marks: **[code]** this repo at f8db20f32; **[docs]** developer.android.com as we know it, not re-read for this note;
 **[aosp]** AOSP from memory, not re-read; **[assumed]** not checked. Each [aosp]/[assumed] that matters is an emulator
@@ -20,8 +25,8 @@ row in §12.
 
 Buildable on what is there. The launcher already reads Android's usage events for the app groups (design 139's fold,
 `timerules/AppGroups.kt`, gated on 14 and 16), holds usage access as a setup step, and reports a status every sync;
-the server already has per-phone tables, a parent event with Web Push per parent (and a per-parent, per-phone switch
-for zones, 0182's `zone_alerts`), and a retention pass. New:
+the server already has per-phone tables, a parent event with Web Push per parent (gated by each parent's Notify Me
+About switches, `notification_prefs`), and a retention pass. New:
 
 1. **The count** (launcher): each local day's **unlocked screen-on time** - total, per app, per app group - from
    Android's usage events, with the fold's state machine generalised to say which app is in front. A finished day is
@@ -30,15 +35,15 @@ for zones, 0182's `zone_alerts`), and a retention pass. New:
 2. **The wire**: `POST /api/devices/screen-time` with the finished days (answered per day, retried until acked),
    today's running value as a heartbeat field (`screen_today`), the policy's `launcher_ui.screen_time_kid`; contract
    `core/screen_time.json`.
-3. **The server**: migration 0194 (`screen_time_days`, 12 weeks; the kid switch; the parent's per-phone push switch),
-   the Skjermtid card on the phone's summary, the "Ukesrapport" group on Device › Time, and the Monday report (raised
-   when Sunday's row is in or at 12:00 Monday in Phone Setup's zone, pushed no earlier than 08:00, to each parent whose
-   switch is on).
+3. **The server**: migration 0194 (`screen_time_days`, 12 weeks; the kid switch; Notify Me About's
+   `push_screen_week`), the Skjermtid card on the phone's summary, the "Ukesrapport" group on Device › Time (the kid's
+   switch), and the Monday report (raised when Sunday's row is in or at 12:00 Monday in Phone Setup's zone, pushed no
+   earlier than 08:00, to each parent whose `push_screen_week` is on).
 4. **The kid** (only while "Barnet ser skjermtiden" is on): a Skjermtid row and page in Kid Settings (the card's twin
    in the kid's look, from the phone's own days) and a quiet Monday notification at the first unlock outside a rule.
 
 Size: server **M**, launcher **M**, contracts S. One migration. Emulator rows on 14 and 16, two of them across a
-midnight (an overnight gate). Pending the owner: Q3-Q6 (§13).
+midnight (an overnight gate). Nothing pending the owner (§13).
 
 ## 1. What the code says
 
@@ -66,11 +71,16 @@ midnight (an overnight gate). Pending the owner: Q3-Q6 (§13).
   `StatusReports.HEARTBEAT_FIELDS`) are the fields a heartbeat carries and the report's hash leaves out (`time_state`
   among them); any other key that changes turns the sync into a full report. `REPORT_KEYS` lists every top-level key a
   kept body may hold.
-- **Parent events [code].** `parent_events::raise` dedups on `(device_id, kind, dedup_key)`; a kind's push is gated by
-  `Kind::switch()` (a `notification_prefs` column per parent, or `None` = always) and, for zones, by the per-parent,
-  per-phone `zone_alerts` rows (0182, no row = on), filtered in `push::queue_as` (`ZONE_ALERTS_ON`). A raise can hold
-  its push (`Push::Held(at)`) or skip it (`Push::No`); `logins::night_push` holds a night raise to the morning. Each
-  kind has a push `ttl()`. A parent's removal is soft (`admin_users.removed_at`); `queue_as` skips removed parents.
+- **Parent events [code].** `parent_events::raise` dedups on `(device_id, kind, dedup_key)`. A kind's push is gated by
+  `Kind::switch()` (`parent_events.rs:273`): its `notification_prefs` column and English label, or `None` = always.
+  `push::queue_as` turns the column into `COALESCE(p.<column>, <default>) = 1` (`Kind::switch_default`: on, but App
+  updates). `Kind::switches()` lists Notify Me About's switches once each in `Kind::ALL`'s order; the page reads and
+  writes exactly those columns (`handlers/notifications.rs`: `read_switches`, `save_settings`), and `switch_key` maps
+  each column to its `settings.notifications.switch.*` key (`every_switch_is_worded`). Each such column was added
+  `INTEGER NOT NULL DEFAULT 1` (`0091_safe_zones.sql:34`, `0145_abroad.sql:18`). Zones alone add a per-phone filter
+  (`zone_alerts`, `ZONE_ALERTS_ON`). A raise can hold its push (`Push::Held(at)`) or skip it (`Push::No`);
+  `logins::night_push` holds a night raise to the morning. Each kind has a push `ttl()`. A parent's removal is soft
+  (`admin_users.removed_at`); `queue_as` skips removed parents.
 - **Setup warnings [code].** A step's `features` (`setup_steps.json`) name the pages and anchors where its missing
   state shows as the step's orange line (`setup.warn.<step>`, `setup_status::warnings`, `setup_status.rs:1505`).
 - **The summary [code].** `device_detail.html`: header, Attention, ..., `#quick` (Quick Actions), `#blocked-apps`,
@@ -89,7 +99,7 @@ midnight (an overnight gate). Pending the owner: Q3-Q6 (§13).
   interactive and the keyguard is hidden (D24 for a phone without one) - Android's own two signals, the fold's
   `screenOn && keyguardHidden` - and Vibb's front screen isn't a lock or the parent's (D3). Everything else is a
   consequence (§3). It is not the daily limit's count: exempt apps, the phone book, the in-call screen and Kid
-  Settings count here. The card's (i) says so.
+  Settings count here. The card's (i) says so. A call held to the ear counts too (the owner, Q6: §3, E7).
 - **D2 - Attribution: one app at a time, the one in front.** Each counted instant goes to the package most recently
   RESUMED among those on and not paused (else the most recent on-paused one); with none on, to "no app" (in Annet). So
   the apps' times plus "no app" add up to the total exactly, and a group's time is the sum of its apps'. In split screen
@@ -171,12 +181,15 @@ midnight (an overnight gate). Pending the owner: Q3-Q6 (§13).
   Monday) shows today's total as the big number with "i dag" under it, no Totalt or change. Both sides compute it by
   the contract's vectors.
 - **D17 - The kid's switch is a policy key; the parent's push is the server's.** `launcher_ui.screen_time_kid` (bool,
-  always sent, default false) turns the kid's row, page and notification on and off live. "Varsel til deg" never
-  reaches the phone.
-- **D18 - "Varsel til deg" is each parent's, per phone** (Q3), the `zone_alerts` way: a row `(admin_id, device_id,
-  push)`, no row = on, filtered in `push::queue_as` beside `ZONE_ALERTS_ON`. The event is raised once per phone and
-  week (inbox, Activity) whatever the switches say, as every kind; the switch gates the push. Notify Me About gets no
-  row for it: the switch lives with the phone.
+  always sent, default false) turns the kid's row, page and notification on and off live. The parent's push switch
+  (D18) never reaches the phone.
+- **D18 - The parent's push is one Notify Me About switch, per account** (the owner, Q3): a `notification_prefs`
+  column `push_screen_week INTEGER NOT NULL DEFAULT 1`, the existing pattern exactly - `Kind::ScreenWeek.switch()` ->
+  `Some(("push_screen_week", "Screen time each Monday"))`, so `Kind::switches()` puts it on Notify Me About in
+  `Kind::ALL`'s order, `read_switches`/`save_settings` carry it, `switch_key` maps it to
+  `settings.notifications.switch.screen_week`, and `push::queue_as` gates it with the ordinary `COALESCE` condition.
+  It applies to every phone, for that parent; no per-phone filter, no route of its own. The event is raised once per
+  phone and week (inbox, Activity) whatever the switches say, as every kind; the switch gates only the push.
 - **D19 - The Monday report waits for Sunday, with a cut-off and a quiet window.** The job raises `screen_week` for
   last week as soon as **Sunday's row is in**, or at **12:00 Monday** (Phone Setup's zone) without it, whichever comes
   first - so the parent's numbers are the kid's (same days, same vectors) unless the phone was off or out of touch past
@@ -184,8 +197,10 @@ midnight (an overnight gate). Pending the owner: Q3-Q6 (§13).
   23:00 Monday, none after 23:00. A week the server didn't raise on its Monday (the server down) is raised at the next
   tick within the following six days, **inbox only** (`Push::No`): a late report is never pushed. Fewer than 3
   counted days: no event. Idempotent by the event's dedup key, the week's Monday. §8 has the table.
-- **D20 - Usage access on every phone (pending Q4).** The setup step's `when` becomes `"always"`: without the access
-  there is no history. Its full cost is Q4's.
+- **D20 - Usage access on every phone** (the owner, Q4). The setup step's `when` becomes `"always"`: without the access
+  there is no history. It stays a manual toggle on the phone during a pause (a device owner can't grant it,
+  `UsageAccess.kt:13-15`), a required step counted in Attention on every phone where it isn't done, and there is no
+  switch to turn the history off.
 - **D21 - The kid's notice: Monday, the first unlock outside a rule, Sunday counted first.** Not an alarm: at the first
   `USER_PRESENT` on Monday (phone time) the phone first counts its due days locally (D4, no network; the send waits
   for the next sync), then posts when no time rule locks the phone, the switch is on, last week has at least 3 counted
@@ -208,9 +223,8 @@ midnight (an overnight gate). Pending the owner: Q3-Q6 (§13).
   rides every heartbeat and the hash leaves it out: today's minutes never turn a sync into a full report.
 - **D26 - The card's access line is the setup step's own warning.** The `usage_access` step's `features` gain
   `screen_week` (page `summary`, anchor `screen-week`), and the card shows `setup.warn.usage_access` there through
-  `setup_status::warnings` - no new key, the same words and link as everywhere else. When the step doesn't apply to a
-  phone (only under Q4's alternative: the parent turned the lock-screen reads off and has no groups) there is no
-  orange: the card shows its quiet empty state.
+  `setup_status::warnings` - no new key, the same words and link as everywhere else. The step applies to every phone
+  (D20), so a card without access always says why.
 - **D27 - Today's bar.** From `screen_today` for its own date when that date has no row; a row for the date wins (the
   finished count is the truth). Today's bar is drawn but is not a counted day (D16).
 
@@ -222,7 +236,7 @@ midnight (an overnight gate). Pending the owner: Q3-Q6 (§13).
 | Home, the app list, Kid Settings | yes, `vibb:home` | D3 |
 | Meldinger, Telefonbok, Kalender | yes, each its own key | D3 |
 | A call, phone unlocked, screen lit | yes, `vibb:phone` or the dialer | use |
-| A call held to the ear (proximity darkens the screen) | yes, by default (Q6) | Android stays interactive under the proximity screen-off [aosp]; E7 |
+| A call held to the ear (proximity darkens the screen) | yes (Q6) | Android stays interactive under the proximity screen-off [aosp]; E7 |
 | A call taken at the lock screen without unlocking | no | the keyguard still shows under the call [aosp]; E7 |
 | A VoIP call (Element X) unlocked | yes, that app | as any app |
 | Android's lock screen lit, the glance page | no | keyguard shown |
@@ -329,7 +343,7 @@ midnight (an overnight gate). Pending the owner: Q3-Q6 (§13).
     `folds` (an entry each that is folded into `other_s`), `weeks` (D16's vectors: days -> `avg_s`, `total_s`,
     `counted`, `change_pct` or null, `today_only`).
   - `core/status_heartbeat.json`: `screen_today` in `heartbeat_fields` and the examples; its README row gains 161.
-  - `core/setup_steps.json`: the `usage_access` row's `when: "always"` (D20, pending Q4) and `features` + `screen_week`;
+  - `core/setup_steps.json`: the `usage_access` row's `when: "always"` (D20) and `features` + `screen_week`;
     the top-level `features` gains `{"key": "screen_week", "page": "summary", "anchor": "screen-week"}` (D26); its
     README row gains 161.
   - `core/notification_channels.json`: the `screen_time` row; its README row gains 161.
@@ -352,12 +366,8 @@ CREATE TABLE screen_time_days (
 );
 ALTER TABLE device_status ADD COLUMN screen_today_json TEXT;
 ALTER TABLE device_policy ADD COLUMN screen_time_kid INTEGER NOT NULL DEFAULT 0;
-CREATE TABLE screen_week_alerts (
-    admin_id  INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
-    device_id INTEGER NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
-    push      INTEGER NOT NULL,
-    PRIMARY KEY (admin_id, device_id)
-);
+-- Notify Me About's "Screen time each Monday" switch (per parent, every phone), on by default.
+ALTER TABLE notification_prefs ADD COLUMN push_screen_week INTEGER NOT NULL DEFAULT 1;
 ```
 
 - **A resent day replaces** (`INSERT ... ON CONFLICT (device_id, day) DO UPDATE`): the phone sends a stored day
@@ -365,9 +375,8 @@ CREATE TABLE screen_week_alerts (
 - **`screen_today_json` on the newest status row only**: storing a status row clears the column on the phone's older
   rows in the same transaction, so the 48-hour history holds one today, not one per report.
 - **Retention** (`retention::prune`, the daily pass): days before the Monday of the week 12 weeks before the current
-  one (Phone Setup's zone), so the card's ‹ reaches 12 whole weeks. A deleted phone cascades. A parent's removal is
-  soft (`removed_at`): `queue_as` never reads a removed parent's rows, and Remove deletes their `screen_week_alerts`
-  with their prefs and reads.
+  one (Phone Setup's zone), so the card's ‹ reaches 12 whole weeks. A deleted phone cascades. The parent's switch is a
+  column of their `notification_prefs` row, so a parent's Remove needs nothing new.
 - **Privacy.** New: which apps the kid used and how long, per day, with the phone's app labels, for 12 weeks; and
   today's so far on the newest status row. Both are in every backup like the rest of the database
   (`backups::snapshot`; the schema check compares structure, so nothing to add).
@@ -403,18 +412,18 @@ Top to bottom:
 - **Empty states** (the words rule: speak up only when wrong):
   - a phone that has sent nothing yet, access fine: "Ingen data ennå" in grey, no bars;
   - a missing day: "–" in its slot, nothing else (a phone that was off is not wrong);
-  - usage access missing while the step applies: the step's own orange line and link (D26). Nothing else on the card
-    changes. Where the step doesn't apply (Q4's alternative), no orange: "Ingen data ennå" or "–".
+  - usage access missing: the step's own orange line and link (D26). Nothing else on the card changes.
 - **(i)**: what counts (D1), that the daily limit counts differently, the 12 weeks.
 
 ### 7.2 "Ukesrapport" (Device › Time, `#weekly-report`; Q5)
 
-The last group on Device › Time, after Grupper: heading "Ukesrapport", two auto-saving switches without sub-lines -
-"Varsel til deg" (this parent, this phone: `POST /devices/{id}/screen-week/push`, the `screen_week_alerts` row) and
-"Barnet ser skjermtiden" (`POST /devices/{id}/screen-week/kid`, `device_policy.screen_time_kid`, the phone nudged) -
-and one (i). Both answer 303 to `/devices/{id}/time#weekly-report` (never the top; `assert_lands`), 404 for an unknown
-phone, 500 on a DB error; both write a Security Log `settings_saved` line as the page's others. Off is a choice: no
-orange, no Attention (root CLAUDE.md, 2026-11-18).
+The last group on Device › Time, after Grupper (the owner, Q5): heading "Ukesrapport", one auto-saving switch without
+a sub-line - "Barnet ser skjermtiden" (per phone, off by default: `POST /devices/{id}/screen-week/kid`,
+`device_policy.screen_time_kid`, the phone nudged) - and one (i). The heading stays with one switch: every group on
+the page has one (`device_time.html`), a bare switch after Grupper would read as Grupper's, and the (i) needs a home.
+The route answers 303 to `/devices/{id}/time#weekly-report` (never the top; `assert_lands`), 404 for an unknown phone,
+500 on a DB error, and writes a Security Log `settings_saved` line as the page's others. Off is a choice: no orange,
+no Attention (root CLAUDE.md, 2026-11-18). The parent's own push is not here: it is Notify Me About's (D18).
 
 ### 7.3 The parent's event and push
 
@@ -422,9 +431,9 @@ Kind `screen_week` (`parent_events`), raised by the job (§8) with params `{name
 dedup key the week's Monday, target `/devices/{id}?st_week=<monday>#screen-week`. Push (the approved mockup's words,
 the house's name-first pattern in the body): title "Skjermtid forrige uke", body "{phone}: 1 t 42 min om dagen, 12 %
 mindre enn uka før"; the inbox and Activity the same. `Kind::ScreenWeek` takes its place in `Kind::ALL` and every
-exhaustive match (`switch()` -> `None`, its gate being D18's rows; `urgent()` false; `ttl()` 12 hours - a Monday
-report a day late is no news). `push::queue_as` skips a parent whose `screen_week_alerts` row for the phone has
-`push = 0`.
+exhaustive match (`switch()` -> `Some(("push_screen_week", "Screen time each Monday"))`, D18; `urgent()` false;
+`ttl()` 12 hours - a Monday report a day late is no news). `push::queue_as` needs no change: the switch's column
+gates it as every kind's does.
 
 ## 8. The Monday report job (`screen_week::run`)
 
@@ -468,9 +477,9 @@ line). `{phone}` is the phone's name.
 | Access off (orange) | the step's own line | the step's own line | `setup.warn.usage_access` (exists) |
 | Card (i) | Tid med skjermen på og telefonen låst opp, samtaler med. Dagsgrensen teller ikke unntatte apper, telefonboka eller samtaleskjermen, så tallene kan være ulike. Dagene lagres i 12 uker. | Time with the screen on and the phone unlocked, calls included. The daily limit leaves out exempt apps, the phone book and the call screen, so the numbers can differ. Days are kept 12 weeks. | `.info` |
 | Settings heading | Ukesrapport | Weekly report | `device.weekly_report.title` |
-| Switch | Varsel til deg | Notify me | `.push` |
 | Switch | Barnet ser skjermtiden | Child sees screen time | `.kid` |
-| Settings (i) | Mandag morgen kommer et varsel om forrige uke. «Varsel til deg» gjelder bare deg. Når barnet ser skjermtiden, får det sitt eget varsel og en side under Innstillinger. | On Monday morning a notice about last week arrives. "Notify me" is just for you. When the child sees screen time, they get their own notice and a page in Settings. | `.info` |
+| Settings (i) | Når barnet ser skjermtiden, får det et stille varsel om forrige uke hver mandag og en side under Innstillinger. | When the child sees screen time, they get a quiet notice about last week each Monday and a page in Settings. | `.info` |
+| Notify Me About switch | Skjermtid hver mandag | Screen time each Monday | `settings.notifications.switch.screen_week` |
 | Push / inbox title | Skjermtid forrige uke | Screen time last week | `events.screen_week.push.title`, `.inbox.title` |
 | Push / inbox body | {phone}: 1 t 42 min om dagen, 12 % mindre enn uka før | {phone}: 1 h 42 min a day, 12 % less than the week before | `events.screen_week.body*` |
 | Kid Settings row | Skjermtid | Screen time | `kid_settings_screen_time` |
@@ -520,15 +529,15 @@ hook in `userPresentReceiver`), `server/MdmSyncWorker.kt` (count and send after 
 `ui/kidsettings/ScreenTimeActivity.kt` + `WeekBarsView.kt` (new) + layouts, `KidSettingsActivity.kt` and
 `activity_kid_settings.xml` (the card), `AndroidManifest.xml` (the page in Kid Settings' task), `Notifications.kt` (the
 channel; package root) and `notify/NotificationChannels.kt` (`ReportedChannel`), `setup/SetupSteps.kt` (`usage_access`
-always, pending Q4), `res/values*/strings.xml`.
+always), `res/values*/strings.xml`.
 
 **Server** (M): `migrations/0194_screen_time.sql`; `src/screen_time.rs` (new: checks, folds, intake, week summary, the
-card's view), `src/handlers/screen_time.rs` (new: the route, the two switches), `src/screen_week.rs` (new: the job),
-`src/device_routes.rs`, `src/main.rs` (the task, the admin routes), `src/handlers/device_api.rs` (`screen_today`,
+card's view), `src/handlers/screen_time.rs` (new: the route, the kid's switch), `src/screen_week.rs` (new: the job),
+`src/device_routes.rs`, `src/main.rs` (the task, the admin route), `src/handlers/device_api.rs` (`screen_today`,
 `launcher_ui.screen_time_kid`), `src/status_heartbeat.rs` (`HEARTBEAT_FIELDS`, `REPORT_KEYS`), `src/models.rs`,
-`src/parent_events.rs` (`Kind::ScreenWeek`), `src/push.rs` (its row filter), `src/retention.rs`, `src/parents.rs`
-(Remove deletes the rows), `src/setup_status.rs` (`always` pending Q4; the `screen_week` feature on the summary),
-`src/handlers/device_pages.rs`, `templates/device_detail.html`, `templates/device_time.html`,
+`src/parent_events.rs` (`Kind::ScreenWeek` and its `switch()`), `src/handlers/notifications.rs` (`switch_key`'s
+`push_screen_week` row), `src/retention.rs`, `src/setup_status.rs` (`always`; the `screen_week` feature on the
+summary), `src/handlers/device_pages.rs`, `templates/device_detail.html`, `templates/device_time.html`,
 `static/screen-week.js` (new), `static/style.css` (`?v` bumped), `src/i18n/{en,nb}.json`.
 
 **Contracts**: `core/screen_time.json` (new, README row), `core/status_heartbeat.json`, `core/setup_steps.json`,
@@ -565,14 +574,16 @@ card's view), `src/handlers/screen_time.rs` (new: the route, the two switches), 
     **the worst-case 8-day body (just under 96 KiB) is taken and one byte over is a 413**; `screen_today` kept on the
     newest row and cleared from the older; a bad today dropped with the report kept; **a heartbeat carrying a changed
     `screen_today` is expanded without a full-report request** (`tests::status_heartbeat`); retention keeps 12 weeks;
-    the card's empty, missing-day and no-access states (the step's warning at `#screen-week`, none when the step
-    doesn't apply); ‹ stops at the oldest week with a row; the two switches land at `#weekly-report`.
+    the card's empty, missing-day and no-access states (the step's warning at `#screen-week`); ‹ stops at the oldest
+    week with a row; the kid's switch lands at `#weekly-report`; Notify Me About shows and saves `push_screen_week`
+    (`tests::notifications`, as `push_storage_full`'s `input_checked`).
   - The job (`screen_week::tests`, a fixed clock): raised when Sunday arrives at 00:31 with the push held to 08:00;
     raised at 12:00 without Sunday; **a Monday in a DST change** keeps 08:00 and 12:00 local; **a raise at 23:30** has no
     push; **a late Sunday** after the 12:00 raise raises nothing again; a missed Monday raised on Tuesday inbox-only; 2
-    counted days raise nothing; the push skips a parent whose row is off and reaches the other; a removed parent gets
-    nothing.
-  - `policy_json_keys_snapshot`; the i18n tests and `nb_pages_have_no_english` as they stand.
+    counted days raise nothing; the push skips a parent whose `push_screen_week` is off and reaches the other (the
+    event stored for both); a removed parent gets nothing.
+  - `policy_json_keys_snapshot`; `two_kinds_share_the_zones_switch`'s count goes from 17 to 18;
+    `every_switch_is_worded`, the i18n tests and `nb_pages_have_no_english` as they stand.
 
 **Emulator** (Android 14 and 16 only; the owner's OK first, timeboxed, the gate recipe; jelly36 for screenshots):
 - **E1 - a stopwatch day.** Unlocked: app A 5 min, B 3 min, Meldinger 2 min, Home 1 min; the lock screen lit 2 min; a
@@ -589,7 +600,7 @@ card's view), `src/handlers/screen_time.rs` (new: the route, the two switches), 
   both gone, the page closes. A debug-build broadcast makes `kidNoticeDue` read "Monday": the notification posts at the
   next unlock, silent, and opens the page over Kid Settings; under a rule it waits until the rule ends.
 - **E7 - calls.** `adb emu gsm call`, answered unlocked, a minute with `adb emu sensor set proximity 0` (near), then
-  `5` (far): counted under Telefon throughout (Q6's default), `dumpsys power` interactive while near; answered at the
+  `5` (far): counted under Telefon throughout (Q6), `dumpsys power` interactive while near; answered at the
   lock screen without unlocking: not counted.
 - **E8 - no keyguard.** Screen lock None (a debug phone without a Child PIN), reboot, use 3 min: counted (D24).
 
@@ -600,26 +611,15 @@ launcher RC after it, its `min_server` naming that release.
 **Sizes:** server **M** (the card the largest part), launcher **M** (the day count and its edge cases, the kid's page),
 contracts S. One migration (0194). Eight emulator rows on two versions, E2 and E3 in an overnight gate.
 
-## 13. Questions to the owner
+## 13. Owner answers (2026-12-15)
 
-Rev 1's Q1 (the kid's row) and Q2 (per-app for the kid) are settled by the approved mockups: D22, D23.
+Rev 1's Q1 (the kid's row) and Q2 (per-app for the kid) were settled by the approved mockups: D22, D23.
 
-- **Q3 - "Varsel til deg": each parent's or the phone's?** Recommended: each parent sets it for themselves, per phone
-  (as the zones' alerts and Notify Me About are per parent). Alternative: one switch per phone for every parent.
-- **Q4 - Usage access required on every phone** (D20, §5's `when`, §11's setup files wait for this answer).
-  Recommended: yes - without it there is no history at all. The full cost:
-  - it is a **manual toggle on the phone**, during a pause: a device owner can't grant it (`UsageAccess.kt:13-15`);
-  - it becomes a **required step counted in Attention** on every phone where it isn't done (today only phones with
-    app groups or the lock-screen reads on - in practice nearly all);
-  - there is **no switch to turn the history off**: the step stays until done.
-  Alternative: keep today's rule; a phone with the lock-screen reads off and no groups then has no step, no orange,
-  and a card that says "Ingen data ennå".
-- **Q5 - Where "Ukesrapport" lives.** Recommended: Device › Tid's last group (with the limit and the groups).
-  Alternative: right under the card on the phone's summary.
-- **Q6 - A call held to the ear.** The proximity sensor darkens the screen but Android keeps the phone interactive, so
-  by D1 the whole call counts. Recommended: count it (a call is use; "det handler jo om hvor mye telefonen blir
-  brukt"). Alternative: leave out the dark part - possible only for our own in-call screen (it knows the sensor), not
-  for the dialer's or a VoIP app's, so the rule would be uneven.
+- **Q3** - the parent's Monday push: one Notify Me About switch per account, every phone (`push_screen_week`), not the
+  recommended per-phone switch: D18.
+- **Q4** - usage access required on every phone (`when: "always"`, counted in Attention, no switch to turn it off): D20.
+- **Q5** - "Ukesrapport" is Device › Tid's last group, now only the kid's switch: §7.2.
+- **Q6** - a call held to the ear counts: D1, §3.
 
 ## 14. Not chosen
 
@@ -638,6 +638,8 @@ Rev 1's Q1 (the kid's row) and Q2 (per-app for the kid) are settled by the appro
 - **Rev 1's D21, the Quick Actions tile showing the card's number** - outside the ask; a possible later idea (the tile
   says the limit's count, the card all use, and the card's (i) says why).
 - **Praise, streaks, green or red on the change** - the owner's neutral line.
+- **Rev 2's per-parent, per-phone push switch** (a `zone_alerts`-style table, its own route, on Device › Tid) - the
+  owner chose one Notify Me About switch per account (Q3, D18).
 
 ## 15. Design QA of rev 1 (2026-12-15, on ca84096a1: 0H 7M 12L, all taken in rev 2)
 
@@ -664,5 +666,5 @@ Rev 1's Q1 (the kid's row) and Q2 (per-app for the kid) are settled by the appro
 | L12 | Backfill after travel | D5: the residue stated |
 | Android | Unverified claims | D10's recording and §3's shade marked [aosp]; §10 says 17 is docs only; E5 a debug query; E7 `adb emu sensor set proximity` |
 | Tests | The QA's gaps | all in §12: incremental == replay, the oracle, the heartbeat path, body size and the 4xx batch, no keyguard, the notice before Sunday, the job's DST/late-night/late-Sunday, duplicates, `KidSettingsTaskTest` |
-| Nits | `zone_alerts` pattern; soft removal; `Notifications.kt`; the limit's (i); the kind's TTL and matches; one commit | D18 and §6 (`screen_week_alerts`; §1 fixed); §6 Remove and `queue_as`; §4.3, §11 paths; §9's (i); §7.3 `ttl()` 12 h and `Kind::ALL`; §12 build order |
-| Questions | Q1/Q2 settled; Q4's full cost; Q6 | D22, D23; Q4 restated, D20/§5/§11 pending it; Q6 added |
+| Nits | `zone_alerts` pattern; soft removal; `Notifications.kt`; the limit's (i); the kind's TTL and matches; one commit | rev 2: a per-phone table the `zone_alerts` way, Remove deleting its rows (both dropped in rev 3 by Q3: D18); §1 fixed; §4.3, §11 paths; §9's (i); §7.3 `ttl()` 12 h and `Kind::ALL`; §12 build order |
+| Questions | Q1/Q2 settled; Q4's full cost; Q6 | D22, D23; Q4 restated; Q6 added (all answered in rev 3, §13) |
