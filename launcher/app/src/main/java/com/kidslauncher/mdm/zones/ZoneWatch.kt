@@ -62,6 +62,9 @@ private const val KEY_CONTRADICTIONS = "motion_contradictions_v1"
 
 /** The owner's report (2026-11-27): when the phone went still ([StillOrigin]), kept across a new process. */
 private const val KEY_STILL_ORIGIN = "still_origin_v1"
+
+/** The owner's Jelly (2026-12-15): the heartbeat's flags ([KeptMotion]), kept across a new process by the origin's rule. */
+private const val KEY_MOTION_FLAGS = "motion_flags_v1"
 private const val KEY_DISTRUST_UNTIL = "motion_distrust_until_ms"
 private const val ACTION_CONFIRM = "com.kidslauncher.mdm.action.ZONE_CONFIRM"
 
@@ -193,7 +196,7 @@ object ZoneWatch {
                     .remove(KEY_MOCK_IGNORED).remove(KEY_MOCK_LAST).remove(KEY_MOCK_KEYS)
                     .remove(KEY_LAST_FRESH_FIX).remove(KEY_LAST_TRY).remove(KEY_BUDGET).remove(KEY_RENEWED).remove(KEY_CEILING_RENEWED)
                     .remove(KEY_FRESH_FIX).remove(KEY_WIFI_DISAGREED).remove(KEY_CAP_FAILS).remove(KEY_INCONCLUSIVE)
-                    .remove(KEY_STILL_ORIGIN).remove(KEY_MIRROR)
+                    .remove(KEY_STILL_ORIGIN).remove(KEY_MOTION_FLAGS).remove(KEY_MIRROR)
                     .commit()
             }
         } catch (e: Exception) {
@@ -218,7 +221,7 @@ object ZoneWatch {
         val first = record != null && zoneId in record.ids && zoneId !in record.seen
         val gate = MotionGate.snapshot(app)
         val still = record != null &&
-            stillSinceRegistration(gate.motion, record.registeredAtElapsed, android.os.Process.getStartElapsedRealtime(), now, gate.fires, gate.movedAtElapsedMs)
+            stillSinceRegistration(gate.motion, record.registeredAtElapsed, android.os.Process.getStartElapsedRealtime(), now, gate.fires, gate.movedAtElapsedMs, gate.restored)
         val (reported, keptRaw) = LocateCommands.reportedAndKept()
         // Design 146 (verification L4): never a kept fix 145's keep refuses now.
         val kept = com.kidslauncher.mdm.places.WifiPlaces.keptChecked(app, keptRaw)
@@ -410,6 +413,22 @@ object ZoneWatch {
             prefs(context).edit().putString(KEY_STILL_ORIGIN, ServerJson.encodeToString(StillOrigin.serializer(), origin)).apply()
         } catch (e: Exception) {
             Log.w(LOG_TAG, "Couldn't keep the still origin: ${e.javaClass.simpleName}")
+        }
+    }
+
+    /** The [KeptMotion] the last process left; `null` for none or one that doesn't read (CE prefs locked: a reboot). */
+    fun keptMotion(context: Context): KeptMotion? = try {
+        prefs(context).getString(KEY_MOTION_FLAGS, null)?.let { ServerJson.decodeFromString(KeptMotion.serializer(), it) }
+    } catch (e: Exception) {
+        null
+    }
+
+    /** [MotionGate]'s flags, kept at every change as the origin is ([saveStillOrigin], `apply`). */
+    fun saveKeptMotion(context: Context, kept: KeptMotion) {
+        try {
+            prefs(context).edit().putString(KEY_MOTION_FLAGS, ServerJson.encodeToString(KeptMotion.serializer(), kept)).apply()
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "Couldn't keep the motion flags: ${e.javaClass.simpleName}")
         }
     }
 

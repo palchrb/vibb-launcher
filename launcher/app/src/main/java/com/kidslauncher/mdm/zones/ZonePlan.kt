@@ -122,7 +122,9 @@ fun fenceSide(fix: QueuedFix, zone: PolicyZone): Boolean? =
  * fix at rest), the registration is this process's ([processStartElapsedMs] .. [nowElapsedMs]: an older one had a gap
  * nothing watched), and no fire or other evidence of a move came after it - none in this process ([fires] 0: the gate's
  * own start stamp is no move) or the last one ([movedAtElapsedMs]) before the registration. The trigger is armed in the
- * same pass as the registration, and every gap in its watch (a refused arm, a disarm) counts as a move.
+ * same pass as the registration, and every gap in its watch (a refused arm, a disarm) counts as a move - so does a
+ * `STILL` kept across a new process ([restored], [restoredMotion]) until its next fresh fix: the gap before the
+ * registration had no watch, and the first "entering" may be a move made in it.
  */
 fun stillSinceRegistration(
     motion: Motion,
@@ -131,7 +133,8 @@ fun stillSinceRegistration(
     nowElapsedMs: Long,
     fires: Int,
     movedAtElapsedMs: Long,
-): Boolean = motion == Motion.STILL &&
+    restored: Boolean = false,
+): Boolean = motion == Motion.STILL && !restored &&
     registeredAtElapsedMs in processStartElapsedMs..nowElapsedMs &&
     (fires == 0 || movedAtElapsedMs < registeredAtElapsedMs)
 
@@ -445,7 +448,8 @@ fun reportStill(
     stillVouched(motion, nowMs, lastFreshFixMs, capFails, cachedIsVouch, ceilingFromMs)
 
 /**
- * The motion gate's state (design 124 D3), in memory only: a new process starts moved.
+ * The motion gate's state (design 124 D3), in memory; a new process starts moved - or, within the still origin's
+ * restart rule, as the last process left it ([restoredMotion], the owner's Jelly 2026-12-15).
  * [movedSinceFresh]: the trigger fired (or we don't know) since our last genuinely fresh fix;
  * [movedSinceTry]: since our last heartbeat try; [fires] counts every fire and mark, so an attempt
  * compares it with the count read before its LocationManager call (M1: a fire during the attempt is
@@ -454,7 +458,9 @@ fun reportStill(
  * says the phone was moving ([fixMoving]) - a car the sensor may not hear, so no `STILL` or `QUIET`
  * until a fresh fix at rest; [movedAtElapsedMs]: when (elapsed realtime) the last fire or mark came - design 125 D9
  * uses no scan result from before it; [mismatchSinceFresh]: design 134 D16 - a scan mismatch ended `STILL` and no fire
- * came since the vouch, so the next fresh fix is still design 124 D7's evidence (D18).
+ * came since the vouch, so the next fresh fix is still design 124 D7's evidence (D18); [restored]: kept across a new
+ * process ([restoredMotion]) - the gap nothing watched: no D7 contradiction and no fence echo until the next fresh fix
+ * or a move.
  */
 data class MotionFlags(
     val movedSinceFresh: Boolean = true,
@@ -464,10 +470,11 @@ data class MotionFlags(
     val movingAtFresh: Boolean = false,
     val movedAtElapsedMs: Long = 0,
     val mismatchSinceFresh: Boolean = false,
+    val restored: Boolean = false,
 ) {
     /** A fire, or other evidence of a move (a crossing, a side change, Off, the anchor gone), at [atElapsedMs]. */
     fun moved(atElapsedMs: Long): MotionFlags =
-        copy(movedSinceFresh = true, movedSinceTry = true, fires = fires + 1, movedAtElapsedMs = atElapsedMs, mismatchSinceFresh = false)
+        copy(movedSinceFresh = true, movedSinceTry = true, fires = fires + 1, movedAtElapsedMs = atElapsedMs, mismatchSinceFresh = false, restored = false)
 
     /**
      * Design 134 D16 (revision 3): the cap try's conclusive scan clearly isn't the vouch's place - `STILL` ends as if
@@ -488,7 +495,7 @@ data class MotionFlags(
      */
     fun afterTry(firesAtStart: Int, freshFixMs: Long?, heartbeat: Boolean, nowMs: Long, moving: Boolean = false, withheld: Boolean = false): MotionFlags = when {
         fires != firesAtStart -> this
-        freshFixMs != null -> copy(movedSinceFresh = false, movedSinceTry = false, stillSinceMs = freshFixMs, movingAtFresh = moving, mismatchSinceFresh = false)
+        freshFixMs != null -> copy(movedSinceFresh = false, movedSinceTry = false, stillSinceMs = freshFixMs, movingAtFresh = moving, mismatchSinceFresh = false, restored = false)
         !heartbeat || withheld || !movedSinceTry -> this
         else -> copy(movedSinceTry = false, stillSinceMs = nowMs)
     }
@@ -502,6 +509,46 @@ data class MotionFlags(
         movedSinceFresh -> Motion.STILL_SINCE_TRY
         else -> Motion.STILL
     }
+
+    /** What a new process may keep ([restoredMotion]), with this boot's count and elapsed realtime. */
+    fun kept(bootCount: Int, elapsedMs: Long): KeptMotion =
+        KeptMotion(movedSinceFresh, movedSinceTry, stillSinceMs, movingAtFresh, bootCount, elapsedMs)
+}
+
+/**
+ * The heartbeat's flags as the last process left them (CE prefs `zone_watch` `motion_flags_v1`), with the boot
+ * ([bootCount], `Settings.Global.BOOT_COUNT`) and elapsed realtime ([elapsedMs]) they were written in. Not kept: the
+ * fire count (each process compares its own), [MotionFlags.movedAtElapsedMs] (a new process starts it at its start: no
+ * scan from before the gap vouches, design 125 D9) and [MotionFlags.mismatchSinceFresh] (D18 would make the next fresh
+ * fix D7 evidence across a gap nothing watched).
+ */
+@Serializable
+data class KeptMotion(
+    val movedSinceFresh: Boolean,
+    val movedSinceTry: Boolean,
+    val stillSinceMs: Long,
+    val movingAtFresh: Boolean,
+    val bootCount: Int,
+    val elapsedMs: Long,
+)
+
+/**
+ * A new process's flags (the owner's Jelly, 2026-12-15: lying still from 22:06, the self-update at 11:01 started moved,
+ * and its first beat reported a ±158 m router fix as fresh over the ±18 m vouch): the [kept] ones when the still origin
+ * keeps its time across the restart ([originKept], [StillOrigin.keptAcrossRestart]: watching, seen alive within
+ * [STILL_RESTART_GAP_MAX_MS]) and it is the same boot ([nowBoot] known and the kept one's, elapsed realtime not gone
+ * back) - [MotionFlags.restored]; else moved at [nowElapsedMs], as before.
+ */
+fun restoredMotion(kept: KeptMotion?, originKept: Boolean, nowBoot: Int, nowElapsedMs: Long): MotionFlags {
+    val fresh = MotionFlags(movedAtElapsedMs = nowElapsedMs)
+    if (kept == null || !originKept || nowBoot < 0 || kept.bootCount != nowBoot || nowElapsedMs < kept.elapsedMs) return fresh
+    return fresh.copy(
+        movedSinceFresh = kept.movedSinceFresh,
+        movedSinceTry = kept.movedSinceTry,
+        stillSinceMs = kept.stillSinceMs,
+        movingAtFresh = kept.movingAtFresh,
+        restored = true,
+    )
 }
 
 /** A fire is the start of the still time only when the trigger was armed again this soon after it (the zones' series
@@ -598,12 +645,10 @@ data class StillOrigin(
 
     /** As a new process reads it at [nowMs]: a watching origin last seen alive within [STILL_RESTART_GAP_MAX_MS] waits for
      * the first fresh fix; any other starts at the next arm (code QA L2). */
-    fun afterRestart(nowMs: Long): StillOrigin =
-        if (watching && sinceMs > 0 && nowMs - aliveMs in 0..STILL_RESTART_GAP_MAX_MS) {
-            copy(watching = false, unconfirmed = true)
-        } else {
-            copy(watching = false, unconfirmed = false)
-        }
+    fun afterRestart(nowMs: Long): StillOrigin = copy(watching = false, unconfirmed = keptAcrossRestart(nowMs))
+
+    /** A new process at [nowMs] keeps this origin's time ([afterRestart]) - and the heartbeat's flags ([restoredMotion]). */
+    fun keptAcrossRestart(nowMs: Long): Boolean = watching && sinceMs > 0 && nowMs - aliveMs in 0..STILL_RESTART_GAP_MAX_MS
 
     /** Read by a report at [nowMs]: the restart's gap counts from here. */
     fun alive(nowMs: Long): StillOrigin = copy(aliveMs = nowMs)
@@ -643,12 +688,20 @@ fun fixMoving(speedMps: Float?, fix: QueuedFix, previousFresh: QueuedFix?, windo
  * it compares after, [MotionFlags.stillSinceMs] for the back-off and [MotionFlags.movedAtElapsedMs] for design 125's
  * scan rule; [mismatched]: design 134 D18 - `STILL_SINCE_TRY` only because a scan mismatch ended `STILL`, no fire since
  * the vouch: design 124 D7 checks a fresh fix as if `STILL`. */
-data class MotionSnapshot(val motion: Motion, val fires: Int, val stillSinceMs: Long, val movedAtElapsedMs: Long = 0, val mismatched: Boolean = false)
+data class MotionSnapshot(
+    val motion: Motion,
+    val fires: Int,
+    val stillSinceMs: Long,
+    val movedAtElapsedMs: Long = 0,
+    val mismatched: Boolean = false,
+    val restored: Boolean = false,
+)
 
 /** Design 134 D18: a fresh fix taken now is design 124 D7's evidence - the gate said `STILL`, or `STILL_SINCE_TRY` only
- * because a scan mismatch ended it with no fire since the vouch ([MotionFlags.mismatchSinceFresh]). */
-fun d7Applies(motion: Motion, mismatchSinceFresh: Boolean): Boolean =
-    motion == Motion.STILL || (motion == Motion.STILL_SINCE_TRY && mismatchSinceFresh)
+ * because a scan mismatch ended it with no fire since the vouch ([MotionFlags.mismatchSinceFresh]); never while the
+ * flags are [MotionFlags.restored] - nothing watched the gap, so a fix elsewhere proves no lie. */
+fun d7Applies(motion: Motion, mismatchSinceFresh: Boolean, restored: Boolean = false): Boolean =
+    !restored && (motion == Motion.STILL || (motion == Motion.STILL_SINCE_TRY && mismatchSinceFresh))
 
 /** A sensor caught lying is distrusted this long, and two contradictions count within it (D7). */
 const val MOTION_DISTRUST_MS = 7 * 24 * 60 * 60_000L

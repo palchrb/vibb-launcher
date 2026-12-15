@@ -1011,7 +1011,7 @@ private suspend fun currentLocationReport(
     val lastFreshQueued = if (motionNow != null && action.fresh) LocateCommands.cachedQueued()?.takeIf { it.timeMs == lastFreshFix } else null
     // Design 125 D15: only a satellite fix is a vouch D7 compares with.
     // Design 134 D18: after a scan mismatch with no fire since the vouch, the next fresh fix is D7's evidence as if STILL.
-    val vouched = lastFreshQueued?.takeIf { d7Applies(motion, motionNow?.mismatched == true) && it.provider in VOUCHING_PROVIDERS }
+    val vouched = lastFreshQueued?.takeIf { d7Applies(motion, motionNow?.mismatched == true, motionNow?.restored == true) && it.provider in VOUCHING_PROVIDERS }
     // Design 125 D12: the heartbeat's 4-h cap try (motion STILL, so a fix is due only because the cap ran out) may renew
     // the vouch through a zone link instead of a new position; design 134 revision 4 (D24) through the connected router
     // on every Regularly phone, zones or not (zonesOn is stillOn with zones; without one the zone link renews nothing).
