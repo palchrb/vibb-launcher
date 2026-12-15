@@ -337,3 +337,41 @@ async fn notify_me_about_has_the_monday_switch() {
         Some(false)
     );
 }
+
+/// Code QA M1, M2: a group seen only in today's running value is named by the phone's groups; a running value from a
+/// row that isn't fresh is no "today" at all.
+#[tokio::test]
+async fn todays_group_is_named_and_a_stale_today_is_not_shown() {
+    let app = TestApp::new().await;
+    let cookie = app.admin_cookie().await;
+    let (id, token) = app.enrolled_device("Testtelefon").await;
+    let group: i64 = sqlx::query_scalar(
+        "INSERT INTO app_groups (device_id, name, apps_json, days_json) \
+         VALUES (?, 'Spill', '[\"org.example.game\"]', '[null,null,null,null,null,null,null]') RETURNING id",
+    )
+    .bind(id)
+    .fetch_one(&app.db)
+    .await
+    .unwrap();
+    let mut today_value = day(today(&app).await, 1200);
+    today_value["groups"] = json!([{"id": group, "s": 600}]);
+    app.post_status(&token, json!({"screen_today": today_value}))
+        .await;
+    let page = format!("/devices/{id}");
+    let html = card(&app.get_page(&page, &cookie).await.text());
+    assert!(html.contains("st-dot st-tone-1"), "{html}");
+    assert!(
+        html.contains("Spill"),
+        "the legend and the list name it: {html}"
+    );
+    // The newest row three hours old: its running value is no longer today.
+    sqlx::query(
+        "UPDATE device_status SET reported_at = datetime('now', '-3 hours') WHERE device_id = ?",
+    )
+    .bind(id)
+    .execute(&app.db)
+    .await
+    .unwrap();
+    let html = card(&app.get_page(&page, &cookie).await.text());
+    assert!(html.contains("No data yet"), "{html}");
+}

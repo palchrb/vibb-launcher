@@ -2151,6 +2151,11 @@ async fn screen_week_card(
             st_week: query.get("st_week").map(String::as_str),
             st_day: query.get("st_day").map(String::as_str),
             screen_today: latest.and_then(|s| s.screen_today_json.as_deref()),
+            screen_today_fresh: latest
+                .and_then(|s| crate::display_time::parse_db_utc(&s.reported_at))
+                .is_some_and(|at| {
+                    now - at <= chrono::Duration::hours(crate::screen_time::TODAY_FRESH_HOURS)
+                }),
             enrolled: crate::display_time::parse_db_utc(enrolled)
                 .map(|at| zone.local(at).date_naive()),
             own_names: &own_names,
@@ -3066,13 +3071,10 @@ async fn render_device(
         .await
         {
             Ok(card) => Some(card),
+            // A read error leaves the card out (logged); the rest of the summary stands.
             Err(err) => {
                 tracing::error!(device_id = id, %err, "can't read the phone's screen time");
-                return crate::i18n::error(
-                    lang,
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "error.read_phone",
-                );
+                None
             }
         },
         None => None,

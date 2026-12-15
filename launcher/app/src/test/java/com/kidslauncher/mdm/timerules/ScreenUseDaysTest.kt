@@ -35,7 +35,7 @@ class ScreenUseDaysTest {
 
     /** The whole day replayed after a gap (D4's fallback). */
     private fun replay(events: List<UsageEv>, noKeyguard: Boolean = false, w: DayWindow = window()): UseOut =
-        screenUse(rekey(events, own), dayRead(w, null, 1), FoldCarry(), noKeyguard)
+        screenUse(rekey(events, own), dayRead(w, null), FoldCarry(), noKeyguard)
 
     private fun UseOut.ms(key: String) = front[key]?.let(::spanMs) ?: 0L
 
@@ -95,11 +95,11 @@ class ScreenUseDaysTest {
             listOf(dev(at(9), UsageKind.DEVICE_SHUTDOWN), dev(at(9, 5), UsageKind.DEVICE_STARTUP)) +
             unlock(at(9, 6)) + listOf(app(at(9, 6), game, UsageKind.RESUMED)) + off(at(9, 16))
         val w0 = window(prev)
-        val first = screenUse(rekey(events, own), dayRead(w0, null, 1), FoldCarry(), false)
+        val first = screenUse(rekey(events, own), dayRead(w0, null), FoldCarry(), false)
         val chain = DayChain(w0.endMs, first.carry, first.recent, 1)
         val w1 = dayWindow(day, zone, chain.endMs, 0)!!
         assertEquals(w0.endMs, w1.startMs)
-        val chainedPlan = dayRead(w1, chain, 2)
+        val chainedPlan = dayRead(w1, chain)
         assertFalse(chainedPlan.first)
         val chained = screenUse(rekey(events, own), chainedPlan, chain.carry, false, chain.recent)
         val fallback = replay(events, w = w1)
@@ -107,6 +107,23 @@ class ScreenUseDaysTest {
         assertEquals(40 * 60_000L, spanMs(chained.total))
         assertEquals(30 * 60_000L, chained.ms(chat))
         assertEquals(10 * 60_000L, chained.ms(game))
+    }
+
+    /** Code QA L2: a session on across midnight, then a reboot after it (a new boot count at counting time): the
+     * chained day keeps the minutes after midnight. */
+    @Test
+    fun `a session across midnight survives a reboot the next morning`() {
+        val prev = day.minusDays(1)
+        val events = unlock(at(23, 50, date = prev)) + listOf(app(at(23, 50, date = prev), game, UsageKind.RESUMED)) +
+            off(at(0, 10)) + listOf(dev(at(0, 20), UsageKind.DEVICE_SHUTDOWN), dev(at(0, 25), UsageKind.DEVICE_STARTUP))
+        val w0 = window(prev)
+        val first = screenUse(rekey(events, own), dayRead(w0, null), FoldCarry(), false)
+        assertTrue(first.carry.on.any { it.pkg == game })
+        val chain = DayChain(w0.endMs, first.carry, first.recent, bootCount = 1)
+        val w1 = dayWindow(day, zone, chain.endMs, 0)!!
+        val use = screenUse(rekey(events, own), dayRead(w1, chain), chain.carry, false, chain.recent)
+        assertEquals(10 * 60_000L, spanMs(use.total))
+        assertEquals(10 * 60_000L, use.ms(game))
     }
 
     @Test
@@ -207,17 +224,20 @@ class ScreenUseDaysTest {
     @Test
     fun `the Monday notice - Sunday counted first, not under a rule, once a week, three days at least`() {
         val monday = LocalDate.of(2026, 12, 14)
+        val now = at(7, date = monday)
         val week = (0L until 7L).map { monday.minusDays(7).plusDays(it) }
         // Before Sunday is counted: two days only, nothing.
         val two = mapOf(week[0] to 3600L, week[1] to 3600L)
-        assertNull(kidNoticeDue(monday, two, null, locked = false, switchOn = true))
+        assertNull(kidNoticeDue(now, zone, two, null, locked = false, switchOn = true))
         // Counted first at the unlock: Sunday's in, the notice carries it.
         val withSunday = two + (week[6] to 7200L)
-        val due = kidNoticeDue(monday, withSunday, null, locked = false, switchOn = true)!!
+        val due = kidNoticeDue(now, zone, withSunday, null, locked = false, switchOn = true)!!
         assertEquals(4800L, due.avgS)
-        assertNull(kidNoticeDue(monday, withSunday, null, locked = true, switchOn = true))
-        assertNull(kidNoticeDue(monday, withSunday, week[0].toString(), locked = false, switchOn = true))
-        assertNull(kidNoticeDue(monday, withSunday, null, locked = false, switchOn = false))
-        assertNull(kidNoticeDue(monday.plusDays(1), withSunday, null, locked = false, switchOn = true))
+        assertNull(kidNoticeDue(now, zone, withSunday, null, locked = true, switchOn = true))
+        assertNull(kidNoticeDue(now, zone, withSunday, week[0].toString(), locked = false, switchOn = true))
+        assertNull(kidNoticeDue(now, zone, withSunday, null, locked = false, switchOn = false))
+        assertNull(kidNoticeDue(at(7, date = monday.plusDays(1)), zone, withSunday, null, locked = false, switchOn = true))
+        // Code QA L3: half a minute past midnight Sunday isn't finished yet - no notice, nothing marked.
+        assertNull(kidNoticeDue(at(0, 0, 30, date = monday), zone, withSunday, null, locked = false, switchOn = true))
     }
 }

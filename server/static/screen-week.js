@@ -12,13 +12,17 @@
         var href = link.getAttribute("href");
         var taken = false;
         try {
-            history.replaceState(history.state, "", href);
             taken = !!swap.refresh(href, {
                 fallback: function () { window.location.href = href; }
             });
         } catch (e) {
             taken = false;
         }
-        if (taken) event.preventDefault();
+        // Only a swap that was taken replaces the address; otherwise the link navigates as a plain link.
+        if (!taken) return;
+        event.preventDefault();
+        try {
+            history.replaceState(history.state, "", href);
+        } catch (e) {}
     });
 })();

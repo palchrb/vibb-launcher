@@ -188,7 +188,14 @@ class ScreenTimeActivity : KidPageActivity() {
         binding.screenTimeBars.legend = if (top.isEmpty()) emptyList() else
             top.mapIndexed { rank, id -> names.getValue(id) to rank } + (getString(R.string.screen_time_other) to 3)
         binding.screenTimeBars.selected = picked
-        binding.screenTimeBars.contentDescription = binding.screenTimeWeek.text.toString() + ", " + binding.screenTimeBig.text
+        // Code QA L6: TalkBack reads the week day by day - each day's time, or "ikke målt" for a past day without one.
+        val dayWords = DateTimeFormatter.ofPattern("EEEE", locale())
+        binding.screenTimeBars.contentDescription = (listOf(binding.screenTimeWeek.text.toString()) +
+            week.filter { !it.isAfter(todayDate) }.map { d ->
+                val name = d.format(dayWords).replaceFirstChar { it.titlecase(locale()) } + " " + d.format(pattern)
+                val time = shown[d]?.let { durationWords(this, it.totalS) } ?: getString(R.string.screen_time_missing_spoken)
+                "$name: $time"
+            }).joinToString(". ")
         // The lists: the tapped day's, else the week's.
         val listed = if (pickedDay != null) listOf(shown.getValue(pickedDay)) else shown.values.toList()
         val listedTotal = listed.sumOf { it.totalS }
@@ -235,7 +242,8 @@ class ScreenTimeActivity : KidPageActivity() {
             val icon: Drawable? = when {
                 pkg == null -> null
                 pkg.startsWith("vibb:") -> getDrawable(R.mipmap.ic_launcher)
-                else -> runCatching { packageManager.getApplicationIcon(pkg) }.getOrNull()
+                // Code QA L4: an app the device owner hides keeps its icon.
+                else -> runCatching { packageManager.getApplicationIcon(packageManager.getApplicationInfo(pkg, ScreenUseHistory.hiddenToo)) }.getOrNull()
             }
             row.screenTimeRowIcon.visibility = if (icon == null) View.GONE else View.VISIBLE
             row.screenTimeRowIcon.setImageDrawable(icon)

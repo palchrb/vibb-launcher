@@ -147,14 +147,6 @@ pub fn check(value: &Value, today: NaiveDate, phone_groups: &[i64]) -> Result<Da
         .get("apps")
         .and_then(Value::as_array)
         .map_or(&[], Vec::as_slice);
-    let raw_sum = entries
-        .iter()
-        .filter_map(|e| e.get("s").and_then(Value::as_i64))
-        .filter(|s| *s > 0)
-        .fold(0i64, i64::saturating_add);
-    if raw_sum > total_s {
-        return Err(Reason::Invalid);
-    }
     let mut apps: Vec<App> = Vec::new();
     let mut seen: HashSet<&str> = HashSet::new();
     for entry in entries {
@@ -208,7 +200,13 @@ pub fn check(value: &Value, today: NaiveDate, phone_groups: &[i64]) -> Result<Da
         }
         groups.push(Group { id, name: None, s });
     }
-    let other_s = total_s - apps.iter().map(|a| a.s).sum::<i64>();
+    // Only the kept entries count against the total: a folded one (a duplicate, not a package, under a minute) never
+    // refuses the day.
+    let listed = apps.iter().map(|a| a.s).fold(0i64, i64::saturating_add);
+    if listed > total_s {
+        return Err(Reason::Invalid);
+    }
+    let other_s = total_s - listed;
     Ok(Day {
         day,
         total_s,
@@ -335,6 +333,9 @@ pub fn week_summary(days: &[i64], previous: &[i64]) -> Week {
         today_only: counted == 0,
     }
 }
+
+/// D27: a status row this recent still stands for today on the card.
+pub const TODAY_FRESH_HOURS: i64 = 2;
 
 /// A stored day, as the card and the job read it.
 #[derive(Clone, Debug)]
@@ -508,6 +509,8 @@ pub struct CardInputs<'a> {
     pub st_day: Option<&'a str>,
     /// The newest status row's `screen_today_json`.
     pub screen_today: Option<&'a str>,
+    /// That row came recently ([TODAY_FRESH_HOURS]): its running value still stands for today.
+    pub screen_today_fresh: bool,
     /// The phone's enrolment date in Phone Setup's zone.
     pub enrolled: Option<NaiveDate>,
     /// The parent's own names for the phone's apps.
@@ -526,6 +529,7 @@ pub async fn card(db: &SqlitePool, inputs: CardInputs<'_>) -> Result<Card, sqlx:
         st_week,
         st_day,
         screen_today,
+        screen_today_fresh,
         enrolled,
         own_names,
         logos,
@@ -546,7 +550,10 @@ pub async fn card(db: &SqlitePool, inputs: CardInputs<'_>) -> Result<Card, sqlx:
                 groups: serde_json::from_value(v.get("groups")?.clone()).unwrap_or_default(),
                 apps: serde_json::from_value(v.get("apps")?.clone()).unwrap_or_default(),
             })
-        });
+        })
+        // D27: the running value is today's only - a fresh row, its date today give or take a zone. A phone silent
+        // since an earlier day has no "today" (its partial day is never a bar or in the lists).
+        .filter(|d| screen_today_fresh && (d.day - today).num_days().abs() <= 1);
     let monday = st_week
         .and_then(|w| NaiveDate::parse_from_str(w, "%Y-%m-%d").ok())
         .map(monday_of)
@@ -615,9 +622,22 @@ pub async fn card(db: &SqlitePool, inputs: CardInputs<'_>) -> Result<Card, sqlx:
             }
         }
     }
+    // A group only in today's running value (or one whose rows lack the name) is named by the phone's groups now.
+    let current: HashMap<i64, String> = crate::app_groups::of_device(db, device_id)
+        .await?
+        .into_iter()
+        .map(|g| (g.id, g.name))
+        .collect();
     let mut ranked: Vec<(i64, String, i64)> = group_sums
         .into_iter()
-        .map(|(id, (name, s))| (id, name, s))
+        .map(|(id, (name, s))| {
+            let name = if name.is_empty() {
+                current.get(&id).cloned().unwrap_or_default()
+            } else {
+                name
+            };
+            (id, name, s)
+        })
         .collect();
     ranked.sort_by(|a, b| b.2.cmp(&a.2).then(a.0.cmp(&b.0)));
     let top: Vec<(i64, String)> = ranked

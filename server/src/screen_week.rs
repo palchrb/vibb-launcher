@@ -41,13 +41,14 @@ pub fn push_for(zone: &Zone, now: DateTime<Utc>, sunday_in: bool) -> Option<Push
         return None;
     }
     Some(match hour {
-        0..=7 => {
-            let eight = today.and_time(NaiveTime::from_hms_opt(8, 0, 0).expect("08:00"));
-            match zone.tz().from_local_datetime(&eight).earliest() {
-                Some(at) => Push::Held(at.with_timezone(&Utc)),
-                None => Push::Now,
-            }
-        }
+        // 08:00 local; in a DST gap the first quarter hour after it that exists (never a night push).
+        0..=7 => (0..=16)
+            .find_map(|quarter| {
+                let at = today.and_time(NaiveTime::from_hms_opt(8, 0, 0).expect("08:00"))
+                    + Duration::minutes(15 * quarter);
+                zone.tz().from_local_datetime(&at).earliest()
+            })
+            .map_or(Push::No, |at| Push::Held(at.with_timezone(&Utc))),
         8..=22 => Push::Now,
         _ => Push::No,
     })

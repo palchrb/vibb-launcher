@@ -130,10 +130,15 @@ object ScreenUseHistory {
     internal fun noKeyguard(context: Context): Boolean =
         context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == false
 
+    /** Package reads that see an app the device owner hid too. */
+    internal val hiddenToo: android.content.pm.PackageManager.ApplicationInfoFlags =
+        android.content.pm.PackageManager.ApplicationInfoFlags.of(android.content.pm.PackageManager.MATCH_UNINSTALLED_PACKAGES.toLong())
+
     /** The phone's label for [pkg] (D14), `null` when it has none. */
     internal fun labelOf(context: Context, pkg: String): String? = try {
+        // Code QA L4: an app the device owner hides (Chrome outside a login window) keeps its label.
         val pm = context.packageManager
-        pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
+        pm.getApplicationLabel(pm.getApplicationInfo(pkg, hiddenToo)).toString()
     } catch (e: Exception) {
         null
     }
@@ -155,7 +160,7 @@ object ScreenUseHistory {
      * D4, D9: every finished, uncounted day counted, oldest first (blocking; never on the main thread). A read that
      * can't be used or a store write that fails ends the pass: the day is counted again next time.
      */
-    fun countDue(context: Context) = synchronized(countLock) {
+    fun countDue(context: Context, keepGoing: () -> Boolean = { true }) = synchronized(countLock) {
         val app = context.applicationContext
         val historyFrom = read(app).historyFrom ?: return@synchronized
         val zone = ZoneId.systemDefault()
@@ -164,6 +169,8 @@ object ScreenUseHistory {
         val boot = BootClock.bootCount()
         val groups = groups()
         for (date in dueDays(now, zone, counted, historyFrom)) {
+            // Code QA M: a cancelled sync stops between two days (each day's read is one binder call).
+            if (!keepGoing()) return@synchronized
             val chain = read(app).chain
             val window = dayWindow(date, zone, chain?.endMs, historyFrom)
             if (window == null) {
@@ -171,7 +178,7 @@ object ScreenUseHistory {
                 if (!update(app) { it.withDay(StoredScreenDay(emptyDay(date), known = false, send = SendState(sent = true)), today(now, zone)) }) return@synchronized
                 continue
             }
-            val plan = dayRead(window, chain, boot)
+            val plan = dayRead(window, chain)
             val events = readChecked(app, plan.queryFrom, plan.to) ?: return@synchronized
             val use = screenUse(rekey(events, app.packageName), plan, if (plan.first) FoldCarry() else chain!!.carry,
                 noKeyguard(app), if (plan.first) emptyList() else chain!!.recent)
@@ -210,18 +217,20 @@ object ScreenUseHistory {
     }
 
     /**
-     * After each sync's status report (D12): the due days counted, then the unsent ones posted, oldest first, at most
-     * [SEND_BATCH] a post. The switch off cancels the kid's notice (§4.3).
+     * Among each sync's cosmetic steps (D12): the due days counted (stopping when the sync is cancelled), then - when
+     * the sync's report was taken ([send]) - the unsent ones posted, oldest first, at most [SEND_BATCH] a post. The
+     * switch off cancels the kid's notice (§4.3).
      */
-    suspend fun countAndSend(context: Context, api: MdmApi, policyAccepted: Boolean) {
+    suspend fun countAndSend(context: Context, api: MdmApi, policyAccepted: Boolean, send: Boolean) {
         val app = context.applicationContext
         try {
             withContext(Dispatchers.IO) {
                 noteHistoryStart(app, policyAccepted)
-                countDue(app)
+                val job = coroutineContext[kotlinx.coroutines.Job]
+                countDue(app) { job?.isActive != false }
             }
             if (!kidSwitchOn()) cancelNotice(app)
-            send(app, api)
+            if (send) send(app, api)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -260,10 +269,6 @@ object ScreenUseHistory {
         }
     }
 
-    /** Debug builds' emulator row E6 (a debug-only broadcast): today reads as this week's Monday for the notice. */
-    @Volatile
-    var debugMonday: Boolean = false
-
     /** The policy's "Child sees screen time" (D17). */
     fun kidSwitchOn(): Boolean = currentPolicyDecision().policy?.launcherUi?.screenTimeKid == true
 
@@ -280,14 +285,26 @@ object ScreenUseHistory {
                 val store = read(app)
                 val totals = store.days.filter { it.known }.associate { LocalDate.parse(it.day.day) to it.day.totalS }
                 val locked = LauncherPreferences.mdm().lockReason() != LockReason.NONE
-                val today = LocalDate.now(ZoneId.systemDefault()).let { if (debugMonday) mondayOf(it) else it }
-                val week = kidNoticeDue(today, totals, store.kidNotifiedWeek, locked, kidSwitchOn()) ?: return@execute
-                val monday = today.minusDays(7).toString()
+                val now = System.currentTimeMillis()
+                val zone = ZoneId.systemDefault()
+                // Code QA L3: not before Sunday is finished (its count needs its end and a minute).
+                val week = kidNoticeDue(now, zone, totals, store.kidNotifiedWeek, locked, kidSwitchOn()) ?: return@execute
+                val monday = today(now, zone).minusDays(7).toString()
                 if (update(app) { it.copy(kidNotifiedWeek = monday) }) postNotice(app, week)
             } catch (e: Exception) {
                 Log.w(LOG_TAG, "The Monday notice failed: ${e.javaClass.simpleName}")
             }
         }
+    }
+
+    /** Debug builds' emulator row E6: last week's notice posted now, whatever the day (the store's counted days). */
+    internal fun postNoticeNow(context: Context) {
+        val store = read(context)
+        val totals = store.days.filter { it.known }.associate { LocalDate.parse(it.day.day) to it.day.totalS }
+        val monday = mondayOf(LocalDate.now(ZoneId.systemDefault())).minusDays(7)
+        val days = (0L until 7L).mapNotNull { totals[monday.plusDays(it)] }
+        val previous = (0L until 7L).mapNotNull { totals[monday.minusDays(7).plusDays(it)] }
+        postNotice(context, weekSummary(days, previous))
     }
 
     /** §4.3: "Skjermtid forrige uke" / "1 t 42 min om dagen" - silent (the channel's LOW), opening the page over Kid

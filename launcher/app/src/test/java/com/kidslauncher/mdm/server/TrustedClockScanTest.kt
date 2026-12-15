@@ -40,8 +40,9 @@ class TrustedClockScanTest {
             "val now = System.currentTimeMillis()",
             "val now = System.currentTimeMillis()",
             "val now = System.currentTimeMillis()",
-            "val today = LocalDate.now(ZoneId.systemDefault()).let { if (debugMonday) mondayOf(it) else it }",
+            "val now = System.currentTimeMillis()",
             "val today = LocalDate.now(ZoneId.systemDefault()).toString()",
+            "val monday = mondayOf(LocalDate.now(ZoneId.systemDefault())).minusDays(7)",
         ),
         // Android's call log stamps (an emergency call) and the route's own stamps
         "assistant/AirplaneRoute.kt" to listOf(

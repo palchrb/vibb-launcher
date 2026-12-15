@@ -115,13 +115,15 @@ data class DayChain(
 
 /**
  * D4: the read for [window]: chained from [chain] when it ends where the window starts (its carry, the fold's 30 s
- * overlap and applied keys; a changed [bootCount] resets the state as the fold does), else from [GAP_LOOKBACK_MS]
+ * overlap and applied keys), else from [GAP_LOOKBACK_MS]
  * before with an empty carry.
  */
-fun dayRead(window: DayWindow, chain: DayChain?, bootCount: Int): ReadPlan =
+fun dayRead(window: DayWindow, chain: DayChain?): ReadPlan =
     if (chain != null && chain.endMs == window.startMs) {
+        // Code QA L2: never `rebooted` - the boot count is the one at counting time, not at the day's start; the
+        // stream's own DEVICE_SHUTDOWN resets the state.
         ReadPlan(window.startMs - LATE_OVERLAP_MS, window.startMs, window.endMs, 0, first = false, stepBackMs = 0,
-            rebooted = chain.bootCount != bootCount, capMs = 0)
+            rebooted = false, capMs = 0)
     } else {
         ReadPlan(window.startMs - GAP_LOOKBACK_MS, window.startMs, window.endMs, 0, first = true, stepBackMs = 0,
             rebooted = false, capMs = 0)
@@ -304,18 +306,23 @@ fun afterSend(states: Map<String, SendState>, batch: List<String>, outcome: Send
 }
 
 /**
- * D21: last week's summary when the kid's Monday notice is due at [today] (the phone's date): a Monday, the switch
+ * D21: last week's summary when the kid's Monday notice is due at [nowMs] in [zone] (the phone's date): a Monday past
+ * Sunday's finish, the switch
  * [switchOn], no rule [locked], not yet posted for that week ([notifiedWeek], its Monday), and last week with at least
  * [MIN_COUNTED] counted days ([countedTotals] by date); else `null`.
  */
 fun kidNoticeDue(
-    today: LocalDate,
+    nowMs: Long,
+    zone: ZoneId,
     countedTotals: Map<LocalDate, Long>,
     notifiedWeek: String?,
     locked: Boolean,
     switchOn: Boolean,
 ): WeekSummary? {
+    val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
     if (!switchOn || locked || today.dayOfWeek != DayOfWeek.MONDAY) return null
+    // Sunday must be finished first (D5: its end and a minute), so it is counted and in the notice.
+    if (nowMs < today.atStartOfDay(zone).toInstant().toEpochMilli() + FINISHED_AFTER_MS) return null
     val monday = today.minusDays(7)
     if (notifiedWeek == monday.toString()) return null
     val days = (0L until 7L).mapNotNull { countedTotals[monday.plusDays(it)] }

@@ -5385,11 +5385,12 @@ screen_time_days"` and today's with `SELECT screen_today_json FROM device_status
   oldest` logs (`ScreenTimeDebug`) the oldest event's time from `queryEvents(0, now)` - expected about 10 days
   back (D9's 7-day backfill has its margin). Note the date on 14 and 16.
 - **E6 the kid**: Device › Time › Ukesrapport's "Barnet ser skjermtiden" on: Kid Settings' Skjermtid row appears
-  without a restart and its page's bars match the PWA card's; off: the row goes and an open page closes. With
-  `--es do monday` (the notice reads today as this week's Monday) and last week with 3 counted days (`--es do count`
-  logs the store): the notification posts at
+  without a restart and its page's bars match the PWA card's; off: the row goes and an open page closes. On a
+  Monday (the emulator's date set with `adb root` and `adb shell date`), with last week's 3 counted days (`--es do
+  count` logs the store): the notification posts at
   the next unlock - silent, no heads-up - and its tap opens the page over Kid Settings (Back lands in Kid Settings);
   under a time rule it waits until the first unlock after the rule; a second unlock the same Monday posts nothing.
+  `--es do notice` posts last week's notice at once, any day, for the notice's own look and tap.
 - **E7 calls**: `adb emu gsm call 4790000000`, answered unlocked; a minute with `adb emu sensor set proximity 0`
   (near), then `5` (far): counted under `vibb:phone` (or the dialer) throughout, `dumpsys power` `mWakefulness=Awake`
   while near. A call answered at the lock screen without unlocking: not counted.

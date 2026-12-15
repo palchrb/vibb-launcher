@@ -557,6 +557,40 @@
    }
   },
   {
+   "case": "a repeated package over the total is folded, never the day refused",
+   "phone_groups": [],
+   "in": {
+    "day": "OFFSET",
+    "total_s": 1000,
+    "groups": [],
+    "apps": [
+     {
+      "pkg": "org.example.a",
+      "label": "A",
+      "s": 800
+     },
+     {
+      "pkg": "org.example.a",
+      "label": "A",
+      "s": 800
+     }
+    ],
+    "other_s": 0
+   },
+   "out": {
+    "total_s": 1000,
+    "apps": [
+     {
+      "pkg": "org.example.a",
+      "label": "A",
+      "s": 800
+     }
+    ],
+    "groups": [],
+    "other_s": 200
+   }
+  },
+  {
    "case": "not a package, an unknown vibb key, under a minute",
    "phone_groups": [],
    "in": {

@@ -311,7 +311,8 @@ not the daily limit's count: exempt apps, the phone book, the call screen and Ki
   `kidNoticeDue` (D21).
 - **The store and the send** (`timerules/ScreenUseHistory.kt`): `screen_time_days.json` (an `AtomicFile` in
   `noBackupFilesDir`: the last 35 days, the chain at the newest day's end, `history_from`, `kid_notified_week`),
-  cleared at a new enrollment. `MdmSyncWorker` calls `countAndSend` after the status report: `history_from` once (the
+  cleared at a new enrollment. `MdmSyncWorker` calls `countAndSend` among its cosmetic steps (before the app logos; the
+  count stops between days when the sync is cancelled, the send only after a report the server took): `history_from` once (the
   first sync with an accepted policy outside the setup hold, from the hold's end), every due day counted (a read
   without usage access on both sides, or one that throws, stops the pass: D10), then the unsent days posted to
   `POST /api/devices/screen-time`, 8 a post; a whole-body 400/413 splits into single days, a day refused alone three

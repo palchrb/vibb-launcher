@@ -4765,15 +4765,19 @@ mod tests {
                 "14:02",
                 "/devices/3#ask-login",
             ),
-            // Design 161 §7.3: last week's screen time.
+            // Design 161 §7.3: last week's screen time (a neutral phone name).
             (
-                phone.screen_week(
+                Phone {
+                    name: "Testtelefon".to_string(),
+                    ..phone.clone()
+                }
+                .screen_week(
                     chrono::NaiveDate::from_ymd_opt(2026, 10, 12).unwrap(),
                     &screen_week_sample(),
                     Push::Now,
                 ),
                 "Screen time last week",
-                "Anna: 1\u{a0}h 42\u{a0}min a day, 12\u{a0}% less than the week before",
+                "Testtelefon: 1\u{a0}h 42\u{a0}min a day, 12\u{a0}% less than the week before",
                 "/devices/3?st_week=2026-10-12#screen-week",
             ),
         ];
