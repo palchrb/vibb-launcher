@@ -16,6 +16,7 @@ import com.kidslauncher.mdm.NOTIFICATION_CHANNEL_INSTALL_MODE
 import com.kidslauncher.mdm.NOTIFICATION_CHANNEL_LISTENER
 import com.kidslauncher.mdm.NOTIFICATION_CHANNEL_MISSED_CALLS
 import com.kidslauncher.mdm.NOTIFICATION_CHANNEL_RING
+import com.kidslauncher.mdm.NOTIFICATION_CHANNEL_SCREEN_TIME
 import com.kidslauncher.mdm.NOTIFICATION_CHANNEL_VPN_FILTER
 import com.kidslauncher.mdm.NOTIFICATION_CHANNEL_WINDOW
 import com.kidslauncher.mdm.R
@@ -64,6 +65,9 @@ enum class ReportedChannel(val key: String, val id: String, val nameRes: Int, va
 
     /** Snarveier: its `.N` ids read as this one while in use, the others skipped. */
     SHORTCUTS(SHORTCUTS_KEY, SHORTCUTS_CHANNEL_BASE, R.string.shortcuts_channel),
+
+    /** Design 161 §4.3: the kid's Monday notice, while the kid sees screen time. */
+    SCREEN_TIME("screen_time", NOTIFICATION_CHANNEL_SCREEN_TIME, R.string.notification_channel_screen_time, "screen_time"),
     ;
 
     companion object {

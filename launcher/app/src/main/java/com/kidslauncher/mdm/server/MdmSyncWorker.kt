@@ -392,6 +392,8 @@ suspend fun performMdmSync(context: Context): Boolean = syncMutex.withLock {
 
     // Best-effort - a failed report must never affect the lock decision above.
     var zoneQueueDone = false
+    // Design 161 (code QA M): the screen time days are posted only after a report the server took.
+    var reportTaken = false
     // Design 87: the logos the report's answer asks for, uploaded among the cosmetic steps below (R2-M4).
     var wantedLogos: List<String> = emptyList()
     try {
@@ -437,6 +439,7 @@ suspend fun performMdmSync(context: Context): Boolean = syncMutex.withLock {
             emptyList()
         }
         if (sent.isSuccessful) ServerPinStore.reported(context, tlsSent, pinConnection(apiPath, sent.raw.handshake))
+        reportTaken = sent.isSuccessful
         // Design 64 step 2: what the server took leaves the queue; a report it didn't take leaves
         // its fix there for the next one.
         afterZoneReport(context, extraFixes, location.fix, sent.isSuccessful, queueOff)
@@ -497,6 +500,9 @@ suspend fun performMdmSync(context: Context): Boolean = syncMutex.withLock {
     }
 
     reportBlockedDnsEvents(context, api)
+    // Design 161 D12: the finished days of screen time counted and, after a report the server took, the unsent ones
+    // posted - cosmetic for the sync, after every time-critical step (R2-M4); never fails a sync.
+    com.kidslauncher.mdm.timerules.ScreenUseHistory.countAndSend(context, api, policyAccepted = decision.policy != null, send = reportTaken)
     // Design 87 §4.4: the wanted app logos - cosmetic, after every time-critical step (R2-M4), at most 20 s in all;
     // never fails a sync.
     com.kidslauncher.mdm.appdisplay.AppLogos.upload(context, api, wantedLogos)
@@ -675,6 +681,13 @@ private fun statusReportOf(
             com.kidslauncher.mdm.setup.SetupReadings.report(context).json()
         } catch (e: Exception) {
             Log.w(LOG_TAG, "Setup report failed: ${e.javaClass.simpleName}")
+            null
+        },
+        // Design 161 D25: today's screen time so far, a heartbeat field (read again at most every 15 minutes).
+        screenToday = try {
+            com.kidslauncher.mdm.timerules.ScreenTimeToday.forReport(context)
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "Screen time today failed: ${e.javaClass.simpleName}")
             null
         },
     )

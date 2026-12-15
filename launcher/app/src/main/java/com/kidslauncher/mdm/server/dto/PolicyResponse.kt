@@ -302,6 +302,9 @@ data class LauncherUi(
      * auto-rotate says ([com.kidslauncher.mdm.ui.homeOrientation]). The server sends it always, never `null`; missing =
      * on (the default, the upright Home). */
     val homePortrait: Boolean = true,
+    /** Design 161 D17: the parent's "Child sees screen time" - the kid's Skjermtid row and page in Kid Settings and the
+     * Monday notice. The server sends it always, never `null`; missing = off. */
+    val screenTimeKid: Boolean = false,
 )
 
 /** One entry of `launcher_ui.wallpapers` - see kid-phone-server's `PolicyWallpaper`. Checked by

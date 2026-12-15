@@ -13,7 +13,8 @@
     {"key": "app_install", "id": "launcher:app_install", "nb": "Installering og oppdatering av apper", "en": "App installs and updates", "feature": null, "orange": false, "attention": false},
     {"key": "vpn_filter", "id": "launcher:vpn_filter", "nb": "Innholdsfilter", "en": "Content filter", "feature": null, "orange": false, "attention": false},
     {"key": "setup", "id": "launcher:setup", "nb": "Oppsett", "en": "Setup", "feature": null, "orange": false, "attention": false},
-    {"key": "shortcuts", "id": "launcher:shortcuts", "nb": "Snarveier", "en": "Shortcuts", "feature": null, "orange": false, "attention": false}
+    {"key": "shortcuts", "id": "launcher:shortcuts", "nb": "Snarveier", "en": "Shortcuts", "feature": null, "orange": false, "attention": false},
+    {"key": "screen_time", "id": "launcher:screen_time", "nb": "Skjermtid", "en": "Screen time", "feature": "screen_time", "orange": false, "attention": false}
   ],
   "report": {"all_off": false, "blocked": ["messages", "command_listener", "shortcuts"]},
   "report_none": {"all_off": false, "blocked": []},

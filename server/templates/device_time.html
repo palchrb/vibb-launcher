@@ -167,6 +167,25 @@
             </details>
         </div>
     </section>
+
+    {#- Design 161 §7.2: Ukesrapport, the page's last group - the kid's switch alone (the parent's own Monday push is a
+        Notify Me About switch, D18). Off is a choice: no line for it. -#}
+    <section id="weekly-report" aria-labelledby="weekly-report-title">
+        <h2 class="group-header" id="weekly-report-title">{{ self.t("device.weekly_report.title") }}</h2>
+        <form method="post" action="/devices/{{ device.id }}/screen-week/kid#weekly-report" class="group">
+            <label class="row">
+                <span class="row-label">{{ self.t("device.weekly_report.kid") }}</span>
+                <input type="checkbox" role="switch" class="sw" name="screen_time_kid" value="on"{% if screen_time_kid %} checked{% endif %} data-autosave><span class="knob" aria-hidden="true"></span>
+            </label>
+            <noscript><button type="submit" class="row row-button">{{ self.t("common.save") }}</button></noscript>
+        </form>
+        <div class="group-footer">
+            <details class="info">
+                <summary aria-label="{{ self.t("common.more_info") }}"><svg class="info-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="8.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 9v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="10" cy="6.2" r="1.1" fill="currentColor"/></svg></summary>
+                <div class="info-panel"><p>{{ self.t("device.weekly_report.info") }}</p></div>
+            </details>
+        </div>
+    </section>
     </div>
 </main>
 </body>

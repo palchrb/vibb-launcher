@@ -10,8 +10,8 @@ import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 
 /**
- * Design 111: Kid Settings is a task of its own, as Kalender's, Meldinger's and the phone book's - its four sub-pages
- * share the `.kidsettings` affinity, none of the five is kept out of Recents, one intent opens it, and its window is
+ * Design 111: Kid Settings is a task of its own, as Kalender's, Meldinger's and the phone book's - its sub-pages (five
+ * since design 161) share the `.kidsettings` affinity, none of them is kept out of Recents, one intent opens it, and its window is
  * opaque on the plain night ground (the user's Q1: path (b), no copy of the wallpaper).
  */
 class KidSettingsTaskTest {
@@ -23,17 +23,19 @@ class KidSettingsTaskTest {
     private fun elements(path: String, tag: String): List<Element> =
         parse(path).getElementsByTagName(tag).let { nodes -> (0 until nodes.length).map { nodes.item(it) as Element } }
 
-    private val five = setOf(
+    private val six = setOf(
         ".ui.kidsettings.KidSettingsActivity",
         ".ui.quickcontrols.WifiNetworksActivity", ".ui.quickcontrols.BluetoothDevicesActivity",
         ".ui.kidsettings.KidSoundPickerActivity", ".ui.kidsettings.ShortcutsPickerActivity",
+        // Design 161 §4.2: Skjermtid.
+        ".ui.kidsettings.ScreenTimeActivity",
     )
 
     @Test
-    fun `the five share their own task, stay in recents and are not exported`() {
+    fun `the six share their own task, stay in recents and are not exported`() {
         val activities = elements("AndroidManifest.xml", "activity")
         val task = activities.filter { it.getAttributeNS(ns, "taskAffinity") == "\${applicationId}.kidsettings" }
-        assertEquals(five, task.map { it.getAttributeNS(ns, "name") }.toSet())
+        assertEquals(six, task.map { it.getAttributeNS(ns, "name") }.toSet())
         for (activity in task) {
             val name = activity.getAttributeNS(ns, "name")
             assertFalse(name, activity.hasAttributeNS(ns, "excludeFromRecents"))
@@ -48,7 +50,7 @@ class KidSettingsTaskTest {
         // The sub-pages are plain pages above it (one class each, the applied look's KidPageTheme; PageManifestTest).
         for (page in task - root) assertEquals(page.getAttributeNS(ns, "name"), "", page.getAttributeNS(ns, "launchMode"))
         // No alias stands in for any of them.
-        assertTrue(elements("AndroidManifest.xml", "activity-alias").none { it.getAttributeNS(ns, "targetActivity") in five })
+        assertTrue(elements("AndroidManifest.xml", "activity-alias").none { it.getAttributeNS(ns, "targetActivity") in six })
     }
 
     /** Path (b): opaque, so Android runs the task animation and not the wallpaper-intra one; the window, the splash and
@@ -105,7 +107,8 @@ class KidSettingsTaskTest {
         val naming = code.filterValues { it.contains("KidSettingsActivity::class") }.keys
         assertEquals(setOf("ui/kidsettings/KidSettingsActivity.kt", "ui/LauncherLocale.kt"), naming)
         val callers = code.filterValues { it.contains("KidSettingsActivity.intent(") }.keys
-        assertEquals(setOf("ui/HomeActivity.kt", "ui/home/HomeGridAdapter.kt"), callers)
+        // Design 161 §4.3: the Monday notice's stack puts Kid Settings under the Skjermtid page.
+        assertEquals(setOf("ui/HomeActivity.kt", "ui/home/HomeGridAdapter.kt", "timerules/ScreenUseHistory.kt"), callers)
         // Nothing forwards into the root: outside its builder it never reads an intent.
         val screen = code.getValue("ui/kidsettings/KidSettingsActivity.kt")
         assertFalse(screen.contains("onNewIntent"))

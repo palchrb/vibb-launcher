@@ -377,3 +377,16 @@ Meldinger, Kalender and the phone book do. The drawer and the parent's Settings 
   `TaskDescription`, back navigation, lock task, starting windows, device-owner Location or Bluetooth discovery; the one
   activity item, "Activity Security" (background-start rules extended to `IntentSender`), applies to apps targeting 37,
   and we target 36. The gate runs rows 1-7 on 14 and 16 (`docs/testing/emulator.md` §6az).
+
+## Skjermtid (design 161 §4.2, `docs/design/161-screen-time-history.md`)
+
+While the parent's "Barnet ser skjermtiden" is on (`launcher_ui.screen_time_kid`): a card of its own under Snarveier's,
+one row "Skjermtid" with today's total as a quiet value (`ScreenTimeToday.refresh`, off the main thread; "–" when it
+can't be read), gone at once when the switch goes off. It opens `ui/kidsettings/ScreenTimeActivity`, Kid Settings'
+sixth activity in its task (`KidSettingsTaskTest`; one class on `KidPageTheme`, `PageManifestTest`): the PWA card's
+twin in the kid's look from the phone's own days - the week with ‹ › back as far as the store holds a day, the average
+large ("om dagen", or today's total with "i dag"), the total and the change on one plain line (no arrow, no colour, no
+praise), `WeekBarsView` (the bars stacked by the week's three largest groups and Annet, page tokens
+`kid_page_chart_*`), then Grupper and Mest brukt for the week or the tapped day. A missing day, no access or nothing
+yet is a quiet "–", never orange. `SubPageGuard` (`SubPage.SCREEN_TIME`) closes it when the switch goes off or a rule
+locks; opening it cancels the Monday notice.

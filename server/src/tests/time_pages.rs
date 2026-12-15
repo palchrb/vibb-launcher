@@ -579,6 +579,10 @@ async fn every_form_on_the_time_pages_returns_to_its_group() {
                         add(&mut sent, "b0", "45");
                         (format!("{time}?saved=budget"), Some("screen-time"))
                     }
+                } else if target == format!("/devices/{id}/screen-week/kid") {
+                    // Design 161 §7.2: Ukesrapport's switch.
+                    add(&mut sent, "screen_time_kid", "on");
+                    (time.clone(), Some("weekly-report"))
                 } else if target == "/schedules/global" {
                     add(&mut sent, "b6", "120");
                     (
@@ -670,6 +674,7 @@ async fn every_form_on_the_time_pages_returns_to_its_group() {
             d(&format!("time/rules/{kept}")),
             format!("/schedules/device/{id}"),
             format!("/schedules/device/{id}"),
+            d("screen-week/kid"),
             "/schedules/global".to_string(),
             "/schedules/rules".to_string(),
             "/schedules/rules".to_string(),

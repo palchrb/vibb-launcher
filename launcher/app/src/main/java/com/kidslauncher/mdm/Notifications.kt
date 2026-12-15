@@ -36,6 +36,24 @@ const val INSTALL_MODE_NOTIFICATION_ID = 1004
 /** A parent-PIN window that is open (design 24b §1.3, server.WindowRelock) - LOW, silent, ongoing,
  * with "Lock again"; ids 1007 (override) and 1008 (pause). */
 const val NOTIFICATION_CHANNEL_WINDOW = "launcher:window"
+/** Design 161 §4.3: the kid's Monday screen time notice - LOW: no sound, no vibration, no heads-up, in any mode. */
+const val NOTIFICATION_CHANNEL_SCREEN_TIME = "launcher:screen_time"
+const val SCREEN_TIME_NOTIFICATION_ID = 1012
+
+/** The Monday notice's channel; also called before each post (idempotent: it never undoes the kid's block). */
+fun createScreenTimeChannel(context: Context) {
+    val notificationManager = context.getSystemService(NotificationManager::class.java) ?: return
+    notificationManager.createNotificationChannel(
+        NotificationChannel(
+            NOTIFICATION_CHANNEL_SCREEN_TIME,
+            context.getString(R.string.notification_channel_screen_time),
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            setSound(null, null)
+            enableVibration(false)
+        }
+    )
+}
 
 /** The window channel; also called before each post (idempotent), like [createCallChannels]. */
 fun createWindowChannel(context: Context) {
@@ -146,6 +164,7 @@ fun createNotificationChannels(context: Context) {
             )
         )
         createWindowChannel(context)
+        createScreenTimeChannel(context)
         notificationManager.createNotificationChannel(
             NotificationChannel(
                 NOTIFICATION_CHANNEL_APP_INSTALL,

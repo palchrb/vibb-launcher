@@ -77,6 +77,8 @@ mod photos;
 mod play;
 mod push;
 mod retention;
+mod screen_time;
+mod screen_week;
 mod security;
 mod server_tls;
 mod settings_log;
@@ -233,6 +235,8 @@ pub struct AppState {
     /// The kid's events written to a CalDAV calendar (design 72b): the write job's wake-up and the tests' clock
     /// (`calendar_kid_events::KidWrites`).
     pub kid_writes: std::sync::Arc<calendar_kid_events::KidWrites>,
+    /// Design 161 D19: the Monday report's wake-up - a phone's posted days may hold the Sunday it waits for.
+    pub screen_week: std::sync::Arc<tokio::sync::Notify>,
     /// The newest server release, read from GitHub off the request path
     /// (`handlers::system_update::ServerRelease`).
     pub server_release: std::sync::Arc<handlers::system_update::ServerRelease>,
@@ -617,6 +621,7 @@ async fn main() {
             .with_payload(std::env::var("PUSH_PAYLOAD").ok().as_deref()),
         ),
         kid_writes: Default::default(),
+        screen_week: Default::default(),
         server_release: Default::default(),
         launcher_check: Default::default(),
         weather_fetch: std::sync::Arc::new(music_net::Gated::new(
@@ -705,6 +710,8 @@ async fn main() {
     tokio::task::spawn(calendar_feeds::run(state.clone()));
     // Design 72b: the kid's events written to the marked CalDAV calendars - woken by a phone's set, else every minute.
     tokio::task::spawn(calendar_kid_events::run(state.clone()));
+    // Design 161 §8: the Monday screen time report - at start, every 10 minutes and when a phone's days come in.
+    tokio::task::spawn(screen_week::run(state.clone()));
     // Design 24: parent PINs stored before the easy-PIN check get it once.
     tokio::task::spawn(parent_pin::run_easy_sweep(
         state.db.clone(),
@@ -1461,6 +1468,10 @@ pub fn build_admin_router(
         .route(
             "/devices/{id}/orientation",
             post(handlers::devices::update_orientation),
+        )
+        .route(
+            "/devices/{id}/screen-week/kid",
+            post(handlers::screen_time::kid_switch),
         )
         .route(
             "/devices/{id}/spotify-diag",

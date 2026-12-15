@@ -4143,3 +4143,107 @@ details.own-edit[open] {
         transform-origin: 0 0;
     }
 }
+
+/* Design 161 §7.1: the summary's Skjermtid card - the week line, the average, seven bars stacked by the week's three
+   largest groups (the identity's tones) and Annet (muted), a dashed average line, the legend. Spaced with margins,
+   not flex gap (Safari 14.0). */
+:root {
+    --st-1: #E8895E;
+    --st-2: #496C9C;
+    --st-3: #347470;
+    --st-other: #C4C4C9;
+    --st-track: #F2F2F7;
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --st-1: #E8895E;
+        --st-2: #7C9CCB;
+        --st-3: #5FA39D;
+        --st-other: #4A4A58;
+        --st-track: #24243A;
+    }
+}
+.st-tone-1 { background: var(--st-1); }
+.st-tone-2 { background: var(--st-2); }
+.st-tone-3 { background: var(--st-3); }
+.st-tone-other { background: var(--st-other); }
+.st-quiet { color: var(--label-2); }
+.st-card { padding: 12px 16px 14px; }
+.st-week {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 0 0 8px;
+}
+.st-week-label { font-weight: 600; }
+.st-nav {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 32px;
+    font-size: 1.5rem;
+    line-height: 1;
+    color: var(--tint);
+    text-decoration: none;
+}
+.st-numbers { margin: 0 0 12px; }
+.st-big { margin: 0; }
+.st-big-value { font-size: 1.75rem; font-weight: 700; }
+.st-big-sub { color: var(--label-2); }
+.st-line { margin: 2px 0 0; color: var(--label-2); font-size: 0.9375rem; }
+.st-bars {
+    position: relative;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    height: 150px;
+    padding: 0 0 20px;
+}
+.st-avg {
+    position: absolute;
+    left: 0;
+    right: 0;
+    /* The bars' box is 130 px over the letters' 20; --st-avg is the average's height in per cent of it. */
+    bottom: calc(20px + 1.3px * var(--st-avg, 0));
+    border-top: 1px dashed var(--label-2);
+    pointer-events: none;
+}
+.st-bar {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+    align-items: center;
+    width: 12%;
+    height: 100%;
+    color: inherit;
+    text-decoration: none;
+}
+.st-stack {
+    display: flex;
+    flex-direction: column-reverse;
+    justify-content: flex-start;
+    width: 100%;
+    height: 100%;
+    border-radius: 6px;
+    overflow: hidden;
+    background: var(--st-track);
+}
+.st-seg { display: block; width: 100%; flex: none; }
+.st-missing {
+    margin: auto;
+    color: var(--label-2);
+}
+.st-letter {
+    position: absolute;
+    bottom: -20px;
+    font-size: 0.8125rem;
+    color: var(--label-2);
+}
+.st-dimmed .st-seg { opacity: 0.35; }
+.st-selected .st-letter { color: var(--label); font-weight: 700; }
+.st-legend { margin: 10px 0 0; font-size: 0.8125rem; color: var(--label-2); }
+.st-key { display: inline-flex; align-items: center; margin: 0 12px 4px 0; }
+.st-dot { width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
+.st-app { margin-right: 12px; }

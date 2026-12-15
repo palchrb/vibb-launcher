@@ -5361,3 +5361,38 @@ folded into another gate's round on **Android 16 only** when one runs anyway. `b
 - **E1 the 09:20 fix**: `--es gps "<home>,8,5,20,26"` and `--es motion fire`, then wait for the teaching alarm. Expect
   `gps fixes=.. taught=false weak=N sig=5/26/26@8>50`, `teaching fix weak, not kept`; no new rows in the places dump; a
   `plan=teach ... f` pair in the `gps-vs` dump.
+
+## 6dj. Design 161: screen time history and the Monday report (E1-E8) - written, not run
+
+Branch `build-161`. On **Android 14 and 16** (the lowest and the Jelly Star's; design 161 §10), the owner's OK first,
+timeboxed, the gate recipe; jelly36 for screenshots. E2 and E3 cross a midnight: an overnight gate. The server runs
+this branch (migration 0194); the phone's debug build logs `ScreenUseHistory` (`Counted <date>: chained|after a gap, N
+s, known true|false`). Read the server's rows with `sqlite3 data/kid_phone.db "SELECT day, total_s, apps_json FROM
+screen_time_days"` and today's with `SELECT screen_today_json FROM device_status ORDER BY id DESC LIMIT 1`.
+- **E1 a stopwatch day**: unlocked, app A 5 min, app B 3 min, Meldinger 2 min, Home 1 min (a stopwatch on the host);
+  the lock screen lit 2 min; a minute locked. After a sync (`am broadcast` the debug sync, or wait for the backstop),
+  `screen_today` holds A ≈ 5, B ≈ 3, `vibb:messages` ≈ 2, `vibb:home` ≈ 1 (each within 10 s, minutes floored) and the
+  lit lock screen nowhere (the total ≈ 11 min).
+- **E2 over midnight** (overnight): use before and after 00:00 (an app in front across it). The first sync after 00:01
+  posts yesterday (`screen_time_days` has it; the log says `chained`); today starts at 0 and counts the minutes after
+  midnight; the summary's card shows yesterday's bar and today's agreeing with the rows.
+- **E3 off over midnight** (overnight): `adb shell reboot -p` at 23:50, boot at 00:20. Yesterday is posted at the first
+  sync, ending at the shutdown (its total stops at 23:50); the day after counts from the boot.
+- **E4 access off**: `adb shell appops set <pkg> GET_USAGE_STATS deny` across a day boundary: nothing is posted for
+  that day (the log has no `Counted` line), the summary's card shows the `usage_access` step's orange line and link;
+  `appops set <pkg> GET_USAGE_STATS allow`: the next sync backfills the day and the line goes.
+- **E5 retention**: `adb shell am broadcast -n <pkg>/com.kidslauncher.mdm.timerules.ScreenTimeDebugReceiver --es do
+  oldest` logs (`ScreenTimeDebug`) the oldest event's time from `queryEvents(0, now)` - expected about 10 days
+  back (D9's 7-day backfill has its margin). Note the date on 14 and 16.
+- **E6 the kid**: Device › Time › Ukesrapport's "Barnet ser skjermtiden" on: Kid Settings' Skjermtid row appears
+  without a restart and its page's bars match the PWA card's; off: the row goes and an open page closes. On a
+  Monday (the emulator's date set with `adb root` and `adb shell date`), with last week's 3 counted days (`--es do
+  count` logs the store): the notification posts at
+  the next unlock - silent, no heads-up - and its tap opens the page over Kid Settings (Back lands in Kid Settings);
+  under a time rule it waits until the first unlock after the rule; a second unlock the same Monday posts nothing.
+  `--es do notice` posts last week's notice at once, any day, for the notice's own look and tap.
+- **E7 calls**: `adb emu gsm call 4790000000`, answered unlocked; a minute with `adb emu sensor set proximity 0`
+  (near), then `5` (far): counted under `vibb:phone` (or the dialer) throughout, `dumpsys power` `mWakefulness=Awake`
+  while near. A call answered at the lock screen without unlocking: not counted.
+- **E8 no keyguard**: screen lock None (a debug phone without a Child PIN), reboot, use an app 3 min: today's
+  `screen_today` counts the 3 minutes (D24), where a phone with a keyguard would read 0 without its KEYGUARD_HIDDEN.

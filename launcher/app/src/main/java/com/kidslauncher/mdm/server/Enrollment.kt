@@ -128,6 +128,8 @@ object Enrollment {
             InstallNow.clear(context)
             // And the setup ticks it hadn't posted (design 114 §4.4): they were for the old enrollment's phone.
             com.kidslauncher.mdm.setup.SetupTicks.clear(context)
+            // And the screen time history (design 161 D13): the days, the chain and history's start were the old one's.
+            com.kidslauncher.mdm.timerules.ScreenUseHistory.clear(context)
             // Design 114 §6.1: a fresh phone comes up open, in the setup flow; the first policy's applies run inside the
             // hold. Before the callers' "enrolled" sync.
             if (startsHold) RestrictionsPause.startHold(context)

@@ -133,10 +133,15 @@ class KidSettingsModelTest {
             Row(LockReason.NONE, ControlsSection.Unreadable, SubPage.SOUND_PICKER, null, true, SubPageGate.FINISH),
             // Airplane mode's Off-only row without a policy carries no page.
             Row(LockReason.NONE, controlsSection(true, CachedPolicy.Absent, airplaneOn = true), SubPage.WIFI, null, false, SubPageGate.FINISH),
+            // Design 161: Skjermtid without the parent's switch.
+            Row(LockReason.NONE, controlsSection(true, all), SubPage.SCREEN_TIME, 159, false, SubPageGate.FINISH),
         )
         for (row in rows) {
             assertEquals("$row", row.gate, subPageGate(row.lock, row.section, row.page, row.mask, row.writable))
         }
+        // Design 161: Skjermtid stays only while the parent's switch is on, and a rule comes first.
+        assertEquals(SubPageGate.OPEN, subPageGate(LockReason.NONE, controlsSection(true, all), SubPage.SCREEN_TIME, screenTimeKid = true))
+        assertEquals(SubPageGate.REDIRECT, subPageGate(LockReason.RULE, controlsSection(true, all), SubPage.SCREEN_TIME, screenTimeKid = true))
         // Each page and each outcome has a row.
         assertEquals(SubPage.entries.toSet(), rows.map { it.page }.toSet())
         assertEquals(SubPageGate.entries.toSet(), rows.map { it.gate }.toSet())

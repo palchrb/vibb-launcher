@@ -543,9 +543,12 @@ async fn policy_json_keys_snapshot() {
             "lock_wake_on_notification",
             "lock_wallpaper",
             "lock_weather",
+            "screen_time_kid",
             "wallpapers"
         ]
     );
+    // Design 161 D17: always sent, never null, off for every phone (migration 0194's default).
+    assert_eq!(launcher_ui["screen_time_kid"], serde_json::json!(false));
     // Design 75 D17: always sent, off for a new phone (the launcher reads a missing key as off).
     assert_eq!(launcher_ui["lock_weather"], serde_json::json!(false));
     // Design 144 §7.14: always sent, on for every phone (migration 0189's default; the launcher reads a missing key as

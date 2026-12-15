@@ -183,6 +183,8 @@ pub struct Pruned {
     pub app_push: u64,
     /// Design 116: an integration's rows with neither a success nor a failure in 30 days.
     pub integration_health: u64,
+    /// Design 161 §6: the phones' counted days of screen time before the Monday 12 weeks before the current week's.
+    pub screen_time_days: u64,
     /// The tables whose statement failed in this pass (logged; security review L9): every other
     /// table was pruned all the same.
     pub failed: Vec<&'static str>,
@@ -239,7 +241,9 @@ fn rows(
 /// - an unanswered question about an MMS address `mmsc_hosts::OPEN_DAYS` after a report last named it (design 83 §4;
 ///   an answered one stays: it is the parent's setting);
 /// - a heartbeat's kept body past `status_heartbeat::MAX_AGE_HOURS`, never expanded again (design 95 §3.5);
-/// - an integration's health row with neither a success nor a failure in 30 days (design 116 §2.1).
+/// - an integration's health row with neither a success nor a failure in 30 days (design 116 §2.1);
+/// - a phone's counted day of screen time before the Monday of the week `screen_time::KEEP_WEEKS` weeks before the
+///   current one, in Phone Setup's zone (design 161 §6).
 ///
 /// Each statement runs on its own: one that fails is logged and named in [Pruned::failed], and the
 /// rest of the pass goes on (security review L9).
@@ -641,6 +645,12 @@ pub async fn prune(db: &SqlitePool) -> Pruned {
         "integration_health",
         crate::integration_health::prune(db).await,
     );
+    // Design 161 §6: the screen time history's 12 whole weeks.
+    let screen_time_days = rows(
+        failed,
+        "screen_time_days",
+        crate::screen_time::prune(db).await,
+    );
     // (No local is named `*_events`: `admin::every_written_event_has_a_label` reads the table names
     // next to such a `let` as event ids.)
     Pruned {
@@ -664,6 +674,7 @@ pub async fn prune(db: &SqlitePool) -> Pruned {
         report_bases,
         app_push,
         integration_health,
+        screen_time_days,
         failed: std::mem::take(failed),
     }
 }

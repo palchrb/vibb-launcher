@@ -1291,6 +1291,10 @@ struct DeviceDetailTemplate {
     about_value: Option<String>,
     /// Design 129b: the phone couldn't prove its key - the line and the confirm (`#key-exception`).
     key_wait: crate::enrol_key::Section,
+    /// Design 161 §7.1: the Skjermtid card (`#screen-week`), for a phone that is set up.
+    screen_week: Option<crate::screen_time::Card>,
+    /// Design 161 D26: the setup steps' lines on this page (usage access off at `#screen-week`).
+    setup_warnings: crate::setup_status::Warnings,
 }
 crate::i18n::words!(DeviceDetailTemplate);
 
@@ -2116,6 +2120,49 @@ pub async fn view_device(
         admin.passkey_only,
     );
     render_device(&state, admin.id, lang, id, &query, passkey).await
+}
+
+/// Design 161 §7.1: the summary's Skjermtid card for the week `?st_week=` (else this one) and the day `?st_day=`.
+#[allow(clippy::too_many_arguments)]
+async fn screen_week_card(
+    state: &AppState,
+    lang: Lang,
+    id: i64,
+    zone: &crate::display_time::Zone,
+    now: chrono::DateTime<chrono::Utc>,
+    query: &std::collections::HashMap<String, String>,
+    latest: Option<&DeviceStatus>,
+    enrolled: &str,
+) -> Result<crate::screen_time::Card, sqlx::Error> {
+    let own_names: std::collections::BTreeMap<String, String> =
+        crate::app_display::device_rows(&state.db, id)
+            .await?
+            .into_iter()
+            .filter_map(|(package, values)| values.label.map(|label| (package, label)))
+            .collect();
+    let logos = crate::app_logos::phone_logos(state, id).await?;
+    crate::screen_time::card(
+        &state.db,
+        crate::screen_time::CardInputs {
+            device_id: id,
+            lang,
+            zone,
+            today: zone.today(now),
+            st_week: query.get("st_week").map(String::as_str),
+            st_day: query.get("st_day").map(String::as_str),
+            screen_today: latest.and_then(|s| s.screen_today_json.as_deref()),
+            screen_today_fresh: latest
+                .and_then(|s| crate::display_time::parse_db_utc(&s.reported_at))
+                .is_some_and(|at| {
+                    now - at <= chrono::Duration::hours(crate::screen_time::TODAY_FRESH_HOURS)
+                }),
+            enrolled: crate::display_time::parse_db_utc(enrolled)
+                .map(|at| zone.local(at).date_naive()),
+            own_names: &own_names,
+            logos: &logos,
+        },
+    )
+    .await
 }
 
 /// The Apps list a phone's pages build on: one row per app the phone reports and per catalog app
@@ -3007,8 +3054,35 @@ async fn render_device(
         }
     };
     let done = if qa.sheet_flash.is_some() { None } else { done };
+    // Design 161 §7.1: the Skjermtid card, and the usage access step's line on it (D26).
+    let setup_warnings =
+        crate::setup_status::page_warnings(lang, &policy, latest.as_ref(), &setup_part, "summary");
+    let screen_week = match device.enrolled_at.as_deref() {
+        Some(enrolled) => match screen_week_card(
+            state,
+            lang,
+            id,
+            &zone,
+            now,
+            query,
+            latest.as_ref(),
+            enrolled,
+        )
+        .await
+        {
+            Ok(card) => Some(card),
+            // A read error leaves the card out (logged); the rest of the summary stands.
+            Err(err) => {
+                tracing::error!(device_id = id, %err, "can't read the phone's screen time");
+                None
+            }
+        },
+        None => None,
+    };
     Html(
         DeviceDetailTemplate {
+            screen_week,
+            setup_warnings,
             key_wait,
             lang,
             title: device.name.clone(),

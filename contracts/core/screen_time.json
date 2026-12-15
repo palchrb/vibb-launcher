@@ -1,0 +1,1133 @@
+{
+ "day": {
+  "day": "2026-12-14",
+  "total_s": 6120,
+  "groups": [
+   {
+    "id": 3,
+    "s": 2400
+   }
+  ],
+  "apps": [
+   {
+    "pkg": "com.mojang.minecraftpe",
+    "label": "Minecraft",
+    "s": 2400
+   },
+   {
+    "pkg": "vibb:messages",
+    "s": 600
+   }
+  ],
+  "other_s": 3120
+ },
+ "post": {
+  "days": [
+   {
+    "day": "2026-12-14",
+    "total_s": 6120,
+    "groups": [
+     {
+      "id": 3,
+      "s": 2400
+     }
+    ],
+    "apps": [
+     {
+      "pkg": "com.mojang.minecraftpe",
+      "label": "Minecraft",
+      "s": 2400
+     },
+     {
+      "pkg": "vibb:messages",
+      "s": 600
+     }
+    ],
+    "other_s": 3120
+   },
+   {
+    "day": "2026-12-13",
+    "total_s": 0,
+    "groups": [
+     {
+      "id": 3,
+      "s": 0
+     }
+    ],
+    "apps": [],
+    "other_s": 0
+   }
+  ]
+ },
+ "answer": {
+  "days": [
+   {
+    "day": "2026-12-14",
+    "stored": true
+   },
+   {
+    "day": "2026-11-20",
+    "stored": false,
+    "reason": "too_old"
+   }
+  ]
+ },
+ "today": {
+  "day": "2026-12-15",
+  "total_s": 2520,
+  "groups": [
+   {
+    "id": 3,
+    "s": 1200
+   }
+  ],
+  "apps": [
+   {
+    "pkg": "com.mojang.minecraftpe",
+    "label": "Minecraft",
+    "s": 1200
+   },
+   {
+    "pkg": "vibb:home",
+    "s": 120
+   }
+  ],
+  "other_s": 1200
+ },
+ "limits": {
+  "max_days": 8,
+  "body_bytes": 98304,
+  "total_s_max": 140400,
+  "apps_max": 20,
+  "app_min_s": 60,
+  "label_chars": 60,
+  "groups_max": 50,
+  "past_days": 13,
+  "future_days": 1,
+  "worst_day_bytes": 11534,
+  "worst_day": {
+   "day": "2026-12-14",
+   "total_s": 140400,
+   "groups": [
+    {
+     "id": 1,
+     "s": 2400
+    },
+    {
+     "id": 2,
+     "s": 2400
+    },
+    {
+     "id": 3,
+     "s": 2400
+    },
+    {
+     "id": 4,
+     "s": 2400
+    },
+    {
+     "id": 5,
+     "s": 2400
+    },
+    {
+     "id": 6,
+     "s": 2400
+    },
+    {
+     "id": 7,
+     "s": 2400
+    },
+    {
+     "id": 8,
+     "s": 2400
+    },
+    {
+     "id": 9,
+     "s": 2400
+    },
+    {
+     "id": 10,
+     "s": 2400
+    },
+    {
+     "id": 11,
+     "s": 2400
+    },
+    {
+     "id": 12,
+     "s": 2400
+    },
+    {
+     "id": 13,
+     "s": 2400
+    },
+    {
+     "id": 14,
+     "s": 2400
+    },
+    {
+     "id": 15,
+     "s": 2400
+    },
+    {
+     "id": 16,
+     "s": 2400
+    },
+    {
+     "id": 17,
+     "s": 2400
+    },
+    {
+     "id": 18,
+     "s": 2400
+    },
+    {
+     "id": 19,
+     "s": 2400
+    },
+    {
+     "id": 20,
+     "s": 2400
+    },
+    {
+     "id": 21,
+     "s": 2400
+    },
+    {
+     "id": 22,
+     "s": 2400
+    },
+    {
+     "id": 23,
+     "s": 2400
+    },
+    {
+     "id": 24,
+     "s": 2400
+    },
+    {
+     "id": 25,
+     "s": 2400
+    },
+    {
+     "id": 26,
+     "s": 2400
+    },
+    {
+     "id": 27,
+     "s": 2400
+    },
+    {
+     "id": 28,
+     "s": 2400
+    },
+    {
+     "id": 29,
+     "s": 2400
+    },
+    {
+     "id": 30,
+     "s": 2400
+    },
+    {
+     "id": 31,
+     "s": 2400
+    },
+    {
+     "id": 32,
+     "s": 2400
+    },
+    {
+     "id": 33,
+     "s": 2400
+    },
+    {
+     "id": 34,
+     "s": 2400
+    },
+    {
+     "id": 35,
+     "s": 2400
+    },
+    {
+     "id": 36,
+     "s": 2400
+    },
+    {
+     "id": 37,
+     "s": 2400
+    },
+    {
+     "id": 38,
+     "s": 2400
+    },
+    {
+     "id": 39,
+     "s": 2400
+    },
+    {
+     "id": 40,
+     "s": 2400
+    },
+    {
+     "id": 41,
+     "s": 2400
+    },
+    {
+     "id": 42,
+     "s": 2400
+    },
+    {
+     "id": 43,
+     "s": 2400
+    },
+    {
+     "id": 44,
+     "s": 2400
+    },
+    {
+     "id": 45,
+     "s": 2400
+    },
+    {
+     "id": 46,
+     "s": 2400
+    },
+    {
+     "id": 47,
+     "s": 2400
+    },
+    {
+     "id": 48,
+     "s": 2400
+    },
+    {
+     "id": 49,
+     "s": 2400
+    },
+    {
+     "id": 50,
+     "s": 2400
+    }
+   ],
+   "apps": [
+    {
+     "pkg": "org.example.wa.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "label": "𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸",
+     "s": 6000
+    },
+    {
+     "pkg": "org.example.wb.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "label": "𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸",
+     "s": 6000
+    },
+    {
+     "pkg": "org.example.wc.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "label": "𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸",
+     "s": 6000
+    },
+    {
+     "pkg": "org.example.wd.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "label": "𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸",
+     "s": 6000
+    },
+    {
+     "pkg": "org.example.we.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "label": "𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸",
+     "s": 6000
+    },
+    {
+     "pkg": "org.example.wf.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "label": "𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸",
+     "s": 6000
+    },
+    {
+     "pkg": "org.example.wg.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "label": "𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸",
+     "s": 6000
+    },
+    {
+     "pkg": "org.example.wh.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "label": "𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸",
+     "s": 6000
+    },
+    {
+     "pkg": "org.example.wi.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "label": "𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸",
+     "s": 6000
+    },
+    {
+     "pkg": "org.example.wj.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "label": "𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸",
+     "s": 6000
+    },
+    {
+     "pkg": "org.example.wk.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "label": "𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸",
+     "s": 6000
+    },
+    {
+     "pkg": "org.example.wl.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "label": "𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸",
+     "s": 6000
+    },
+    {
+     "pkg": "org.example.wm.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "label": "𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸",
+     "s": 6000
+    },
+    {
+     "pkg": "org.example.wn.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "label": "𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸",
+     "s": 6000
+    },
+    {
+     "pkg": "org.example.wo.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "label": "𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸",
+     "s": 6000
+    },
+    {
+     "pkg": "org.example.wp.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "label": "𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸",
+     "s": 6000
+    },
+    {
+     "pkg": "org.example.wq.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "label": "𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸",
+     "s": 6000
+    },
+    {
+     "pkg": "org.example.wr.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "label": "𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸",
+     "s": 6000
+    },
+    {
+     "pkg": "org.example.ws.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "label": "𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸",
+     "s": 6000
+    },
+    {
+     "pkg": "org.example.wt.xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "label": "𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸𝔸",
+     "s": 6000
+    }
+   ],
+   "other_s": 20400
+  }
+ },
+ "vibb_screens": [
+  {
+   "key": "vibb:home",
+   "nb": "Hjem",
+   "en": "Home"
+  },
+  {
+   "key": "vibb:messages",
+   "nb": "Meldinger",
+   "en": "Messages"
+  },
+  {
+   "key": "vibb:phone",
+   "nb": "Telefon",
+   "en": "Phone"
+  },
+  {
+   "key": "vibb:calendar",
+   "nb": "Kalender",
+   "en": "Calendar"
+  }
+ ],
+ "refusals": [
+  {
+   "case": "two weeks old",
+   "offset_days": -14,
+   "day": {
+    "day": "OFFSET",
+    "total_s": 600,
+    "groups": [],
+    "apps": [],
+    "other_s": 600
+   },
+   "reason": "too_old"
+  },
+  {
+   "case": "two days ahead",
+   "offset_days": 2,
+   "day": {
+    "day": "OFFSET",
+    "total_s": 600,
+    "groups": [],
+    "apps": [],
+    "other_s": 600
+   },
+   "reason": "future"
+  },
+  {
+   "case": "not a date",
+   "day": {
+    "day": "2026-12-32",
+    "total_s": 600,
+    "groups": [],
+    "apps": [],
+    "other_s": 600
+   },
+   "reason": "invalid"
+  },
+  {
+   "case": "longer than 39 hours",
+   "offset_days": -1,
+   "day": {
+    "day": "OFFSET",
+    "total_s": 140401,
+    "groups": [],
+    "apps": [],
+    "other_s": 140401
+   },
+   "reason": "invalid"
+  },
+  {
+   "case": "a negative total",
+   "offset_days": -1,
+   "day": {
+    "day": "OFFSET",
+    "total_s": -1,
+    "groups": [],
+    "apps": [],
+    "other_s": 0
+   },
+   "reason": "invalid"
+  },
+  {
+   "case": "the apps over the total",
+   "offset_days": -1,
+   "day": {
+    "day": "OFFSET",
+    "total_s": 600,
+    "groups": [],
+    "apps": [
+     {
+      "pkg": "org.example.a",
+      "label": "A",
+      "s": 400
+     },
+     {
+      "pkg": "org.example.b",
+      "label": "B",
+      "s": 400
+     }
+    ],
+    "other_s": 0
+   },
+   "reason": "invalid"
+  }
+ ],
+ "folds": [
+  {
+   "case": "a duplicate package folded into other_s",
+   "phone_groups": [],
+   "in": {
+    "day": "OFFSET",
+    "total_s": 3000,
+    "groups": [],
+    "apps": [
+     {
+      "pkg": "org.example.a",
+      "label": "A",
+      "s": 1200
+     },
+     {
+      "pkg": "org.example.a",
+      "label": "A",
+      "s": 600
+     }
+    ],
+    "other_s": 1200
+   },
+   "out": {
+    "total_s": 3000,
+    "apps": [
+     {
+      "pkg": "org.example.a",
+      "label": "A",
+      "s": 1200
+     }
+    ],
+    "groups": [],
+    "other_s": 1800
+   }
+  },
+  {
+   "case": "a repeated package over the total is folded, never the day refused",
+   "phone_groups": [],
+   "in": {
+    "day": "OFFSET",
+    "total_s": 1000,
+    "groups": [],
+    "apps": [
+     {
+      "pkg": "org.example.a",
+      "label": "A",
+      "s": 800
+     },
+     {
+      "pkg": "org.example.a",
+      "label": "A",
+      "s": 800
+     }
+    ],
+    "other_s": 0
+   },
+   "out": {
+    "total_s": 1000,
+    "apps": [
+     {
+      "pkg": "org.example.a",
+      "label": "A",
+      "s": 800
+     }
+    ],
+    "groups": [],
+    "other_s": 200
+   }
+  },
+  {
+   "case": "not a package, an unknown vibb key, under a minute",
+   "phone_groups": [],
+   "in": {
+    "day": "OFFSET",
+    "total_s": 3000,
+    "groups": [],
+    "apps": [
+     {
+      "pkg": "not a package",
+      "label": "X",
+      "s": 600
+     },
+     {
+      "pkg": "vibb:other",
+      "s": 600
+     },
+     {
+      "pkg": "org.example.b",
+      "label": "B",
+      "s": 59
+     },
+     {
+      "pkg": "vibb:home",
+      "label": "Home",
+      "s": 600
+     }
+    ],
+    "other_s": 1141
+   },
+   "out": {
+    "total_s": 3000,
+    "apps": [
+     {
+      "pkg": "vibb:home",
+      "s": 600
+     }
+    ],
+    "groups": [],
+    "other_s": 2400
+   }
+  },
+  {
+   "case": "past 20 entries",
+   "phone_groups": [],
+   "in": {
+    "day": "OFFSET",
+    "total_s": 2100,
+    "groups": [],
+    "apps": [
+     {
+      "pkg": "org.example.p00",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p01",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p02",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p03",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p04",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p05",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p06",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p07",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p08",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p09",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p10",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p11",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p12",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p13",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p14",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p15",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p16",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p17",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p18",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p19",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p20",
+      "label": "P",
+      "s": 100
+     }
+    ],
+    "other_s": 0
+   },
+   "out": {
+    "total_s": 2100,
+    "apps": [
+     {
+      "pkg": "org.example.p00",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p01",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p02",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p03",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p04",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p05",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p06",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p07",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p08",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p09",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p10",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p11",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p12",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p13",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p14",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p15",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p16",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p17",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p18",
+      "label": "P",
+      "s": 100
+     },
+     {
+      "pkg": "org.example.p19",
+      "label": "P",
+      "s": 100
+     }
+    ],
+    "groups": [],
+    "other_s": 100
+   }
+  },
+  {
+   "case": "a bidi label cleaned and cut to 60",
+   "phone_groups": [],
+   "in": {
+    "day": "OFFSET",
+    "total_s": 600,
+    "groups": [],
+    "apps": [
+     {
+      "pkg": "org.example.c",
+      "label": "‮evil‬‎\u0007yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+      "s": 600
+     }
+    ],
+    "other_s": 0
+   },
+   "out": {
+    "total_s": 600,
+    "apps": [
+     {
+      "pkg": "org.example.c",
+      "label": "evilyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+      "s": 600
+     }
+    ],
+    "groups": [],
+    "other_s": 0
+   }
+  },
+  {
+   "case": "groups: a repeated id, one not of this phone, one over the total",
+   "phone_groups": [
+    3,
+    4,
+    5
+   ],
+   "in": {
+    "day": "OFFSET",
+    "total_s": 600,
+    "groups": [
+     {
+      "id": 3,
+      "s": 300
+     },
+     {
+      "id": 3,
+      "s": 200
+     },
+     {
+      "id": 9,
+      "s": 100
+     },
+     {
+      "id": 4,
+      "s": 601
+     },
+     {
+      "id": 5,
+      "s": 0
+     }
+    ],
+    "apps": [],
+    "other_s": 600
+   },
+   "out": {
+    "total_s": 600,
+    "apps": [],
+    "groups": [
+     {
+      "id": 3,
+      "s": 300
+     },
+     {
+      "id": 5,
+      "s": 0
+     }
+    ],
+    "other_s": 600
+   }
+  }
+ ],
+ "weeks": [
+  {
+   "case": "a whole week, 12 % less",
+   "days": [
+    6120,
+    6120,
+    6120,
+    6120,
+    6120,
+    6120,
+    6120
+   ],
+   "previous": [
+    6960,
+    6960,
+    6960,
+    6960,
+    6960,
+    6960,
+    6960
+   ],
+   "today_s": null,
+   "out": {
+    "avg_s": 6120,
+    "total_s": 42840,
+    "counted": 7,
+    "change_pct": -12,
+    "today_only": false
+   }
+  },
+  {
+   "case": "the same average",
+   "days": [
+    3600,
+    3600,
+    3600
+   ],
+   "previous": [
+    1800,
+    5400,
+    3600
+   ],
+   "today_s": 600,
+   "out": {
+    "avg_s": 3600,
+    "total_s": 10800,
+    "counted": 3,
+    "change_pct": 0,
+    "today_only": false
+   }
+  },
+  {
+   "case": "the week before has two days: no change",
+   "days": [
+    3600,
+    3600,
+    3600
+   ],
+   "previous": [
+    1800,
+    1800
+   ],
+   "today_s": null,
+   "out": {
+    "avg_s": 3600,
+    "total_s": 10800,
+    "counted": 3,
+    "change_pct": null,
+    "today_only": false
+   }
+  },
+  {
+   "case": "this week has two days: no change",
+   "days": [
+    3600,
+    3600
+   ],
+   "previous": [
+    1800,
+    1800,
+    1800
+   ],
+   "today_s": null,
+   "out": {
+    "avg_s": 3600,
+    "total_s": 7200,
+    "counted": 2,
+    "change_pct": null,
+    "today_only": false
+   }
+  },
+  {
+   "case": "Monday: today only",
+   "days": [],
+   "previous": [
+    3600,
+    3600,
+    3600
+   ],
+   "today_s": 2520,
+   "out": {
+    "avg_s": null,
+    "total_s": 0,
+    "counted": 0,
+    "change_pct": null,
+    "today_only": true
+   }
+  },
+  {
+   "case": "the average floored",
+   "days": [
+    1000,
+    1000,
+    1001
+   ],
+   "previous": [
+    500,
+    500,
+    500
+   ],
+   "today_s": null,
+   "out": {
+    "avg_s": 1000,
+    "total_s": 3001,
+    "counted": 3,
+    "change_pct": 100,
+    "today_only": false
+   }
+  },
+  {
+   "case": "half a per cent up rounds away from zero",
+   "days": [
+    1005,
+    1005,
+    1005
+   ],
+   "previous": [
+    1000,
+    1000,
+    1000
+   ],
+   "today_s": null,
+   "out": {
+    "avg_s": 1005,
+    "total_s": 3015,
+    "counted": 3,
+    "change_pct": 1,
+    "today_only": false
+   }
+  },
+  {
+   "case": "half a per cent down rounds away from zero",
+   "days": [
+    995,
+    995,
+    995
+   ],
+   "previous": [
+    1000,
+    1000,
+    1000
+   ],
+   "today_s": null,
+   "out": {
+    "avg_s": 995,
+    "total_s": 2985,
+    "counted": 3,
+    "change_pct": -1,
+    "today_only": false
+   }
+  },
+  {
+   "case": "a week before of nought: no change",
+   "days": [
+    600,
+    600,
+    600
+   ],
+   "previous": [
+    0,
+    0,
+    0
+   ],
+   "today_s": null,
+   "out": {
+    "avg_s": 600,
+    "total_s": 1800,
+    "counted": 3,
+    "change_pct": null,
+    "today_only": false
+   }
+  }
+ ]
+}

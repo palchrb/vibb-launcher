@@ -2884,3 +2884,22 @@ Pinned by `shell::the_app_shell_scrolls_main_not_the_document`; measured by `jst
 - Tests: `locate_page::the_locations_row_counts_every_fix_and_the_chip_marks_the_trail`,
   `locations_json_takes_a_span_and_keeps_the_newest` (`?newest=1`), the nb/en page words; `jstest/locate.test.js`
   (no trail on load, the chip's choice, Escape and the tap outside, the Locations page's pick), `jstest/map-full.test.js`.
+
+## Skjermtid and Ukesrapport (design 161, `docs/design/161-screen-time-history.md` §7, migration `0194_screen_time.sql`)
+
+- **The summary's card** (`#screen-week`, after Quick Actions, before Blocked Apps; `screen_time::card`,
+  `devices::screen_week_card`): the week line ‹ "Denne uka" / "Forrige uke" / "30. nov.–6. des." › (‹ only while an
+  older week has a row and not before the enrolment week; › gone on this week), the average large with "om dagen"
+  (a week with no counted day: today's total with "i dag"; nothing: "–"), one grey line "Totalt … · 12 % mindre enn uka
+  før" (the change only when both weeks have 3 counted days; 0 % "Som uka før"), seven bars stacked by the week's three
+  largest groups (`st-tone-1..3`) and Annet (`st-tone-other`) with a dashed average line, the legend, then Grupper and
+  Mest brukt (top 5: the logo or letter, the parent's own name for the app else the phone's label, Vibb's own screens
+  in the reader's words). A missing past day is "–"; today's bar is `screen_today` for its own date unless a row has
+  it. The bars and ‹ › are GET links (`?st_week=`, `&st_day=`, `#screen-week`); `static/screen-week.js` swaps them in
+  place (`handySwap.refresh`, `history.replaceState`). Nothing sent yet: "Ingen data ennå" in grey. Usage access off:
+  the `usage_access` step's own line at `#screen-week` (feature `screen_week`, D26). The (i) says what counts.
+  Styles `st-*` in `style.css` (v139).
+- **Device › Time › Ukesrapport** (`#weekly-report`, the page's last group): one auto-saving switch "Barnet ser
+  skjermtiden" (`POST /devices/{id}/screen-week/kid`, `handlers::screen_time::kid_switch`, `device_policy.screen_time_kid`,
+  the phone nudged; 303 to `#weekly-report`, 404 for an unknown phone) and its (i). Off is a choice: no line. The
+  parent's own Monday push is Notify Me About's "Skjermtid hver mandag" (`push_screen_week`).

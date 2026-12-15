@@ -45,6 +45,8 @@ class PageManifestTest {
     private val oneClass = setOf(
         ".ui.quickcontrols.WifiNetworksActivity", ".ui.quickcontrols.BluetoothDevicesActivity",
         ".ui.kidsettings.KidSoundPickerActivity", ".ui.kidsettings.ShortcutsPickerActivity",
+        // Design 161 §4.2: Skjermtid.
+        ".ui.kidsettings.ScreenTimeActivity",
     )
 
     @Test

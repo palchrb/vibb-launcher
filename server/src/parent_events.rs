@@ -130,6 +130,10 @@ pub enum Kind {
     /// id; its own kind, so no screen-time or group query reads it, and its own switch. Told from [ExtraTimeParams]
     /// (`state` `login`).
     LoginRequest,
+    /// Design 161 §7.3: last week's screen time, raised once per phone and week by the Monday job (`screen_week::run`),
+    /// keyed by the week's Monday; under its own switch, "Screen time each Monday" (D18). Told from its parameters
+    /// ([ScreenWeekParams]).
+    ScreenWeek,
 }
 
 /// A kind's own push rate (design 77 §7, QA R2-M3), beside [EVENTS_AN_HOUR] and [URGENT_PUSHES_AN_HOUR]: a phone's
@@ -143,7 +147,7 @@ pub struct PushBudget {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 34] = [
+    pub const ALL: [Kind; 35] = [
         Kind::EmergencyCall,
         Kind::PinUsed,
         Kind::PinLockout,
@@ -178,6 +182,7 @@ impl Kind {
         Kind::EraseSent,
         Kind::PhoneRemoved,
         Kind::LoginRequest,
+        Kind::ScreenWeek,
     ];
 
     pub fn wire(self) -> &'static str {
@@ -216,6 +221,7 @@ impl Kind {
             Kind::EraseSent => "erase_sent",
             Kind::PhoneRemoved => "phone_removed",
             Kind::LoginRequest => "login_request",
+            Kind::ScreenWeek => "screen_week",
         }
     }
 
@@ -322,6 +328,8 @@ impl Kind {
             Kind::FilterDown => Some(("push_filter_down", "Web filter down")),
             // On by default (migration 0179).
             Kind::StorageFull => Some(("push_storage_full", "Storage full")),
+            // Design 161 D18: one switch per parent for every phone, on by default (migration 0194).
+            Kind::ScreenWeek => Some(("push_screen_week", "Screen time each Monday")),
         }
     }
 
@@ -641,6 +649,29 @@ impl Phone {
                 self.now,
                 &params,
             )
+        }
+    }
+
+    /// Design 161 §7.3: last week's screen time (the week starting `monday`), keyed by the Monday, to the summary's card
+    /// on that week; `push` per §8's table.
+    pub fn screen_week(
+        &self,
+        monday: chrono::NaiveDate,
+        week: &crate::screen_time::Week,
+        push: Push,
+    ) -> NewEvent {
+        let key = monday.format("%Y-%m-%d").to_string();
+        let params = ScreenWeekParams {
+            phone: self.name.clone(),
+            week: key.clone(),
+            avg_s: week.avg_s.unwrap_or(0),
+            change_pct: week.change_pct,
+            counted: week.counted as i64,
+        };
+        NewEvent {
+            target: format!("/devices/{}?st_week={key}#screen-week", self.id),
+            push,
+            ..self.with_params(Kind::ScreenWeek, key, self.now, &params)
         }
     }
 
@@ -1839,6 +1870,54 @@ fn roaming_told(p: &RoamingParams, zone: &Zone, now: DateTime<Utc>) -> (String, 
         .map(|at| capitalized(&zone.at(at, now)))
         .unwrap_or_default();
     (crate::audit::clip(&title, TITLE_MAX).to_string(), summary)
+}
+
+/// Design 161 §7.3: last week's screen time - the phone's name, the week's Monday, the average, the change against the
+/// week before (`None`: not shown, D16) and the counted days.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ScreenWeekParams {
+    pub phone: String,
+    pub week: String,
+    pub avg_s: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change_pct: Option<i64>,
+    pub counted: i64,
+}
+
+/// The Monday report's words (§7.3, the approved mockup): "Skjermtid forrige uke" / "Emma: 1 t 42 min om dagen, 12 %
+/// mindre enn uka før" - the inbox and the push alike.
+fn screen_week_told(form: Form, p: &ScreenWeekParams, zone: &Zone) -> (String, String) {
+    let lang = zone.lang();
+    let title = match form {
+        Form::Inbox => t(lang, "events.screen_week.inbox.title"),
+        Form::Push => t(lang, "events.screen_week.push.title"),
+    }
+    .to_string();
+    let avg = crate::screen_time::words_of(lang, p.avg_s);
+    let body = match p.change_pct {
+        Some(pct) => fit_name(&p.phone, SUMMARY_MAX, |name| {
+            t_params(
+                lang,
+                "events.screen_week.body_change",
+                &[
+                    ("phone", name),
+                    ("avg", &avg),
+                    (
+                        "change",
+                        &crate::screen_time::change_words(lang, pct).to_lowercase(),
+                    ),
+                ],
+            )
+        }),
+        None => fit_name(&p.phone, SUMMARY_MAX, |name| {
+            t_params(
+                lang,
+                "events.screen_week.body",
+                &[("phone", name), ("avg", &avg)],
+            )
+        }),
+    };
+    (title, crate::audit::clip(&body, SUMMARY_MAX).to_string())
 }
 
 /// A Wi-Fi sign-in event's parameters (design 102 §3.7): the phone's name, when, and for a wide session why
@@ -3392,6 +3471,9 @@ pub fn told_as(
         Kind::MmscHost => params
             .and_then(|p| serde_json::from_str::<MmscHostParams>(p).ok())
             .map(|p| mmsc_host_told(&p, zone)),
+        Kind::ScreenWeek => params
+            .and_then(|p| serde_json::from_str::<ScreenWeekParams>(p).ok())
+            .map(|p| screen_week_told(form, &p, zone)),
         Kind::ServerTlsOff | Kind::ServerTlsSeen => params
             .and_then(|p| serde_json::from_str::<ServerTlsParams>(p).ok())
             .map(|p| server_tls_told(form, kind, &p, zone, now)),
@@ -4683,6 +4765,21 @@ mod tests {
                 "14:02",
                 "/devices/3#ask-login",
             ),
+            // Design 161 §7.3: last week's screen time (a neutral phone name).
+            (
+                Phone {
+                    name: "Testtelefon".to_string(),
+                    ..phone.clone()
+                }
+                .screen_week(
+                    chrono::NaiveDate::from_ymd_opt(2026, 10, 12).unwrap(),
+                    &screen_week_sample(),
+                    Push::Now,
+                ),
+                "Screen time last week",
+                "Testtelefon: 1\u{a0}h 42\u{a0}min a day, 12\u{a0}% less than the week before",
+                "/devices/3?st_week=2026-10-12#screen-week",
+            ),
         ];
         for (event, title, summary, target) in &rows {
             // Nothing is stored as words any more (design 70 §4): every kind is told from its
@@ -5481,6 +5578,11 @@ mod tests {
         );
     }
 
+    /// Design 161: a week of 1 h 42 min a day, 12 % less than the week before.
+    fn screen_week_sample() -> crate::screen_time::Week {
+        crate::screen_time::week_summary(&[6120; 7], &[6960; 7])
+    }
+
     #[test]
     fn two_kinds_share_the_zones_switch() {
         let switches = Kind::switches();
@@ -5488,7 +5590,7 @@ mod tests {
         assert_eq!(zones.count(), 1);
         assert_eq!(
             switches.len(),
-            17,
+            18,
             "every switch once; the emergency call has none"
         );
         // "App updates": one switch for both kinds, the only one off by default.
@@ -5758,6 +5860,11 @@ mod tests {
             erase_sent(3, &phone.name, "Mamma", two),
             phone_removed(3, &phone.name, "Mamma", two),
             login_request(3, &phone.name, "ab19", two, Push::Now),
+            phone.screen_week(
+                chrono::NaiveDate::from_ymd_opt(2026, 10, 12).unwrap(),
+                &screen_week_sample(),
+                Push::Now,
+            ),
         ];
         let kinds: std::collections::BTreeSet<&str> =
             events.iter().map(|e| e.kind.wire()).collect();

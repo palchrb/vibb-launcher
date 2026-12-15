@@ -440,6 +440,13 @@ pub async fn seed(app: &TestApp, lang: crate::i18n::Lang) -> Family {
             ago(134),
             parent_events::Push::No,
         ),
+        // Design 161: last week's screen time.
+        phone.screen_week(
+            crate::screen_time::monday_of(chrono::Utc::now().date_naive())
+                - chrono::Duration::days(7),
+            &crate::screen_time::week_summary(&[6120; 7], &[6960; 7]),
+            parent_events::Push::No,
+        ),
     ];
     let kinds: std::collections::BTreeSet<&str> = events.iter().map(|e| e.kind.wire()).collect();
     assert_eq!(kinds.len(), parent_events::Kind::ALL.len(), "every kind");
