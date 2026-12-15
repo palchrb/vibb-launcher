@@ -1075,7 +1075,7 @@ class ZonePlanTest {
         assertTrue(Regex("""fun clearCachedFix\(context: Context\) \{\s+com\.kidslauncher\.mdm\.zones\.MotionGate\.markMoved\(\)""").containsMatchIn(source("server/LocateCommands.kt")))
         // A refused registration marks moved: nothing watches, nothing may vouch.
         // Since when it is still: the arm and the refusal move the origin too.
-        assertTrue(Regex("""if \(armed\) \{[\s\S]{0,300}\} else \{[\s\S]{0,80}flags = flags\.moved\(SystemClock\.elapsedRealtime\(\)\)\s+moveOrigin\(context\.applicationContext\) \{ it\.unwatched\(\) \}\s+keep\(context\)\s+Log\.w\(LOG_TAG, "Motion trigger refused"\)""").containsMatchIn(sensorsSource))
+        assertTrue(Regex("""if \(armed\) \{[\s\S]{0,500}\} else \{[\s\S]{0,80}flags = flags\.moved\(SystemClock\.elapsedRealtime\(\)\)\s+moveOrigin\(context\.applicationContext\) \{ it\.unwatched\(\) \}\s+unstamp\(context\)\s+Log\.w\(LOG_TAG, "Motion trigger refused"\)""").containsMatchIn(sensorsSource))
         // D9: balanced first only with the network provider on (and fused there), GPS when it isn't good enough.
         val balancedFirst = Regex("""private suspend fun balancedFirst\([\s\S]*?\n    }""").find(source("server/LocateCommands.kt"))!!.value
         assertTrue(balancedFirst.contains("val balanced = if (balancedOn) requestBalancedFix(context, lm)?.takeIf { ZoneWatch.accept(context, it) } else null"))
@@ -1158,7 +1158,7 @@ class ZonePlanTest {
         // G9: a passive mock fix is counted.
         assertTrue(sensors.contains("FixVerdict.MOCK -> ZoneWatch.countMock(context, location)"))
         // Q-6: the trigger's fire and the arm share one monitor.
-        assertTrue(Regex("""fun afterTry\(context: Context, firesAtStart: Int, freshFixMs: Long\?, heartbeat: Boolean, nowMs: Long, moving: Boolean, withheld: Boolean = false\): Boolean \{\s+val held = synchronized\(this\) \{\s+origin\(context\.applicationContext\)\s+flags = flags\.afterTry\(firesAtStart, freshFixMs, heartbeat, nowMs, moving, withheld\)\s+keep\(context\)\s+flags\.fires == firesAtStart""").containsMatchIn(sensors))
+        assertTrue(Regex("""fun afterTry\(context: Context, firesAtStart: Int, freshFixMs: Long\?, heartbeat: Boolean, nowMs: Long, moving: Boolean, withheld: Boolean = false\): Boolean \{\s+val held = synchronized\(this\) \{\s+origin\(context\.applicationContext\)\s+val before = flags\s+flags = flags\.afterTry\(firesAtStart, freshFixMs, heartbeat, nowMs, moving, withheld\)\s+if \(flags != before\) unstamp\(context\)\s+flags\.fires == firesAtStart""").containsMatchIn(sensors))
         assertTrue(Regex("""synchronized\(this\) \{\s+flags = flags\.moved\(SystemClock\.elapsedRealtime\(\)\)\s+listener = null""").containsMatchIn(sensors))
         // The mock rule on our own fixes too, fresh and last-known.
         val locate = source("server/LocateCommands.kt")

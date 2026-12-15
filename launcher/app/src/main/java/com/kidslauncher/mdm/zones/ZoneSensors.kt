@@ -128,9 +128,9 @@ object PassiveFixes {
  *   of every process ([watch]), after each genuinely fresh fix of ours and after every heartbeat try
  *   ([afterTry]); the heartbeat skips its fix while it hasn't fired (`STILL`, at most 4 h after the
  *   last fresh fix) and backs off after a failed try while it hasn't (`QUIET`). A refused registration, a stopped
- *   anchor and Off count as moved; so does a new process, unless the still origin keeps its time across it (same
- *   boot, seen alive within 45 min: [restoredMotion], kept in `ZoneWatch`'s prefs at every change, [keep]) - until
- *   its trigger is armed the kept flags say `MOVED`.
+ *   anchor and Off count as moved; so does a new process - but our own self-update's: the flags stamped right before
+ *   its commit ([beforeSelfUpdate]) come back when the new process reads them and arms the trigger within 3 min of
+ *   the stamp, the same boot ([restoredMotion], [MotionFlags.armed]); any change after the stamp drops it ([unstamp]).
  * - **Since when it is still** ([StillOrigin], kept in `ZoneWatch`'s prefs): every fire, arm, mark and disarm moves it
  *   (a fence crossing while still only waits for the next fresh fix), and our fresh fixes after [afterTry]
  *   ([afterFreshFix]); the report's `still_since_age_ms` ([reportedStillSinceAge]).
@@ -146,8 +146,8 @@ object MotionGate {
     /** Guarded by this object's monitor. */
     private var flags = MotionFlags(movedAtElapsedMs = SystemClock.elapsedRealtime())
 
-    /** The flags as last written ([keep]): an unchanged state writes nothing. Guarded by this object's monitor. */
-    private var keptFlags: KeptMotion? = null
+    /** This process stamped its flags for its own update ([beforeSelfUpdate]). Guarded by this object's monitor. */
+    private var stamped = false
 
     @Volatile
     private var keepArmed = false
@@ -172,13 +172,10 @@ object MotionGate {
         this.app = this.app ?: app
         val now = TrustedClock.nowMs()
         val raw = ZoneWatch.stillOrigin(app) ?: StillOrigin()
-        // The flags by the origin's rule - only while nothing in this process moved them (a fire or mark before the
-        // load is a move); written at once either way, so a later process never reads an older process's state.
-        if (flags.fires == 0) {
-            flags = restoredMotion(ZoneWatch.keptMotion(app), raw.keptAcrossRestart(now), BootClock.bootCount(), SystemClock.elapsedRealtime())
-            if (flags.restored) Log.i(LOG_TAG, "Motion flags kept across the restart: ${flags.motion(sensor = true, anchor = true)}")
-        }
-        keep(app)
+        // Our own self-update's stamp, read once and dropped (loadedMotion: never over a fire or mark before the load).
+        flags = loadedMotion(flags, ZoneWatch.keptMotion(app), BootClock.bootCount(), SystemClock.elapsedRealtime())
+        ZoneWatch.clearKeptMotion(app)
+        if (flags.restored) Log.i(LOG_TAG, "Motion flags kept across our update: ${flags.copy(selfUpdateAtElapsedMs = 0).motion(sensor = true, anchor = true)}")
         val kept = raw.afterRestart(now)
         val loaded = markedBeforeLoad?.let { kept.marked(it) } ?: kept
         markedBeforeLoad = null
@@ -186,12 +183,26 @@ object MotionGate {
         loaded
     }
 
-    /** The flags kept for a new process ([KeptMotion]), when they changed. */
-    private fun keep(context: Context) {
-        val kept = flags.kept(BootClock.bootCount(), SystemClock.elapsedRealtime())
-        if (keptFlags?.copy(elapsedMs = 0) == kept.copy(elapsedMs = 0)) return
-        keptFlags = kept
-        ZoneWatch.saveKeptMotion(context.applicationContext, kept)
+    /** Right before the launcher commits its own update (`MdmSyncWorker`, "Committing launcher"): the flags, this boot's
+     * count and elapsed realtime, on disk before the commit - what the new process restores ([restoredMotion]). */
+    @Synchronized
+    fun beforeSelfUpdate(context: Context) {
+        val a = context.applicationContext
+        origin(a)
+        ZoneWatch.saveKeptMotion(a, flags.kept(BootClock.bootCount(), SystemClock.elapsedRealtime()))
+        stamped = true
+    }
+
+    /** The update's commit failed: no stamp for a later restart. */
+    @Synchronized
+    fun selfUpdateFailed(context: Context) = unstamp(context)
+
+    /** The flags changed after [beforeSelfUpdate] (a fire, a mark, a try): the stamp no longer says what the process
+     * knows - dropped on disk at once, so a kill right after never restores it. */
+    private fun unstamp(context: Context) {
+        if (!stamped) return
+        stamped = false
+        ZoneWatch.clearKeptMotion(context.applicationContext)
     }
 
     private fun moveOrigin(context: Context, step: (StillOrigin) -> StillOrigin) {
@@ -232,9 +243,7 @@ object MotionGate {
     fun snapshot(context: Context): MotionSnapshot {
         origin(context.applicationContext)
         val trusted = hasSensor(context) && ZoneWatch.motionTrusted(context)
-        val gate = flags.motion(trusted, com.kidslauncher.mdm.server.CommandListenerService.isRunning)
-        // Kept flags vouch only once this process's trigger watches.
-        val motion = if (gate != Motion.NO_SENSOR && flags.restored && listener == null && !fakeArmed) Motion.MOVED else gate
+        val motion = flags.motion(trusted, com.kidslauncher.mdm.server.CommandListenerService.isRunning)
         return MotionSnapshot(motion, flags.fires, flags.stillSinceMs, flags.movedAtElapsedMs, mismatched = flags.mismatchSinceFresh, restored = flags.restored)
     }
 
@@ -243,8 +252,9 @@ object MotionGate {
     @Synchronized
     fun scanMismatch(context: Context, firesAtStart: Int, nowMs: Long) {
         if (flags.fires == firesAtStart) moveOrigin(context.applicationContext) { it.mismatched(TrustedClock.nowMs()) }
+        val before = flags
         flags = flags.scanMismatch(firesAtStart, nowMs)
-        keep(context)
+        if (flags != before) unstamp(context)
     }
 
     /** Regularly as device owner (D2): armed now if it isn't - at every process's first sync -, and
@@ -262,8 +272,9 @@ object MotionGate {
     fun afterTry(context: Context, firesAtStart: Int, freshFixMs: Long?, heartbeat: Boolean, nowMs: Long, moving: Boolean, withheld: Boolean = false): Boolean {
         val held = synchronized(this) {
             origin(context.applicationContext)
+            val before = flags
             flags = flags.afterTry(firesAtStart, freshFixMs, heartbeat, nowMs, moving, withheld)
-            keep(context)
+            if (flags != before) unstamp(context)
             flags.fires == firesAtStart
         }
         if (freshFixMs != null || heartbeat) ensureArmed(context, if (freshFixMs != null) "fresh" else "try")
@@ -283,6 +294,7 @@ object MotionGate {
                 fakeArmed = true
                 armedHere = true
                 moveOrigin(context.applicationContext) { it.armed(TrustedClock.nowMs()) }
+                flags = flags.armed(SystemClock.elapsedRealtime())
                 Log.i(LOG_TAG, "Motion trigger armed ($reason)")
             }
             return
@@ -300,12 +312,14 @@ object MotionGate {
         if (armed) {
             listener = l
             moveOrigin(context.applicationContext) { it.armed(TrustedClock.nowMs()) }
+            // Restored flags vouch only from an arm close to the update's stamp (a later one is a gap nothing watched).
+            flags = flags.armed(SystemClock.elapsedRealtime())
             Log.i(LOG_TAG, "Motion trigger armed ($reason)")
         } else {
             // Nothing watches: nothing may vouch.
             flags = flags.moved(SystemClock.elapsedRealtime())
             moveOrigin(context.applicationContext) { it.unwatched() }
-            keep(context)
+            unstamp(context)
             Log.w(LOG_TAG, "Motion trigger refused")
         }
     }
@@ -319,7 +333,7 @@ object MotionGate {
             fakeArmed = false
             app?.also { a ->
                 moveOrigin(a) { it.fired(TrustedClock.nowMs()) }
-                keep(a)
+                unstamp(a)
             }
         }
         Log.i(LOG_TAG, "Motion trigger fired")
@@ -344,7 +358,7 @@ object MotionGate {
         val a = app
         if (a != null) {
             moveOrigin(a) { it.crossed(now, stillFence) }
-            keep(a)
+            unstamp(a)
         } else {
             markedBeforeLoad = now
         }
@@ -368,7 +382,7 @@ object MotionGate {
         listener = null
         flags = flags.moved(SystemClock.elapsedRealtime())
         moveOrigin(context.applicationContext) { it.unwatched() }
-        keep(context)
+        unstamp(context)
         if (fakeArmed) PlacesDebugHooks.disarmTrigger()
         fakeArmed = false
         if (l == null) return

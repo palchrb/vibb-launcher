@@ -1460,10 +1460,15 @@ private suspend fun commitPendingSelfUpdateIfDue(context: Context, api: MdmApi) 
                 false
             } else {
                 UpdateFence.fenceBeforeCommit(context, sessionId, pending.releaseTag)
+                // The heartbeat's flags survive only this restart (the owner's Jelly, 2026-12-15).
+                MotionGate.beforeSelfUpdate(context)
                 true
             }
         },
-        commitFailed = { UpdateFence.commitFailed(context) },
+        commitFailed = {
+            UpdateFence.commitFailed(context)
+            MotionGate.selfUpdateFailed(context)
+        },
         deleteOnFailure = false,
         // Our own package only (pendingApkCheck checked it; the session holds it to that too).
         expectedPackage = context.packageName,

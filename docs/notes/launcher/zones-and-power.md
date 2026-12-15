@@ -253,10 +253,12 @@ Moved from launcher/CLAUDE.md on 2026-11-01.
   `TYPE_SIGNIFICANT_MOTION` via `requestTriggerSensor`; "still" only from a **genuinely fresh** own fix (`freshOwnFix`:
   taken at the request, less 60 s - never after a fallback to the cached or an old last-known fix, Q-6); with zones
   kept armed (re-armed at each fire) for the series; one-shot (disarms itself when it fires); a new process counts as
-  moved - unless the still origin keeps its time across it (same boot, watching, seen alive within 45 min; the owner's
-  Jelly 2026-12-15, a self-update's first beat replaced a ±18 m vouch with a ±158 m router fix): then the flags as last
-  kept (`restoredMotion`, CE prefs `zone_watch` `motion_flags_v1`; not the fire count, the scan stamp or D18's mismatch),
-  `MOVED` until the trigger is armed, no D7 contradiction or fence echo until the next fresh fix; a fence crossing and a series' side change mark it moved too (`MotionGate.markMoved`, F-3: the sensor may miss
+  moved - but our own self-update's (the owner's Jelly 2026-12-15: its first beat replaced a ±18 m vouch with a ±158 m
+  router fix): the flags stamped right before the commit (`MotionGate.beforeSelfUpdate`, CE prefs `zone_watch`
+  `motion_flags_v1` with `commit`; not the fire count, the scan stamp or D18's mismatch; dropped by any change after it,
+  a failed commit or the read) come back only the same boot with the trigger armed within 3 min of the stamp
+  (`restoredMotion`, `MotionFlags.armed`), with no D7 contradiction or fence echo until the next fresh fix; a crash or
+  the low-memory killer starts moved; a fence crossing and a series' side change mark it moved too (`MotionGate.markMoved`, F-3: the sensor may miss
   a smooth ride); **no sensor (the emulator) = always fix**, and no series.
 - **The mock rule** (decision 14): `ZoneWatch.accept` on every fix the phone takes or keeps - the fresh one, each
   last-known candidate, each passive fix: a release build ignores a `Location.isMock()` fix and counts it once per fix

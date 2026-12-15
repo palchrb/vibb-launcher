@@ -63,7 +63,7 @@ private const val KEY_CONTRADICTIONS = "motion_contradictions_v1"
 /** The owner's report (2026-11-27): when the phone went still ([StillOrigin]), kept across a new process. */
 private const val KEY_STILL_ORIGIN = "still_origin_v1"
 
-/** The owner's Jelly (2026-12-15): the heartbeat's flags ([KeptMotion]), kept across a new process by the origin's rule. */
+/** The owner's Jelly (2026-12-15): the heartbeat's flags ([KeptMotion]), stamped right before our own update's commit. */
 private const val KEY_MOTION_FLAGS = "motion_flags_v1"
 private const val KEY_DISTRUST_UNTIL = "motion_distrust_until_ms"
 private const val ACTION_CONFIRM = "com.kidslauncher.mdm.action.ZONE_CONFIRM"
@@ -416,19 +416,29 @@ object ZoneWatch {
         }
     }
 
-    /** The [KeptMotion] the last process left; `null` for none or one that doesn't read (CE prefs locked: a reboot). */
+    /** The self-update's [KeptMotion]; `null` for none or one that doesn't read (CE prefs locked: a reboot). */
     fun keptMotion(context: Context): KeptMotion? = try {
         prefs(context).getString(KEY_MOTION_FLAGS, null)?.let { ServerJson.decodeFromString(KeptMotion.serializer(), it) }
     } catch (e: Exception) {
         null
     }
 
-    /** [MotionGate]'s flags, kept at every change as the origin is ([saveStillOrigin], `apply`). */
+    /** [MotionGate]'s flags right before our own update's commit - on disk before it (`commit`): the process ends soon. */
     fun saveKeptMotion(context: Context, kept: KeptMotion) {
         try {
-            prefs(context).edit().putString(KEY_MOTION_FLAGS, ServerJson.encodeToString(KeptMotion.serializer(), kept)).apply()
+            prefs(context).edit().putString(KEY_MOTION_FLAGS, ServerJson.encodeToString(KeptMotion.serializer(), kept)).commit()
         } catch (e: Exception) {
             Log.w(LOG_TAG, "Couldn't keep the motion flags: ${e.javaClass.simpleName}")
+        }
+    }
+
+    /** The stamp gone (read by the new process, a change after it, a failed commit) - on disk at once (`commit`). */
+    fun clearKeptMotion(context: Context) {
+        try {
+            val p = prefs(context)
+            if (p.contains(KEY_MOTION_FLAGS)) p.edit().remove(KEY_MOTION_FLAGS).commit()
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "Couldn't drop the motion flags: ${e.javaClass.simpleName}")
         }
     }
 
