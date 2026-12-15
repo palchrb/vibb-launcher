@@ -860,3 +860,14 @@ push varsel ... kanskje man kan få valget". Branch `pwa-fixes-b`.
   them and the inbox's line, not pushed again, into the restored database (`startup::record_restore`).
 - Tests: `tests::safety_changes` (Erase and Remove: `an_erase_asks_for_the_password_and_is_told`,
   `a_removal_asks_for_the_password_and_is_told`), `parent_events::tests` (the rows and every kind in both languages).
+
+## The Monday screen time report (design 161 §7.3, §8, migration `0194_screen_time.sql`)
+
+Kind `screen_week` (`Kind::ScreenWeek`, params `{phone, week, avg_s, change_pct?, counted}`, key the week's Monday,
+target `/devices/{id}?st_week=<monday>#screen-week`), worded "Skjermtid forrige uke" / "{phone}: 1 t 42 min om dagen,
+12 % mindre enn uka før" in the inbox and the push alike. Its switch is Notify Me About's "Skjermtid hver mandag"
+(`notification_prefs.push_screen_week`, on by default, every phone - D18); the event is stored for every parent
+whatever the switch. Raised by `screen_week::run` (a pass at start, every 10 minutes, and when a phone's days come in)
+for last week once it has 3 counted days: on Monday as soon as Sunday's row is in, else at 12:00 (Phone Setup's time);
+its push held to 08:00 before 08:00, at once to 23:00, none after (`screen_week::push_for`); a week whose Monday was
+missed is raised later that week inbox only. TTL 12 h, not urgent.

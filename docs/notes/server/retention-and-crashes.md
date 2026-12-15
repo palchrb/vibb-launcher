@@ -47,6 +47,10 @@ Moved verbatim from server/CLAUDE.md on 2026-10-19; the core file's 'Where the r
   newest report instead would still drop it once the first report after the start is in;
   `power::a_long_off_phones_last_report_outlives_the_prune`). There is no server-side blocked-call log; the phone deletes blocked calls from its call log
   after 30 days (launcher `calls/BlockedCallLog`).
+- **Screen time history** (design 161, 0194, `screen_time_days`): the days before the Monday of the week
+  `screen_time::KEEP_WEEKS` (12) weeks before the current one, in Phone Setup's zone (`screen_time::prune`), so the
+  summary's card reaches 12 whole weeks back; a deleted phone's go with it. Today so far
+  (`device_status.screen_today_json`) is on the phone's newest status row only: storing a row clears the older rows'.
 - **The security log** (`security_events`): 180 days (`SECURITY_EVENT_DAYS`: sign-ins, refusals, enrollments, the
   parents' changes). Since 0.57.0 (security review P7) a phone's own lines go with what they describe: every one is
   a `security::PhoneLine` (`record_phone_event` takes no other kind; declared with its wire name and window in one
@@ -99,4 +103,6 @@ Moved verbatim from server/CLAUDE.md on 2026-10-19; the core file's 'Where the r
 
 ## What the server collects
 
-Collect only what's needed to manage the phone, delete on a schedule, never store notification or message content. Connections run with `secure_delete` on so deleted rows are overwritten. Vibb One is the UnifiedPush distributor (design 108) with no third-party relay: pushes ride the one event stream to the family's own server, bodies are held seconds to 24 h and never logged, Matrix bodies minimised - see `docs/notes/server/unified-push.md`.
+Collect only what's needed to manage the phone, delete on a schedule, never store notification or message content. Connections run with `secure_delete` on so deleted rows are overwritten. Vibb One is the UnifiedPush distributor (design 108) with no third-party relay: pushes ride the one event stream to the family's own server, bodies are held seconds to 24 h and never logged, Matrix bodies minimised - see `docs/notes/server/unified-push.md`. Design 161 adds which apps the kid used and how long, per day, with the
+phone's app labels, for 12 weeks (`screen_time_days`), and today so far on the newest status row - packages, labels and
+seconds only, never a URL, a title, a message or anything an app showed; in every backup like the rest of the database.

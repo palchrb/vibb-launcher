@@ -290,3 +290,36 @@ the trusted time and `trust` how it is known (`server`, `gnss`, `carried`, `none
 - **The VoIP hold (D7, accepted):** while a VoIP call runs in a group's app, that app stays usable for the whole call,
   however long, even with its group used up; the call's end closes it (`VoipCalls`' pinned change re-checks).
 
+## Screen time history (design 161, `docs/design/161-screen-time-history.md`)
+
+Each local day's unlocked screen-on time - total, per app, per app group - counted once from Android's usage events,
+for the PWA's Skjermtid card, the parent's Monday report and (while the parent's switch is on) the kid's page. It is
+not the daily limit's count: exempt apps, the phone book, the call screen and Kid Settings count here.
+
+- **The fold, shared** (`timerules/AppGroups.kt`): `groupScreenMs`'s event loop is `foldEvents` with a sink;
+  `groupScreenMs` keeps its output byte for byte (`AppGroupsOracleTest` compares it with the old loop, kept in the test
+  sources as `LegacyGroupFold.kt`), and `screenUse` is its second output: the total's spans (the screen interactive and
+  the keyguard hidden, or interactive alone with `noKeyguard` - `isDeviceSecure` false, D24) and each front key's spans
+  (the package most recently resumed among those on and not paused, else the most recently paused one, D2). Vibb One's
+  own events are re-keyed only in `screenUse`'s copy (`rekey`, `vibbScreenOf`: `vibb:messages`, `vibb:phone`,
+  `vibb:calendar`, else `vibb:home`; the locks, the parent's Settings, the setup flow and Koble til count nothing).
+- **The day** (`timerules/ScreenUseDays.kt`, pure, `ScreenUseDaysTest`): `dayWindow` (to the next local midnight, from
+  the previous day's end within 14 h of the midnight, never before `history_from`), `dayRead` (chained from the stored
+  carry with the fold's 30 s overlap, else 6 h back from nothing), `dueDays` (7 back), `knownDay` (an event inside, or
+  off between a shutdown and a start-up: a true 0; else nothing sent), `dayOf` (seconds floored, the 20 longest apps of
+  a minute, the groups as the sum of their apps), `weekSummary` (the contract's `weeks`), `afterSend` (D12) and
+  `kidNoticeDue` (D21).
+- **The store and the send** (`timerules/ScreenUseHistory.kt`): `screen_time_days.json` (an `AtomicFile` in
+  `noBackupFilesDir`: the last 35 days, the chain at the newest day's end, `history_from`, `kid_notified_week`),
+  cleared at a new enrollment. `MdmSyncWorker` calls `countAndSend` after the status report: `history_from` once (the
+  first sync with an accepted policy outside the setup hold, from the hold's end), every due day counted (a read
+  without usage access on both sides, or one that throws, stops the pass: D10), then the unsent days posted to
+  `POST /api/devices/screen-time`, 8 a post; a whole-body 400/413 splits into single days, a day refused alone three
+  times is dropped.
+- **Today** (`ScreenTimeToday`): folded on in memory from the stored chain (or 6 h back), sent as the heartbeat field
+  `screen_today` (minutes floored, read again at most every 15 minutes), refreshed at once for the kid's row and page.
+- **The Monday notice** (D21): `PinLockRuntime`'s exported `userPresentReceiver` calls `ScreenUseHistory.onUnlock`
+  before its `faceOn` return; on the IO thread the due days are counted locally first, then the notice is posted when
+  it is Monday (phone time), no rule locks, the switch is on, last week has 3 counted days and it wasn't posted for
+  that week. Channel `launcher:screen_time` (LOW, silent), id 1012, a `TaskStackBuilder` of Kid Settings and the page;
+  the page's opening or the switch off cancels it.

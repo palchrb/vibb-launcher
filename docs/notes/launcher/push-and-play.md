@@ -146,6 +146,9 @@ Moved from launcher/CLAUDE.md on 2026-11-01.
 
 ## The heartbeat report (design 95 step 95-T2, `docs/design/95-connectivity-control.md` §3.5)
 
+Design 161 D25: `screen_today` (today's screen time so far, `ScreenTimeToday.forReport`) is a heartbeat field too, last
+in `HEARTBEAT_FIELDS` on both sides, so a changed today never turns a sync into a full report.
+
 - `server/StatusReports.kt` (`StatusReportsTest`, contract `status_heartbeat.json`): while the policy says
   `status_heartbeat` and its `status_heartbeat_fields` are this launcher's `HEARTBEAT_FIELDS` (`heartbeatOn`; another
   list: plain full reports), the sync's report goes through `sendReport`; each heartbeat names the list
