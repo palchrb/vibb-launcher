@@ -5362,7 +5362,7 @@ folded into another gate's round on **Android 16 only** when one runs anyway. `b
   `gps fixes=.. taught=false weak=N sig=5/26/26@8>50`, `teaching fix weak, not kept`; no new rows in the places dump; a
   `plan=teach ... f` pair in the `gps-vs` dump.
 
-## 6dj. Design 161: screen time history and the Monday report (E1-E8) - written, not run
+## 6dj. Design 161: screen time history and the Monday report (E1-E8) - run 2026-12-15/16 (main f70a5c82f)
 
 Branch `build-161`. On **Android 14 and 16** (the lowest and the Jelly Star's; design 161 §10), the owner's OK first,
 timeboxed, the gate recipe; jelly36 for screenshots. E2 and E3 cross a midnight: an overnight gate. The server runs
@@ -5396,3 +5396,65 @@ screen_time_days"` and today's with `SELECT screen_today_json FROM device_status
   while near. A call answered at the lock screen without unlocking: not counted.
 - **E8 no keyguard**: screen lock None (a debug phone without a Child PIN), reboot, use an app 3 min: today's
   `screen_today` counts the 3 minutes (D24), where a phone with a keyguard would read 0 without its KEYGUARD_HIDDEN.
+
+Results (2026-12-15/16, main f70a5c82f; 14 = `compat34`, 16 = `jelly36`, both cold boots with `-wipe-data`):
+- **Zones**: phase 1 (E1, E2, E5, E6's switch and look, E7) ran with both phones and Phone Setup in `Etc/UTC`, E2 on
+  the real 00:00 UTC. Phase 2 (E3, E4, E6's Monday, E8) ran on the same AVDs wiped again and enrolled as new phones,
+  phones and Phone Setup in `America/Noronha` (UTC-2), E3 on the real midnight at 02:00 UTC. E4 and E6 crossed their
+  day boundaries with a set clock (`adb shell cmd alarm set-time`; it works without root, also on `jelly36`).
+- **E1** pass on 14 and 16. The finished day (seconds): Camera 299/299 s (5 min), Calendar 179/179 s (3 min),
+  Meldinger 120/119 s (2 min) on 14/16; the lit lock screen (2 min, kept lit with `KEYCODE_WAKEUP` every 5 s - the
+  lock screen sleeps after 10 s whatever the keepalive) and the locked minute nowhere: the total is the listed apps
+  plus 2-4 s. `screen_today` (minutes floored per app and for the total) read Camera 4, Calendar 2: a stopwatch of
+  exact minutes reads a minute low, by design (D7).
+- **E2** pass on 14 and 16. The 00:24 backstop (no nudge) posted 2026-12-15; today began at Clock 300 s (the app in
+  front from 23:54 to 00:05), the stored chain ends at 00:00 with Clock in its carry; the card showed Tue 25/22 min and
+  Wed 5 min, as the rows. The log said `after a gap`, not `chained`: the first counted day of a phone enrolled that
+  evening has no earlier chain. `chained` was seen on the following days (E4's backfill).
+- **E3** pass on 14; on 16 the Vibb side passes but the day lost its last 15 minutes. Both posted 2026-12-15 at the
+  first sync after the 00:20 boot (`Sync for [start]`), ending at the shutdown; Wednesday counted from the boot. 14:
+  1389 s with Camera 595 s (10 min). 16: 52 s - `adb shell reboot -p` powers off below the framework, so Android
+  never flushed its usage events: those since its last flush (23:35:00) were lost and `DEVICE_SHUTDOWN` was stamped
+  23:35:00 (14 had flushed at 23:45:52 by chance). `adb shell svc power shutdown` flushes: checked on 16, Camera kept
+  and `DEVICE_SHUTDOWN` at the real time. Use `svc power shutdown` in this row. A phone whose battery dies loses the
+  same way (Android's, not Vibb's).
+- **E4** pass on 14 and 16. `deny`, the clock to 23:57, Clock across midnight: the next sync logged `Usage events
+  unreadable: SecurityException`, no `Counted` line, `screen_today` empty, and the card's "App usage data is off"
+  line with its link to Setup. `allow` triggered `Sync for [usage_access]`: `Counted 2026-12-16: chained, ...`, posted,
+  the line gone.
+- **E5** not measurable: on a wiped AVD the oldest event is the boot (14: 22:09 UTC, 16: 22:11 UTC, the day of the
+  run). The receiver works; the ~10 days need a phone with history.
+- **E6** pass on 14 and 16, one finding (G1). The switch on: the Skjermtid row came in ~6 s without a restart; its page
+  matched the card (17 and 15 min today); off: the open page closed and the row went. Monday (the clock
+  set to 2026-12-28, three counted days built by setting 23:58 and crossing midnight): under a rule the unlock posted
+  nothing; with the rule gone the first unlock posted "Screen time last week" (the phones ran in English) silent
+  (`importance=2`, no heads-up);
+  its tap opened the page over Kid Settings, Back landed in Kid Settings; a second unlock posted nothing
+  (`kidNotifiedWeek` 2026-12-21). Time rules run on the trusted clock, so a set phone clock can't start one: the rule
+  covered the real now and its end was the rule deleted. The notice opens the page on "This week" (Monday: today
+  only), not the week it speaks of - the owner's call.
+- **E7** pass on 14 and 16. The contact needs `+4790000000` (`adb emu gsm call +4790000000`; without `+` the screening
+  rejects it). Answered unlocked (Vibb's `InCallActivity`), a minute near: `mWakefulness=Awake` throughout, counted as
+  `vibb:phone` 135/122 s (ring and call). Answered at the lock screen (keyguard showing throughout): not counted.
+- **E8** pass on 14 and 16 (Clock ~179 s of the 352/353 s in 2026-12-16's row; the rest is E4's). Vibb's
+  `KeyguardCover` sets `setKeyguardDisabled(false)` at boot, so `locksettings set-disabled true` comes
+  back as Swipe after the reboot: a managed phone without a Child PIN has an insecure Swipe lock screen, not None. D24
+  counted the Clock and also the 3 min the Swipe lock screen was lit after the boot (no secure lock: the screen on
+  counts). The pure None case (no `KEYGUARD_HIDDEN` at all) isn't reachable on a managed phone. Unlock the Swipe
+  screen with `input keyevent 82` (14 ignored the swipe).
+- Finding **G1** (14, L, fix S): Android 14 auto-groups the notice with Vibb's ongoing Shortcuts notification; the
+  collapsed group shows the notice's line, but a tap there opens Home (Android's group summary), not the page.
+  Expanded, the notice's own tap works. 16 didn't group. Traced: `ScreenUseHistory.postNotice` (`ScreenUseHistory.kt`
+  :312) sets no group. Suspected fix: a group of its own for the notice so Android's auto-grouping leaves it alone.
+- Finding **G2** (14 and 16, L, fix S-M, suspected): a wall-clock jump forward. Android shifts its stored usage
+  history with the clock (`UsageStatsDatabase.onTimeChanged`): after the jump to 23:57 Dec 15's Camera showed again in
+  Dec 16 (595 s twice). And the chain's carry survives days counted "not known": E4's midnight left "screen on, Clock
+  in front" in the carry, days 17-20 had no events (0 s, not known), and each later day counted ~22 h (80 614 / 79 874
+  s for 2026-12-21; 22 and 23 the same). `countDue` (`ScreenUseHistory.kt`:199) passes `use.carry` on from a day
+  with no events. Only a phone whose clock jumps (a manual change, a large network fix) can meet it; worth a look in
+  the day count (drop an "on" carry across a day with no events, or note `TIME_CHANGED`). The server refused the
+  set-clock days ahead of its own date (not stored), as it should.
+- Setup notes: the screen timeout is held at 60 s by the launcher (`stay_on_while_plugged_in` resets): a
+  `KEYCODE_SHIFT_LEFT` every 20 s keeps it awake. A jelly36 cold boot can ANR the launcher under the home-role dialog
+  and leave it not Device Owner: check `dpm list-owners` before enrolling. Contacts need calls switched on (the
+  two-way switch's "on" over a stored "off").
