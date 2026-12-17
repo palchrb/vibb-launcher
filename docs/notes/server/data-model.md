@@ -4,7 +4,12 @@ Moved from server/CLAUDE.md on 2026-11-27 (the table list of "Data model" and th
 
 ## Recent migrations
 
-What each recent file adds (newest first; the next free number is in the core's "Migrations"): 0194 design 161's
+What each recent file adds (newest first; the next free number is in the core's "Migrations"): 0195 design 162's
+`parent_notes` (the parents' "Husk!" notes, one row per phone: `text` cleaned to 1-40 code points, `day` a one-off's
+date in the phone's zone or NULL for a weekly note, `weekdays` its bits (bit 0 Monday), one of the two by a CHECK;
+`AUTOINCREMENT`, so an id is never reused) and `parent_note_ticks` (the kid's tick per note and phone date: `ticked`,
+`at_ms` the phone's time of the change, `received_at` refreshed by each stored change; last writer wins by `at_ms`;
+cascades with the note). 0194 design 161's
 `screen_time_days` (a phone's counted days: the phone's local date, `total_s`, `groups_json` `[{id, name, s}]` with the
 group's name at intake, `apps_json` its 20 longest apps `[{pkg, label, s}]`, `other_s`; a resent day replaces; 12 whole
 weeks before the current one kept), `device_status.screen_today_json` (today so far, on the newest row only),

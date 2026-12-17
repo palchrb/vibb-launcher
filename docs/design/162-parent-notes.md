@@ -663,6 +663,24 @@ grid two columns, as the approved mockup (D24); the music tile counts the note r
   is online.
 - **A tile that shows only while notes exist** - the Kalender tile stays while the phone has any note (D19).
 
+## 17. As built (2026-12-17, branch `parent-notes`)
+
+Where the build left the note's words, and why:
+- **D25's `kid_page_card`** is no token: the card is Dagen's own card (`bg_day_event`, `kid_page_tile`), the rest as
+  D25 says (`kid_page_ink`, `kid_page_dim`, `kid_page_accent`).
+- **D19's unreadable provider**: `DayPagerAdapter` already shows an unreadable day as the empty day's tile
+  (`DayView.EMPTY`); the card goes above it, unchanged otherwise. Before the read the card is alone (`dayItems`).
+- **The glyph** (`ic_parent_note`, the PWA tile's SVG): a note with a tick drawn for Vibb (GPL-3.0), not a Material
+  Symbol - `scripts/material-symbols.sh` pins each symbol by hash and needs the network; the shape is the mockup's.
+- **D22 in Kalender**: `DayActivity`'s minute tick (at each minute's start) redraws the card, so 06:00 and midnight need
+  no callback of their own there; the glance has its own (`armNotesBoundary`).
+- **D16's TalkBack label**: "Lås opp og åpne Kalender" where the tap would open Kalender, `lock_media_unlock` ("Lås
+  opp") where the rule keeps it closed.
+- **§13's debug clock**: `ParentNotesDebugReceiver` (src/debug, DUMP-guarded; `--es at 2026-12-17T05:59`, `--es at
+  now`) moves `ParentNotesStore.now()` only; a release build's `NotesDebugClock` is 0.
+- **The refusal line** names the phone by id in the address (`done=notes_full&phone=<id>`), never the typed text.
+- **§7.2's `data-flash`** is `notes-sheet`, the landing group's id, as every summary form's flash (`tests::summary`).
+
 ## 16. Design QA of rev 1 (2026-12-16, on 8531ff021: 0 H, 7 M, 10 L, all taken in rev 2)
 
 Each finding was checked against the code at 18cdb6203 before it was taken.

@@ -2903,3 +2903,23 @@ Pinned by `shell::the_app_shell_scrolls_main_not_the_document`; measured by `jst
   skjermtiden" (`POST /devices/{id}/screen-week/kid`, `handlers::screen_time::kid_switch`, `device_policy.screen_time_kid`,
   the phone nudged; 303 to `#weekly-report`, 404 for an unknown phone) and its (i). Off is a choice: no line. The
   parent's own Monday push is Notify Me About's "Skjermtid hver mandag" (`push_screen_week`).
+
+## Husk! - the parents' notes (design 162, `docs/design/162-parent-notes.md` §7)
+
+- **The tile**: Quick Actions' fourth, last (`tile-orange`, the note glyph), `?open=notes#quick`; `.qa-grid` is two
+  columns at every width since (2 x 2; with three tiles Husk! sits alone at half width). Its line from today's notes in
+  the phone's zone (`parent_notes::view`): "1 av 2 huket av" (tinted `qa-on` only from 06:00 on the phone), "Alt huket
+  av i dag" (quiet), none without a note today.
+- **The sheet** (`#notes-sheet`, `parent_notes::sheet`): the head with its (i) (opened, it takes its own line under the
+  head), one orange line while the phone's Kalender is off (`calendar_on_home` = 0, a link to `#dagen`), a refusal's
+  orange line (`data-flash="notes-sheet"`, the summary's rule: the landing group's id), "I dag" (each note with "Huket av 07:42" - `min(at_ms, received_at)` in the
+  phone's zone, green -, "Ikke huket av" or a weekly note's repeat line; × only on a one-off), "Senere" (tomorrow's
+  one-offs, then the weekly notes, each with ×), and the form: text (40), the `when` radios `#nw-today`, `#nw-tomorrow`,
+  `#nw-weekly` hoisted as the form's first children (the faces and the weekday chips switch by sibling selectors, no
+  JS), the seven weekday checkboxes (`days`), "Også {phone}" per other enrolled phone (`also`), "Legg til".
+- **The routes** (`handlers::parent_notes`, both in `settings_log::NOT_SAVES`, neither an event or a push):
+  `POST /devices/{id}/notes` (`Bytes` + `form_urlencoded`; the caps 5 a day and 30 in all per target in one
+  `BEGIN IMMEDIATE`, one full target refuses the whole add) and `POST /devices/{id}/notes/{note}/remove` (404 for
+  another phone's); every answer lands on `/devices/{id}?open=notes#notes-sheet`, a refusal with
+  `done=notes_empty|notes_days|notes_day_full|notes_full&phone=<id>`. Each phone touched is nudged.
+  `quick-sheets.js` needed nothing new (it opens any `a.qa[data-sheet]`); its jstest opens and closes the fourth tile.
