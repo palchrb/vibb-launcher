@@ -460,6 +460,19 @@ data class GlanceCalendarRow(
     override fun toString() = "GlanceCalendarRow"
 }
 
+/** Design 162 D14-D16: the parents' notes of today not yet ticked - second, right after Dagen's reminder row, held as it
+ * is (no sideways drag, no "Fjern", never dismissed). [text] joins them " · " (D15), [spoken] ", " for TalkBack; its tap is
+ * Kalender on [epochDay] through Android's pad, where the time rule allows Kalender - else the unlock alone. No post: it
+ * never wakes, buzzes or sounds. [timeMs] (the day's 06:00) orders nothing: its place is fixed. */
+data class GlanceNoteRow(
+    val epochDay: Long,
+    val text: String,
+    val spoken: String,
+    override val timeMs: Long,
+) : GlanceRow {
+    override fun toString() = "GlanceNoteRow"
+}
+
 /** A missed-call row: one per contact ([number] and its phone-book [name]), or the plain one
  * ([number] `null`: "N tapte anrop", no names - fail-closed or unmanaged with our dialer role). */
 data class GlanceMissedRow(

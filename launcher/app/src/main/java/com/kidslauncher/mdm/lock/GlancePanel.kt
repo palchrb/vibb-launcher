@@ -12,6 +12,7 @@ import android.content.IntentFilter
 import android.content.res.ColorStateList
 import android.graphics.drawable.Drawable
 import android.os.PowerManager
+import android.os.SystemClock
 import android.text.format.DateFormat
 import android.util.Log
 import android.os.Bundle
@@ -37,6 +38,7 @@ import com.kidslauncher.mdm.badges.GlanceLevel
 import com.kidslauncher.mdm.badges.GlanceCalendarRow
 import com.kidslauncher.mdm.badges.GlanceMessageRow
 import com.kidslauncher.mdm.badges.GlanceMissedRow
+import com.kidslauncher.mdm.badges.GlanceNoteRow
 import com.kidslauncher.mdm.badges.GlanceNameSuffix
 import com.kidslauncher.mdm.badges.GlanceRowBadge
 import com.kidslauncher.mdm.badges.GlanceSpokenPart
@@ -45,6 +47,7 @@ import com.kidslauncher.mdm.badges.GlanceRow
 import com.kidslauncher.mdm.badges.GlanceStore
 import com.kidslauncher.mdm.badges.GlanceSmsRow
 import com.kidslauncher.mdm.badges.glanceWithSms
+import com.kidslauncher.mdm.calendar.CalendarStore
 import com.kidslauncher.mdm.sms.SmsGlance
 import com.kidslauncher.mdm.sms.SmsHome
 import com.kidslauncher.mdm.badges.GlanceSubtitle
@@ -62,6 +65,9 @@ import com.kidslauncher.mdm.calls.relativeDay
 import com.kidslauncher.mdm.databinding.ViewLockGlanceBinding
 import com.kidslauncher.mdm.databinding.ViewLockGlanceRowBinding
 import com.kidslauncher.mdm.music.MusicLockPanel
+import com.kidslauncher.mdm.notes.NOTES_FROM_MINUTE
+import com.kidslauncher.mdm.notes.ParentNotesStore
+import com.kidslauncher.mdm.notes.noteRowText
 import com.kidslauncher.mdm.torch.Torch
 import com.kidslauncher.mdm.preferences.LauncherPreferences
 import com.kidslauncher.mdm.server.LockReason
@@ -257,6 +263,17 @@ class GlancePanel(
     /** Dagen on the page (design 69 §5): the reminder row and the "Neste" line. */
     private val calendar = GlanceCalendar(activity) { render() }
 
+    /** Design 162 D14: the parents' notes' row as last rendered - a store change that leaves it as it was renders
+     * nothing; one main-thread callback at the next 06:00 or midnight while started (D22, no alarm). */
+    private var noteShown: GlanceNoteRow? = null
+    private val notesChanged: () -> Unit = {
+        guarded("notes") { if (started && noteRow() != noteShown) render() }
+    }
+    private val notesBoundary = Runnable {
+        notesChanged()
+        guarded("notes") { armNotesBoundary() }
+    }
+
     /** Design 77 §6.8: the engine's Meldinger rows as last rendered - a summary refresh that leaves every row as it was
      * renders nothing (a row carries its whole conversation, so an outgoing message or a `canSend` change in a
      * conversation with unread messages renders once - harmless; code QA N2). */
@@ -322,6 +339,7 @@ class GlancePanel(
             GlanceStore.addListener(changed)
             MissedCallNotifier.addListener(changed)
             calendar.start()
+            ParentNotesStore.addListener(notesChanged)
             SmsHome.addListener(smsChanged)
             SmsHome.refresh(activity)
             TimeRulesRuntime.addLockListener(lockListener)
@@ -458,6 +476,9 @@ class GlancePanel(
         GlanceStore.removeListener(changed)
         MissedCallNotifier.removeListener(changed)
         calendar.stop()
+        ParentNotesStore.removeListener(notesChanged)
+        main.removeCallbacks(notesBoundary)
+        noteShown = null
         SmsHome.removeListener(smsChanged)
         smsRows = null
         TimeRulesRuntime.removeLockListener(lockListener)
@@ -740,7 +761,7 @@ class GlancePanel(
     private fun boundRows(): Int = minOf(rows.size, GLANCE_MAX_ROWS)
 
     private fun dragOf(index: Int, slopDp: Float): Dragged? =
-        rows.getOrNull(index)?.takeIf { index < boundRows() && it !is GlanceCalendarRow }?.let { Dragged(index, rowViews[index].root, it, slopDp) }
+        rows.getOrNull(index)?.takeIf { index < boundRows() && !glanceRowHeld(it) }?.let { Dragged(index, rowViews[index].root, it, slopDp) }
 
     /** The drag's travel past the slop it was taken after (Q-9, as Android's shade): 0 within it. */
     private fun slopped(dxDp: Float, slopDp: Float): Float =
@@ -915,6 +936,8 @@ class GlancePanel(
                 }
                 // Dagen's reminder row is never dismissed (design 69 §5.2); it goes at the event's start.
                 is GlanceCalendarRow -> false
+                // Design 162 D14: nor the parents' notes (held; never reached).
+                is GlanceNoteRow -> false
                 // Design 77 §6.8: ours - hidden until the conversation's next message, our notification of it gone.
                 is GlanceSmsRow -> {
                     SmsGlance.dismiss(activity, row, current = SmsHome.summary.glance.firstOrNull { it.conversationId == row.conversationId })
@@ -1002,7 +1025,7 @@ class GlancePanel(
     private fun removeByAction(view: View, row: GlanceRow): Boolean = try {
         val index = rowViews.indexOfFirst { it.root === view }
         val free = started && !leaving && !cardUp && state.stage == LockStage.GLANCE && !rowsHeld() && index in 0 until boundRows()
-        if (!free || row is GlanceCalendarRow || (row is GlanceMessageRow && !GlanceReader.canDismiss())) {
+        if (!free || glanceRowHeld(row) || (row is GlanceMessageRow && !GlanceReader.canDismiss())) {
             false
         } else {
             val d = Dismissal(index, view, row)
@@ -1138,7 +1161,7 @@ class GlancePanel(
         val message = row as? GlanceMessageRow
         captured = message?.takeIf { taken }?.let { GlanceStore.contentIntent(it.notificationKey) }
         promptLabel = message?.takeIf { taken }?.let { glancePromptLabel(label(it.packageName)) }
-            ?: activity.getString(R.string.day_title).takeIf { taken && row is GlanceCalendarRow }
+            ?: activity.getString(R.string.day_title).takeIf { taken && (row is GlanceCalendarRow || row is GlanceNoteRow) }
             ?: (row as? GlanceSmsRow)?.takeIf { taken }?.look?.shownName(activity)
         step(GlanceStageEvent.Row(target.takeIf { taken }))
         // 2026-11-09: the row read afresh while the keypad is up - an event removed since leaves it; the day still opens.
@@ -1292,6 +1315,28 @@ class GlancePanel(
         openAction(view.root, activity.getString(R.string.glance_reminder_action))
     }
 
+    /** Design 162 D15: "Husk!" over the notes not yet ticked, the peach ring with the note glyph, no time; TalkBack
+     * "Husk: Gymtøy, Ta med nøkkel" with the reminder row's click label - "Lås opp" alone where the rule keeps Kalender
+     * closed (D16) - and never "Fjern" ([openAction], not [describe]). */
+    private fun bindNote(view: ViewLockGlanceRowBinding, row: GlanceNoteRow) {
+        view.root.visibility = View.VISIBLE
+        view.glanceRowTitle.text = activity.getString(R.string.glance_note_title)
+        view.glanceRowSuffix.visibility = View.GONE
+        view.glanceRowSubtitle.text = row.text
+        view.glanceRowSubtitle.visibility = View.VISIBLE
+        view.glanceRowTime.text = ""
+        view.glanceRowInitial.visibility = View.GONE
+        view.glanceRowBadge.visibility = View.GONE
+        view.glanceRowIcon.scaleType = ImageView.ScaleType.CENTER
+        view.glanceRowIcon.backgroundTintList = ColorStateList.valueOf(activity.getColor(R.color.kid_lock_kind_disc))
+        view.glanceRowIcon.imageTintList = ColorStateList.valueOf(activity.getColor(R.color.kid_accent))
+        view.glanceRowIcon.setImageResource(R.drawable.bg_glance_note_ring)
+        view.root.contentDescription = activity.getString(R.string.glance_note_spoken, row.spoken)
+        val opensKalender = LauncherPreferences.mdm().lockReason() == LockReason.NONE ||
+            GlanceOpener.usableUnderTimeRule(activity, glanceRowTarget(row))
+        openAction(view.root, activity.getString(if (opensKalender) R.string.glance_reminder_action else R.string.lock_media_unlock))
+    }
+
     /** The flashlight button (design 41 §1.3): hidden, off, or lit - a filled peach disc with the
      * ground's glyph. It toggles the torch and opens nothing; its presence never moves the page (the
      * row is as tall as "Nødsamtale" either way). */
@@ -1340,6 +1385,7 @@ class GlancePanel(
         bindAlarm()
         bindNext()
         calendar.armBoundary()
+        armNotesBoundary()
         bindRuleCard()
         // The tiles by the rule, then the layout (and the profile's placement once the page has its room).
         music.show(shownTile(), page = true)
@@ -1357,8 +1403,28 @@ class GlancePanel(
         // Design 77 §6.8: our Meldinger rows among them by time, read from the engine (GlanceReader skips ours).
         val sms = SmsGlance.shown(SmsHome.summary.glance.also { smsRows = it })
         val reminder = calendar.reminderRow()
-        // The user, 2026-11-20: under a time rule (or the used-up budget) only what it allows - the rest waits unseen.
-        return glanceRowsUnderLock(listOfNotNull(reminder) + glanceWithSms(kept, sms), rowLock)
+        // Design 162 D14: the parents' notes second, after the reminder (it has a deadline; the notes hold all day).
+        val note = noteRow().also { noteShown = it }
+        // The user, 2026-11-20: under a time rule (or the used-up budget) only what it allows - the rest waits unseen;
+        // the notes' row shows under any (design 162 D16).
+        return glanceRowsUnderLock(listOfNotNull(reminder, note) + glanceWithSms(kept, sms), rowLock)
+    }
+
+    /** Design 162 D15, D19: today's notes not yet ticked, inside the window, while Kalender is on; none otherwise. */
+    private fun noteRow(): GlanceNoteRow? {
+        if (!CalendarStore.dagenOn()) return null
+        val day = ParentNotesStore.today() ?: return null
+        val text = noteRowText(day) ?: return null
+        val six = day.date.atTime(NOTES_FROM_MINUTE / 60, NOTES_FROM_MINUTE % 60).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        return GlanceNoteRow(day.date.toEpochDay(), text, noteRowText(day, ", ").orEmpty(), six)
+    }
+
+    /** D22: one callback at the next 06:00 or midnight by the store's clock. */
+    private fun armNotesBoundary() {
+        main.removeCallbacks(notesBoundary)
+        if (!started) return
+        val now = ParentNotesStore.now()
+        main.postAtTime(notesBoundary, SystemClock.uptimeMillis() + (ParentNotesStore.nextBoundary() - now).coerceAtLeast(0) + 50)
     }
 
     // ---- rows -----------------------------------------------------------------------------------
@@ -1383,6 +1449,7 @@ class GlancePanel(
                     is GlanceMessageRow -> bindMessage(view, row)
                     is GlanceMissedRow -> bindMissed(view, row)
                     is GlanceCalendarRow -> bindCalendar(view, row)
+                    is GlanceNoteRow -> bindNote(view, row)
                     is GlanceSmsRow -> describe(
                         view, GlanceSmsRowView.bind(activity, view, row, timeText(row.timeMs)), activity.getString(R.string.glance_sms_action, row.look.shownName(activity)), row,
                     )

@@ -726,6 +726,11 @@
     <!-- Påminnelsesradens andre linje: %1$s starten, %2$s kalenderens navn (kuttes først når det er langt). -->
     <string name="glance_reminder_when">%1$s · %2$s</string>
     <string name="glance_reminder_action">Lås opp og åpne Kalender</string>
+    <!-- Design 162: the parents' notes - the glance's row (D15) and Kalender's card (D17). -->
+    <string name="glance_note_title">Husk!</string>
+    <string name="glance_note_spoken">Husk: %1$s</string>
+    <string name="parent_notes_title">Husk!</string>
+    <string name="parent_notes_all_done">Alt klart</string>
     <plurals name="glance_reminder_minutes">
         <item quantity="one">om %d minutt</item>
         <item quantity="other">om %d minutter</item>

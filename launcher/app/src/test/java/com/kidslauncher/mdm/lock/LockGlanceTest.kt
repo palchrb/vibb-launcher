@@ -769,11 +769,41 @@ class LockGlanceTest {
         assertEquals(GlanceTarget.Conversation(elementRow.conversation, "key-1", 300), glanceRowTarget(elementRow))
     }
 
+    /** Design 162 D14-D16: the notes' row second (after the reminder, first without one), counted like any row; shown
+     * under any rule and the used-up budget (Q1), its target still Kalender's day; held as the reminder row is; its bind
+     * names only the click label ([openAction]), never "Fjern". */
+    @Test
+    fun `the parents' notes - second, shown under any rule, held, no Fjern (162)`() {
+        val note = com.kidslauncher.mdm.badges.GlanceNoteRow(20_752, "Gymtøy · Ta med nøkkel", "Gymtøy, Ta med nøkkel", 0)
+        val withNote = listOf(reminderRow, note) + allRows.drop(1)
+        assertEquals(withNote, glanceRowsUnderLock(withNote, com.kidslauncher.mdm.timerules.UNLOCKED))
+        val school = com.kidslauncher.mdm.server.LockReason.SCHOOL
+        assertEquals(listOf(note), glanceRowsUnderLock(withNote, lock(school, calls = false)))
+        assertEquals(listOf(reminderRow, note), glanceRowsUnderLock(withNote, lock(school, calls = false, calendar = true)))
+        val budget = com.kidslauncher.mdm.timerules.TimeLock(com.kidslauncher.mdm.server.LockReason.SCREEN_TIME, budgetExhausted = true)
+        assertEquals(listOf(note, missedRow, smsRow), glanceRowsUnderLock(withNote, budget))
+        assertEquals(GlanceTarget.Day(20_752), glanceRowTarget(note))
+        // Its tap: Kalender only where the rule allows it - else the plain unlock.
+        assertFalse(glanceUsableUnderLock(lock(school, calls = false), glanceRowTarget(note), callsManaged = true))
+        assertTrue(glanceUsableUnderLock(lock(school, calls = false, calendar = true), glanceRowTarget(note), callsManaged = true))
+        // Counted toward the rows like any row: two rows make the music tile compact.
+        assertEquals(GlanceTileSize.COMPACT, glanceLayout(tile = true, rowCount = 2, timer = false).tile)
+        assertTrue(glanceRowHeld(note) && glanceRowHeld(reminderRow))
+        assertFalse(listOf(elementRow, otherAppRow, missedRow, smsRow).any(::glanceRowHeld))
+        val panel = src("java/com/kidslauncher/mdm/lock/GlancePanel.kt").readText()
+        val bind = panel.substringAfter("private fun bindNote(").substringBefore("\n    }\n")
+        assertTrue(bind, bind.contains("openAction(view.root,"))
+        assertFalse(bind, bind.contains("describe(") || bind.contains("rowActions("))
+        assertTrue(panel.contains("is GlanceNoteRow -> bindNote(view, row)"))
+        assertTrue(panel.contains("index < boundRows() && !glanceRowHeld(it)"))
+        assertTrue(panel.contains("if (!free || glanceRowHeld(row) ||"))
+    }
+
     @Test
     fun `the panel and the wake read the filtered rows`() {
         val panel = src("java/com/kidslauncher/mdm/lock/GlancePanel.kt").readText()
         val shown = panel.substringAfter("private fun shownRows()").substringBefore("\n    }\n")
-        assertTrue(shown, shown.contains("return glanceRowsUnderLock(listOfNotNull(reminder) + glanceWithSms(kept, sms), rowLock)"))
+        assertTrue(shown, shown.contains("return glanceRowsUnderLock(listOfNotNull(reminder, note) + glanceWithSms(kept, sms), rowLock)"))
         // The card and the rows' lock come from one snapshot, at a resume and at every re-check.
         assertTrue(panel.contains("val lock = glanceRowLock(reason, snap.lock)"))
         assertTrue(panel.contains("rowLock = snap?.let { glanceRowLock(reason, it.lock) } ?: UNLOCKED"))

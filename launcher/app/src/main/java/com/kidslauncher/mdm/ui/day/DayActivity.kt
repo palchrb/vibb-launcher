@@ -56,6 +56,8 @@ open class DayActivity : KidPageActivity() {
     private val minute = object : Runnable {
         override fun run() {
             adapter.refreshBound()
+            // Design 162 D22: the card's 06:00 and midnight - the tick runs at every minute's start.
+            adapter.refreshNotes()
             renderReminder()
             tick.postDelayed(this, 60_000L - System.currentTimeMillis() % 60_000L + 200)
         }
@@ -66,9 +68,13 @@ open class DayActivity : KidPageActivity() {
             return@listener
         }
         adapter.refreshBound()
+        adapter.refreshNotes()
         renderReminder()
         renderAdd()
     }
+
+    /** Design 162 D17: a tick, a policy or the load - today's card again. */
+    private val notesListener: () -> Unit = { adapter.refreshNotes() }
     private val dateReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) = moveAnchor()
     }
@@ -145,6 +151,7 @@ open class DayActivity : KidPageActivity() {
     override fun onStart() {
         super.onStart()
         CalendarStore.addListener(calendarListener)
+        com.kidslauncher.mdm.notes.ParentNotesStore.addListener(notesListener)
         ContextCompat.registerReceiver(
             this,
             dateReceiver,
@@ -178,6 +185,7 @@ open class DayActivity : KidPageActivity() {
         lockWatch.start()
         CalendarStore.requestSyncIfDue()
         adapter.refreshBound()
+        adapter.refreshNotes()
         renderReminder()
         renderAdd()
         tick.removeCallbacks(minute)
@@ -196,6 +204,7 @@ open class DayActivity : KidPageActivity() {
     override fun onStop() {
         stoppedAt = android.os.SystemClock.elapsedRealtime()
         CalendarStore.removeListener(calendarListener)
+        com.kidslauncher.mdm.notes.ParentNotesStore.removeListener(notesListener)
         try {
             unregisterReceiver(dateReceiver)
         } catch (e: IllegalArgumentException) {
@@ -375,7 +384,19 @@ class DayPagerAdapter(
         if (holder.day != day) holder.rows.submit(null)
         holder.day = day
         bound += holder
+        holder.rows.card(notesOn(day))
         load(holder, day)
+    }
+
+    /** Design 162 D17, D19: the Husk! card's notes for [day] - today's page only, inside the window, while Kalender is
+     * on; the page keeps its date at midnight, so it loses its card. */
+    private fun notesOn(day: LocalDate): com.kidslauncher.mdm.notes.NotesDay? =
+        com.kidslauncher.mdm.notes.ParentNotesStore.today()?.takeIf { it.date == day && CalendarStore.dagenOn() }
+
+    /** A tick, a policy, the load, a minute: every bound page's card again (a page whose card is as it was redraws
+     * nothing). */
+    fun refreshNotes() {
+        for (page in bound.toList()) page.day?.let { page.rows.card(notesOn(it)) }
     }
 
     override fun onViewRecycled(holder: Page) {

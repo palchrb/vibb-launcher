@@ -815,6 +815,11 @@
     <!-- The reminder row's second line: %1$s the start, %2$s the calendar's name (cut first when it is long). -->
     <string name="glance_reminder_when">%1$s · %2$s</string>
     <string name="glance_reminder_action">Unlock and open Calendar</string>
+    <!-- Design 162: the parents' notes - the glance's row (D15) and Kalender's card (D17). -->
+    <string name="glance_note_title">Remember!</string>
+    <string name="glance_note_spoken">Remember: %1$s</string>
+    <string name="parent_notes_title">Remember!</string>
+    <string name="parent_notes_all_done">All done</string>
     <plurals name="glance_reminder_minutes">
         <item quantity="one">in %d minute</item>
         <item quantity="other">in %d minutes</item>

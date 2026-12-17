@@ -4,6 +4,7 @@ import com.kidslauncher.mdm.badges.GlanceCalendarRow
 import com.kidslauncher.mdm.badges.GlanceConversation
 import com.kidslauncher.mdm.badges.GlanceMessageRow
 import com.kidslauncher.mdm.badges.GlanceMissedRow
+import com.kidslauncher.mdm.badges.GlanceNoteRow
 import com.kidslauncher.mdm.badges.GlanceRow
 import com.kidslauncher.mdm.badges.GlanceSmsRow
 import com.kidslauncher.mdm.music.MusicSession
@@ -796,7 +797,13 @@ fun glanceRowTarget(row: GlanceRow): GlanceTarget = when (row) {
     is GlanceMissedRow -> GlanceTarget.MissedCalls(row.number)
     is GlanceCalendarRow -> GlanceTarget.Day(row.epochDay)
     is GlanceSmsRow -> GlanceTarget.Thread(row.conversationId)
+    // Design 162 D16: Kalender on the notes' day - taken only where the rule allows Kalender (the tap's own test).
+    is GlanceNoteRow -> GlanceTarget.Day(row.epochDay)
 }
+
+/** Design 162 D14: the rows held in place - Dagen's reminder row and the parents' notes: no sideways drag, no "Fjern",
+ * never dismissed. */
+fun glanceRowHeld(row: GlanceRow): Boolean = row is GlanceCalendarRow || row is GlanceNoteRow
 
 /**
  * The time lock the glance's rows follow: none while the enforced reason ([reason], `mdm.lockReason()`) is NONE - the
@@ -813,7 +820,9 @@ fun glanceRowLock(reason: LockReason, lock: TimeLock): TimeLock = if (reason == 
  * (calls managed) stays the tap's question.
  */
 fun glanceRowShownUnderLock(lock: TimeLock, row: GlanceRow): Boolean =
-    glanceUsableUnderLock(lock, glanceRowTarget(row), callsManaged = true)
+    // Design 162 D16 (the owner, Q1, 2026-12-17): the parents' notes show under any rule and the used-up budget - their
+    // text opens nothing; the tap still follows Kalender's rule.
+    row is GlanceNoteRow || glanceUsableUnderLock(lock, glanceRowTarget(row), callsManaged = true)
 
 /** The rows [lock] leaves on the glance ([glanceRowShownUnderLock]), in their order. The others are only not shown -
  * nothing is cancelled or marked read, and they are back as they were when the rule ends. */
