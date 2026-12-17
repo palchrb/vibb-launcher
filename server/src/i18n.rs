@@ -672,6 +672,8 @@ mod tests {
         "device_setup.html",
         "device_logins.html",
         "device_time.html",
+        // Design 163: Device › Screen Time.
+        "device_screen_time.html",
         "enroll_code.html",
         "provision_qr.html",
         "partials/tab_bar.html",

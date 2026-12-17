@@ -66,9 +66,9 @@ async fn the_group_pages_add_save_refuse_and_delete_in_place() {
         ],
     )
     .await;
-    let time = device_page(id, Section::Time);
+    let time = device_page(id, Section::ScreenTime);
 
-    // Device › Time Rules has the group, empty, with Add.
+    // Screen Time's App groups (design 163): empty, with Add.
     let html = app.get_page(&time, &cookie).await.text();
     let groups = section(&html, "groups");
     assert!(groups.contains("App groups"));
@@ -421,8 +421,8 @@ async fn device_time_rules_shows_todays_state_and_the_setup_line() {
         .today(chrono::Utc::now())
         .format("%Y-%m-%d")
         .to_string();
-    let time = device_page(id, Section::Time);
-    // App usage data off: design 114's line at the group, linking to the step.
+    let time = device_page(id, Section::ScreenTime);
+    // App usage data off: design 114's line at the Week, above the groups (design 163 D7), linking to the step.
     app.post_status(
         &token,
         json!({"time_state": {"day": today, "used_minutes": 0, "budget_minutes": null, "extra_minutes": 0,
@@ -432,12 +432,15 @@ async fn device_time_rules_shows_todays_state_and_the_setup_line() {
     )
     .await;
     let html = app.get_page(&time, &cookie).await.text();
-    let groups = section(&html, "groups");
+    let week = section(&html, "screen-week");
     assert!(
-        groups.contains(&format!("href=\"/devices/{id}/setup#step-usage_access\"")),
-        "{groups}"
+        week.contains(&format!("href=\"/devices/{id}/setup#step-usage_access\"")),
+        "{week}"
     );
-    assert!(groups.contains("App usage data is off"));
+    assert!(week.contains("App usage data is off"));
+    assert_eq!(html.matches("data-setup-warning").count(), 1, "once");
+    let groups = section(&html, "groups");
+    assert!(!groups.contains("data-setup-warning"), "{groups}");
     // Code QA M1: closed with time left is the phone that can't count - a wrong state, how to fix behind the (i).
     assert!(
         groups.contains("text-alarm\" data-group-value>Can&#39;t count<"),
@@ -462,7 +465,7 @@ async fn device_time_rules_shows_todays_state_and_the_setup_line() {
     let groups = section(&html, "groups");
     assert!(!groups.contains("data-setup-warning"));
     assert!(groups.contains(">Used up<"), "{groups}");
-    // A group with no limit on any day needs no access: no line even with it off.
+    // A group with no limit on any day: the line stays the Week's (its own feature), never at the groups.
     sqlx::query("UPDATE app_groups SET days_json = '[null,null,null,null,null,null,null]'")
         .execute(&app.db)
         .await
@@ -838,7 +841,7 @@ async fn a_zero_day_opened_by_a_lift_reads_as_a_limited_day() {
         .today(chrono::Utc::now())
         .format("%Y-%m-%d")
         .to_string();
-    let time = device_page(id, Section::Time);
+    let time = device_page(id, Section::ScreenTime);
     for (used, extra, closed, value) in [
         (0, 0, true, "data-group-value>Not today<"),
         (5, 15, false, "data-group-value>5 of 15 min<"),

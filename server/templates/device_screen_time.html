@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="{{ lang.code() }}">
+<head>
+{% include "partials/head.html" %}
+</head>
+<body>
+<div class="top-strip" aria-hidden="true"></div>
+{% let tab = "devices" %}
+{% include "partials/tab_bar.html" %}
+{% import "partials/band.html" as band %}
+<main class="container">
+    {% call band::phone(self.t("device.page.screen_time"), "/devices/" ~ device.id, device.name, who) %}{% endcall %}
+    <div class="sheet">
+
+    {#- Screen Time (design 163 §3.3): how much, and what the child sees. Every form returns to its own group (the
+        action carries the same fragment): the Own limit switch (section=limit) and the limits (section=budget) to
+        #screen-time - each writes only its own (§5.6, H1) -, the kid's switch to #for-child; ‹ › and the bars are
+        plain GET links that static/screen-week.js swaps in place. -#}
+    {% for note in warnings %}
+    {% include "partials/note_warning.html" %}
+    {% endfor %}
+
+    {#- D3: one number - what is left while a limit is set, what is used without one; absent without a count for
+        today. A reached limit is quiet. -#}
+    {% if let Some((label, value, extra)) = today %}
+    <section id="today" aria-labelledby="today-title">
+        <h2 class="group-header" id="today-title">{{ self.t("device.screen_time.today") }}</h2>
+        <div class="group">
+            <div class="row" data-row="today">
+                <span class="row-label">{{ self.t(label) }}{% if let Some(extra) = extra %}<span class="row-sub">{{ extra }}</span>{% endif %}</span>
+                <span class="row-value">{{ value }}</span>
+            </div>
+        </div>
+        {% if let Some((age, exact)) = reported %}<p class="group-footer">{{ self.t("device.time.reported.before") }} <span title="{{ exact }}" data-reported>{{ age }}</span>{{ self.t("device.time.reported.after") }}</p>{% endif %}
+    </section>
+    {% endif %}
+
+    {#- Design 161 §7.1, moved as it is (163 D13): the week's average and its bars, stacked by the week's three largest
+        groups and Annet, then Grupper and Mest brukt. Usage access off: the setup step's own line (D7), card or not.
+        Nothing sent yet, or a phone not set up: one grey line. -#}
+    <section id="screen-week" aria-labelledby="screen-week-title">
+        <h2 class="group-header" id="screen-week-title">{{ self.t("device.screen_week.title") }}</h2>
+        {% for line in setup_warnings.at("screen-week") %}{% include "partials/setup_warning.html" %}{% endfor %}
+        {% if let Some(card) = card %}
+            <div class="group st-card" data-screen-week>
+                {% if card.empty %}
+                <div class="row" data-row="screen-week-empty"><span class="row-label st-quiet">{{ self.t("device.screen_week.empty") }}</span></div>
+                {% else %}
+                <div class="st-week">
+                    {% if let Some(href) = card.prev_href %}<a class="st-nav" href="{{ href }}" aria-label="{{ self.t("device.screen_week.prev") }}" data-st-link>&lsaquo;</a>{% else %}<span class="st-nav" aria-hidden="true"></span>{% endif %}
+                    <span class="st-week-label" data-st-week>{{ card.week_label }}</span>
+                    {% if let Some(href) = card.next_href %}<a class="st-nav" href="{{ href }}" aria-label="{{ self.t("device.screen_week.next") }}" data-st-link>&rsaquo;</a>{% else %}<span class="st-nav" aria-hidden="true"></span>{% endif %}
+                </div>
+                <div class="st-numbers">
+                    <p class="st-big"><span class="st-big-value">{{ card.big }}</span>{% if !card.big_sub.is_empty() %} <span class="st-big-sub">{{ card.big_sub }}</span>{% endif %}</p>
+                    {% if let Some(line) = card.line %}<p class="st-line" data-st-line>{{ line }}</p>{% endif %}
+                </div>
+                <div class="st-bars"{% if let Some(avg) = card.avg_pct %} style="--st-avg: {{ avg }}"{% endif %}>
+                    {% if card.avg_pct.is_some() %}<span class="st-avg" aria-hidden="true"></span>{% endif %}
+                    {% for bar in card.bars %}
+                    {% if let Some(href) = bar.href %}<a class="st-bar{% if bar.selected %} st-selected{% endif %}{% if bar.dimmed %} st-dimmed{% endif %}" href="{{ href }}" aria-label="{{ bar.aria }}" data-st-link>{% else %}<span class="st-bar{% if bar.dimmed %} st-dimmed{% endif %}" aria-label="{{ bar.aria }}" role="img">{% endif %}
+                        <span class="st-stack">{% if bar.missing %}<span class="st-missing" aria-hidden="true">&ndash;</span>{% endif %}{% for seg in bar.segments %}<span class="st-seg {{ seg.tone }}" style="height: {{ seg.pct }}%"></span>{% endfor %}</span>
+                        <span class="st-letter" aria-hidden="true">{{ bar.letter }}</span>
+                    {% if bar.href.is_some() %}</a>{% else %}</span>{% endif %}
+                    {% endfor %}
+                </div>
+                {% if !card.legend.is_empty() %}
+                <p class="st-legend">{% for (name, tone) in card.legend %}<span class="st-key"><span class="st-dot {{ tone }}" aria-hidden="true"></span>{{ name }}</span>{% endfor %}</p>
+                {% endif %}
+                {% endif %}
+            </div>
+            {% if !card.groups.is_empty() %}
+            <h3 class="group-header">{{ self.t("device.screen_week.groups") }}</h3>
+            <div class="group" data-st-groups>
+                {% for row in card.groups %}
+                <div class="row"><span class="row-label">{{ row.name }}</span><span class="row-value">{{ row.time }}</span></div>
+                {% endfor %}
+            </div>
+            {% endif %}
+            {% if !card.apps.is_empty() %}
+            <h3 class="group-header">{{ self.t("device.screen_week.top_apps") }}</h3>
+            <div class="group" data-st-apps>
+                {% for row in card.apps %}
+                <div class="row">{% if let Some(src) = row.logo %}<span class="app-tile app-tile-small st-app" aria-hidden="true">{{ row.letter }}<img class="app-tile-logo" src="{{ src }}" alt="" decoding="async"></span>{% else %}<span class="app-tile app-tile-small st-app" aria-hidden="true">{{ row.letter }}</span>{% endif %}<span class="row-label">{{ row.name }}</span><span class="row-value">{{ row.time }}</span></div>
+                {% endfor %}
+            </div>
+            {% endif %}
+            <div class="group-footer"><details class="info">
+                <summary aria-label="{{ self.t("common.more_info") }}"><svg class="info-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="8.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 9v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="10" cy="6.2" r="1.1" fill="currentColor"/></svg></summary>
+                <div class="info-panel"><p>{{ self.t("device.screen_week.info") }}</p></div>
+            </details></div>
+        {% else %}
+        <div class="group st-card" data-screen-week>
+            <div class="row" data-row="screen-week-empty"><span class="row-label st-quiet">{{ self.t("device.screen_week.empty") }}</span></div>
+        </div>
+        {% endif %}
+    </section>
+
+    <section id="screen-time" aria-labelledby="screen-time-title">
+        <h2 class="group-header" id="screen-time-title">{{ self.t("device.time.limit") }}</h2>
+        {% if own_limit && budget_corrupt %}
+        <div class="attention attention-alarm" data-warning="budget-corrupt"><div class="attention-text">{{ self.t("device.time.budget_corrupt") }}<div class="attention-sub">{{ self.t("device.time.budget_corrupt_sub") }}</div></div></div>
+        {% endif %}
+        <div class="group">
+            {#- `section=limit` writes only the switch, never the limits below (§5.6, H1). -#}
+            <form method="post" action="/schedules/device/{{ device.id }}#screen-time" class="cell">
+                <input type="hidden" name="section" value="limit">
+                <label class="row">
+                    <span class="row-label">{{ self.t("device.time.own_limit") }}</span>
+                    <input type="checkbox" role="switch" class="sw" name="own_limit" value="on"{% if own_limit %} checked{% endif %} data-autosave><span class="knob" aria-hidden="true"></span>
+                </label>
+                <noscript><button type="submit" class="row row-button">{{ self.t("common.save") }}</button></noscript>
+            </form>
+            {% if own_limit %}
+            {#- `section=budget` writes only the limits, never the switch. -#}
+            <form method="post" action="/schedules/device/{{ device.id }}#screen-time" class="cell cell-rows">
+                <input type="hidden" name="section" value="budget">
+                {% include "partials/budget_rows.html" %}
+                <button type="submit" class="row row-button">{{ self.t("common.save") }}</button>
+                {% if budget_saved %}<p class="flash" role="status" data-flash="screen-time">{{ self.t("common.saved") }}</p>{% endif %}
+            </form>
+            {% else %}
+            <div class="row" data-row="everyone-limit">
+                <span class="row-label">{{ self.t("device.time.everyone_limit") }}</span>
+                <span class="row-value{% if everyone_limit.is_none() %} text-alarm{% endif %}">{% if let Some(summary) = everyone_limit %}{{ summary }}{% else %}{{ self.t("device.time.bedtime_unreadable") }}{% endif %}</span>
+            </div>
+            {% endif %}
+        </div>
+        <div class="group-footer">
+            <details class="info">
+                <summary aria-label="{{ self.t("common.more_info") }}"><svg class="info-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="8.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 9v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="10" cy="6.2" r="1.1" fill="currentColor"/></svg></summary>
+                <div class="info-panel"><p>{{ self.t("settings.time_rules.budget_info") }}</p></div>
+            </details>
+        </div>
+    </section>
+
+
+    {#- Design 139 §5.3: the phone's app groups, a row each to its editor (usage access off is the Week's line, design
+        163 D7). A group's delete lands here with its flash. -#}
+    <section id="groups" aria-labelledby="groups-title">
+        <h2 class="group-header" id="groups-title">{{ self.t("device.groups.title") }}</h2>
+        <div class="group">
+            {% for g in groups %}
+            <a class="row" href="/devices/{{ device.id }}/time/groups/{{ g.id }}" data-group="{{ g.id }}">
+                <span class="row-label">{{ g.name }}<span class="row-sub{% if g.corrupt %} text-alarm{% endif %}">{{ g.summary }}</span></span>
+                {% if let Some(value) = g.value %}<span class="row-value{% if g.alarm %} text-alarm{% endif %}" data-group-value>{{ value }}</span>{% endif %}
+                <svg class="chev" viewBox="0 0 8 14" aria-hidden="true" focusable="false"><path d="M1 1l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </a>
+            {% endfor %}
+            <a class="row row-button" href="/devices/{{ device.id }}/time/groups/new">{{ self.t("device.groups.add") }}</a>
+            {% if let Some(text) = group_notice %}<p class="flash" role="status" data-flash="groups">{{ text }}</p>{% endif %}
+        </div>
+        <div class="group-footer">
+            <details class="info">
+                <summary aria-label="{{ self.t("common.more_info") }}"><svg class="info-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="8.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 9v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="10" cy="6.2" r="1.1" fill="currentColor"/></svg></summary>
+                <div class="info-panel">
+                    <p>{{ self.t("device.groups.info") }}</p>
+                    {% if groups_cant_count %}<p data-info="cant-count">{{ self.t("device.groups.cant_count_fix") }}</p>{% endif %}
+                </div>
+            </details>
+        </div>
+    </section>
+
+    {#- Design 161 §7.2, 163 D9: the kid's switch alone (the parent's own Monday push is a Notify Me About switch,
+        D18). Off is a choice: no line for it. -#}
+    <section id="for-child" aria-labelledby="for-child-title">
+        <h2 class="group-header" id="for-child-title">{{ self.t("device.screen_time.for_child") }}</h2>
+        <form method="post" action="/devices/{{ device.id }}/screen-week/kid#for-child" class="group">
+            <label class="row">
+                <span class="row-label">{{ self.t("device.screen_time.show_on_phone") }}</span>
+                <input type="checkbox" role="switch" class="sw" name="screen_time_kid" value="on"{% if screen_time_kid %} checked{% endif %} data-autosave><span class="knob" aria-hidden="true"></span>
+            </label>
+            <noscript><button type="submit" class="row row-button">{{ self.t("common.save") }}</button></noscript>
+        </form>
+        <div class="group-footer">
+            <details class="info">
+                <summary aria-label="{{ self.t("common.more_info") }}"><svg class="info-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="8.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 9v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="10" cy="6.2" r="1.1" fill="currentColor"/></svg></summary>
+                <div class="info-panel"><p>{{ self.t("device.screen_time.for_child_info") }}</p></div>
+            </details>
+        </div>
+    </section>
+    </div>
+    <script src="/static/screen-week.js?v=2" defer data-swap-ready></script>
+</main>
+</body>
+</html>

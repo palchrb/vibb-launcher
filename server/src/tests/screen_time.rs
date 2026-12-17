@@ -1,5 +1,6 @@
 //! Design 161: the screen time history - the phone's `POST /api/devices/screen-time`, today's running value on the
-//! newest status row, retention, the summary's Skjermtid card and Device › Time's Ukesrapport switch.
+//! newest status row, retention, the Week card and the kid's switch - on Device › Screen Time since design 163, with
+//! its Today group and the old Monday links' redirect.
 
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
@@ -208,7 +209,7 @@ async fn the_card_states() {
         .execute(&app.db)
         .await
         .unwrap();
-    let page = format!("/devices/{id}");
+    let page = format!("/devices/{id}/screen-time");
     let html = card(&app.get_page(&page, &cookie).await.text());
     assert!(html.contains("No data yet"), "{html}");
     assert!(!html.contains("data-setup-warning"), "{html}");
@@ -238,6 +239,8 @@ async fn the_card_states() {
     let week = format!("{page}?st_week={}", date(monday));
     let html = card(&app.get_page(&week, &cookie).await.text());
     assert!(html.contains("Last week"), "{html}");
+    // Its links stay on this page (design 163 §3.3).
+    assert!(html.contains(&format!("href=\"{page}?st_week=")), "{html}");
     assert!(html.contains("1\u{a0}h 30\u{a0}min"), "the average: {html}");
     assert!(html.contains("Total 4\u{a0}h 30\u{a0}min"), "{html}");
     // Wednesday and Friday to Sunday: "–" each.
@@ -258,7 +261,7 @@ async fn the_card_states() {
     assert!(!html.contains(r#"aria-label="Week after""#), "{html}");
 }
 
-/// §7.2: Ukesrapport's switch is off by default, saves at its group and reaches the policy.
+/// §7.2: For the Child's switch (design 163 D9) is off by default, saves at its group and reaches the policy.
 #[tokio::test]
 async fn the_kid_switch_lands_at_its_group() {
     let app = TestApp::new().await;
@@ -269,7 +272,7 @@ async fn the_kid_switch_lands_at_its_group() {
         false
     );
     let html = app
-        .get_page(&format!("/devices/{id}/time"), &cookie)
+        .get_page(&format!("/devices/{id}/screen-time"), &cookie)
         .await
         .text();
     assert_eq!(
@@ -287,7 +290,7 @@ async fn the_kid_switch_lands_at_its_group() {
         .await;
     assert_eq!(
         res.location(),
-        Some(format!("/devices/{id}/time#weekly-report").as_str())
+        Some(format!("/devices/{id}/screen-time#for-child").as_str())
     );
     app.assert_lands(&res, &cookie).await;
     assert_eq!(
@@ -357,7 +360,7 @@ async fn todays_group_is_named_and_a_stale_today_is_not_shown() {
     today_value["groups"] = json!([{"id": group, "s": 600}]);
     app.post_status(&token, json!({"screen_today": today_value}))
         .await;
-    let page = format!("/devices/{id}");
+    let page = format!("/devices/{id}/screen-time");
     let html = card(&app.get_page(&page, &cookie).await.text());
     assert!(html.contains("st-dot st-tone-1"), "{html}");
     assert!(
@@ -374,4 +377,87 @@ async fn todays_group_is_named_and_a_stale_today_is_not_shown() {
     .unwrap();
     let html = card(&app.get_page(&page, &cookie).await.text());
     assert!(html.contains("No data yet"), "{html}");
+}
+
+/// Design 163 §3.3, D3: Screen Time's groups in order, and Today's one row - "Left" with a limit (its extra minutes
+/// under it), "Used up" once reached, "Used" without one; no Today without a count for today.
+#[tokio::test]
+async fn the_page_and_its_today() {
+    let app = TestApp::new().await;
+    let cookie = app.admin_cookie().await;
+    let (id, token) = app.enrolled_device("Telefon 1").await;
+    let page = format!("/devices/{id}/screen-time");
+    let html = app.get_page(&page, &cookie).await.text();
+    assert!(
+        html.contains("<h1 class=\"page-title\">Screen Time</h1>"),
+        "{html}"
+    );
+    assert!(html.contains(&format!("<a class=\"nav-back\" href=\"/devices/{id}\">")));
+    assert!(!html.contains(r#"<section id="today""#), "no count yet");
+    let today_of = |html: &str| {
+        let start = html.find(r#"<section id="today""#).expect("Today");
+        html[start..start + html[start..].find("</section>").unwrap()].to_string()
+    };
+    // Phone Setup's zone set: the report's day is the page's today.
+    sqlx::query("UPDATE provisioning_settings SET time_zone = 'UTC' WHERE id = 1")
+        .execute(&app.db)
+        .await
+        .unwrap();
+    let day = date(today(&app).await);
+    let state = |used: i64, budget: Option<i64>, extra: i64| {
+        json!({"time_state": {"day": day, "used_minutes": used, "budget_minutes": budget,
+            "extra_minutes": extra, "active_rule_id": null, "active_rule_name": null, "calls_blocked": false,
+            "lock_reason": "NONE", "lifts_active": []}})
+    };
+    for (used, budget, extra, label, value) in [
+        (35, Some(90), 30, ">Left<", ">55\u{a0}min<"),
+        (90, Some(90), 0, ">Left<", ">Used up<"),
+        (40, None, 0, ">Used<", ">40\u{a0}min<"),
+    ] {
+        app.post_status(&token, state(used, budget, extra)).await;
+        let html = app.get_page(&page, &cookie).await.text();
+        let today = today_of(&html);
+        assert!(
+            today.contains(label) && today.contains(value),
+            "{value}: {today}"
+        );
+        assert_eq!(today.matches("data-row=").count(), 1, "one row: {today}");
+        assert_eq!(
+            today.contains("Includes 30\u{a0}min extra"),
+            extra > 0,
+            "{today}"
+        );
+        let order: Vec<usize> = ["today", "screen-week", "screen-time", "groups", "for-child"]
+            .iter()
+            .map(|g| html.find(&format!("<section id=\"{g}\"")).expect(g))
+            .collect();
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
+    }
+    // Nothing used and no limit: no count, no Today.
+    app.post_status(&token, state(0, None, 0)).await;
+    let html = app.get_page(&page, &cookie).await.text();
+    assert!(!html.contains(r#"<section id="today""#), "{html}");
+}
+
+/// Design 163 D6: an old Monday link to the summary lands on Screen Time's week (303, the query kept; the browser keeps
+/// `#screen-week`); the summary itself has no card.
+#[tokio::test]
+async fn an_old_monday_link_lands_on_the_week() {
+    let app = TestApp::new().await;
+    let cookie = app.admin_cookie().await;
+    let (id, _) = app.enrolled_device("Telefon 1").await;
+    let res = app
+        .get_page(
+            &format!("/devices/{id}?st_week=2026-10-12&st_day=2026-10-13"),
+            &cookie,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        res.location(),
+        Some(format!("/devices/{id}/screen-time?st_week=2026-10-12&st_day=2026-10-13").as_str())
+    );
+    let res = app.get_page(&format!("/devices/{id}"), &cookie).await;
+    assert_eq!(res.status, StatusCode::OK);
+    assert!(!res.text().contains(r#"<section id="screen-week""#));
 }

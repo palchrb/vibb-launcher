@@ -177,7 +177,7 @@ async fn phone_or_answer(state: &AppState, id: i64, lang: Lang) -> Result<String
 
 /// Device › Time Rules' Appgrupper with `notice`.
 fn to_groups(id: i64, notice: &str) -> Response {
-    Redirect::to(&format!("/devices/{id}/time?notice={notice}#groups")).into_response()
+    Redirect::to(&format!("/devices/{id}/screen-time?notice={notice}#groups")).into_response()
 }
 
 /// The phone's group `gid`, or the answer: another phone's group 404, a deleted one back to `#groups` with

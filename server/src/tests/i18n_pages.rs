@@ -281,6 +281,7 @@ async fn nb_pages_have_no_english() {
             "/filter",
             "/calls",
             "/time",
+            "/screen-time",
             "/bedtime",
             "/calendar",
             "/calendar/rules/new",

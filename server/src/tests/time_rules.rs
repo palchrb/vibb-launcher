@@ -190,7 +190,11 @@ async fn every_rule_has_its_switch_and_the_limit_its_own() {
             &[("section", "limit"), ("own_limit", "on")],
         )
         .await;
-    assert_redirect(&res, &format!("/devices/{id}/time"), Some("screen-time"));
+    assert_redirect(
+        &res,
+        &format!("/devices/{id}/screen-time"),
+        Some("screen-time"),
+    );
     app.request_form(
         Method::POST,
         &format!("/schedules/device/{id}"),
@@ -745,9 +749,14 @@ async fn time_state_is_stored_and_shown() {
         text.contains("<span class=\"badge badge-lock\">Skole</span>"),
         "{text}"
     );
-    assert!(text.contains(">42 of 90 min today<"), "{text}");
-    assert!(text.contains("Includes 30\u{a0}min extra"));
     assert!(!text.contains("Vibb One too old for time rules"));
+    // Design 163 D3: Screen Time's Today - what is left, with the extra minutes under it.
+    let text = app
+        .get_page(&device_page(id, Section::ScreenTime), &cookie)
+        .await
+        .text();
+    assert!(text.contains(">48\u{a0}min<"), "{text}");
+    assert!(text.contains("Includes 30\u{a0}min extra"));
 
     // Not an object, or too big: not stored.
     for bad in [json!("SCHOOL"), json!({"x": "y".repeat(5000)})] {
@@ -1289,7 +1298,8 @@ async fn an_unreadable_ledger_is_shown() {
     let (id, token) = app.enrolled_device("phone").await;
     let mut state = time_state(json!([]));
     report_time_state(&app, &token, state.clone()).await;
-    let time = device_page(id, Section::Time);
+    // Design 163: the record's warning is Screen Time's.
+    let time = device_page(id, Section::ScreenTime);
     let summary = device_page(id, Section::Summary);
     assert!(
         !app.get_page(&time, &cookie)
@@ -1302,10 +1312,10 @@ async fn an_unreadable_ledger_is_shown() {
     let text = app.get_page(&time, &cookie).await.text();
     assert!(text.contains("Screen-time record unreadable"), "{text}");
     assert!(text.contains("screen time as used up"));
-    // The summary keeps a signal: the Attention row to Device › Time, and the row's value.
+    // The summary keeps a signal: the Attention row to Screen Time, and the row's value.
     let text = app.get_page(&summary, &cookie).await.text();
     assert!(text.contains(&format!(
-        "href=\"/devices/{id}/time\" data-attention=\"screen-time-record\""
+        "href=\"/devices/{id}/screen-time\" data-attention=\"screen-time-record\""
     )));
     assert!(
         text.contains("row-value row-value-action\">Needs attention<"),

@@ -12,11 +12,9 @@
     {% call band::phone(self.t("device.page.time"), "/devices/" ~ device.id, device.name, who) %}{% endcall %}
     <div class="sheet">
 
-    {#- Tidsregler (2026-11-01): the rules alone. Extra time, Pause a Rule and the lifts are the
-        summary's Quick actions, the history its Activity. Every form returns to its own group (the
-        action carries the same fragment): a rule's switch to #everyone or #own-rules, the Own
-        limit switch (section=limit) and the limits (section=budget) to #screen-time - each writes
-        only its own (§5.6, H1). -#}
+    {#- Lock Times (design 163): when the phone locks - the rules alone. How much is Screen Time's page; extra time,
+        Pause a Rule and the lifts are the summary's Quick actions, the history its Activity. Every form returns to its
+        own group (the action carries the same fragment): a rule's switch to #everyone or #own-rules. -#}
     {% for note in warnings %}
     {% include "partials/note_warning.html" %}
     {% endfor %}
@@ -25,16 +23,12 @@
         <h2 class="group-header" id="now-title">{{ self.t("device.time.now") }}</h2>
         <div class="group">
             <div class="row" data-row="time-lock">
-                <span class="row-label">{{ self.t("device.time.lock") }}</span>
+                <span class="row-label">{{ self.t("device.time.locked_by_rule") }}</span>
                 <span class="row-value">{% if locking %}<span class="badge badge-lock">{{ lock }}</span>{% else %}{{ lock }}{% endif %}</span>
             </div>
-            {% if let Some((text, extra)) = screen %}
-            <div class="row" data-row="screen-time">
-                <span class="row-label">{{ self.t("device.time.screen_time") }}{% if let Some(extra) = extra %}<span class="row-sub">{{ extra }}</span>{% endif %}</span>
-                <span class="row-value">{{ text }}</span>
-            </div>
-            {% endif %}
         </div>
+        {#- Design 163 D4: the Quick Actions' "Next:" line while no rule locks. -#}
+        {% if let Some(next) = next %}<p class="group-footer" data-next>{{ next }}</p>{% endif %}
         {% if let Some((age, exact)) = reported %}<p class="group-footer">{{ self.t("device.time.reported.before") }} <span title="{{ exact }}" data-reported>{{ age }}</span>{{ self.t("device.time.reported.after") }}</p>{% endif %}
         {#- Design 98 §4.4.5: Foreldrekode on the phone's time-rule screen. -#}
         <div class="group-footer" data-rule-pause-info>
@@ -105,84 +99,6 @@
                     <p>{{ self.t("device.time.emergency") }}</p>
                     {% if own_off %}<p>{{ self.t("device.time.own_off_footer") }}</p>{% endif %}
                 </div>
-            </details>
-        </div>
-    </section>
-
-    <section id="screen-time" aria-labelledby="screen-time-title">
-        <h2 class="group-header" id="screen-time-title">{{ self.t("device.time.limit") }}</h2>
-        {% if own_limit && budget_corrupt %}
-        <div class="attention attention-alarm" data-warning="budget-corrupt"><div class="attention-text">{{ self.t("device.time.budget_corrupt") }}<div class="attention-sub">{{ self.t("device.time.budget_corrupt_sub") }}</div></div></div>
-        {% endif %}
-        <div class="group">
-            {#- `section=limit` writes only the switch, never the limits below (§5.6, H1). -#}
-            <form method="post" action="/schedules/device/{{ device.id }}#screen-time" class="cell">
-                <input type="hidden" name="section" value="limit">
-                <label class="row">
-                    <span class="row-label">{{ self.t("device.time.own_limit") }}</span>
-                    <input type="checkbox" role="switch" class="sw" name="own_limit" value="on"{% if own_limit %} checked{% endif %} data-autosave><span class="knob" aria-hidden="true"></span>
-                </label>
-                <noscript><button type="submit" class="row row-button">{{ self.t("common.save") }}</button></noscript>
-            </form>
-            {% if own_limit %}
-            {#- `section=budget` writes only the limits, never the switch. -#}
-            <form method="post" action="/schedules/device/{{ device.id }}#screen-time" class="cell cell-rows">
-                <input type="hidden" name="section" value="budget">
-                {% include "partials/budget_rows.html" %}
-                <button type="submit" class="row row-button">{{ self.t("common.save") }}</button>
-                {% if budget_saved %}<p class="flash" role="status" data-flash="screen-time">{{ self.t("common.saved") }}</p>{% endif %}
-            </form>
-            {% else %}
-            <div class="row" data-row="everyone-limit">
-                <span class="row-label">{{ self.t("device.time.everyone_limit") }}</span>
-                <span class="row-value{% if everyone_limit.is_none() %} text-alarm{% endif %}">{% if let Some(summary) = everyone_limit %}{{ summary }}{% else %}{{ self.t("device.time.bedtime_unreadable") }}{% endif %}</span>
-            </div>
-            {% endif %}
-        </div>
-    </section>
-
-    {#- Design 139 §5.3: the phone's app groups, a row each to its editor; design 114's line when App usage data is
-        off. A group's delete lands here with its flash. -#}
-    <section id="groups" aria-labelledby="groups-title">
-        <h2 class="group-header" id="groups-title">{{ self.t("device.groups.title") }}</h2>
-        {% for line in setup_warnings.at("groups") %}{% include "partials/setup_warning.html" %}{% endfor %}
-        <div class="group">
-            {% for g in groups %}
-            <a class="row" href="/devices/{{ device.id }}/time/groups/{{ g.id }}" data-group="{{ g.id }}">
-                <span class="row-label">{{ g.name }}<span class="row-sub{% if g.corrupt %} text-alarm{% endif %}">{{ g.summary }}</span></span>
-                {% if let Some(value) = g.value %}<span class="row-value{% if g.alarm %} text-alarm{% endif %}" data-group-value>{{ value }}</span>{% endif %}
-                <svg class="chev" viewBox="0 0 8 14" aria-hidden="true" focusable="false"><path d="M1 1l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-            </a>
-            {% endfor %}
-            <a class="row row-button" href="/devices/{{ device.id }}/time/groups/new">{{ self.t("device.groups.add") }}</a>
-            {% if let Some(text) = group_notice %}<p class="flash" role="status" data-flash="groups">{{ text }}</p>{% endif %}
-        </div>
-        <div class="group-footer">
-            <details class="info">
-                <summary aria-label="{{ self.t("common.more_info") }}"><svg class="info-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="8.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 9v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="10" cy="6.2" r="1.1" fill="currentColor"/></svg></summary>
-                <div class="info-panel">
-                    <p>{{ self.t("device.groups.info") }}</p>
-                    {% if groups_cant_count %}<p data-info="cant-count">{{ self.t("device.groups.cant_count_fix") }}</p>{% endif %}
-                </div>
-            </details>
-        </div>
-    </section>
-
-    {#- Design 161 §7.2: Ukesrapport, the page's last group - the kid's switch alone (the parent's own Monday push is a
-        Notify Me About switch, D18). Off is a choice: no line for it. -#}
-    <section id="weekly-report" aria-labelledby="weekly-report-title">
-        <h2 class="group-header" id="weekly-report-title">{{ self.t("device.weekly_report.title") }}</h2>
-        <form method="post" action="/devices/{{ device.id }}/screen-week/kid#weekly-report" class="group">
-            <label class="row">
-                <span class="row-label">{{ self.t("device.weekly_report.kid") }}</span>
-                <input type="checkbox" role="switch" class="sw" name="screen_time_kid" value="on"{% if screen_time_kid %} checked{% endif %} data-autosave><span class="knob" aria-hidden="true"></span>
-            </label>
-            <noscript><button type="submit" class="row row-button">{{ self.t("common.save") }}</button></noscript>
-        </form>
-        <div class="group-footer">
-            <details class="info">
-                <summary aria-label="{{ self.t("common.more_info") }}"><svg class="info-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="8.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 9v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="10" cy="6.2" r="1.1" fill="currentColor"/></svg></summary>
-                <div class="info-panel"><p>{{ self.t("device.weekly_report.info") }}</p></div>
             </details>
         </div>
     </section>

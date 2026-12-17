@@ -919,6 +919,9 @@ pub enum Section {
     /// `/devices/{id}/time`: Time (design 31 step 9) - what the phone last said, extra time, Pause
     /// a rule, the recent lifts, the own-rules switch, the phone's own rules and daily limits.
     Time,
+    /// `/devices/{id}/screen-time`: Screen Time (design 163) - Today, the Week card, the daily limit, the app groups,
+    /// For the Child.
+    ScreenTime,
     /// `/devices/{id}/calendar`: Calendar (design 69) - Dagen, the lock screen, the calendars, the title rules.
     Calendar,
     /// `/devices/{id}/lock`: Lock Screen & PINs (design 31 step 4) - the Child and Parent PINs,
@@ -994,6 +997,7 @@ pub fn device_page(id: i64, section: Section) -> String {
         Section::Apps => format!("/devices/{id}/apps"),
         Section::Music => format!("/devices/{id}/music"),
         Section::Time => format!("/devices/{id}/time"),
+        Section::ScreenTime => format!("/devices/{id}/screen-time"),
         Section::Calendar => format!("/devices/{id}/calendar"),
         Section::Lock => format!("/devices/{id}/lock"),
         Section::Home => format!("/devices/{id}/home"),

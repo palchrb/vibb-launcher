@@ -53,10 +53,10 @@
     {"key": "locate", "page": "locate", "anchor": "location"},
     {"key": "wifi_signin", "page": "logins", "anchor": "logins-wifi"},
     {"key": "login_browser", "page": "logins", "anchor": "logins-apps"},
-    {"key": "app_groups", "page": "time", "anchor": "groups"},
+    {"key": "app_groups", "page": "screen-time", "anchor": "screen-week"},
     {"key": "update_store", "page": "apps", "anchor": "allowed"},
     {"key": "keyboard", "page": "apps", "anchor": "allowed"},
-    {"key": "screen_week", "page": "summary", "anchor": "screen-week"}
+    {"key": "screen_week", "page": "screen-time", "anchor": "screen-week"}
   ],
   "report": {"device_owner": true, "child_pin": true, "mobile_data": true, "location": true, "data_saver": false, "full_screen_intent": true, "fingerprint": null, "location_private": false, "usage_access": true, "aurora": false, "keyboard": false, "keyboard_why": "off", "keyboard_languages": true, "hold_until_ms": 1763496000000, "hold_left_ms": 12600000},
   "report_no_hold": {"device_owner": true, "child_pin": true, "mobile_data": true, "location": true, "data_saver": true, "full_screen_intent": true},

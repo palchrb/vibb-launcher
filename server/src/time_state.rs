@@ -273,26 +273,6 @@ impl ScreenTime {
             &[("used", &used), ("budget", &budget), ("day", &day)],
         )
     }
-
-    /// Device › Time's words in `lang`: "42 of 90 min today", "42 min today" without a limit, "42 of 90
-    /// min on 13 Oct" in the fallback zone.
-    pub fn text(&self, lang: Lang) -> String {
-        let key = match (self.budget, &self.day) {
-            (Some(_), None) => "device.time.screen.today_budget",
-            (None, None) => "device.time.screen.today",
-            (Some(_), Some(_)) => "device.time.screen.on_day_budget",
-            (None, Some(_)) => "device.time.screen.on_day",
-        };
-        t_params(
-            lang,
-            key,
-            &[
-                ("used", &self.used.to_string()),
-                ("budget", &self.budget.unwrap_or_default().to_string()),
-                ("day", self.day.as_deref().unwrap_or_default()),
-            ],
-        )
-    }
 }
 
 /// The report's `day` is the current day: the server's local today, or - in the fallback zone,
@@ -937,8 +917,8 @@ mod tests {
         };
         let bar = screen_time(&today, &oslo(), now).unwrap();
         assert_eq!(
-            (bar.text(Lang::En), bar.percent()),
-            ("42 of 90 min today".to_string(), Some(46))
+            (bar.used, bar.budget, bar.day.as_deref(), bar.percent()),
+            (42, Some(90), None, Some(46))
         );
     }
 
@@ -1086,8 +1066,8 @@ mod tests {
         };
         let st = screen_time(&unlimited, &zone, now).unwrap();
         assert_eq!(
-            (st.text(Lang::En), st.percent()),
-            ("42 min today".to_string(), None)
+            (st.words(Lang::En), st.percent()),
+            ("42\u{a0}min today".to_string(), None)
         );
         let idle = TimeReport {
             used_minutes: Some(0),
@@ -1135,7 +1115,10 @@ mod tests {
             "no end, and not stale"
         );
         let bar = screen_time(&bedtime, &zone, now).unwrap();
-        assert_eq!(bar.text(Lang::En), "42 of 90 min on 13 Oct");
+        assert_eq!(
+            (bar.used, bar.budget, bar.day.as_deref()),
+            (42, Some(90), Some("13 Oct"))
+        );
         // Two days off is another day.
         let old = TimeReport {
             day: NaiveDate::from_ymd_opt(2026, 10, 11),

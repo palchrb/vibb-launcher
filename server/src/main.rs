@@ -1106,6 +1106,10 @@ pub fn build_admin_router(
             get(handlers::schedules::view_device_time),
         )
         .route(
+            "/devices/{id}/screen-time",
+            get(handlers::screen_time::view_page),
+        )
+        .route(
             "/devices/{id}/time/rules/{rule_id}",
             post(handlers::schedules::switch_device_rule),
         )

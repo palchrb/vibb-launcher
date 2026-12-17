@@ -123,6 +123,15 @@ async fn a_wrong_clock_is_one_orange_line() {
         .await
         .text();
     assert!(summary.contains("data-attention=\"clock\""), "{summary}");
+    // Design 163 D5: Lock Times' row says it, Screen Time's doesn't.
+    let row = |key: &str| {
+        let at = summary
+            .find(&format!("data-row=\"{key}\""))
+            .unwrap_or_else(|| panic!("{key}"));
+        summary[at..at + summary[at..].find("</a>").unwrap()].to_string()
+    };
+    assert!(row("time").contains(">Needs attention<"), "{}", row("time"));
+    assert!(!row("screen-time").contains("Needs attention"));
     // The badge counts the row: one more than with the clock right.
     let badge = |html: &str| {
         html.split("data-attention-count=\"")

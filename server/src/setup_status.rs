@@ -661,11 +661,11 @@ pub const FEATURES: &[Feature] = &[
         page: "logins",
         anchor: "logins-apps",
     },
-    // Design 139 §5.3: Device › Time Rules' Appgrupper.
+    // Design 139 §5.3: Screen Time's App groups; the line goes to the Week, above them (design 163 D7).
     Feature {
         key: "app_groups",
-        page: "time",
-        anchor: "groups",
+        page: "screen-time",
+        anchor: "screen-week",
     },
     // Design 150 §2.6: Device › Apps' Allowed group, where Aurora is ticked.
     Feature {
@@ -679,10 +679,10 @@ pub const FEATURES: &[Feature] = &[
         page: "apps",
         anchor: "allowed",
     },
-    // Design 161 D26: the summary's Skjermtid card.
+    // Design 161 D26: Screen Time's Week card (design 163 D7).
     Feature {
         key: "screen_week",
-        page: "summary",
+        page: "screen-time",
         anchor: "screen-week",
     },
 ];

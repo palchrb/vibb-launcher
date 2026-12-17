@@ -372,11 +372,13 @@ async fn the_badge_counts_the_device_pages_attention_rows() {
     assert!(anna_page.contains(">Do Not Disturb is on</span>"));
     // The targets exist on their pages (the summary's own: the quick actions).
     assert!(anna_page.contains("<section id=\"quick\""));
-    // Device › Time's warnings sit at its top: the page answers.
-    let time = app
-        .get_page(&format!("/devices/{anna}/time"), &cookie)
-        .await;
-    assert_eq!(time.status, axum::http::StatusCode::OK);
+    // Lock Times' and Screen Time's warnings sit at their tops: the pages answer.
+    for page in ["time", "screen-time"] {
+        let res = app
+            .get_page(&format!("/devices/{anna}/{page}"), &cookie)
+            .await;
+        assert_eq!(res.status, axum::http::StatusCode::OK, "{page}");
+    }
     for (page, anchor) in [
         ("about", "sound"),
         ("about", "software"),
