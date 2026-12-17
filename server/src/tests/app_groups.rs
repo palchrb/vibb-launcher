@@ -81,6 +81,14 @@ async fn the_group_pages_add_save_refuse_and_delete_in_place() {
     let new = format!("/devices/{id}/time/groups/new");
     let html = app.get_page(&new, &cookie).await.text();
     assert!(html.contains("data-save=\"group\">Add</button>"));
+    // Back to Screen Time's App groups (design 163, code QA L4).
+    let back = &html[html.find("<a class=\"nav-back\"").expect("the back link")..];
+    let back = &back[..back.find("</a>").unwrap()];
+    assert!(
+        back.contains(&format!("href=\"/devices/{id}/screen-time#groups\"")),
+        "{back}"
+    );
+    assert!(back.contains("Screen Time"), "{back}");
     assert!(html.contains("value=\"org.example.game\""));
     assert!(
         !html.contains("value=\"me.vibb.music\""),

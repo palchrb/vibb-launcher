@@ -1,9 +1,9 @@
 //! Design 139 §5.3: a phone's app groups on their own editor page (`device_group.html`, tab Devices), linked from
-//! Device › Time Rules' Appgrupper (`#groups`).
+//! Device › Screen Time's App groups (`#groups`, design 163).
 //!
 //! - `GET/POST /devices/{id}/time/groups/new`: a new group; the add lands on its page, `?saved=added#group`.
 //! - `GET/POST /devices/{id}/time/groups/{gid}`: the group; a save lands on `?saved=1#group`.
-//! - `POST /devices/{id}/time/groups/{gid}/delete`: then Device › Time Rules' `?notice=group_deleted#groups`.
+//! - `POST /devices/{id}/time/groups/{gid}/delete`: then Screen Time's `?notice=group_deleted#groups`.
 //!
 //! The form follows the Bedtime page: Save in the sticky bar with its flash, Navn, Apper (the phone's reported,
 //! allowed apps without ours and without the apps of its other groups; a ticked app no longer offered keeps its note),
@@ -175,7 +175,7 @@ async fn phone_or_answer(state: &AppState, id: i64, lang: Lang) -> Result<String
     }
 }
 
-/// Device › Time Rules' Appgrupper with `notice`.
+/// Screen Time's App groups with `notice` (design 163).
 fn to_groups(id: i64, notice: &str) -> Response {
     Redirect::to(&format!("/devices/{id}/screen-time?notice={notice}#groups")).into_response()
 }
@@ -603,7 +603,7 @@ pub async fn save_group(
     }
 }
 
-/// POST `/devices/{id}/time/groups/{gid}/delete`: then Device › Time Rules' Appgrupper. Design 153 D6: the group's open
+/// POST `/devices/{id}/time/groups/{gid}/delete`: then Screen Time's App groups. Design 153 D6: the group's open
 /// request for more time is closed (`superseded`) in the delete's own transaction.
 pub async fn delete_group(
     State(state): State<AppState>,

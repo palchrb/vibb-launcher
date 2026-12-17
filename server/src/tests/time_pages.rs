@@ -1195,7 +1195,7 @@ async fn lock_times_now_says_no_and_what_is_next() {
         .unwrap();
     let zone = crate::display_time::Zone::from_setting("Europe/Oslo");
     let (id, token) = app.enrolled_device("Telefon 1").await;
-    add_rule(&app, None, "Skole", &soon(&zone)).await;
+    let skole = add_rule(&app, None, "Skole", &soon(&zone)).await;
     let today = zone.today(chrono::Utc::now()).to_string();
     let time = device_page(id, Section::Time);
     for (reason, used, budget) in [("NONE", 0, None), ("SCREEN_TIME", 90, Some(90))] {
@@ -1219,6 +1219,26 @@ async fn lock_times_now_says_no_and_what_is_next() {
             "{reason}: {now_group}"
         );
     }
+    // Turned on now from Quick Actions, before the phone reports it: the tile's words, no Next (code QA L3).
+    let res = app
+        .request_form(
+            Method::POST,
+            &format!("/devices/{id}/rules-now"),
+            Some(&cookie),
+            &[
+                ("mode", "on"),
+                ("rule", &skole.to_string()),
+                ("on_len", "day"),
+                ("til", ""),
+            ],
+        )
+        .await;
+    assert!(res.status.is_redirection());
+    let html = app.get_page(&time, &cookie).await.text();
+    let now_group = section(&html, "now");
+    assert!(now_group.contains(">Skole on until "), "{now_group}");
+    assert!(now_group.contains(" · waiting<"), "{now_group}");
+    assert!(!now_group.contains("data-next"), "{now_group}");
     // The used-up limit is Screen Time's.
     let screen = app
         .get_page(&device_page(id, Section::ScreenTime), &cookie)

@@ -916,8 +916,8 @@ pub enum Section {
     /// the settings form (mobile data, storage limit, volume cap, Storytel), Sonos, what the phone
     /// reported.
     Music,
-    /// `/devices/{id}/time`: Time (design 31 step 9) - what the phone last said, extra time, Pause
-    /// a rule, the recent lifts, the own-rules switch, the phone's own rules and daily limits.
+    /// `/devices/{id}/time`: Lock Times (design 31 step 9, design 163) - whether a rule locks now and the next one,
+    /// the bedtime, everyone's rules with a switch each, the phone's own rules.
     Time,
     /// `/devices/{id}/screen-time`: Screen Time (design 163) - Today, the Week card, the daily limit, the app groups,
     /// For the Child.

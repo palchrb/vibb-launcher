@@ -1143,9 +1143,9 @@ async fn storage_full_is_told_once_a_day() {
 
     // Saved again: the line goes.
     app.post_status(&token, full(false)).await;
-    let time = app
-        .get_page(&format!("/devices/{id}/time"), &cookie)
+    let page = app
+        .get_page(&format!("/devices/{id}/screen-time"), &cookie)
         .await
         .text();
-    assert!(!time.contains("Storage is full"));
+    assert!(!page.contains("Storage is full"), "{page}");
 }

@@ -242,10 +242,24 @@ pub(crate) async fn render_page(
         Some(match screen.budget {
             Some(budget) => (
                 "device.screen_time.left",
-                if budget > screen.used {
-                    crate::display_time::duration(lang, budget - screen.used)
-                } else {
-                    t(lang, "device.screen_time.used_up").to_string()
+                match (budget > screen.used, &screen.day) {
+                    (true, None) => crate::display_time::duration(lang, budget - screen.used),
+                    // Phone Setup's fallback zone: the phone's day, as "Used" says it (code QA L2).
+                    (true, Some(day)) => t_params(
+                        lang,
+                        "devices.status.screen.on_day",
+                        &[
+                            (
+                                "used",
+                                &crate::display_time::duration(lang, budget - screen.used),
+                            ),
+                            ("day", day),
+                        ],
+                    ),
+                    (false, None) => t(lang, "device.screen_time.used_up").to_string(),
+                    (false, Some(day)) => {
+                        t_params(lang, "device.summary.value.used_up_on_day", &[("day", day)])
+                    }
                 },
                 report.extra_minutes.map(|m| {
                     t_params(

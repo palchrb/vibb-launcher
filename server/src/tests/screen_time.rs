@@ -457,7 +457,25 @@ async fn an_old_monday_link_lands_on_the_week() {
         res.location(),
         Some(format!("/devices/{id}/screen-time?st_week=2026-10-12&st_day=2026-10-13").as_str())
     );
-    let res = app.get_page(&format!("/devices/{id}"), &cookie).await;
-    assert_eq!(res.status, StatusCode::OK);
-    assert!(!res.text().contains(r#"<section id="screen-week""#));
+    // A value is passed on encoded, never as a second parameter (code QA L5).
+    let res = app
+        .get_page(
+            &format!("/devices/{id}?st_week=2026-10-12%26x%3D1"),
+            &cookie,
+        )
+        .await;
+    assert_eq!(res.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        res.location(),
+        Some(format!("/devices/{id}/screen-time?st_week=2026-10-12%26x%3D1").as_str())
+    );
+    // `st_day` alone is no week link: the summary.
+    for page in [
+        format!("/devices/{id}?st_day=2026-10-13"),
+        format!("/devices/{id}"),
+    ] {
+        let res = app.get_page(&page, &cookie).await;
+        assert_eq!(res.status, StatusCode::OK, "{page}");
+        assert!(!res.text().contains(r#"<section id="screen-week""#));
+    }
 }

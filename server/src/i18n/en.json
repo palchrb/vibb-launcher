@@ -4266,6 +4266,8 @@
 
   "device.summary.value.unreadable": "Couldn't read",
   "device.summary.value.bedtime": "Bedtime {at}",
+  "device.summary.value.left_on_day": "{left} left on {day}",
+  "device.summary.value.used_up_on_day": "Used up on {day}",
   "device.summary.value.list_unreadable": "List unreadable",
   "device.summary.value.apps.one": "{count} allowed",
   "device.summary.value.apps.other": "{count} allowed",
@@ -4512,7 +4514,6 @@
   "device.apps.network.wifi": "Wi-Fi",
   "device.apps.network.roaming": "Roaming",
   "device.apps.network.none": "No network",
-
 
   "settings.wallpapers.builtin.navy": "Navy",
   "settings.wallpapers.builtin.forest": "Forest",

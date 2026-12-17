@@ -1100,6 +1100,23 @@ mod tests {
         }
         // Design 163: Screen Time's and Lock Times' warnings at their tops.
         assert_eq!(target("screen-time-record"), "/devices/7/screen-time");
+        let rows = items(
+            Lang::En,
+            7,
+            &Facts {
+                storage_full: true,
+                clock: Some(crate::clock_skew::ClockProblem::Wrong(93_600_000)),
+                ..everything()
+            },
+        );
+        let target_of = |key: &str| {
+            rows.iter()
+                .find(|r| r.key() == key)
+                .map(|r| r.target.clone())
+                .unwrap()
+        };
+        assert_eq!(target_of("storage-full"), "/devices/7/screen-time");
+        assert_eq!(target_of("clock"), "/devices/7/time");
         assert_eq!(target("calls"), "/devices/7/calls");
         // Step 7's fix round: Device › Music - the top warnings without a fragment, the others at
         // their group.

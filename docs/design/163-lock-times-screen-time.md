@@ -438,6 +438,12 @@ deviations, none visible:
 - The card's builder is `handlers::screen_time::week_card` (was `devices::screen_week_card`).
 - `time_state::ScreenTime::text` and its four keys `device.time.screen.*` ("42 of 90 min today") are removed with the
   old "Screen time" row - no reader left (`every_key_is_used`); §5's removed list didn't name them.
+- Code QA (0 H, 0 M, 7 L, all taken): one `quick_actions::left_words` for the tile and the phone page's row; in Phone
+  Setup's fallback zone a limit's words name the phone's day too ("55 min left on 13 Oct", "Used up on 13 Oct", new
+  keys `device.summary.value.left_on_day`/`used_up_on_day`; Today's "Left" "55 min on 13 Oct"); Lock Times' row shows
+  the Quick Actions' "Skole on until 14:00 · waiting" (`quick_actions::on_line`, plain, no Next) while a rule turned
+  on now has no badge yet; tests for the group editor's back link, the 303's encoding and `st_day` alone, and the
+  storage-full and clock Attention targets.
 - `tests::app_groups`: a group with no limit on any day no longer means "no line" - the usage access line is the
   Week's now (`screen_week` is always on, D7), so that case checks only that App groups has none.
 

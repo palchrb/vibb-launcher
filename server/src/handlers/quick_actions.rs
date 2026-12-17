@@ -292,6 +292,72 @@ pub(crate) fn next_rule_line(
     ))
 }
 
+/// The daily limit's words while one is set (design 163 D3, L6: one rule for the tile and the phone page's Screen Time
+/// row): "55 min left today" or "Used up today"; in Phone Setup's fallback zone, where "today" can't be known, the
+/// phone's day ("55 min left on 13 Oct", "Used up on 13 Oct"). `None` without a limit.
+pub(crate) fn left_words(lang: Lang, screen: &crate::time_state::ScreenTime) -> Option<String> {
+    let budget = screen.budget?;
+    let left = crate::display_time::duration(lang, budget - screen.used);
+    Some(match (budget > screen.used, &screen.day) {
+        (true, None) => t_params(lang, "device.summary.qa.left", &[("left", &left)]),
+        (true, Some(day)) => t_params(
+            lang,
+            "device.summary.value.left_on_day",
+            &[("left", &left), ("day", day)],
+        ),
+        (false, None) => t(lang, "device.summary.qa.used_up").to_string(),
+        (false, Some(day)) => {
+            t_params(lang, "device.summary.value.used_up_on_day", &[("day", day)])
+        }
+    })
+}
+
+/// A lock's clock on the phone's wall time; "(phone's time)" when the phone is in another zone than Phone Setup's.
+fn phone_time(zone: &Zone, lock: &LockNowRow, clock: String) -> String {
+    if zone.name() == Some(lock.zone.as_str()) {
+        clock
+    } else {
+        t_params(
+            zone.lang(),
+            "device.summary.qa.phone_time",
+            &[("at", &clock)],
+        )
+    }
+}
+
+/// The phone's newest report came after `stamp` (a stored UTC time).
+fn reported_after(latest: Option<&DeviceStatus>, stamp: &str) -> bool {
+    latest.is_some_and(|s| s.reported_at.as_str() > stamp)
+}
+
+/// "Skole on until 14:00", "… (waiting for the phone)" until a report comes after it was turned on or changed: the
+/// running rule turned on now, as the Slå på regel tile and Lock Times' Now say it (design 163 L3).
+pub(crate) fn on_line(zone: &Zone, lock: &LockNowRow, latest: Option<&DeviceStatus>) -> String {
+    let lang = zone.lang();
+    let line = t_params(
+        lang,
+        "device.summary.qa.on_until",
+        &[
+            (
+                "rule",
+                &crate::time_rules::shown_name(lang, &lock.rule_name),
+            ),
+            (
+                "at",
+                &phone_time(zone, lock, lock_now::end_words(lang, lock.end_minute)),
+            ),
+        ],
+    );
+    if reported_after(
+        latest,
+        lock.changed_at.as_deref().unwrap_or(&lock.created_at),
+    ) {
+        line
+    } else {
+        t_params(lang, "device.summary.qa.waiting", &[("line", &line)])
+    }
+}
+
 /// Quick Actions for the summary. A DB error is the caller's 500.
 pub(crate) async fn build(
     db: &sqlx::SqlitePool,
@@ -306,15 +372,8 @@ pub(crate) async fn build(
     let now_minute = now_local.map(lock_now::minute_of).unwrap_or(0);
     let lock = lock_now::running(db, input.device_id, now).await?;
 
-    // The phone's clock: a lock's times are its local wall time; another zone than Phone Setup's says so.
-    let phone_time = |lock: &LockNowRow, clock: String| {
-        if zone.name() == Some(lock.zone.as_str()) {
-            clock
-        } else {
-            t_params(lang, "device.summary.qa.phone_time", &[("at", &clock)])
-        }
-    };
-    let reported_after = |stamp: &str| input.latest.is_some_and(|s| s.reported_at.as_str() > stamp);
+    let phone_time = |lock: &LockNowRow, clock: String| phone_time(zone, lock, clock);
+    let reported_after = |stamp: &str| reported_after(input.latest, stamp);
 
     // The running pauses (rule lifts the server still sends), latest-ending first.
     let pause_rows = pause_rows(db, input.device_id).await?;
@@ -340,22 +399,15 @@ pub(crate) async fn build(
         .collect();
 
     // §7's lines.
-    let time_line = input.screen.map(|screen| match screen.budget {
-        Some(budget) if budget > screen.used => t_params(
-            lang,
-            "device.summary.qa.left",
-            &[(
-                "left",
-                &crate::display_time::duration(lang, budget - screen.used),
-            )],
-        ),
-        Some(_) => t(lang, "device.summary.qa.used_up").to_string(),
-        // Design 101 D2: without a daily limit the tile says what is used (the header no longer does).
-        None => t_params(
-            lang,
-            "device.summary.qa.used",
-            &[("used", &crate::display_time::duration(lang, screen.used))],
-        ),
+    let time_line = input.screen.map(|screen| {
+        left_words(lang, screen).unwrap_or_else(|| {
+            // Design 101 D2: without a daily limit the tile says what is used (the header no longer does).
+            t_params(
+                lang,
+                "device.summary.qa.used",
+                &[("used", &crate::display_time::duration(lang, screen.used))],
+            )
+        })
     });
     // The running pauses in the phone's own clock, for the lines that read the schedule (§4.1, §4.2).
     let local_pauses = local_pauses(&pause_rows, tz);
@@ -374,24 +426,7 @@ pub(crate) async fn build(
                 .is_some_and(|n| !lock_now::in_force_by_schedule(input.rules, &local_pauses, n)))
         .then(|| t(lang, "device.summary.qa.no_rule_now").to_string())
     });
-    let on_line = lock.as_ref().map(|l| {
-        let line = t_params(
-            lang,
-            "device.summary.qa.on_until",
-            &[
-                ("rule", &crate::time_rules::shown_name(lang, &l.rule_name)),
-                (
-                    "at",
-                    &phone_time(l, lock_now::end_words(lang, l.end_minute)),
-                ),
-            ],
-        );
-        if reported_after(l.changed_at.as_deref().unwrap_or(&l.created_at)) {
-            line
-        } else {
-            t_params(lang, "device.summary.qa.waiting", &[("line", &line)])
-        }
-    });
+    let on_line = lock.as_ref().map(|l| on_line(zone, l, input.latest));
 
     // "Neste: Leggetid 20:30" while no rule is turned on now (design 101 §4.2).
     let next_line = if on_line.is_some() {

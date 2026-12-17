@@ -522,20 +522,10 @@ pub(crate) fn bedtime_today(
 }
 
 /// Design 163 D3, D5: Screen Time's row value - "55 min left today" or "Used up today" while a limit is set (the
-/// Quick Actions tile's words), "40 min today" ("40 min on 13 Oct" in the fallback zone) without one.
+/// Quick Actions tile's words, `quick_actions::left_words`), "40 min today" without one; the phone's day in the
+/// fallback zone ("… on 13 Oct").
 pub(crate) fn screen_row_value(lang: Lang, screen: &crate::time_state::ScreenTime) -> String {
-    match screen.budget {
-        Some(budget) if budget > screen.used => t_params(
-            lang,
-            "device.summary.qa.left",
-            &[(
-                "left",
-                &crate::display_time::duration(lang, budget - screen.used),
-            )],
-        ),
-        Some(_) => t(lang, "device.summary.qa.used_up").to_string(),
-        None => screen.words(lang),
-    }
+    crate::handlers::quick_actions::left_words(lang, screen).unwrap_or_else(|| screen.words(lang))
 }
 
 /// A managed phone (an app list or managed calls) without a Parent PIN: its Settings can't be
@@ -4501,6 +4491,15 @@ mod tests {
         assert_eq!(
             screen_row_value(Lang::Nb, &st(35, Some(90), None)),
             "55\u{a0}min igjen i dag"
+        );
+        // Code QA L2: a limit in the fallback zone names the phone's day too.
+        assert_eq!(
+            screen_row_value(en, &st(35, Some(90), Some("13 Oct"))),
+            "55\u{a0}min left on 13 Oct"
+        );
+        assert_eq!(
+            screen_row_value(en, &st(90, Some(90), Some("13 Oct"))),
+            "Used up on 13 Oct"
         );
     }
 

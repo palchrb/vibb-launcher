@@ -188,7 +188,7 @@ pub(crate) struct RuleRow {
     pub corrupt: bool,
     /// A phone's own rule (else everyone's): its switch lands on `#own-rules`.
     pub own: bool,
-    /// Device › Time Rules: switched off for this phone (`device_rule_off`), dimmed.
+    /// Lock Times: switched off for this phone (`device_rule_off`), dimmed.
     pub off: bool,
     /// Settings › Time Rules: "Off for Emil" - the phones that have everyone's rule off.
     pub off_for: Option<String>,
@@ -1851,7 +1851,7 @@ struct DeviceTimeTemplate {
 }
 crate::i18n::words!(DeviceTimeTemplate);
 
-/// One app group on Device › Time Rules: its name over "{days} · {n} apps", today's state as a quiet value.
+/// One app group on Device › Screen Time (design 163): its name over "{days} · {n} apps", today's state as a quiet value.
 pub(crate) struct GroupRow {
     pub(crate) id: i64,
     pub(crate) name: String,
@@ -2034,7 +2034,7 @@ pub async fn view_device_time(
     let connection = crate::handlers::devices::connection_of(state, &device, now);
     let calls_enforced = crate::attention::calls_enforced(&policy, &call_problems);
     // Design 163 D4: only what a rule does - the used-up daily limit alone is Screen Time's "Used up", never a rule.
-    let (lock, locking) = match &report {
+    let (mut lock, locking) = match &report {
         Some((reported_at, report)) => {
             // Design 93 §4.5: the badge reads the served rows (a rule turned on now among them).
             let served = crate::lock_now::badge_rows(&state.db, id, now).await;
@@ -2058,28 +2058,33 @@ pub async fn view_device_time(
         }
         _ => (t(lang, "device.time.no_report").to_string(), false),
     };
-    // Design 163 D10: the Quick Actions' "Next:" line while the row says "No" and no rule is turned on now.
-    let next = if report.is_some() && !locking {
-        let running = match crate::lock_now::running(&state.db, id, now).await {
+    // A rule turned on now that the badge doesn't show yet (the phone hasn't reported since): the Quick Actions'
+    // words, "Skole on until 14:00 (waiting for the phone)", as a plain value (design 163 D4, code QA L3).
+    let running = if locking {
+        None
+    } else {
+        match crate::lock_now::running(&state.db, id, now).await {
             Ok(running) => running,
             Err(err) => return read_failed_in(lang, err, "the rule turned on now"),
-        };
-        if running.is_some() {
-            None
-        } else {
-            let pauses = match crate::handlers::quick_actions::pause_rows(&state.db, id).await {
-                Ok(rows) => rows,
-                Err(err) => return read_failed_in(lang, err, "the running pauses"),
-            };
-            let tz = crate::lock_now::phone_zone(latest.as_ref());
-            crate::handlers::quick_actions::next_rule_line(
-                &zone,
-                &effective,
-                &crate::handlers::quick_actions::local_pauses(&pauses, tz),
-                tz,
-                tz.map(|tz| now.with_timezone(&tz).naive_local()),
-            )
         }
+    };
+    if let Some(running) = &running {
+        lock = crate::handlers::quick_actions::on_line(&zone, running, latest.as_ref());
+    }
+    // Design 163 D10: the Quick Actions' "Next:" line while the row says "No" (no rule locks, none is turned on now).
+    let next = if report.is_some() && !locking && running.is_none() {
+        let pauses = match crate::handlers::quick_actions::pause_rows(&state.db, id).await {
+            Ok(rows) => rows,
+            Err(err) => return read_failed_in(lang, err, "the running pauses"),
+        };
+        let tz = crate::lock_now::phone_zone(latest.as_ref());
+        crate::handlers::quick_actions::next_rule_line(
+            &zone,
+            &effective,
+            &crate::handlers::quick_actions::local_pauses(&pauses, tz),
+            tz,
+            tz.map(|tz| now.with_timezone(&tz).naive_local()),
+        )
     } else {
         None
     };

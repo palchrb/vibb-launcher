@@ -128,16 +128,18 @@ describe the page before the split where they name the daily limit, the app grou
 
 - **Lock Times** (`GET /devices/{id}/time`, `schedules::view_device_time`, `device_time.html`; `device.page.time`
   "Lock Times"/"Låsetider", also the bedtime and rule editors' back label): top notes the phone's clock and its other
-  zone; `#now` one row "Locked by a rule" - the badge words while a rule (or one turned on now) locks, **"No"** when
-  nothing locks or only the used-up daily limit does (`name_key == devices.status.lock.screen_time`), "No report yet"
-  without a report -, its footer the Quick Actions' "Next: School 08:15" while the row says "No" and no rule is turned
+  zone; `#now` one row "Locked by a rule" - the badge words while a rule (or one turned on now) locks, the Quick
+  Actions' "Skole on until 14:00 · waiting" (`quick_actions::on_line`) while one turned on now has no badge yet,
+  **"No"** when nothing locks or only the used-up daily limit does (`name_key == devices.status.lock.screen_time`),
+  "No report yet" without a report -, its footer the Quick Actions' "Next: School 08:15" while the row says "No" and no rule is turned
   on now (`quick_actions::next_rule_line` over `lock_now::running`, `quick_actions::pause_rows`/`local_pauses`: the
   same function as the tile, D10), the old report's age, the parent-code (i); then `#bedtime`, `#everyone`,
   `#own-rules` as before. Every link to them is unchanged.
 - **Screen Time** (`GET /devices/{id}/screen-time`, `handlers::screen_time::view_page`/`render_page`,
   `device_screen_time.html`): top notes the screen-time record unreadable and storage full; `#today` one row only
   while `time_state::screen_time` has a count for today - with a limit **Left** ("55 min", "Used up", the extra
-  minutes under it), without one **Used** ("40 min", "40 min on 13 Oct" in the fallback zone) - the daily limit's
+  minutes under it; "55 min on 13 Oct" in the fallback zone), without one **Used** ("40 min", "40 min on 13 Oct")
+  - the daily limit's
   count, never 161's screen-on total (D3); `#screen-week` "Week": the usage access step's line (both `app_groups` and
   `screen_week` anchor here, D7), then design 161's card as it was (its links' base is this page; a read error is the
   page's 500; a phone not set up shows "No data yet"), `static/screen-week.js?v=2`; `#screen-time` Daily Limit (the
@@ -153,7 +155,8 @@ describe the page before the split where they name the daily limit, the app grou
 - **The phone page's Settings**: "Lock Times" (`data-row="time"`, `devices::bedtime_today`: "Bedtime 21:00" - the
   bedtime window starting today in Phone Setup's zone -, else the rule count or "None"; "Needs attention" for the
   clock or a rule that doesn't read) and "Screen Time" (`data-row="screen-time"`, `tile-orange`,
-  `devices::screen_row_value`: "55 min left today", "Used up today", "40 min today"; none without a count; "Needs
+  `devices::screen_row_value` over `quick_actions::left_words`, the tile's words: "55 min left today", "Used up
+  today", "40 min today", the phone's day in the fallback zone; none without a count; "Needs
   attention" for the record, storage full or an own limit that doesn't read). The week card left the summary.
 - **Old links**: `GET /devices/{id}?st_week=…[&st_day=…]` answers 303 to the Screen Time page with the same query
   (stored Monday events and delivered pushes; the browser keeps `#screen-week`). New `screen_week` events and the

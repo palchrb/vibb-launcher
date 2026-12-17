@@ -4266,6 +4266,8 @@
 
   "device.summary.value.unreadable": "Kunne ikke leses",
   "device.summary.value.bedtime": "Leggetid {at}",
+  "device.summary.value.left_on_day": "{left} igjen den {day}",
+  "device.summary.value.used_up_on_day": "Brukt opp den {day}",
   "device.summary.value.list_unreadable": "Listen kan ikke leses",
   "device.summary.value.apps.one": "{count} tillatt",
   "device.summary.value.apps.other": "{count} tillatt",
@@ -4512,7 +4514,6 @@
   "device.apps.network.wifi": "Wi-Fi",
   "device.apps.network.roaming": "Roaming",
   "device.apps.network.none": "Ingen nettverk",
-
 
   "settings.wallpapers.builtin.navy": "Mørkeblå",
   "settings.wallpapers.builtin.forest": "Skog",
