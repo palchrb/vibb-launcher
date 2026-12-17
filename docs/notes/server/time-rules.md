@@ -47,6 +47,10 @@ Moved verbatim from server/CLAUDE.md on 2026-10-19; the core file's 'Where the r
 
 ## Time Rules and Device › Time Rules (design 31 step 9, `docs/design/31-pwa-redesign.md` §3.5, §8; tidied as "Tidsregler" 2026-11-01)
 
+Since design 163 Device › Time Rules is two pages - **Lock Times** (`/devices/{id}/time`) and **Screen Time**
+(`/devices/{id}/screen-time`); "Lock Times and Screen Time (design 163)" below says what moved. The bullets here
+describe the page before the split where they name the daily limit, the app groups or the kid's switch.
+
 - **Settings › Time Rules** (`GET /schedules`, `schedules.html`, links only): everyone's rules as rows ("Skole" over
   "Mon-Fri 08:15-14:30 · calls off", `schedules::days_summary`, and "· Off for Emil" where phones have it switched
   off, `settings.time_rules.off_for`; a rule that doesn't read says "Can't be read" and still opens), Add Rule, the
@@ -104,8 +108,8 @@ Moved verbatim from server/CLAUDE.md on 2026-10-19; the core file's 'Where the r
   unreadable stored rule's warning names the parts that will be saved empty; a refused pause (the rule no longer
   applies) lands on the summary's Quick actions with its reason; an unknown kind or another phone's rule stays a plain
   400 / 404 (no page sends one). Times must be `HH:MM` (what `<input type="time">` sends).
-- **Attention**: the screen-time record → `/devices/{id}/time` (the warning at its
-  top). A calls-off rule on a phone whose calls aren't managed is no row and no warning (2026-11-18: the parent's
+- **Attention**: the screen-time record and storage full → `/devices/{id}/screen-time`, the phone's clock →
+  `/devices/{id}/time` (design 163; each warning at its page's top). A calls-off rule on a phone whose calls aren't managed is no row and no warning (2026-11-18: the parent's
   choice): the rule's and Bedtime's calls switch say behind their ⓘ that only outgoing calls stop. `TimeReport` now also reads `extra_minutes` and
   `ledger_unreadable`; `time_state::rule_days` gives the badge its rules (the Devices list's too).
 - Tests: `src/tests/time_pages.rs` (the four pages, `device_time_rules_has_the_rules_alone`, the redirect table, the
@@ -119,6 +123,44 @@ Moved verbatim from server/CLAUDE.md on 2026-10-19; the core file's 'Where the r
   `schedules::tests`, `attention::tests`.
 
 
+
+## Lock Times and Screen Time (design 163, `docs/design/163-lock-times-screen-time.md`)
+
+- **Lock Times** (`GET /devices/{id}/time`, `schedules::view_device_time`, `device_time.html`; `device.page.time`
+  "Lock Times"/"Låsetider", also the bedtime and rule editors' back label): top notes the phone's clock and its other
+  zone; `#now` one row "Locked by a rule" - the badge words while a rule (or one turned on now) locks, the Quick
+  Actions' "Skole on until 14:00 · waiting" (`quick_actions::on_line`) while one turned on now has no badge yet,
+  **"No"** when nothing locks or only the used-up daily limit does (`name_key == devices.status.lock.screen_time`),
+  "No report yet" without a report -, its footer the Quick Actions' "Next: School 08:15" while the row says "No" and no rule is turned
+  on now (`quick_actions::next_rule_line` over `lock_now::running`, `quick_actions::pause_rows`/`local_pauses`: the
+  same function as the tile, D10), the old report's age, the parent-code (i); then `#bedtime`, `#everyone`,
+  `#own-rules` as before. Every link to them is unchanged.
+- **Screen Time** (`GET /devices/{id}/screen-time`, `handlers::screen_time::view_page`/`render_page`,
+  `device_screen_time.html`): top notes the screen-time record unreadable and storage full; `#today` one row only
+  while `time_state::screen_time` has a count for today - with a limit **Left** ("55 min", "Used up", the extra
+  minutes under it; "55 min on 13 Oct" in the fallback zone), without one **Used** ("40 min", "40 min on 13 Oct")
+  - the daily limit's
+  count, never 161's screen-on total (D3); `#screen-week` "Week": the usage access step's line (both `app_groups` and
+  `screen_week` anchor here, D7), then design 161's card as it was (its links' base is this page; a read error is the
+  page's 500; a phone not set up shows "No data yet"), `static/screen-week.js?v=2`; `#screen-time` Daily Limit (the
+  Own limit switch and the 7 limits, posted to `/schedules/device/{id}` as before; its footer (i)
+  `settings.time_rules.budget_info`, shared with Settings › Daily Limit, says what still works); `#groups` App groups
+  (no setup line of its own); `#for-child` "For the Child" with "Show on the phone" (`POST
+  /devices/{id}/screen-week/kid` → `#for-child`).
+- **Where its forms land**: the Own limit switch `/devices/{id}/screen-time#screen-time`, the limits
+  `?saved=budget#screen-time`, a refused limit renders Screen Time (400), a group's delete or a group gone
+  `?notice=group_deleted|group_gone#groups`, the kid's switch `#for-child`; the group editor's back link is
+  "Screen Time" to `#groups` (its routes stay under `/time/groups/`). `every_form_on_the_time_pages_returns_to_its_group`
+  posts both pages' forms.
+- **The phone page's Settings**: "Lock Times" (`data-row="time"`, `devices::bedtime_today`: "Bedtime 21:00" - the
+  bedtime window starting today in Phone Setup's zone -, else the rule count or "None"; "Needs attention" for the
+  clock or a rule that doesn't read) and "Screen Time" (`data-row="screen-time"`, `tile-orange`,
+  `devices::screen_row_value` over `quick_actions::left_words`, the tile's words: "55 min left today", "Used up
+  today", "40 min today", the phone's day in the fallback zone; none without a count; "Needs
+  attention" for the record, storage full or an own limit that doesn't read). The week card left the summary.
+- **Old links**: `GET /devices/{id}?st_week=…[&st_day=…]` answers 303 to the Screen Time page with the same query
+  (stored Monday events and delivered pushes; the browser keeps `#screen-week`). New `screen_week` events and the
+  `storage_full` event target the Screen Time page (the Monday one: `notifications.md`).
 ## Bedtime (design 66, `docs/design/66-bedtime.md`)
 
 - **Model**: a phone's bedtime is its one `time_rules` row with `bedtime = 1` (migration 0101, unique per phone by
@@ -281,7 +323,7 @@ Decisions on the phone use the server's time (`docs/notes/launcher/time-rules.md
   `GET/POST /devices/{id}/time/groups/{gid}`, `POST .../{gid}/delete`. Shaped like the Bedtime page (Save on the band,
   Navn, Apper - the phone's reported, allowed apps without ours and without its other groups', a ticked one no longer
   offered keeps its note -, Grense from `partials/budget_rows.html`, Slett gruppe… outside the form). Add lands on the
-  new group's `?saved=added#group`, Save on `?saved=1#group`, Delete on Device › Time Rules'
+  new group's `?saved=added#group`, Save on `?saved=1#group`, Delete on Screen Time's (design 163)
   `?notice=group_deleted#groups`; a group deleted in another tab lands there with `notice=group_gone` (not `gone`, which
   the own rules' flash reads), nothing written; another phone's group is a 404. Logged as `app_group_saved` /
   `app_group_deleted` with the name, each nudges the phone.

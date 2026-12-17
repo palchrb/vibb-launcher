@@ -492,8 +492,11 @@ fn target(kind: Kind, id: i64) -> String {
         Kind::Calls(_) => {
             return format!("/devices/{id}/calls");
         }
-        // Device › Time's warnings at the top of the page (step 9): no fragment needed.
-        Kind::LedgerUnreadable | Kind::StorageFull | Kind::Clock(_) => {
+        // Screen Time's and Lock Times' warnings at the top of their pages (design 163): no fragment needed.
+        Kind::LedgerUnreadable | Kind::StorageFull => {
+            return format!("/devices/{id}/screen-time");
+        }
+        Kind::Clock(_) => {
             return format!("/devices/{id}/time");
         }
         // Device › Music's warnings at the top of the page: no fragment needed.
@@ -1095,8 +1098,25 @@ mod tests {
         for key in ["app-push-waiting", "app-push-refused", "app-push-outside"] {
             assert_eq!(target(key), "/devices/7/apps#app-push");
         }
-        // Step 9: Device › Time, its warnings at the top.
-        assert_eq!(target("screen-time-record"), "/devices/7/time");
+        // Design 163: Screen Time's and Lock Times' warnings at their tops.
+        assert_eq!(target("screen-time-record"), "/devices/7/screen-time");
+        let rows = items(
+            Lang::En,
+            7,
+            &Facts {
+                storage_full: true,
+                clock: Some(crate::clock_skew::ClockProblem::Wrong(93_600_000)),
+                ..everything()
+            },
+        );
+        let target_of = |key: &str| {
+            rows.iter()
+                .find(|r| r.key() == key)
+                .map(|r| r.target.clone())
+                .unwrap()
+        };
+        assert_eq!(target_of("storage-full"), "/devices/7/screen-time");
+        assert_eq!(target_of("clock"), "/devices/7/time");
         assert_eq!(target("calls"), "/devices/7/calls");
         // Step 7's fix round: Device › Music - the top warnings without a fragment, the others at
         // their group.

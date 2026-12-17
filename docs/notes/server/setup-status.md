@@ -29,10 +29,10 @@
 - **`usage_access`** (design 139, widened by design 144 §7.10, and by design 161 D20 to `When::Always`: the screen time
   history counts with it, on every phone - before 161 an app group with a limit or the lock screen's usage reads on
   with a Child PIN stored). Read from the report's `setup.usage_access` on every phone (`REPORT_READINGS`);
-  `time_state.usage_access` (phones with groups) overrides it when present. Features `app_groups` (Time Rules'
-  `#groups`), `lock_front` (Lock Screen & PINs' `#lock-front-reads`, in use only while the reads are on), so the
-  parent's Off never draws an orange line there, and `screen_week` (the summary's Skjermtid card, `#screen-week`,
-  page `summary`, design 161 D26).
+  `time_state.usage_access` (phones with groups) overrides it when present. Features `app_groups` and `screen_week`
+  (both Screen Time's `#screen-week` since design 163 D7, page `screen-time`: one line on the Week card, above the
+  App groups), `lock_front` (Lock Screen & PINs' `#lock-front-reads`, in use only while the reads are on), so the
+  parent's Off never draws an orange line there; `screen_week` was the summary's card's (design 161 D26).
 - **Google's four switches** (design 126 B1-B4: `number_verification`, `ad_id`, `diagnostics`, `play_protect_upload`,
   after `location_private`): optional `parent` steps, `When::Always` - Play services' own state, which no public API
   reads. Quiet rows under Valgfritt with a switch that ticks them, `setup.why.<key>` then `setup.how.<key>` behind the

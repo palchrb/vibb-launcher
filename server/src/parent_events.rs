@@ -642,7 +642,7 @@ impl Phone {
             at: instant(self.now),
         };
         NewEvent {
-            target: format!("/devices/{}/time", self.id),
+            target: format!("/devices/{}/screen-time", self.id),
             ..self.with_params(
                 Kind::StorageFull,
                 self.zone.today(self.now).format("%Y-%m-%d").to_string(),
@@ -669,7 +669,7 @@ impl Phone {
             counted: week.counted as i64,
         };
         NewEvent {
-            target: format!("/devices/{}?st_week={key}#screen-week", self.id),
+            target: format!("/devices/{}/screen-time?st_week={key}#screen-week", self.id),
             push,
             ..self.with_params(Kind::ScreenWeek, key, self.now, &params)
         }
@@ -4744,7 +4744,7 @@ mod tests {
                 phone.storage_full(),
                 "Storage is full on Anna's phone",
                 "Screen time isn't saved.",
-                "/devices/3/time",
+                "/devices/3/screen-time",
             ),
             (
                 erase_sent(3, "Anna", "Mamma", two),
@@ -4778,7 +4778,7 @@ mod tests {
                 ),
                 "Screen time last week",
                 "Testtelefon: 1\u{a0}h 42\u{a0}min a day, 12\u{a0}% less than the week before",
-                "/devices/3?st_week=2026-10-12#screen-week",
+                "/devices/3/screen-time?st_week=2026-10-12#screen-week",
             ),
         ];
         for (event, title, summary, target) in &rows {

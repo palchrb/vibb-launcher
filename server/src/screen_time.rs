@@ -573,7 +573,7 @@ pub async fn card(db: &SqlitePool, inputs: CardInputs<'_>) -> Result<Card, sqlx:
         .into_iter()
         .flatten()
         .max();
-    let base = format!("/devices/{device_id}");
+    let base = format!("/devices/{device_id}/screen-time");
     let week_href = |m: NaiveDate| format!("{base}?st_week={}#screen-week", m.format("%Y-%m-%d"));
     let prev_href = match (oldest, floor) {
         (Some(_), Some(floor)) if monday > floor => Some(week_href(monday - Duration::days(7))),

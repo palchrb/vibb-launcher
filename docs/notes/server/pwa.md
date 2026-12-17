@@ -2887,8 +2887,9 @@ Pinned by `shell::the_app_shell_scrolls_main_not_the_document`; measured by `jst
 
 ## Skjermtid and Ukesrapport (design 161, `docs/design/161-screen-time-history.md` §7, migration `0194_screen_time.sql`)
 
-- **The summary's card** (`#screen-week`, after Quick Actions, before Blocked Apps; `screen_time::card`,
-  `devices::screen_week_card`): the week line ‹ "Denne uka" / "Forrige uke" / "30. nov.–6. des." › (‹ only while an
+- **The Week card** (design 163 moved it from the summary to Device › Screen Time's `#screen-week`, heading "Week"/"Uke";
+  `screen_time::card`, `handlers::screen_time::week_card`; the phone page's Settings has a "Screen Time" row instead,
+  `time-rules.md`, "Lock Times and Screen Time"): the week line ‹ "Denne uka" / "Forrige uke" / "30. nov.–6. des." › (‹ only while an
   older week has a row and not before the enrolment week; › gone on this week), the average large with "om dagen"
   (a week with no counted day: today's total with "i dag"; nothing: "–"), one grey line "Totalt … · 12 % mindre enn uka
   før" (the change only when both weeks have 3 counted days; 0 % "Som uka før"), seven bars stacked by the week's three
@@ -2899,9 +2900,10 @@ Pinned by `shell::the_app_shell_scrolls_main_not_the_document`; measured by `jst
   place (`handySwap.refresh`, `history.replaceState`). Nothing sent yet: "Ingen data ennå" in grey. Usage access off:
   the `usage_access` step's own line at `#screen-week` (feature `screen_week`, D26). The (i) says what counts.
   Styles `st-*` in `style.css` (v139).
-- **Device › Time › Ukesrapport** (`#weekly-report`, the page's last group): one auto-saving switch "Barnet ser
-  skjermtiden" (`POST /devices/{id}/screen-week/kid`, `handlers::screen_time::kid_switch`, `device_policy.screen_time_kid`,
-  the phone nudged; 303 to `#weekly-report`, 404 for an unknown phone) and its (i). Off is a choice: no line. The
+- **Screen Time › For the Child** (design 163 D9; was Device › Time › Ukesrapport, `#weekly-report`): `#for-child`, the
+  page's last group, one auto-saving switch "Vis på telefonen" (`POST /devices/{id}/screen-week/kid`,
+  `handlers::screen_time::kid_switch`, `device_policy.screen_time_kid`, the phone nudged; 303 to `#for-child`, 404 for an
+  unknown phone) and its (i). Off is a choice: no line. The
   parent's own Monday push is Notify Me About's "Skjermtid hver mandag" (`push_screen_week`).
 
 ## Husk! - the parents' notes (design 162, `docs/design/162-parent-notes.md` §7)

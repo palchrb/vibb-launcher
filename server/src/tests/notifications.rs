@@ -1117,13 +1117,18 @@ async fn storage_full_is_told_once_a_day() {
             .to_string()
     );
 
-    // Device › Time: one orange line, the fix behind its (i).
+    // Screen Time (design 163): one orange line, the fix behind its (i); Lock Times says nothing of it.
+    let page = app
+        .get_page(&format!("/devices/{id}/screen-time"), &cookie)
+        .await
+        .text();
+    assert!(page.contains("Storage is full"), "{page}");
+    assert!(page.contains("Free up space on the phone"));
     let time = app
         .get_page(&format!("/devices/{id}/time"), &cookie)
         .await
         .text();
-    assert!(time.contains("Storage is full"), "{time}");
-    assert!(time.contains("Free up space on the phone"));
+    assert!(!time.contains("Storage is full"), "{time}");
 
     // Its own switch on Notify Me About, on by default.
     let html = app
@@ -1138,9 +1143,9 @@ async fn storage_full_is_told_once_a_day() {
 
     // Saved again: the line goes.
     app.post_status(&token, full(false)).await;
-    let time = app
-        .get_page(&format!("/devices/{id}/time"), &cookie)
+    let page = app
+        .get_page(&format!("/devices/{id}/screen-time"), &cookie)
         .await
         .text();
-    assert!(!time.contains("Storage is full"));
+    assert!(!page.contains("Storage is full"), "{page}");
 }

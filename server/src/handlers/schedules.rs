@@ -15,10 +15,11 @@
 //! - **The rule editor** (`GET /schedules/rules/{id}`, chained with its POST; `GET
 //!   /schedules/rules/new`, `?device=X` for a phone's own rule; `schedule_rule.html`): one form with
 //!   Save at the top, the exempt apps in a `<details>` inside it, Delete Rule… behind a confirm.
-//! - **Device › Time Rules** ("Tidsregler", `GET /devices/{id}/time`, `device_time.html`; tidied
-//!   2026-11-01): what the phone last said, the bedtime, everyone's rules with a switch each, the
-//!   phone's own rules, the daily limit (the Own limit switch, its 7 days while on). Extra time,
-//!   Pause a rule and the lifts are the summary's Quick actions (`handlers::lifts`).
+//! - **Device › Lock Times** (`GET /devices/{id}/time`, `device_time.html`; tidied 2026-11-01, split by design
+//!   163): whether a rule locks now and the next one, the bedtime, everyone's rules with a switch each, the
+//!   phone's own rules. The daily limit (the Own limit switch, its 7 days while on) is Device › Screen Time's
+//!   (`handlers::screen_time`). Extra time, Pause a rule and the lifts are the summary's Quick actions
+//!   (`handlers::lifts`).
 //!
 //! Where the forms return (§5.1): a rule's save to its own page's form (`#rule`: Save sits at the
 //! top, and scroll-restore keeps the place), a new rule to its new page, a delete to the list it was in
@@ -26,7 +27,7 @@
 //! delete of a rule deleted in another tab lands on that list with nothing written. The daily limit
 //! to `/schedules/screen-time?saved=1#screen-time`. A rule's switch for a phone
 //! (`/devices/{id}/time/rules/{rule_id}`) to `#everyone` / `#own-rules`. `/schedules/device/{id}`
-//! takes `section` (§5.6, H1): `limit` writes only the Own limit switch (→ `#screen-time`),
+//! takes `section` (§5.6, H1): `limit` writes only the Own limit switch (→ Screen Time's `#screen-time`),
 //! `budget` only the limits (→ `?saved=budget#screen-time`), anything else is a 400. A refused rule
 //! or limit renders its page
 //! again (400) with what was typed and the reason under the field, which is focused.
@@ -187,7 +188,7 @@ pub(crate) struct RuleRow {
     pub corrupt: bool,
     /// A phone's own rule (else everyone's): its switch lands on `#own-rules`.
     pub own: bool,
-    /// Device › Time Rules: switched off for this phone (`device_rule_off`), dimmed.
+    /// Lock Times: switched off for this phone (`device_rule_off`), dimmed.
     pub off: bool,
     /// Settings › Time Rules: "Off for Emil" - the phones that have everyone's rule off.
     pub off_for: Option<String>,
@@ -515,7 +516,7 @@ struct BudgetTemplate {
 crate::i18n::words!(BudgetTemplate);
 
 /// A refused limits form: the fields as posted, and the refused day with its reason.
-type RefusedBudget<'a> = (&'a [(String, String)], (usize, String));
+pub(crate) type RefusedBudget<'a> = (&'a [(String, String)], (usize, String));
 
 async fn render_budget(
     state: &AppState,
@@ -1664,7 +1665,7 @@ pub async fn save_device_schedule(
         match parse_budget_form(lang, &fields) {
             Ok(budget) => Some(budget),
             Err(error) => {
-                return render_device_time(
+                return crate::handlers::screen_time::render_page(
                     &state,
                     id,
                     &HashMap::new(),
@@ -1719,9 +1720,11 @@ pub async fn save_device_schedule(
             .await;
             nudge(&state, Some(id)).await;
             if limits {
-                Redirect::to(&format!("/devices/{id}/time?saved=budget#screen-time"))
+                Redirect::to(&format!(
+                    "/devices/{id}/screen-time?saved=budget#screen-time"
+                ))
             } else {
-                Redirect::to(&format!("/devices/{id}/time#screen-time"))
+                Redirect::to(&format!("/devices/{id}/screen-time#screen-time"))
             }
             .into_response()
         }
@@ -1824,13 +1827,13 @@ struct DeviceTimeTemplate {
     who: crate::handlers::devices::BandAvatar,
     title: String,
     device: Device,
-    /// Above the first group: Vibb too old, the record unreadable, incoming calls not blocked.
+    /// Above the first group: the phone's clock, the phone's other zone.
     warnings: Vec<Note>,
-    /// "Skole · calls off", "None", "No report yet".
+    /// Design 163 D4: "Locked by a rule"'s value - "School until 14:00 · calls off", "No", "No report yet".
     lock: String,
     locking: bool,
-    /// "42 of 90 min today" and "Includes 30 min extra".
-    screen: Option<(String, Option<String>)>,
+    /// Design 163 D4, D10: "Next: School 08:15" while the row says "No".
+    next: Option<String>,
     /// The last report's age and exact time, for the Now group's footer - only once it is older than
     /// [crate::handlers::window_relock::REPORT_AGE_NOTE_MS].
     reported: Option<(String, String)>,
@@ -1845,27 +1848,10 @@ struct DeviceTimeTemplate {
     /// One of them is off: the footer says why.
     own_off: bool,
     own_notice: Option<(&'static str, bool)>,
-    /// The Own limit switch (`custom_schedule_enabled`): on, the 7 day rows; off, everyone's.
-    own_limit: bool,
-    /// Everyone's daily limit as the off row's value, `None` when it doesn't read.
-    everyone_limit: Option<String>,
-    budget: Vec<BudgetInput>,
-    budget_corrupt: bool,
-    budget_saved: bool,
-    /// Design 139 §5.3: Appgrupper - a row per group to its editor.
-    groups: Vec<GroupRow>,
-    /// A group's row says "Can't count": its (i) says how to fix it.
-    groups_cant_count: bool,
-    /// The flash after a group's delete, or a group gone in another tab.
-    group_notice: Option<&'static str>,
-    /// Design 114's lines (the `groups` section's: "Data om appbruk er av").
-    setup_warnings: crate::setup_status::Warnings,
-    /// Design 161 §7.2: Ukesrapport's "Child sees screen time" (`device_policy.screen_time_kid`).
-    screen_time_kid: bool,
 }
 crate::i18n::words!(DeviceTimeTemplate);
 
-/// One app group on Device › Time Rules: its name over "{days} · {n} apps", today's state as a quiet value.
+/// One app group on Device › Screen Time (design 163): its name over "{days} · {n} apps", today's state as a quiet value.
 pub(crate) struct GroupRow {
     pub(crate) id: i64,
     pub(crate) name: String,
@@ -1962,24 +1948,15 @@ pub(crate) fn group_rows(
         .collect()
 }
 
-/// GET `/devices/{id}/time`: Device › Time.
+/// GET `/devices/{id}/time`: Device › Lock Times (design 163: when the phone locks; how much is Screen Time's,
+/// `handlers::screen_time::view_page`).
 pub async fn view_device_time(
     State(state): State<AppState>,
     lang: Lang,
     Path(id): Path<i64>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    render_device_time(&state, id, &query, None, lang).await
-}
-
-/// The page; `entered` is a refused own-limits save (its page again, 400, as typed).
-async fn render_device_time(
-    state: &AppState,
-    id: i64,
-    query: &HashMap<String, String>,
-    entered: Option<RefusedBudget<'_>>,
-    lang: Lang,
-) -> Response {
+    let state = &state;
     let device = match sqlx::query_as::<_, Device>("SELECT * FROM devices WHERE id = ?")
         .bind(id)
         .fetch_optional(&state.db)
@@ -2038,36 +2015,12 @@ async fn render_device_time(
         Ok(rules) => switched(&rules),
         Err(err) => return read_failed_in(lang, err, "the phone's own rules"),
     };
-    let everyone_limit: Option<String> = match sqlx::query_scalar::<_, String>(
-        "SELECT daily_budget_json FROM global_schedule WHERE id = 1",
-    )
-    .fetch_optional(&state.db)
-    .await
-    {
-        Ok(json) => {
-            time_rules::parse_budget(json.as_deref().unwrap_or(time_rules::UNLIMITED_BUDGET_JSON))
-                .ok()
-                .map(|b| budget_summary(lang, &b))
-        }
-        Err(err) => return read_failed_in(lang, err, "the global screen time"),
-    };
     let call_problems = match crate::handlers::calls::call_report(state, &policy).await {
         Ok(report) => report.problems(),
         Err(err) => return read_failed_in(lang, err, "the call report"),
     };
     let zone = Zone::load(&state.db, lang).await;
     let now = Utc::now();
-    let groups = match crate::app_groups::of_device(&state.db, id).await {
-        Ok(rows) => group_rows(lang, &rows, latest.as_ref(), zone.today(now)),
-        Err(err) => return read_failed_in(lang, err, "the app groups"),
-    };
-    let setup_warnings = crate::setup_status::page_warnings(
-        lang,
-        &policy,
-        latest.as_ref(),
-        &state.integrations.setup(state, id).await,
-        "time",
-    );
 
     // What the phone last said (design 31 §3.10's badge; the end only when provably right).
     let report = latest.as_ref().and_then(|s| {
@@ -2077,21 +2030,15 @@ async fn render_device_time(
             s.time_state_json.as_deref(),
         )
     });
-    // The Now group's footer says when the report came only once it is old (design 113): the threshold Quick
-    // actions uses, past a healthy phone's backstop sync.
-    let reported = report
-        .as_ref()
-        .filter(|(t, _)| {
-            (now - *t).num_milliseconds() >= crate::handlers::window_relock::REPORT_AGE_NOTE_MS
-        })
-        .map(|(t, _)| (zone.relative(*t, now), zone.exact(*t)));
+    let reported = old_report(&report, &zone, now);
     let connection = crate::handlers::devices::connection_of(state, &device, now);
     let calls_enforced = crate::attention::calls_enforced(&policy, &call_problems);
-    let (lock, locking, screen) = match &report {
+    // Design 163 D4: only what a rule does - the used-up daily limit alone is Screen Time's "Used up", never a rule.
+    let (mut lock, locking) = match &report {
         Some((reported_at, report)) => {
             // Design 93 §4.5: the badge reads the served rows (a rule turned on now among them).
             let served = crate::lock_now::badge_rows(&state.db, id, now).await;
-            let (badge, screen) = crate::handlers::devices::badge_and_screen(
+            let (badge, _) = crate::handlers::devices::badge_and_screen(
                 report,
                 *reported_at,
                 &served,
@@ -2100,51 +2047,49 @@ async fn render_device_time(
                 &zone,
                 now,
             );
-            let lock = match &badge {
+            match badge.filter(|b| b.name_key != Some("devices.status.lock.screen_time")) {
                 // When the footer says when the report came, the badge needn't repeat it.
-                Some(badge) => badge.words(lang, reported.as_ref().map(|(age, _)| age.as_str())),
-                None => t(lang, "device.about.none").to_string(),
-            };
-            let screen = screen.map(|st| {
-                (
-                    st.text(lang),
-                    report.extra_minutes.map(|m| {
-                        t_params(
-                            lang,
-                            "device.time.includes_extra",
-                            &[("extra", &crate::display_time::duration(lang, m))],
-                        )
-                    }),
-                )
-            });
-            (lock, badge.is_some(), screen)
+                Some(badge) => (
+                    badge.words(lang, reported.as_ref().map(|(age, _)| age.as_str())),
+                    true,
+                ),
+                None => (t(lang, "device.time.not_locked").to_string(), false),
+            }
         }
-        _ => (t(lang, "device.time.no_report").to_string(), false, None),
+        _ => (t(lang, "device.time.no_report").to_string(), false),
+    };
+    // A rule turned on now that the badge doesn't show yet (the phone hasn't reported since): the Quick Actions'
+    // words, "Skole on until 14:00 (waiting for the phone)", as a plain value (design 163 D4, code QA L3).
+    let running = if locking {
+        None
+    } else {
+        match crate::lock_now::running(&state.db, id, now).await {
+            Ok(running) => running,
+            Err(err) => return read_failed_in(lang, err, "the rule turned on now"),
+        }
+    };
+    if let Some(running) = &running {
+        lock = crate::handlers::quick_actions::on_line(&zone, running, latest.as_ref());
+    }
+    // Design 163 D10: the Quick Actions' "Next:" line while the row says "No" (no rule locks, none is turned on now).
+    let next = if report.is_some() && !locking && running.is_none() {
+        let pauses = match crate::handlers::quick_actions::pause_rows(&state.db, id).await {
+            Ok(rows) => rows,
+            Err(err) => return read_failed_in(lang, err, "the running pauses"),
+        };
+        let tz = crate::lock_now::phone_zone(latest.as_ref());
+        crate::handlers::quick_actions::next_rule_line(
+            &zone,
+            &effective,
+            &crate::handlers::quick_actions::local_pauses(&pauses, tz),
+            tz,
+            tz.map(|tz| now.with_timezone(&tz).naive_local()),
+        )
+    } else {
+        None
     };
 
     let mut warnings = Vec::new();
-    if report.as_ref().is_some_and(|(_, r)| r.ledger_unreadable) {
-        warnings.push(Note {
-            warning: true,
-            title: t(lang, "device.time.ledger_unreadable").to_string(),
-            value: None,
-            // The consequence is the news: under the title, not behind an ⓘ (design 113, QA M5).
-            sub: Some(t(lang, "device.time.ledger_unreadable_sub").to_string()),
-            detail: None,
-            fix: None,
-        });
-    }
-    // Storage full: one orange line, what it means and the fix behind its (i).
-    if report.as_ref().is_some_and(|(_, r)| r.storage_full) {
-        warnings.push(Note {
-            warning: true,
-            title: t(lang, "device.attention.storage_full").to_string(),
-            value: None,
-            sub: None,
-            detail: Some(t(lang, "device.time.storage_full_info").to_string()),
-            fix: None,
-        });
-    }
     // The phone's clock (time rules keep their own clock): one orange line when it is off or unchecked, why behind
     // its (i); nothing when it is right.
     if let Some(problem) = report.as_ref().and_then(|(_, r)| r.clock_problem()) {
@@ -2174,7 +2119,6 @@ async fn render_device_time(
         });
     }
 
-    let refused = entered.is_some();
     render(
         DeviceTimeTemplate {
             lang,
@@ -2183,7 +2127,7 @@ async fn render_device_time(
             warnings,
             lock,
             locking,
-            screen,
+            next,
             reported,
             bedtime: Bedtime::of(lang, effective.iter().find(|r| r.bedtime)),
             bedtime_removed: query.get("notice").map(String::as_str) == Some("bedtime_removed"),
@@ -2191,32 +2135,25 @@ async fn render_device_time(
             own_off: own.iter().any(|r| r.off),
             own_rules: own,
             own_notice: rules_notice(lang, query.get("notice").map(String::as_str)),
-            // A refused limits save keeps the rows open, as typed.
-            own_limit: policy.custom_schedule_enabled || refused,
-            everyone_limit,
-            budget_corrupt: time_rules::parse_budget(&policy.daily_budget_json).is_err(),
-            budget: match &entered {
-                Some((fields, error)) => budget_entered(lang, fields, error),
-                None => budget_inputs(lang, &policy.daily_budget_json),
-            },
-            budget_saved: !refused && query.get("saved").map(String::as_str) == Some("budget"),
-            groups_cant_count: groups.iter().any(|g| g.alarm),
-            groups,
-            group_notice: match query.get("notice").map(String::as_str) {
-                Some("group_deleted") => Some(t(lang, "device.groups.deleted")),
-                Some("group_gone") => Some(t(lang, "device.groups.gone")),
-                _ => None,
-            },
-            setup_warnings,
-            screen_time_kid: policy.screen_time_kid,
             device,
         },
-        if refused {
-            StatusCode::BAD_REQUEST
-        } else {
-            StatusCode::OK
-        },
+        StatusCode::OK,
     )
+}
+
+/// The report's age and exact time for a group's footer, only once it is old (design 113): the threshold Quick
+/// actions uses, past a healthy phone's backstop sync. Lock Times' Now and Screen Time's Today.
+pub(crate) fn old_report<T>(
+    report: &Option<(chrono::DateTime<Utc>, T)>,
+    zone: &Zone,
+    now: chrono::DateTime<Utc>,
+) -> Option<(String, String)> {
+    report
+        .as_ref()
+        .filter(|(t, _)| {
+            (now - *t).num_milliseconds() >= crate::handlers::window_relock::REPORT_AGE_NOTE_MS
+        })
+        .map(|(t, _)| (zone.relative(*t, now), zone.exact(*t)))
 }
 
 #[cfg(test)]

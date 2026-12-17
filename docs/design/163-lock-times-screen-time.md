@@ -1,7 +1,7 @@
 # Design 163: Lock Times and Screen Time - Device › Time Rules split in two
 
-Status: design note, **revision 3**, 2026-12-17, branch `design-163` (from `main` 28f4f02f4). Not built. Nothing
-pending the owner: Q1 (D3) is answered (§11). **Ready to build** after design 162 (Husk!) merges (§9).
+Status: design note, **revision 3**, 2026-12-17, branch `design-163` (from `main` 28f4f02f4). **Built** on branch
+`lock-screen-time` (§14, as built), awaiting code QA. Nothing pending the owner: Q1 (D3) is answered (§11).
 Revision 3 folds in the owner's answer to Q1 (2026-12-17, "b høres bra ut"): Today and the phone page's Screen Time
 value show one number - what is left while a limit is set, what is used when there is none (D3).
 Revision 1: d07e64076. Revision 2 (0b6d19b1c) takes the design QA of rev 1 (0 H, 1 M, 8 L, all taken; §13): the three Settings
@@ -426,3 +426,24 @@ repeat Calendar's below it (§3.1).
 | L7 | `next_rule_line` read the database again on every summary | a pure function over what `build` read; Lock Times reads its own (D10) |
 | L8 | `tile-teal` repeats Calendar's below it | `tile-orange` (§3.1) |
 | Owner | D3's two "today" numbers | Q1, answered in rev 3: one number (D3) |
+
+## 14. As built (2026-12-17, branch `lock-screen-time`)
+
+Built as §1-§8 say, on `main` after design 162 merged; 162's code needed no change (D10's extraction is the
+next-start block only; the notes tile, the two-column grid and `build`'s notes input are untouched). Small
+deviations, none visible:
+
+- `quick_actions` also gains `pause_rows(db, device_id)` (the running pauses' query, so Lock Times doesn't copy its
+  SQL) beside `local_pauses` and `next_rule_line`; `schedules::old_report` is the report-age footer both pages share.
+- The card's builder is `handlers::screen_time::week_card` (was `devices::screen_week_card`).
+- `time_state::ScreenTime::text` and its four keys `device.time.screen.*` ("42 of 90 min today") are removed with the
+  old "Screen time" row - no reader left (`every_key_is_used`); §5's removed list didn't name them.
+- Code QA (0 H, 0 M, 7 L, all taken): one `quick_actions::left_words` for the tile and the phone page's row; in Phone
+  Setup's fallback zone a limit's words name the phone's day too ("55 min left on 13 Oct", "Used up on 13 Oct", new
+  keys `device.summary.value.left_on_day`/`used_up_on_day`; Today's "Left" "55 min on 13 Oct"); Lock Times' row shows
+  the Quick Actions' "Skole on until 14:00 · waiting" (`quick_actions::on_line`, plain, no Next) while a rule turned
+  on now has no badge yet; tests for the group editor's back link, the 303's encoding and `st_day` alone, and the
+  storage-full and clock Attention targets.
+- `tests::app_groups`: a group with no limit on any day no longer means "no line" - the usage access line is the
+  Week's now (`screen_week` is always on, D7), so that case checks only that App groups has none.
+

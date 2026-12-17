@@ -507,6 +507,27 @@ pub(crate) fn badge_and_screen(
     )
 }
 
+/// Design 163 D5: the phone's bedtime window starting on `today` (Phone Setup's zone), "21:00"; `None` without a
+/// bedtime, on a day without one, or for one that doesn't read.
+pub(crate) fn bedtime_today(
+    rules: &[crate::time_rules::TimeRuleRow],
+    today: chrono::NaiveDate,
+) -> Option<String> {
+    use chrono::Datelike;
+    let bedtime = rules.iter().find(|r| r.bedtime)?;
+    bedtime.to_policy().ok()?;
+    let days = crate::time_rules::parse_days(&bedtime.days_json).ok()?;
+    let window = (*days.get(today.weekday().num_days_from_monday() as usize)?)?;
+    Some(format!("{:02}:{:02}", window.start / 60, window.start % 60))
+}
+
+/// Design 163 D3, D5: Screen Time's row value - "55 min left today" or "Used up today" while a limit is set (the
+/// Quick Actions tile's words, `quick_actions::left_words`), "40 min today" without one; the phone's day in the
+/// fallback zone ("… on 13 Oct").
+pub(crate) fn screen_row_value(lang: Lang, screen: &crate::time_state::ScreenTime) -> String {
+    crate::handlers::quick_actions::left_words(lang, screen).unwrap_or_else(|| screen.words(lang))
+}
+
 /// A managed phone (an app list or managed calls) without a Parent PIN: its Settings can't be
 /// opened on the phone (the device page's red card, an Attention alarm).
 pub(crate) fn managed_without_pin(policy: &DevicePolicy) -> bool {
@@ -1267,8 +1288,13 @@ struct DeviceDetailTemplate {
     music_value: String,
     /// Device › Music or Device › Time shows a warning: the value in orange ("Needs attention").
     music_attention: bool,
+    /// Design 163 D5: Lock Times' row - "Bedtime 21:00", else the rule count or "None"; "Needs attention" (orange).
     time_value: String,
     time_attention: bool,
+    /// Design 163 D5: Screen Time's row - "55 min left today", "Used up today", "40 min today"; none without a count
+    /// for today; "Needs attention" (orange).
+    screen_value: Option<String>,
+    screen_attention: bool,
     /// Device › Calendar's row (design 69), in the request's language.
     calendar_label: &'static str,
     calendar_value: String,
@@ -1291,10 +1317,6 @@ struct DeviceDetailTemplate {
     about_value: Option<String>,
     /// Design 129b: the phone couldn't prove its key - the line and the confirm (`#key-exception`).
     key_wait: crate::enrol_key::Section,
-    /// Design 161 §7.1: the Skjermtid card (`#screen-week`), for a phone that is set up.
-    screen_week: Option<crate::screen_time::Card>,
-    /// Design 161 D26: the setup steps' lines on this page (usage access off at `#screen-week`).
-    setup_warnings: crate::setup_status::Warnings,
     /// Design 162 §7.2: the Husk! sheet (`#notes-sheet`).
     notes: crate::parent_notes::Sheet,
 }
@@ -2117,54 +2139,21 @@ pub async fn view_device(
     ceremony: crate::passkeys::Ceremony,
     Query(query): Query<std::collections::HashMap<String, String>>,
 ) -> impl IntoResponse {
+    // Design 163 D6: an old Monday-report link (a stored event, a delivered push) lands on Screen Time's week; the
+    // browser keeps the request's `#screen-week` across the redirect.
+    if let Some(week) = query.get("st_week") {
+        let mut to = form_urlencoded::Serializer::new(String::new());
+        to.append_pair("st_week", week);
+        if let Some(day) = query.get("st_day") {
+            to.append_pair("st_day", day);
+        }
+        return Redirect::to(&format!("/devices/{id}/screen-time?{}", to.finish())).into_response();
+    }
     let passkey = (
         crate::passkeys::has_here(&state.db, admin.id, &ceremony).await,
         admin.passkey_only,
     );
     render_device(&state, admin.id, lang, id, &query, passkey).await
-}
-
-/// Design 161 §7.1: the summary's Skjermtid card for the week `?st_week=` (else this one) and the day `?st_day=`.
-#[allow(clippy::too_many_arguments)]
-async fn screen_week_card(
-    state: &AppState,
-    lang: Lang,
-    id: i64,
-    zone: &crate::display_time::Zone,
-    now: chrono::DateTime<chrono::Utc>,
-    query: &std::collections::HashMap<String, String>,
-    latest: Option<&DeviceStatus>,
-    enrolled: &str,
-) -> Result<crate::screen_time::Card, sqlx::Error> {
-    let own_names: std::collections::BTreeMap<String, String> =
-        crate::app_display::device_rows(&state.db, id)
-            .await?
-            .into_iter()
-            .filter_map(|(package, values)| values.label.map(|label| (package, label)))
-            .collect();
-    let logos = crate::app_logos::phone_logos(state, id).await?;
-    crate::screen_time::card(
-        &state.db,
-        crate::screen_time::CardInputs {
-            device_id: id,
-            lang,
-            zone,
-            today: zone.today(now),
-            st_week: query.get("st_week").map(String::as_str),
-            st_day: query.get("st_day").map(String::as_str),
-            screen_today: latest.and_then(|s| s.screen_today_json.as_deref()),
-            screen_today_fresh: latest
-                .and_then(|s| crate::display_time::parse_db_utc(&s.reported_at))
-                .is_some_and(|at| {
-                    now - at <= chrono::Duration::hours(crate::screen_time::TODAY_FRESH_HOURS)
-                }),
-            enrolled: crate::display_time::parse_db_utc(enrolled)
-                .map(|at| zone.local(at).date_naive()),
-            own_names: &own_names,
-            logos: &logos,
-        },
-    )
-    .await
 }
 
 /// The Apps list a phone's pages build on: one row per app the phone reports and per catalog app
@@ -2824,29 +2813,26 @@ async fn render_device(
             false,
         ),
     };
-    // "Needs attention" while Device › Time shows a warning, as the Music row does.
+    // Design 163 D5: Lock Times' row - "Needs attention" while that page shows a warning (the phone's clock) or a rule
+    // in force doesn't read (the phone gets a 500 for its settings until it is saved again, qa-31-s9-code N5); else
+    // tonight's bedtime, else the rules in force (each has its own switch since 0115) or "None".
     let (time_value, time_attention) = match &time_rules {
         Err(_) => (unreadable(), false),
-        Ok(_) if facts.ledger_unreadable || facts.storage_full || facts.clock.is_some() => {
+        Ok(rules) if facts.clock.is_some() || rules.iter().any(|r| r.to_policy().is_err()) => {
             (needs_attention(), true)
         }
-        // A rule or the own limit in force that doesn't read: the phone gets a 500 for its
-        // settings until it is saved again (qa-31-s9-code N5).
-        Ok(rules)
-            if rules.iter().any(|r| r.to_policy().is_err())
-                || (policy.custom_schedule_enabled
-                    && crate::time_rules::parse_budget(&policy.daily_budget_json).is_err()) =>
-        {
-            (needs_attention(), true)
-        }
-        // The rules in force, its bedtime too (each rule has its own switch since 0115).
-        Ok(rules) if rules.is_empty() => (t(lang, "device.about.none").to_string(), false),
-        Ok(rules) => (
-            t_count(lang, "device.time.rule_count", rules.len() as i64, &[]),
-            false,
-        ),
+        Ok(rules) => match bedtime_today(rules, zone.today(now)) {
+            Some(at) => (
+                t_params(lang, "device.summary.value.bedtime", &[("at", &at)]),
+                false,
+            ),
+            None if rules.is_empty() => (t(lang, "device.about.none").to_string(), false),
+            None => (
+                t_count(lang, "device.time.rule_count", rules.len() as i64, &[]),
+                false,
+            ),
+        },
     };
-
     // The header (§3.2 item 1, §3.10; the user's pick C, 2026-11-01): the first fact that holds
     // (`phone_status`), the lock only while a rule locks, today's bar only for today's report.
     let (lock, screen_time, report_fresh) = match latest
@@ -2870,6 +2856,21 @@ async fn render_device(
             (badge, screen, fresh)
         }
         _ => (None, None, false),
+    };
+    // Design 163 D5: Screen Time's row - "Needs attention" for that page's warnings (the record unreadable, storage
+    // full) or an own limit in force that doesn't read; else D3's one number: what is left while a limit is set, what
+    // is used without one; nothing without a count for today.
+    let (screen_value, screen_attention) = if facts.ledger_unreadable
+        || facts.storage_full
+        || (policy.custom_schedule_enabled
+            && crate::time_rules::parse_budget(&policy.daily_budget_json).is_err())
+    {
+        (Some(needs_attention()), true)
+    } else {
+        (
+            screen_time.as_ref().map(|st| screen_row_value(lang, st)),
+            false,
+        )
     };
     let off = power_off.as_ref().filter(|_| device.enrolled_at.is_some());
     // Design 121 §4.3: flight mode through Vibb's switch, Roaming Av abroad - grey, never "No contact".
@@ -3067,35 +3068,8 @@ async fn render_device(
         }
     };
     let done = if qa.sheet_flash.is_some() { None } else { done };
-    // Design 161 §7.1: the Skjermtid card, and the usage access step's line on it (D26).
-    let setup_warnings =
-        crate::setup_status::page_warnings(lang, &policy, latest.as_ref(), &setup_part, "summary");
-    let screen_week = match device.enrolled_at.as_deref() {
-        Some(enrolled) => match screen_week_card(
-            state,
-            lang,
-            id,
-            &zone,
-            now,
-            query,
-            latest.as_ref(),
-            enrolled,
-        )
-        .await
-        {
-            Ok(card) => Some(card),
-            // A read error leaves the card out (logged); the rest of the summary stands.
-            Err(err) => {
-                tracing::error!(device_id = id, %err, "can't read the phone's screen time");
-                None
-            }
-        },
-        None => None,
-    };
     Html(
         DeviceDetailTemplate {
-            screen_week,
-            setup_warnings,
             notes,
             key_wait,
             lang,
@@ -3148,6 +3122,8 @@ async fn render_device(
             music_attention,
             time_value,
             time_attention,
+            screen_value,
+            screen_attention,
             calendar_label: crate::i18n::t(lang, "calendar.summary.label"),
             calendar_value: crate::handlers::calendar::summary_value(state, lang, id).await,
             lock_value: t(
@@ -4451,6 +4427,81 @@ pub(crate) fn zone_now(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Design 163 D5: Lock Times' row reads the bedtime window starting today (school nights Sunday-Thursday, free
+    /// nights Friday and Saturday); none on a day without one or for a bedtime that doesn't read.
+    #[test]
+    fn tonights_bedtime() {
+        let bedtime = |days: &str| crate::time_rules::TimeRuleRow {
+            id: 1,
+            device_id: Some(1),
+            name: "Bedtime".into(),
+            kind: "bedtime".into(),
+            calls_allowed: true,
+            exempt_apps_json: "[]".into(),
+            days_json: days.into(),
+            sort_order: 0,
+            bedtime: true,
+            calendar_allowed: false,
+            silent: false,
+        };
+        let school_only = bedtime(
+            r#"[{"start":1260,"end":420},{"start":1260,"end":420},{"start":1260,"end":420},{"start":1260,"end":420},null,null,{"start":1260,"end":420}]"#,
+        );
+        let day = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
+        // 2026-11-16 is a Monday, 2026-11-20 a Friday.
+        assert_eq!(
+            bedtime_today(std::slice::from_ref(&school_only), day("2026-11-16")).as_deref(),
+            Some("21:00")
+        );
+        assert_eq!(bedtime_today(&[school_only], day("2026-11-20")), None);
+        assert_eq!(
+            bedtime_today(&[bedtime("not json")], day("2026-11-16")),
+            None
+        );
+        assert_eq!(bedtime_today(&[], day("2026-11-16")), None);
+    }
+
+    /// Design 163 D3, D5: Screen Time's row - left with a limit, used up, used without one, the phone's day in the
+    /// fallback zone.
+    #[test]
+    fn the_screen_time_row() {
+        let st = |used, budget, day: Option<&str>| crate::time_state::ScreenTime {
+            used,
+            budget,
+            day: day.map(str::to_string),
+        };
+        let en = Lang::En;
+        assert_eq!(
+            screen_row_value(en, &st(35, Some(90), None)),
+            "55\u{a0}min left today"
+        );
+        assert_eq!(
+            screen_row_value(en, &st(90, Some(90), None)),
+            "Used up today"
+        );
+        assert_eq!(
+            screen_row_value(en, &st(40, None, None)),
+            "40\u{a0}min today"
+        );
+        assert_eq!(
+            screen_row_value(en, &st(40, None, Some("13 Oct"))),
+            "40\u{a0}min on 13 Oct"
+        );
+        assert_eq!(
+            screen_row_value(Lang::Nb, &st(35, Some(90), None)),
+            "55\u{a0}min igjen i dag"
+        );
+        // Code QA L2: a limit in the fallback zone names the phone's day too.
+        assert_eq!(
+            screen_row_value(en, &st(35, Some(90), Some("13 Oct"))),
+            "55\u{a0}min left on 13 Oct"
+        );
+        assert_eq!(
+            screen_row_value(en, &st(90, Some(90), Some("13 Oct"))),
+            "Used up on 13 Oct"
+        );
+    }
 
     #[test]
     fn the_avatar_letter_is_one_letter() {

@@ -222,6 +222,142 @@ pub(crate) async fn setup_until(
         .filter(|end| *end > now))
 }
 
+/// A running pause: its lift id, the paused rule (`None`: all rules), the rule's name and `expires_at` as stored.
+pub(crate) type PauseRow = (i64, Option<i64>, Option<String>, String);
+
+/// The phone's running rule pauses (rule lifts the server still sends), latest-ending first.
+pub(crate) async fn pause_rows(
+    db: &sqlx::SqlitePool,
+    device_id: i64,
+) -> Result<Vec<PauseRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT id, rule_id, rule_name, expires_at FROM time_lifts WHERE device_id = ? \
+         AND target = 'rule' AND ended_early_at IS NULL AND expires_at > datetime('now') \
+         ORDER BY expires_at DESC, id DESC",
+    )
+    .bind(device_id)
+    .fetch_all(db)
+    .await
+}
+
+/// The running pauses on the phone's own clock (`tz`), for the lines that read the schedule (§4.1, §4.2): the paused
+/// rule (`None`: all) and the pause's end. None without the phone's zone.
+pub(crate) fn local_pauses(
+    rows: &[PauseRow],
+    tz: Option<chrono_tz::Tz>,
+) -> Vec<(Option<i64>, chrono::NaiveDateTime)> {
+    tz.map(|tz| {
+        rows.iter()
+            .filter_map(|(_, rule_id, _, expires)| {
+                parse_db_utc(expires).map(|e| (*rule_id, e.with_timezone(&tz).naive_local()))
+            })
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// "Next: Bedtime 20:30" / "Next: School tomorrow 08:00": the schedule's next start within 24 hours (`rules`, the
+/// effective ones, and the running pauses) on the phone's clock (`tz`, `now_local`); "(phone's time)" when the phone
+/// is in another zone than Phone Setup's. None without the phone's zone or a start within 24 hours. The caller asks
+/// only while no rule is turned on now (design 101 §4.2): Quick Actions' Slå på regel tile and Lock Times' Now
+/// (design 163 D10).
+pub(crate) fn next_rule_line(
+    zone: &Zone,
+    rules: &[TimeRuleRow],
+    local_pauses: &[(Option<i64>, chrono::NaiveDateTime)],
+    tz: Option<chrono_tz::Tz>,
+    now_local: Option<chrono::NaiveDateTime>,
+) -> Option<String> {
+    let lang = zone.lang();
+    let (tz, now_local) = tz.zip(now_local)?;
+    let (rule, start) = lock_now::next_start(rules, local_pauses, now_local)?;
+    let clock = start.format("%H:%M").to_string();
+    let at = if start.date() == now_local.date() {
+        clock
+    } else {
+        t_params(lang, "time.tomorrow", &[("clock", &clock)])
+    };
+    let at = if zone.name() == Some(tz.name()) {
+        at
+    } else {
+        t_params(lang, "device.summary.qa.phone_time", &[("at", &at)])
+    };
+    Some(t_params(
+        lang,
+        "device.summary.qa.next",
+        &[
+            ("rule", &crate::time_rules::shown_name(lang, &rule.name)),
+            ("at", &at),
+        ],
+    ))
+}
+
+/// The daily limit's words while one is set (design 163 D3, L6: one rule for the tile and the phone page's Screen Time
+/// row): "55 min left today" or "Used up today"; in Phone Setup's fallback zone, where "today" can't be known, the
+/// phone's day ("55 min left on 13 Oct", "Used up on 13 Oct"). `None` without a limit.
+pub(crate) fn left_words(lang: Lang, screen: &crate::time_state::ScreenTime) -> Option<String> {
+    let budget = screen.budget?;
+    let left = crate::display_time::duration(lang, budget - screen.used);
+    Some(match (budget > screen.used, &screen.day) {
+        (true, None) => t_params(lang, "device.summary.qa.left", &[("left", &left)]),
+        (true, Some(day)) => t_params(
+            lang,
+            "device.summary.value.left_on_day",
+            &[("left", &left), ("day", day)],
+        ),
+        (false, None) => t(lang, "device.summary.qa.used_up").to_string(),
+        (false, Some(day)) => {
+            t_params(lang, "device.summary.value.used_up_on_day", &[("day", day)])
+        }
+    })
+}
+
+/// A lock's clock on the phone's wall time; "(phone's time)" when the phone is in another zone than Phone Setup's.
+fn phone_time(zone: &Zone, lock: &LockNowRow, clock: String) -> String {
+    if zone.name() == Some(lock.zone.as_str()) {
+        clock
+    } else {
+        t_params(
+            zone.lang(),
+            "device.summary.qa.phone_time",
+            &[("at", &clock)],
+        )
+    }
+}
+
+/// The phone's newest report came after `stamp` (a stored UTC time).
+fn reported_after(latest: Option<&DeviceStatus>, stamp: &str) -> bool {
+    latest.is_some_and(|s| s.reported_at.as_str() > stamp)
+}
+
+/// "Skole on until 14:00", "… (waiting for the phone)" until a report comes after it was turned on or changed: the
+/// running rule turned on now, as the Slå på regel tile and Lock Times' Now say it (design 163 L3).
+pub(crate) fn on_line(zone: &Zone, lock: &LockNowRow, latest: Option<&DeviceStatus>) -> String {
+    let lang = zone.lang();
+    let line = t_params(
+        lang,
+        "device.summary.qa.on_until",
+        &[
+            (
+                "rule",
+                &crate::time_rules::shown_name(lang, &lock.rule_name),
+            ),
+            (
+                "at",
+                &phone_time(zone, lock, lock_now::end_words(lang, lock.end_minute)),
+            ),
+        ],
+    );
+    if reported_after(
+        latest,
+        lock.changed_at.as_deref().unwrap_or(&lock.created_at),
+    ) {
+        line
+    } else {
+        t_params(lang, "device.summary.qa.waiting", &[("line", &line)])
+    }
+}
+
 /// Quick Actions for the summary. A DB error is the caller's 500.
 pub(crate) async fn build(
     db: &sqlx::SqlitePool,
@@ -236,25 +372,11 @@ pub(crate) async fn build(
     let now_minute = now_local.map(lock_now::minute_of).unwrap_or(0);
     let lock = lock_now::running(db, input.device_id, now).await?;
 
-    // The phone's clock: a lock's times are its local wall time; another zone than Phone Setup's says so.
-    let phone_time = |lock: &LockNowRow, clock: String| {
-        if zone.name() == Some(lock.zone.as_str()) {
-            clock
-        } else {
-            t_params(lang, "device.summary.qa.phone_time", &[("at", &clock)])
-        }
-    };
-    let reported_after = |stamp: &str| input.latest.is_some_and(|s| s.reported_at.as_str() > stamp);
+    let phone_time = |lock: &LockNowRow, clock: String| phone_time(zone, lock, clock);
+    let reported_after = |stamp: &str| reported_after(input.latest, stamp);
 
     // The running pauses (rule lifts the server still sends), latest-ending first.
-    let pause_rows: Vec<(i64, Option<i64>, Option<String>, String)> = sqlx::query_as(
-        "SELECT id, rule_id, rule_name, expires_at FROM time_lifts WHERE device_id = ? \
-         AND target = 'rule' AND ended_early_at IS NULL AND expires_at > datetime('now') \
-         ORDER BY expires_at DESC, id DESC",
-    )
-    .bind(input.device_id)
-    .fetch_all(db)
-    .await?;
+    let pause_rows = pause_rows(db, input.device_id).await?;
     let pause_words = |rule: &Option<String>, expires: &str| {
         let at = parse_db_utc(expires)
             .map(|e| zone.clock(e))
@@ -277,34 +399,18 @@ pub(crate) async fn build(
         .collect();
 
     // §7's lines.
-    let time_line = input.screen.map(|screen| match screen.budget {
-        Some(budget) if budget > screen.used => t_params(
-            lang,
-            "device.summary.qa.left",
-            &[(
-                "left",
-                &crate::display_time::duration(lang, budget - screen.used),
-            )],
-        ),
-        Some(_) => t(lang, "device.summary.qa.used_up").to_string(),
-        // Design 101 D2: without a daily limit the tile says what is used (the header no longer does).
-        None => t_params(
-            lang,
-            "device.summary.qa.used",
-            &[("used", &crate::display_time::duration(lang, screen.used))],
-        ),
+    let time_line = input.screen.map(|screen| {
+        left_words(lang, screen).unwrap_or_else(|| {
+            // Design 101 D2: without a daily limit the tile says what is used (the header no longer does).
+            t_params(
+                lang,
+                "device.summary.qa.used",
+                &[("used", &crate::display_time::duration(lang, screen.used))],
+            )
+        })
     });
     // The running pauses in the phone's own clock, for the lines that read the schedule (§4.1, §4.2).
-    let local_pauses: Vec<(Option<i64>, chrono::NaiveDateTime)> = tz
-        .map(|tz| {
-            pause_rows
-                .iter()
-                .filter_map(|(_, rule_id, _, expires)| {
-                    parse_db_utc(expires).map(|e| (*rule_id, e.with_timezone(&tz).naive_local()))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let local_pauses = local_pauses(&pause_rows, tz);
     let pause_line = pauses.first().map(|(_, words)| words.clone()).or_else(|| {
         input
             .rule_in_force
@@ -320,52 +426,13 @@ pub(crate) async fn build(
                 .is_some_and(|n| !lock_now::in_force_by_schedule(input.rules, &local_pauses, n)))
         .then(|| t(lang, "device.summary.qa.no_rule_now").to_string())
     });
-    let on_line = lock.as_ref().map(|l| {
-        let line = t_params(
-            lang,
-            "device.summary.qa.on_until",
-            &[
-                ("rule", &crate::time_rules::shown_name(lang, &l.rule_name)),
-                (
-                    "at",
-                    &phone_time(l, lock_now::end_words(lang, l.end_minute)),
-                ),
-            ],
-        );
-        if reported_after(l.changed_at.as_deref().unwrap_or(&l.created_at)) {
-            line
-        } else {
-            t_params(lang, "device.summary.qa.waiting", &[("line", &line)])
-        }
-    });
+    let on_line = lock.as_ref().map(|l| on_line(zone, l, input.latest));
 
-    // "Neste: Leggetid 20:30" / "Neste: Skole i morgen 08:00": the schedule's next start within 24 hours, from the
-    // policy and the phone's clock, while no rule is turned on now (design 101 §4.2).
+    // "Neste: Leggetid 20:30" while no rule is turned on now (design 101 §4.2).
     let next_line = if on_line.is_some() {
         None
     } else {
-        tz.zip(now_local).and_then(|(tz, now_local)| {
-            let (rule, start) = lock_now::next_start(input.rules, &local_pauses, now_local)?;
-            let clock = start.format("%H:%M").to_string();
-            let at = if start.date() == now_local.date() {
-                clock
-            } else {
-                t_params(lang, "time.tomorrow", &[("clock", &clock)])
-            };
-            let at = if zone.name() == Some(tz.name()) {
-                at
-            } else {
-                t_params(lang, "device.summary.qa.phone_time", &[("at", &at)])
-            };
-            Some(t_params(
-                lang,
-                "device.summary.qa.next",
-                &[
-                    ("rule", &crate::time_rules::shown_name(lang, &rule.name)),
-                    ("at", &at),
-                ],
-            ))
-        })
+        next_rule_line(zone, input.rules, &local_pauses, tz, now_local)
     };
 
     let running = lock.as_ref().map(|l| {
@@ -668,4 +735,76 @@ pub(crate) async fn setup_card(
             .map(|(_, key)| key),
         wait_for_phone: relock.wait_for_phone,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rule(days: &str) -> TimeRuleRow {
+        TimeRuleRow {
+            id: 1,
+            device_id: None,
+            name: "Skole".into(),
+            kind: "school".into(),
+            calls_allowed: false,
+            exempt_apps_json: "[]".into(),
+            days_json: days.into(),
+            sort_order: 1,
+            bedtime: false,
+            calendar_allowed: false,
+            silent: false,
+        }
+    }
+
+    fn at(s: &str) -> chrono::NaiveDateTime {
+        chrono::NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap()
+    }
+
+    /// Design 163 D10: the "Next:" line as a pure function - a start today, tomorrow, another zone's "(phone's time)",
+    /// a pause that moves it, none within 24 hours or without the phone's zone. 2026-11-16 is a Monday.
+    #[test]
+    fn the_next_rule_line() {
+        let zone = Zone::from_setting("Europe/Oslo");
+        let oslo: chrono_tz::Tz = "Europe/Oslo".parse().unwrap();
+        let york: chrono_tz::Tz = "America/New_York".parse().unwrap();
+        let every_day = [rule(
+            &serde_json::Value::Array(vec![serde_json::json!({"start": 900, "end": 960}); 7])
+                .to_string(),
+        )];
+        let line =
+            |rules: &[TimeRuleRow],
+             pauses: &[(Option<i64>, chrono::NaiveDateTime)],
+             tz,
+             now: &str| { next_rule_line(&zone, rules, pauses, tz, Some(at(now))) };
+        assert_eq!(
+            line(&every_day, &[], Some(oslo), "2026-11-16 10:00").as_deref(),
+            Some("Next: Skole 15:00")
+        );
+        assert_eq!(
+            line(&every_day, &[], Some(oslo), "2026-11-16 16:00").as_deref(),
+            Some("Next: Skole 15:00 tomorrow")
+        );
+        assert_eq!(
+            line(&every_day, &[], Some(york), "2026-11-16 10:00").as_deref(),
+            Some("Next: Skole 15:00 (phone's time)")
+        );
+        // A pause of the rule until 15:30: it locks when the pause ends.
+        assert_eq!(
+            line(
+                &every_day,
+                &[(Some(1), at("2026-11-16 15:30"))],
+                Some(oslo),
+                "2026-11-16 10:00"
+            )
+            .as_deref(),
+            Some("Next: Skole 15:30")
+        );
+        // Only on Wednesdays: nothing within 24 hours of Monday morning.
+        let wednesday = [rule(
+            r#"[null,null,{"start":900,"end":960},null,null,null,null]"#,
+        )];
+        assert_eq!(line(&wednesday, &[], Some(oslo), "2026-11-16 10:00"), None);
+        assert_eq!(line(&every_day, &[], None, "2026-11-16 10:00"), None);
+    }
 }

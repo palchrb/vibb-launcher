@@ -864,7 +864,8 @@ push varsel ... kanskje man kan få valget". Branch `pwa-fixes-b`.
 ## The Monday screen time report (design 161 §7.3, §8, migration `0194_screen_time.sql`)
 
 Kind `screen_week` (`Kind::ScreenWeek`, params `{phone, week, avg_s, change_pct?, counted}`, key the week's Monday,
-target `/devices/{id}?st_week=<monday>#screen-week`), worded "Skjermtid forrige uke" / "{phone}: 1 t 42 min om dagen,
+target `/devices/{id}/screen-time?st_week=<monday>#screen-week` since design 163 - an older event's or push's
+`/devices/{id}?st_week=…` answers 303 there), worded "Skjermtid forrige uke" / "{phone}: 1 t 42 min om dagen,
 12 % mindre enn uka før" in the inbox and the push alike. Its switch is Notify Me About's "Skjermtid hver mandag"
 (`notification_prefs.push_screen_week`, on by default, every phone - D18); the event is stored for every parent
 whatever the switch. Raised by `screen_week::run` (a pass at start, every 10 minutes, and when a phone's days come in)

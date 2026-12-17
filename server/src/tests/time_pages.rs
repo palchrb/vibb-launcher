@@ -510,6 +510,8 @@ async fn every_form_on_the_time_pages_returns_to_its_group() {
         .await
         .unwrap();
     let time = device_page(id, Section::Time);
+    // Design 163: the daily limit, the app groups and the kid's switch are Screen Time's.
+    let screen = device_page(id, Section::ScreenTime);
     // Design 139 §5.3: an app group's editor (its apps already stored: no app need be reported).
     let group: i64 = sqlx::query_scalar(
         "INSERT INTO app_groups (device_id, name, apps_json, days_json) VALUES (?, 'Spill', \
@@ -521,6 +523,7 @@ async fn every_form_on_the_time_pages_returns_to_its_group() {
     .unwrap();
     let pages = [
         time.clone(),
+        screen.clone(),
         "/schedules/screen-time".to_string(),
         "/schedules/rules/new".to_string(),
         format!("/schedules/rules/new?device={id}"),
@@ -564,7 +567,7 @@ async fn every_form_on_the_time_pages_returns_to_its_group() {
                     add(&mut sent, "b0", "30");
                     (format!("{target}?saved=1"), Some("group"))
                 } else if target == format!("/devices/{id}/time/groups/{group}/delete") {
-                    (format!("{time}?notice=group_deleted"), Some("groups"))
+                    (format!("{screen}?notice=group_deleted"), Some("groups"))
                 } else if target == format!("/devices/{id}/time/rules/{global}") {
                     // Unticked: off for the phone.
                     (time.clone(), Some("everyone"))
@@ -574,15 +577,15 @@ async fn every_form_on_the_time_pages_returns_to_its_group() {
                 } else if target == format!("/schedules/device/{id}") {
                     if hidden.contains(&("section".to_string(), "limit".to_string())) {
                         add(&mut sent, "own_limit", "on");
-                        (time.clone(), Some("screen-time"))
+                        (screen.clone(), Some("screen-time"))
                     } else {
                         add(&mut sent, "b0", "45");
-                        (format!("{time}?saved=budget"), Some("screen-time"))
+                        (format!("{screen}?saved=budget"), Some("screen-time"))
                     }
                 } else if target == format!("/devices/{id}/screen-week/kid") {
-                    // Design 161 §7.2: Ukesrapport's switch.
+                    // Design 161 §7.2, 163 D9: For the Child's switch.
                     add(&mut sent, "screen_time_kid", "on");
-                    (time.clone(), Some("weekly-report"))
+                    (screen.clone(), Some("for-child"))
                 } else if target == "/schedules/global" {
                     add(&mut sent, "b6", "120");
                     (
@@ -734,7 +737,7 @@ async fn a_switch_only_post_keeps_the_limits() {
     let res = post(vec![("section", "budget"), ("b0", "60"), ("b6", "120")]).await;
     assert_redirect(
         &res,
-        &format!("/devices/{id}/time?saved=budget"),
+        &format!("/devices/{id}/screen-time?saved=budget"),
         Some("screen-time"),
     );
     assert_eq!(
@@ -749,7 +752,11 @@ async fn a_switch_only_post_keeps_the_limits() {
             fields.push(("own_limit", "on"));
         }
         let res = post(fields).await;
-        assert_redirect(&res, &format!("/devices/{id}/time"), Some("screen-time"));
+        assert_redirect(
+            &res,
+            &format!("/devices/{id}/screen-time"),
+            Some("screen-time"),
+        );
         assert_eq!(
             budget_of(&app, id).await,
             ("[60,null,null,null,null,null,120]".to_string(), on)
@@ -762,7 +769,7 @@ async fn a_switch_only_post_keeps_the_limits() {
         budget_of(&app, id).await,
         ("[null,null,30,null,null,null,null]".to_string(), true)
     );
-    // No section or another one is a 400; a refused limit renders Device › Time (400) as typed,
+    // No section or another one is a 400; a refused limit renders Screen Time (400) as typed,
     // nothing written.
     for fields in [
         vec![("b1", "15")],
@@ -775,7 +782,7 @@ async fn a_switch_only_post_keeps_the_limits() {
     let res = post(vec![("section", "budget"), ("b4", "1441")]).await;
     assert_eq!(res.status, StatusCode::BAD_REQUEST);
     let html = res.text();
-    assert!(html.contains("<h1 class=\"page-title\">Time Rules</h1>"));
+    assert!(html.contains("<h1 class=\"page-title\">Screen Time</h1>"));
     let b4 = tags(&html, "input")
         .into_iter()
         .find(|t| t.attr("name") == Some("b4"))
@@ -807,10 +814,10 @@ fn form_with<'a>(html: &'a str, action: &str) -> &'a str {
     &html[start..at + html[at..].find("</form>").unwrap()]
 }
 
-/// Device › Time Rules ("Tidsregler", 2026-11-01): Now, Bedtime, everyone's rules with a switch
-/// each for this phone, the phone's own rules, the daily limit - and no Extra Time Today, Pause a
-/// Rule or Recent (the summary's Quick actions and Activity have them). Every switch saves itself
-/// (with a `<noscript>` Save); one switched off is dimmed; the Own limit switch folds out the days.
+/// Lock Times (design 163; "Tidsregler" 2026-11-01): Now, Bedtime, everyone's rules with a switch each for this
+/// phone, the phone's own rules - and no Extra Time Today, Pause a Rule or Recent (the summary's Quick actions and
+/// Activity have them), nor Screen Time's groups. Every switch saves itself (with a `<noscript>` Save); one switched off
+/// is dimmed. Screen Time's Own limit switch folds out the days.
 #[tokio::test]
 async fn device_time_rules_has_the_rules_alone() {
     let app = TestApp::new().await;
@@ -832,14 +839,24 @@ async fn device_time_rules_has_the_rules_alone() {
     let html = app.get_page(&page, &cookie).await.text();
     assert_eq!(nav_current(&html), "devices");
     assert!(html.contains(&format!("<a class=\"nav-back\" href=\"/devices/{id}\">")));
-    assert!(html.contains("<h1 class=\"page-title\">Time Rules</h1>"));
-    assert!(html.contains("<title>Time Rules · Anna"), "the tab's title");
-    let order: Vec<usize> = ["now", "bedtime", "everyone", "own-rules", "screen-time"]
+    assert!(html.contains("<h1 class=\"page-title\">Lock Times</h1>"));
+    assert!(html.contains("<title>Lock Times · Anna"), "the tab's title");
+    let order: Vec<usize> = ["now", "bedtime", "everyone", "own-rules"]
         .iter()
         .map(|g| html.find(&format!("<section id=\"{g}\"")).expect(g))
         .collect();
     assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
-    for gone in ["extra", "pause", "lifts", "rules"] {
+    for gone in [
+        "extra",
+        "pause",
+        "lifts",
+        "rules",
+        "today",
+        "screen-week",
+        "screen-time",
+        "groups",
+        "for-child",
+    ] {
         assert!(!html.contains(&format!("<section id=\"{gone}\"")), "{gone}");
     }
     assert!(!html.contains("/lifts"), "no lift form");
@@ -883,16 +900,22 @@ async fn device_time_rules_has_the_rules_alone() {
         panel.contains("Emergency calls always work."),
         "KEEP, in the ⓘ"
     );
-    // No footer under Bedtime and the limit (design 113).
+    // No footer under Bedtime (design 113).
     assert!(!section(&html, "bedtime").contains("group-footer"));
-    // The daily limit: the Own limit switch off, everyone's limit as the row's value.
-    let limit = section(&html, "screen-time");
+    // Screen Time's daily limit: the Own limit switch off, everyone's limit as the row's value; its (i) says what
+    // still works (design 163 D8).
+    let screen = device_page(id, Section::ScreenTime);
+    let screen_html = app.get_page(&screen, &cookie).await.text();
+    let limit = section(&screen_html, "screen-time");
     assert!(autosaves(limit, "own_limit"));
     assert_eq!(input_checked(limit, "own_limit", ""), Some(false));
     assert!(limit.contains("<noscript>"));
     assert!(limit.contains("data-row=\"everyone-limit\""));
     assert!(!limit.contains("name=\"b0\""), "no day rows while off");
-    assert!(!limit.contains("group-footer"), "the row says it: {limit}");
+    assert!(
+        limit.contains("emergency calls always do."),
+        "the (i): {limit}"
+    );
 
     // Skole switched off for Anna: dimmed and unticked; Middag stays on.
     let res = app
@@ -924,7 +947,7 @@ async fn device_time_rules_has_the_rules_alone() {
         .execute(&app.db)
         .await
         .unwrap();
-    let html = app.get_page(&page, &cookie).await.text();
+    let html = app.get_page(&screen, &cookie).await.text();
     let limit = section(&html, "screen-time");
     assert_eq!(input_checked(limit, "own_limit", ""), Some(true));
     assert!((0..7).all(|i| limit.contains(&format!("name=\"b{i}\""))));
@@ -983,7 +1006,14 @@ async fn device_time_shows_the_phones_state_in_local_time() {
         "{now_group}"
     );
     assert!(!now_group.contains("until"));
-    assert!(now_group.contains(">42 of 90 min today<"));
+    assert!(now_group.contains(">Locked by a rule<"), "{now_group}");
+    assert!(!now_group.contains("data-next"), "no Next under a rule");
+    // Screen Time's Today (design 163 D3): what is left of the limit, alone.
+    let screen = device_page(id, Section::ScreenTime);
+    let today_group = section(&app.get_page(&screen, &cookie).await.text(), "today").to_string();
+    assert!(today_group.contains(">Left<"), "{today_group}");
+    assert!(today_group.contains(">48\u{a0}min<"), "{today_group}");
+    assert!(!today_group.contains(">Used<"), "{today_group}");
 
     // Once a phone in the Phone Setup zone says so, the end shows. A fresh report: no word of when it came
     // (design 113: the footer only past window_relock::REPORT_AGE_NOTE_MS).
@@ -1043,7 +1073,13 @@ async fn device_time_shows_the_phones_state_in_local_time() {
     assert!(now_group.contains(&format!(">{}<", zone.relative(reported, now))));
     assert!(now_group.contains("Skole · at last report"), "{now_group}");
     assert!(!now_group.contains("until"));
-    assert!(!now_group.contains("data-row=\"screen-time\""));
+    assert!(
+        !app.get_page(&screen, &cookie)
+            .await
+            .text()
+            .contains("<section id=\"today\""),
+        "no Today from an old report"
+    );
 }
 
 /// Device › Time fails loudly: an unknown phone is a 404, an unreadable part a 500 - never an
@@ -1100,7 +1136,7 @@ async fn the_device_page_has_a_time_row() {
         .text();
     let row = row_of(&html);
     assert!(html.contains(&format!("href=\"/devices/{id}/time\" data-row=\"time\"")));
-    assert!(row.contains(">Time Rules<"), "{row}");
+    assert!(row.contains(">Lock Times<"), "{row}");
     assert!(row.contains(">2 rules<"), "{row}");
     assert!(!html.contains("id=\"time\""));
     assert!(!html.contains("/schedules/device/"));
@@ -1128,6 +1164,154 @@ async fn the_device_page_has_a_time_row() {
     assert!(option("Fotball").contains(" data-pause"));
     assert!(option("Skole").contains(" data-on"));
     assert!(!option("Skole").contains(" data-pause"));
+}
+
+/// The row `key` of the phone page's Settings, up to its end.
+fn settings_row(html: &str, key: &str) -> String {
+    let row = &html[html
+        .find(&format!("data-row=\"{key}\""))
+        .unwrap_or_else(|| panic!("no row {key}"))..];
+    row[..row.find("</a>").unwrap()].to_string()
+}
+
+/// A rule's every-day window starting a good hour from now in Phone Setup's `zone`, ending 30 minutes later.
+fn soon(zone: &crate::display_time::Zone) -> String {
+    use chrono::Timelike;
+    let local = zone.local(chrono::Utc::now());
+    let minute = i64::from(local.hour() * 60 + local.minute());
+    let start = ((minute + 120) % 1440).min(1380);
+    serde_json::Value::Array(vec![json!({"start": start, "end": start + 30}); 7]).to_string()
+}
+
+/// Design 163 D4, D10: Lock Times' Now says only what a rule does - "No", with the Quick Actions' "Next:" line, while
+/// nothing locks and while only the used-up daily limit does (that is Screen Time's "Used up", never a rule).
+#[tokio::test]
+async fn lock_times_now_says_no_and_what_is_next() {
+    let app = TestApp::new().await;
+    let cookie = app.admin_cookie().await;
+    sqlx::query("UPDATE provisioning_settings SET time_zone = 'Europe/Oslo' WHERE id = 1")
+        .execute(&app.db)
+        .await
+        .unwrap();
+    let zone = crate::display_time::Zone::from_setting("Europe/Oslo");
+    let (id, token) = app.enrolled_device("Telefon 1").await;
+    let skole = add_rule(&app, None, "Skole", &soon(&zone)).await;
+    let today = zone.today(chrono::Utc::now()).to_string();
+    let time = device_page(id, Section::Time);
+    for (reason, used, budget) in [("NONE", 0, None), ("SCREEN_TIME", 90, Some(90))] {
+        report(
+            &app,
+            &token,
+            json!({"day": today, "used_minutes": used, "budget_minutes": budget, "extra_minutes": 0,
+                "active_rule_id": null, "active_rule_name": null, "calls_blocked": false,
+                "lock_reason": reason, "lifts_active": [], "zone": "Europe/Oslo"}),
+        )
+        .await;
+        let html = app.get_page(&time, &cookie).await.text();
+        let now_group = section(&html, "now");
+        assert!(now_group.contains(">Locked by a rule<"), "{now_group}");
+        assert!(
+            now_group.contains("<span class=\"row-value\">No</span>"),
+            "{reason}: {now_group}"
+        );
+        assert!(
+            now_group.contains("data-next>Next: Skole "),
+            "{reason}: {now_group}"
+        );
+    }
+    // Turned on now from Quick Actions, before the phone reports it: the tile's words, no Next (code QA L3).
+    let res = app
+        .request_form(
+            Method::POST,
+            &format!("/devices/{id}/rules-now"),
+            Some(&cookie),
+            &[
+                ("mode", "on"),
+                ("rule", &skole.to_string()),
+                ("on_len", "day"),
+                ("til", ""),
+            ],
+        )
+        .await;
+    assert!(res.status.is_redirection());
+    let html = app.get_page(&time, &cookie).await.text();
+    let now_group = section(&html, "now");
+    assert!(now_group.contains(">Skole on until "), "{now_group}");
+    assert!(now_group.contains(" · waiting<"), "{now_group}");
+    assert!(!now_group.contains("data-next"), "{now_group}");
+    // The used-up limit is Screen Time's.
+    let screen = app
+        .get_page(&device_page(id, Section::ScreenTime), &cookie)
+        .await
+        .text();
+    assert!(section(&screen, "today").contains(">Used up<"), "{screen}");
+}
+
+/// Design 163 D5: the phone page's two Settings rows - Lock Times says tonight's bedtime, Screen Time D3's one number
+/// (what is left with a limit, what is used without one), "Needs attention" on the side whose page shows the
+/// warning; no week card on the phone page.
+#[tokio::test]
+async fn the_phone_page_rows_say_bedtime_and_screen_time() {
+    let app = TestApp::new().await;
+    let cookie = app.admin_cookie().await;
+    sqlx::query("UPDATE provisioning_settings SET time_zone = 'Europe/Oslo' WHERE id = 1")
+        .execute(&app.db)
+        .await
+        .unwrap();
+    let zone = crate::display_time::Zone::from_setting("Europe/Oslo");
+    let today = zone.today(chrono::Utc::now()).to_string();
+    let (id, token) = app.enrolled_device("Telefon 1").await;
+    let summary = device_page(id, Section::Summary);
+    let html = app.get_page(&summary, &cookie).await.text();
+    assert!(!html.contains("id=\"screen-week\""), "the card moved");
+    assert!(!html.contains("screen-week.js"));
+    assert!(settings_row(&html, "time").contains(">None<"));
+    let screen_row = settings_row(&html, "screen-time");
+    assert!(html.contains(&format!(
+        "href=\"/devices/{id}/screen-time\" data-row=\"screen-time\""
+    )));
+    assert!(screen_row.contains(">Screen Time<"), "{screen_row}");
+    assert!(
+        !screen_row.contains("row-value"),
+        "no count today: {screen_row}"
+    );
+
+    // Every night 21:00: tonight's bedtime, whatever the day.
+    sqlx::query(
+        "INSERT INTO time_rules (device_id, name, kind, calls_allowed, days_json, bedtime) \
+         VALUES (?, 'Bedtime', 'bedtime', 1, ?, 1)",
+    )
+    .bind(id)
+    .bind(serde_json::Value::Array(vec![json!({"start": 1260, "end": 420}); 7]).to_string())
+    .execute(&app.db)
+    .await
+    .unwrap();
+    let state = |used: i64, budget: Option<i64>, storage_full: bool| {
+        json!({"day": today, "used_minutes": used, "budget_minutes": budget, "extra_minutes": 0,
+            "active_rule_id": null, "active_rule_name": null, "calls_blocked": false, "lock_reason": "NONE",
+            "lifts_active": [], "zone": "Europe/Oslo", "storage_full": storage_full})
+    };
+    for (used, budget, value) in [
+        (35, Some(90), ">55\u{a0}min left today<"),
+        (90, Some(90), ">Used up today<"),
+        (40, None, ">40\u{a0}min today<"),
+    ] {
+        report(&app, &token, state(used, budget, false)).await;
+        let html = app.get_page(&summary, &cookie).await.text();
+        assert!(settings_row(&html, "time").contains(">Bedtime 21:00<"));
+        let row = settings_row(&html, "screen-time");
+        assert!(row.contains(value), "{value}: {row}");
+        assert!(!row.contains("row-value-action"), "{row}");
+    }
+    // Storage full is Screen Time's warning: its row says so in orange, Lock Times' doesn't.
+    report(&app, &token, state(40, None, true)).await;
+    let html = app.get_page(&summary, &cookie).await.text();
+    let row = settings_row(&html, "screen-time");
+    assert!(
+        row.contains("row-value row-value-action\">Needs attention<"),
+        "{row}"
+    );
+    assert!(settings_row(&html, "time").contains(">Bedtime 21:00<"));
 }
 
 /// The editor's Save stays in reach (on the band, which stays in place - design 84) and a save's
