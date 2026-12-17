@@ -183,11 +183,11 @@ fun noteSendPlan(ticks: NoteTicks, sent: List<NoteTick>, answer: NoteSendAnswer)
 }
 
 /** D21: the ticks of the last [NOTE_TICKS_KEEP_DAYS] days ([today] and before), less a sent tick of a note the policy no
- * longer holds. */
-fun notesPrune(ticks: NoteTicks, notes: List<ParentNote>, today: LocalDate): NoteTicks {
+ * longer holds - [notes] `null` (no usable policy) keeps by day only (code QA L3). */
+fun notesPrune(ticks: NoteTicks, notes: List<ParentNote>?, today: LocalDate): NoteTicks {
     val from = today.minusDays(NOTE_TICKS_KEEP_DAYS - 1).toString()
-    val ids = notes.map { it.id }.toSet()
-    return NoteTicks(ticks.ticks.filter { it.day >= from && (!it.sent || it.note in ids) })
+    val ids = notes?.map { it.id }?.toSet()
+    return NoteTicks(ticks.ticks.filter { it.day >= from && (ids == null || !it.sent || it.note in ids) })
 }
 
 /** D19: Kalender's Home tile - a usable policy with Dagen on Home, and either a readable provider with a calendar shown

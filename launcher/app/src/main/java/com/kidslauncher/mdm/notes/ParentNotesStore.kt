@@ -72,12 +72,18 @@ object ParentNotesStore {
     }
 
     /** The notes of the cached policy (D8); none without a usable one. */
-    fun notes(): List<ParentNote> = try {
-        val element = (cachedPolicy() as? CachedPolicy.Ok)?.policy?.parentNotes
-        parsed?.takeIf { it.first === element }?.second ?: parentNotesPolicy(element).also { parsed = element to it }
+    fun notes(): List<ParentNote> = policyNotes().orEmpty()
+
+    /** The notes of a usable cached policy; `null` when the cache isn't one ([CachedPolicy.Ok]) or doesn't read - then
+     * no tick is pruned as a gone note's (code QA L3). */
+    private fun policyNotes(): List<ParentNote>? = try {
+        (cachedPolicy() as? CachedPolicy.Ok)?.policy?.let { policy ->
+            val element = policy.parentNotes
+            parsed?.takeIf { it.first === element }?.second ?: parentNotesPolicy(element).also { parsed = element to it }
+        }
     } catch (e: Exception) {
         Log.w(LOG_TAG, "The notes didn't read: ${e.javaClass.simpleName}")
-        emptyList()
+        null
     }
 
     /** D19: the phone has any note (Kalender's Home tile stays while it does). */
@@ -110,25 +116,23 @@ object ParentNotesStore {
         changed()
     }
 
-    /** After every sync's status report (D10): the unsent ticks posted, the sent ones of gone notes pruned. Blocking,
-     * on the sync's thread; never throws. */
+    /** After every sync's status report (D10): the unsent ticks posted, the sent ones of gone notes pruned - queued on
+     * the store's own thread, so the sync (and its mutex) never waits on the post (code QA L1). Never throws. */
     fun sendPending(context: Context) {
         appContext = context.applicationContext
-        try {
-            io.submit { sendNow() }.get()
-        } catch (e: Exception) {
-            Log.w(LOG_TAG, "The ticks' send failed: ${e.javaClass.simpleName}")
-        }
+        io.execute { sendNow() }
     }
 
-    /** A new enrolment (`Enrollment.kt`): the old one's ticks go. */
+    /** A new enrolment (`Enrollment.kt`): the old one's ticks go - on the store's thread, after a load or a write
+     * already queued there (code QA L5). */
     fun clear(context: Context) {
-        synchronized(lock) {
-            ticks = ticks?.let { NoteTicks() }
-            file(context).delete()
-        }
+        val app = context.applicationContext
         main.removeCallbacks(sendSoon)
-        changed()
+        io.execute {
+            synchronized(lock) { ticks = NoteTicks() }
+            file(app).delete()
+            changed()
+        }
     }
 
     fun addListener(listener: () -> Unit) = main.post { listeners += listener }
@@ -149,13 +153,20 @@ object ParentNotesStore {
     private fun sendNow() {
         val context = appContext ?: return
         val today = Instant.ofEpochMilli(now()).atZone(ZoneId.systemDefault()).toLocalDate()
+        var pruned = false
         val held = synchronized(lock) {
             val current = ticks ?: return
-            notesPrune(current, notes(), today).also { if (it != current) ticks = it }
+            notesPrune(current, policyNotes(), today).also {
+                if (it != current) {
+                    ticks = it
+                    pruned = true
+                }
+            }
         }
         val batch = notesToSend(held)
         if (batch.isEmpty()) {
-            writeFile(context)
+            // Code QA L4: the file is written only when the prune changed it.
+            if (pruned) writeFile(context)
             return
         }
         val answer = post(context, batch)
@@ -166,7 +177,8 @@ object ParentNotesStore {
         if (answer == NoteSendAnswer.Refused) Log.w(LOG_TAG, "The server refused ${batch.size} ticks whole; dropped")
         else Log.i(LOG_TAG, "Ticks posted: ${batch.size} -> ${answer.javaClass.simpleName}")
         writeFile(context)
-        if (answer is NoteSendAnswer.Answered) changed()
+        // A refused batch is dropped too (code QA L2): the boxes redraw unticked at once.
+        if (answer != NoteSendAnswer.NoAnswer) changed()
     }
 
     private fun post(context: Context, batch: List<NoteTick>): NoteSendAnswer = try {

@@ -769,7 +769,8 @@ class LockGlanceTest {
         assertEquals(GlanceTarget.Conversation(elementRow.conversation, "key-1", 300), glanceRowTarget(elementRow))
     }
 
-    /** Design 162 D14-D16: the notes' row second (after the reminder, first without one), counted like any row; shown
+    /** Design 162 D14-D16: the notes' row second (after the reminder, first without one; counted like any row by
+     * `shownRows`, pinned in the source check below); shown
      * under any rule and the used-up budget (Q1), its target still Kalender's day; held as the reminder row is; its bind
      * names only the click label ([openAction]), never "Fjern". */
     @Test
@@ -786,8 +787,6 @@ class LockGlanceTest {
         // Its tap: Kalender only where the rule allows it - else the plain unlock.
         assertFalse(glanceUsableUnderLock(lock(school, calls = false), glanceRowTarget(note), callsManaged = true))
         assertTrue(glanceUsableUnderLock(lock(school, calls = false, calendar = true), glanceRowTarget(note), callsManaged = true))
-        // Counted toward the rows like any row: two rows make the music tile compact.
-        assertEquals(GlanceTileSize.COMPACT, glanceLayout(tile = true, rowCount = 2, timer = false).tile)
         assertTrue(glanceRowHeld(note) && glanceRowHeld(reminderRow))
         assertFalse(listOf(elementRow, otherAppRow, missedRow, smsRow).any(::glanceRowHeld))
         val panel = src("java/com/kidslauncher/mdm/lock/GlancePanel.kt").readText()

@@ -158,8 +158,8 @@ pub async fn add(
     }
 }
 
-/// `POST /devices/{id}/notes/{note}/remove` (§7.3, D12): deletes this phone's note and its ticks (cascade); another
-/// phone's or no note is a 404. The phone nudged.
+/// `POST /devices/{id}/notes/{note}/remove` (§7.3, D12): deletes this phone's note and its ticks (cascade), the phone
+/// nudged; another phone's note is a 404, a note already gone lands on the sheet as a remove does.
 pub async fn remove(
     State(state): State<AppState>,
     Path((id, note)): Path<(i64, i64)>,
@@ -171,8 +171,20 @@ pub async fn remove(
         .execute(&state.db)
         .await
     {
+        // Nothing deleted: another phone's note is a 404 (§7.3); a note already gone (a second tap on ×, another
+        // parent, the retention pass) is what the parent wanted - back on the open sheet, no nudge (code QA M1).
         Ok(done) if done.rows_affected() == 0 => {
-            crate::i18n::error(lang, StatusCode::NOT_FOUND, "error.no_such_note")
+            match sqlx::query_scalar::<_, i64>("SELECT 1 FROM parent_notes WHERE id = ?")
+                .bind(note)
+                .fetch_optional(&state.db)
+                .await
+            {
+                Ok(Some(_)) => {
+                    crate::i18n::error(lang, StatusCode::NOT_FOUND, "error.no_such_note")
+                }
+                Ok(None) => back(id, None),
+                Err(err) => server_error(lang, err, "can't read a parent note"),
+            }
         }
         Ok(_) => {
             let _ = state.command_notify.send(id);

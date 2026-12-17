@@ -250,6 +250,21 @@ async fn refusals_store_nothing_and_say_why_in_the_open_sheet() {
         .await,
         1
     );
+    // A note already gone (a second tap on ×): back on the open sheet, no nudge (code QA M1).
+    let mine = note(&app, one, "Min", None, 1).await;
+    let remove = format!("/devices/{one}/notes/{mine}/remove");
+    app.request_form(Method::POST, &remove, Some(&cookie), &[])
+        .await;
+    let mut nudges = app.state.command_notify.subscribe();
+    let res = app
+        .request_form(Method::POST, &remove, Some(&cookie), &[])
+        .await;
+    assert_eq!(
+        res.location(),
+        Some(format!("/devices/{one}?open=notes#notes-sheet").as_str())
+    );
+    app.assert_lands(&res, &cookie).await;
+    assert!(nudges.try_recv().is_err());
 }
 
 /// §7.1, §7.2, D6, D11, D19: the tile's three lines (untinted before 06:00), the sheet's lists - "Ticked off" at
@@ -422,6 +437,20 @@ async fn the_ticks_route_keeps_the_newest_change() {
     assert!(!ticked);
     assert_eq!(at_ms, 1001);
     assert_ne!(received, "2026-01-01 00:00:00");
+
+    // Another phone's tick on this phone's note: `gone`, the stored row unchanged (code QA L6).
+    let (_, other) = app.enrolled_device("Telefon 2").await;
+    let before = state().await;
+    let res = app
+        .request(
+            Method::POST,
+            "/api/devices/parent-notes/ticks",
+            Some(&other),
+            Some(json!({"ticks": [tick(gym, &day, true, 9_000)]})),
+        )
+        .await;
+    assert_eq!(res.json()["ticks"][0]["reason"], "gone");
+    assert_eq!(state().await, before);
 
     // The refusals, in the posted order.
     sqlx::query("DELETE FROM parent_notes WHERE id = ?")

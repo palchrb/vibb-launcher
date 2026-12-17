@@ -124,6 +124,8 @@ class ParentNotesTest {
             ),
         )
         assertEquals(listOf(1L to thu.minusDays(2).toString(), 8L to thu.toString()), notesPrune(old, listOf(note(1)), thu).ticks.map { it.note to it.day })
+        // No usable policy: kept by day only - no tick is taken for a gone note's (code QA L3).
+        assertEquals(3, notesPrune(old, null, thu).ticks.size)
     }
 
     @Test
