@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Design 162 D15: the glance's note row - a 2 dp ring around the note glyph, 36 dp, white; the row tints it
+     kid_accent (the glance's own token: it is no page). -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="36dp"
+    android:height="36dp">
+    <item>
+        <shape android:shape="oval">
+            <stroke
+                android:width="2dp"
+                android:color="#FFFFFFFF" />
+        </shape>
+    </item>
+    <item
+        android:drawable="@drawable/ic_parent_note"
+        android:gravity="center"
+        android:width="20dp"
+        android:height="20dp" />
+</layer-list>

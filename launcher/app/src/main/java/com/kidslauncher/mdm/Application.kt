@@ -628,6 +628,9 @@ class Application : android.app.Application() {
                 // The quiet row plus a ping: every calendar change (the first at init) checks and arms its alarm.
                 com.kidslauncher.mdm.calendar.ReminderPinger.init(this)
                 com.kidslauncher.mdm.calendar.CalendarStore.init(this)
+                // Design 162 D21: the kid's ticks on the parents' notes, read once CE storage is readable (off the main
+                // thread); the notes themselves are the cached policy's.
+                com.kidslauncher.mdm.notes.ParentNotesStore.load(this)
                 com.kidslauncher.mdm.calls.MissedCallNotifier.refreshAtStart(this)
 
                 // The anchor service: every background sync and the SSE stream (the only nudge since

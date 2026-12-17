@@ -51,6 +51,10 @@ Moved verbatim from server/CLAUDE.md on 2026-10-19; the core file's 'Where the r
   `screen_time::KEEP_WEEKS` (12) weeks before the current one, in Phone Setup's zone (`screen_time::prune`), so the
   summary's card reaches 12 whole weeks back; a deleted phone's go with it. Today so far
   (`device_status.screen_today_json`) is on the phone's newest status row only: storing a row clears the older rows'.
+- **The parents' notes** (design 162, 0195, `parent_notes`, `parent_note_ticks`): one-off notes and the ticks with a
+  day before UTC's date - 3 days (`parent_notes::prune`: plain UTC dates cover any zone's "today - 1" the policy and the
+  tick route still use); a weekly note until the parent removes it; a removed note's ticks and a deleted phone's
+  notes cascade.
 - **The security log** (`security_events`): 180 days (`SECURITY_EVENT_DAYS`: sign-ins, refusals, enrollments, the
   parents' changes). Since 0.57.0 (security review P7) a phone's own lines go with what they describe: every one is
   a `security::PhoneLine` (`record_phone_event` takes no other kind; declared with its wire name and window in one
@@ -106,3 +110,6 @@ Moved verbatim from server/CLAUDE.md on 2026-10-19; the core file's 'Where the r
 Collect only what's needed to manage the phone, delete on a schedule, never store notification or message content. Connections run with `secure_delete` on so deleted rows are overwritten. Vibb One is the UnifiedPush distributor (design 108) with no third-party relay: pushes ride the one event stream to the family's own server, bodies are held seconds to 24 h and never logged, Matrix bodies minimised - see `docs/notes/server/unified-push.md`. Design 161 adds which apps the kid used and how long, per day, with the
 phone's app labels, for 12 weeks (`screen_time_days`), and today so far on the newest status row - packages, labels and
 seconds only, never a URL, a title, a message or anything an app showed; in every backup like the rest of the database.
+Design 162 adds the parents' notes as they wrote them and, per note and day, whether and when the kid ticked it, kept
+about two days past the day (weekly notes until removed); the texts are never logged (ids and counts only) and never in
+the Security Log.

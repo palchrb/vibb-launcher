@@ -484,6 +484,13 @@ async fn every_form_on_the_summary_returns_to_its_group() {
             format!("{summary}?done=pause"),
             "quick",
         ),
+        // Design 162 §7.4: the Husk! sheet's add, refused (only a character the cleaning drops) - its line in the sheet.
+        (
+            format!("/devices/{id}/notes#notes-sheet"),
+            vec![("text", "\u{200B}"), ("when", "today")],
+            format!("{summary}?done=notes_empty&phone={id}&open=notes"),
+            "notes-sheet",
+        ),
         (
             format!("/devices/{id}/lifts/1/end#quick"),
             vec![],
@@ -546,10 +553,15 @@ async fn every_form_on_the_summary_returns_to_its_group() {
             .await;
         assert_redirect(&res, path, Some(fragment));
         app.assert_lands(&res, &cookie).await;
-        // The flash is in that group, where the page lands.
+        // The flash is in that group, where the page lands (design 162: the Husk! sheet is inside Quick Actions).
         let page = app.get_page(path, &cookie).await.text();
+        let section = if *fragment == "notes-sheet" {
+            "quick"
+        } else {
+            fragment
+        };
         assert!(
-            group(&page, fragment).contains(&format!("data-flash=\"{fragment}\"")),
+            group(&page, section).contains(&format!("data-flash=\"{fragment}\"")),
             "{action}: {page}"
         );
     }

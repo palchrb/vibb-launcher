@@ -131,6 +131,9 @@ data class PolicyResponse(
      * field by field by [com.kidslauncher.mdm.day.calendarPolicy], so nothing in it can fail the policy. Missing =
      * unknown, Dagen off - as without a usable cache, since it is not in [com.kidslauncher.mdm.server.LastEnforcedPlan]. */
     val calendar: kotlinx.serialization.json.JsonElement? = null,
+    /** Design 162 §5: the parents' notes, `{"notes": [{id, text, date, days}]}`. Raw JSON read note by note by
+     * [com.kidslauncher.mdm.notes.parentNotesPolicy], so nothing in it can fail the policy; missing = no notes. */
+    val parentNotes: kotlinx.serialization.json.JsonElement? = null,
     /** Design 76 D2: `{"enforce": true}` (the server's `on`), `{"enforce": false}` (the parent's off) or `{}` (the
      * server's `watching`: keep the flag, R-1); absent for a launcher without
      * `server_pin_v1`. Raw JSON read by [com.kidslauncher.mdm.server.enforceOf], so nothing in it can fail the

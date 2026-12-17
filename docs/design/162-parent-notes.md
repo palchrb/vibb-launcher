@@ -1,7 +1,8 @@
 # Design 162: "Husk!" - the parents' notes on the kid's phone
 
-Status: design note, **revision 2**, 2026-12-16, branch `design-162-husk` (from `main` 18cdb6203). Not built. Two
-questions for the owner (§14); the build can start on the defaults given there.
+Status: design note, **revision 2**, 2026-12-16, branch `design-162-husk` (from `main` 18cdb6203). In build on
+`parent-notes`. The owner answered §14 on 2026-12-17 (Q1 "ja": the note row shows under any rule, its tap only
+unlocks there; Q2 "nei": no "Annen dag" chip); D16, D20 and the rows that cited them are rewritten to match.
 Revision 1: 8531ff021 (as `162-husk-notes.md`). Revision 2 takes the design QA of rev 1 (0 H, 7 M, 10 L, all taken,
 each checked against the code; §16), renames the note and every identifier to English (L10), and records the
 coordinator's three calls on QA's owner list as decided (the row order, the grid, the music tile: D14, D24).
@@ -180,10 +181,15 @@ by a debug clock, midnight and a zone change on the emulator's real clock; no ov
   row), ellipsised at the end. The icon slot: the mockup's peach ring (`kid_accent`, the glance's own token; the glance
   is no page) with the note glyph. With every note ticked the row goes; with none due or outside D6's window there is
   none.
-- **D16 - Under a time rule: Kalender's own rule.** The row's target is `Day`, so `glanceRowShownUnderLock` shows it
-  only where every rule in force allows Kalender, and never under the used-up budget alone - the house rule of
-  2026-11-20 ("only what the lock allows"), as the brief and the reminder row have it. Cost: a morning note under a
-  bedtime rule that runs past 06:00 shows only when the rule ends (Q1). Back as it was when the rule ends or is paused.
+- **D16 - Under a time rule: shown, its tap only unlocks** (the owner, Q1, 2026-12-17: "ja"). The note row (its text
+  only) shows on the glance under any time rule and under the used-up budget too, inside D6's window:
+  `glanceRowShownUnderLock` lets a `GlanceNoteRow` through whatever the lock, the one exception to the house rule of
+  2026-11-20 ("only what the lock allows") - it is the parent's note, and its text opens nothing. Its tap keeps the
+  row's target `Day(today)` and the tap's own test (`glanceTargetTaken` with `glanceUsableUnderLock`): where every rule
+  in force allows Kalender it opens Kalender on today, as the reminder row; where one doesn't (or the budget is used
+  up) the tap is the plain unlock, no target, Kalender stays closed by the rule - no path opens what the rule closes.
+  The row's TalkBack click label follows the same test ("Lås opp og åpne Kalender", else "Lås opp"). Ticking stays in
+  Kalender only (D18), so under such a rule the note can be read but not ticked until the rule ends or is paused.
 - **D17 - Kalender's card: today's page, the kid ticks.** On today's page only, inside D6's window, a card first in
   the list, **independent of the day's read** (§4.4: before the read, on an empty day and with an unreadable provider
   alike): the heading "Husk!" with the peach ring, one row per note (D4's 8 at most, id order) with a checkbox and the
@@ -203,9 +209,8 @@ by a debug clock, midnight and a zone change on the emulator's real clock; no ov
   else, as today's unread page), so the kid can tick. The PWA's sheet shows one orange line while the phone's Kalender
   is off (`device_policy.calendar_on_home` = 0): the switch stops the sheet's notes reaching the kid (root `CLAUDE.md`,
   "Words in the UI"); nowhere else.
-- **D20 - The date chip "Annen dag".** The approved sheet's "Senere" list holds a dated note, so the form needs a way to
-  write one beyond tomorrow: a fourth chip "Annen dag" that shows a native date field (`<input type="date">`, from the
-  day after tomorrow to today + 60). Q2.
+- **D20 - (dropped: no "Annen dag" chip).** The owner, Q2, 2026-12-17: "nei". The form has I dag / I morgen / Hver
+  uke only; a one-off is today's or tomorrow's, and "Senere" holds tomorrow's and the weekly notes.
 - **D21 - The phone's store.** Notes: the cached policy, nothing else (no copy to keep in step). Ticks:
   `parent_note_ticks.json` in credential-protected storage (`AtomicFile`), entries `{note, day, ticked, at_ms, sent}`,
   kept 3 days, an entry for a note the policy no longer holds dropped once it is sent or answered `gone`. **Loaded in
@@ -248,7 +253,7 @@ by a debug clock, midnight and a zone change on the emulator's real clock; no ov
 | A weekly note on its day | as a one-off | as a one-off | in "I dag" with its repeat line; in "Senere" with its × |
 | A Kalender reminder too | the reminder first, the notes second | - | - |
 | A rule allowing Kalender | shown | Kalender usable | as above |
-| A rule not allowing Kalender, or the budget used up | not shown | Kalender redirects to the time-rule screen | as above (Q1) |
+| A rule not allowing Kalender, or the budget used up | shown; its tap only unlocks (D16) | Kalender redirects to the time-rule screen | as above |
 | Kalender off on the phone | none | none (Dagen closed, no tile) | the sheet's orange line |
 | No calendar on the phone, a note | as above | as above; the Kalender tile on Home | - |
 | Before the first unlock after a boot | none | - | as above |
@@ -286,16 +291,17 @@ by a debug clock, midnight and a zone change on the emulator's real clock; no ov
 ### 4.3 The glance row
 
 - `badges/GlanceRows.kt`: `GlanceNoteRow(epochDay, text)` (`timeMs` = the day's 06:00; its place is fixed, not by
-  time). `lock/LockGlance.kt`: `glanceRowTarget` -> `GlanceTarget.Day(epochDay)`, so `glanceRowShownUnderLock` and the
-  tap's checks follow Kalender's (D16); the pure `glanceRowHeld(row)` = `row is GlanceCalendarRow || row is
-  GlanceNoteRow`.
+  time). `lock/LockGlance.kt`: `glanceRowTarget` -> `GlanceTarget.Day(epochDay)`, so the tap's checks follow
+  Kalender's; `glanceRowShownUnderLock` is true for a note row under any lock (D16); the pure `glanceRowHeld(row)` =
+  `row is GlanceCalendarRow || row is GlanceNoteRow`.
 - `lock/GlancePanel.kt`, every place that names the reminder row today:
   - `shownRows()` (:1354): `listOfNotNull(reminder, noteRow) + glanceWithSms(kept, sms)`, `noteRow` from
     `ParentNotesStore.today()` and `noteRowText`;
   - `dragOf` (:743) and `removeByAction` (:1005): `glanceRowHeld(row)` in place of `is GlanceCalendarRow`;
   - `commitDismiss`'s `when` (:917): `is GlanceNoteRow -> false` (the exhaustive `when` needs it; never reached);
   - the bind's `when` (:1385): `is GlanceNoteRow -> bindNote(view, row)`, which sets the TalkBack text and
-    `openAction(view.root, glance_reminder_action)` - never `describe`/`rowActions` (:983-998), so no "Fjern" action;
+    `openAction(view.root, glance_reminder_action)` (`lock_media_unlock` where the rule leaves Kalender closed, D16) -
+    never `describe`/`rowActions` (:983-998), so no "Fjern" action;
   - the prompt's label (:1141): `day_title` for a taken note row as for the reminder row;
   - the re-read on tap (:1145): unchanged - `calendar.refresh()` stays the reminder row's; a note row needs none (the
     store is memory, its next change re-renders);
@@ -305,7 +311,8 @@ by a debug clock, midnight and a zone change on the emulator's real clock; no ov
   the icon slot (`bg_glance_note_ring`: a 2 dp `kid_accent` ring around the glyph `ic_parent_note`, the mockup's
   note-with-tick, Material Symbols, Apache-2.0); no time. Frosted with every row (`GlanceGlassCards`).
 - TalkBack: one node, "Husk: Gymtøy, Ta med nøkkel" (`glance_note_spoken`, the texts joined ", "), click label
-  `glance_reminder_action` ("Lås opp og åpne Kalender"); `setAccessibilityDataSensitive(YES)` as every row.
+  `glance_reminder_action` ("Lås opp og åpne Kalender"; "Lås opp" under a rule that closes Kalender, D16);
+  `setAccessibilityDataSensitive(YES)` as every row.
 
 ### 4.4 Kalender's card
 
@@ -348,7 +355,7 @@ by a debug clock, midnight and a zone change on the emulator's real clock; no ov
 - **Contract `core/parent_notes.json`** (new; README row: `core/parent_notes.json` | 162 | by hand | server
   `parent_notes::tests`, `tests::parent_notes`; launcher `ParentNotesContractTest`): `policy` (the example above),
   `post`, `answer`, `limits` (`text_max` 40, `day_max` 5, `phone_max` 30, `phone_day_max` 8, `ticks_max` 20,
-  `body_max` 4096, `from_minute` 360, `date_ahead_days` 60, the worst-case policy), `notes_read` (D8's vectors: a note
+  `body_max` 4096, `from_minute` 360, the worst-case policy), `notes_read` (D8's vectors: a note
   each and whether it is kept), `due` (notes, date -> ids, weekly and DST days), `window` (local times -> shown or not),
   `refusals` (a tick each and its reason).
 - `min_server` (design 140): the launcher RC names the server release that has the route; the server ships first. A
@@ -416,16 +423,15 @@ Below the grid with the others, `hidden` unless `qa.open == Some("notes")`. Top 
 4. **"I dag"** (only with notes due today): one row each, id order - the text, under it "Huket av 07:42" (green,
    `--green-text`) or, not ticked, "Ikke huket av" for a one-off / its repeat line ("Hver tirsdag") for a weekly note;
    a one-off's × at the row's end (D12).
-5. **"Senere"** (only with any): tomorrow's and later one-offs by date ("I morgen", "Fredag 19. des.", the `time.*`
-   formats), then the weekly notes ("Hver tirsdag", "Hver tirsdag og torsdag", "Hver dag" for all seven), each with
+5. **"Senere"** (only with any): tomorrow's one-offs ("I morgen"), then the weekly notes ("Hver tirsdag", "Hver tirsdag og torsdag", "Hver dag" for all seven), each with
    its ×.
 6. **The form** (`POST /devices/{id}/notes#notes-sheet`, `class="cell qa-form"`): the text field (`name="text"`,
    `maxlength="40"`, `required`, `autocomplete="off"`, `enterkeyhint="done"`, placeholder "Ny lapp", a visually hidden
-   label "Lapp"); the chips - radios `when` = `today` (checked) / `tomorrow` / `date` / `weekly`, visually hidden first
-   children of the form, their faces `label.segment` with `for` (the app page's `.mode-*:checked ~ ... .seg-*`
-   pattern, `style.css:2982`, with its `:focus-visible ~` rules, `style.css:2989-2993`, so a keyboard focus shows on
-   the face), so `.when-date` (the date field) and `.when-weekly` (seven checkboxes `days` = 1..7, "M T O T F L S",
-   each with its weekday's full name as `aria-label`) show with sibling selectors only, no JS (Chrome 80 / iOS 14, the
+   label "Lapp"); the chips - radios `when` = `today` (checked) / `tomorrow` / `weekly` (D20: no other date),
+   visually hidden first children of the form, their faces `label.segment` with `for` (the app page's
+   `.mode-*:checked ~ ... .seg-*` pattern, `style.css:2982`, with its `:focus-visible ~` rules, `style.css:2989-2993`,
+   so a keyboard focus shows on the face), so `.when-weekly` (seven checkboxes `days` = 1..7, "M T O T F L S", each
+   with its weekday's full name as `aria-label`) shows with sibling selectors only, no JS (Chrome 80 / iOS 14, the
    Regler sheet's way); one checkbox chip `also` = `<id>` "Også Telefon 2" per other enrolled phone (`enrolled_at`
    set), none with one phone; "Legg til". Every chip a `.segment` face with a 44 px hit area.
 
@@ -434,8 +440,7 @@ Empty (no notes at all): the head and the form only - nothing to say otherwise (
 ### 7.3 The routes (`handlers::parent_notes`)
 
 - `POST /devices/{id}/notes`: `Bytes` + `form_urlencoded` (repeated `days`, `also`). Clean the text (D3); the date
-  from `when` and the phone's today (D5) - `date` within the day after tomorrow to today + 60 (D20); `weekly` needs 1-7
-  days. Targets: this phone plus each `also` that is an enrolled phone other than this one (an id that isn't is left
+  from `when` (`today` or `tomorrow`) and the phone's today (D5); `weekly` needs 1-7 days; any other `when` is a 400. Targets: this phone plus each `also` that is an enrolled phone other than this one (an id that isn't is left
   out: the list may have changed since the page was drawn). The caps per target (D4); one transaction; then a nudge per
   target. -> 303 `/devices/{id}?open=notes#notes-sheet`. 404 for an unknown phone, 500 on a DB error.
 - `POST /devices/{id}/notes/{note}/remove`: deletes the note if it is this phone's (else 404), nudges. -> 303
@@ -451,8 +456,8 @@ Empty (no notes at all): the head and the form only - nothing to say otherwise (
 The Regler sheet's way: `?done=<code>&open=notes#notes-sheet`, the reason as one orange line in the open sheet. The
 typed text is not kept (nothing of it goes into the address): `required` and `maxlength` catch the common cases in the
 browser, and the caps are rare. Codes: `notes_empty` "Skriv en lapp" (only characters the cleaning drops),
-`notes_days` "Velg minst én dag", `notes_date` "Velg en dag de neste 60 dagene", `notes_day_full` "{phone} har 5
-lapper den dagen", `notes_full` "{phone} har 30 lapper".
+`notes_days` "Velg minst én dag", `notes_day_full` "{phone} har 5 lapper den dagen", `notes_full` "{phone} har 30
+lapper".
 
 ### 7.5 `quick-sheets.js` (`?v=5`)
 
@@ -503,17 +508,17 @@ mockup's). `{phone}` is the phone's name.
 | Not ticked | Ikke huket av | Not ticked off | `device.parent_notes.not_ticked` |
 | Weekly | Hver tirsdag / Hver tirsdag og torsdag / Hver dag | Every Tuesday / Every Tuesday and Thursday / Every day | `device.parent_notes.every` ("Hver {days}" / "Every {days}"), `.and` ("og" / "and"), `.every_day` |
 | Weekday names in "Hver ..." (new: no existing key is the full lowercase name) | mandag, tirsdag, onsdag, torsdag, fredag, lørdag, søndag | Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday | `device.parent_notes.weekday.1` .. `.7` |
-| Later dates | I morgen / Fredag 19. des. | Tomorrow / Friday 19 Dec | `device.parent_notes.tomorrow` (`time.*` for dates) |
+| Later dates | I morgen | Tomorrow | `device.parent_notes.tomorrow` |
 | Remove (aria) | Fjern «Gymtøy» | Remove "Gymtøy" | `device.parent_notes.remove` |
 | Field | Ny lapp (placeholder), Lapp (label) | New note, Note | `device.parent_notes.placeholder`, `.label` |
-| Chips | I dag / I morgen / Annen dag / Hver uke | Today / Tomorrow / Other day / Every week | `device.parent_notes.when.*` |
+| Chips | I dag / I morgen / Hver uke | Today / Tomorrow / Every week | `device.parent_notes.when.*` |
 | Weekday chips | M T O T F L S | M T W T F S S | `device.parent_notes.day_letter.*` (aria: `settings.time_rules.weekday.*`) |
 | Another phone | Også {phone} | Also {phone} | `device.parent_notes.also` |
 | Button | Legg til | Add | `device.parent_notes.add` |
-| Refusals (orange) | Skriv en lapp / Velg minst én dag / Velg en dag de neste 60 dagene / {phone} har 5 lapper den dagen / {phone} har 30 lapper | Write a note / Pick at least one day / Pick a day in the next 60 days / {phone} has 5 notes that day / {phone} has 30 notes | `device.parent_notes.refused.*` |
+| Refusals (orange) | Skriv en lapp / Velg minst én dag / {phone} har 5 lapper den dagen / {phone} har 30 lapper | Write a note / Pick at least one day / {phone} has 5 notes that day / {phone} has 30 notes | `device.parent_notes.refused.*` |
 | Glance row title | Husk! | Remember! | `glance_note_title` |
 | Glance row spoken | Husk: Gymtøy, Ta med nøkkel | Remember: Gymtøy, Ta med nøkkel | `glance_note_spoken` |
-| Glance click label | Lås opp og åpne Kalender | Unlock and open Calendar | `glance_reminder_action` (exists) |
+| Glance click label | Lås opp og åpne Kalender (under a rule closing Kalender: Lås opp) | Unlock and open Calendar (Unlock) | `glance_reminder_action`, `lock_media_unlock` (exist) |
 | Card heading | Husk! | Remember! | `parent_notes_title` |
 | All ticked | Alt klart | All done | `parent_notes_all_done` |
 
@@ -571,7 +576,7 @@ card's flag), `res/layout/item_day_notes.xml`, `res/drawable/bg_glance_note_ring
   alone**; card + rows + legend; no card = today's items exactly).
 - `ParentNotesContractTest` (the contract's vectors); `PolicyResponseCompatTest` (D8's cases through the cache);
   `LockGlanceTest` (the note row second, after the reminder row, first without one; counted toward `GLANCE_MAX_ROWS`
-  and the compact tile; shown under a lock only where Kalender is usable, never under the budget alone;
+  and the compact tile; shown under any lock and under the budget alone (D16), its target still `Day`;
   **`glanceRowHeld`** true for both held rows and false for the others; **a source check that `bindNote` uses
   `openAction` and never `describe`/`rowActions`**, so the row has no "Fjern" action); `TrustedClockScanTest` as it
   stands (no new read in its directories); a source check that `Enrollment.kt` clears `ParentNotesStore` (no existing
@@ -601,12 +606,13 @@ and back on after.
 - **E4 - offline.** Network off (the cgroup block), tick, then force-stop the app; network back: the tick reaches the
   server at the next sync with the tap's time, once.
 - **E5 - rules and order.** A rule that allows Kalender: the row shows, its tap through Android's pad opens Kalender on
-  today; with a Kalender reminder due, the reminder row first and the note row second. A rule that doesn't, and the
-  used-up budget: no row; it is back when the rule is paused. A sideways swipe on the row does nothing.
+  today; with a Kalender reminder due, the reminder row first and the note row second. A rule that doesn't (bedtime
+  past 06:00), and the used-up budget: the row shows with its text, its tap through Android's pad only unlocks (the
+  time-rule screen, Kalender not opened), TalkBack's label "Lås opp" (D16). A sideways swipe on the row does nothing.
 - **E6 - TalkBack.** The row read "Husk: Gymtøy, Ta med nøkkel" with "Lås opp og åpne Kalender" and no "Fjern" among
   its actions; the card's heading as a heading, each box with its state, a double tap toggles.
 - **E7 - the PWA at 360 px** (Chromium and WebKit, the real-engine harness): 2 x 2 with four tiles, Husk! alone at half
-  width with three; the sheet's chips (Hver uke shows the weekday chips, Annen dag the date field) without JS, a
+  width with three; the sheet's chips (Hver uke shows the weekday chips) without JS, a
   keyboard focus visible on a chip; "Legg til" and × keep the place with the sheet open; a refusal shows its orange
   line in the open sheet; the Security Log has no line for either.
 - **E8 - two phones.** "Også" the second emulator: both show the note; a tick on one leaves the other unticked; a ×
@@ -618,7 +624,9 @@ and back on after.
   `kid_page_accent`, a ticked row dimmed); font scale 1.3 and 2.0 for the row (one line, the cut at the end), the card
   with 5 notes, and the compact music tile with the reminder row and the note row.
 
-## 14. Questions for the owner
+## 14. Questions for the owner (answered 2026-12-17)
+
+The owner, 2026-12-17: Q1 "ja" (the other way: D16), Q2 "nei" (no "Annen dag": D20 dropped). The questions as asked:
 
 - **Q1 - The note row under a rule that doesn't allow Kalender.** Built as the house rule has it (D16): under bedtime
   or Skole without Kalender, and under the used-up budget, the row waits until the rule ends - so a note for a morning
@@ -654,6 +662,24 @@ grid two columns, as the approved mockup (D24); the music tile counts the note r
 - **A "delivered" mark in the PWA** (the phone has the note) - not asked; the nudge brings it in seconds when the phone
   is online.
 - **A tile that shows only while notes exist** - the Kalender tile stays while the phone has any note (D19).
+
+## 17. As built (2026-12-17, branch `parent-notes`)
+
+Where the build left the note's words, and why:
+- **D25's `kid_page_card`** is no token: the card is Dagen's own card (`bg_day_event`, `kid_page_tile`), the rest as
+  D25 says (`kid_page_ink`, `kid_page_dim`, `kid_page_accent`).
+- **D19's unreadable provider**: `DayPagerAdapter` already shows an unreadable day as the empty day's tile
+  (`DayView.EMPTY`); the card goes above it, unchanged otherwise. Before the read the card is alone (`dayItems`).
+- **The glyph** (`ic_parent_note`, the PWA tile's SVG): a note with a tick drawn for Vibb (GPL-3.0), not a Material
+  Symbol - `scripts/material-symbols.sh` pins each symbol by hash and needs the network; the shape is the mockup's.
+- **D22 in Kalender**: `DayActivity`'s minute tick (at each minute's start) redraws the card, so 06:00 and midnight need
+  no callback of their own there; the glance has its own (`armNotesBoundary`).
+- **D16's TalkBack label**: "Lås opp og åpne Kalender" where the tap would open Kalender, `lock_media_unlock` ("Lås
+  opp") where the rule keeps it closed.
+- **§13's debug clock**: `ParentNotesDebugReceiver` (src/debug, DUMP-guarded; `--es at 2026-12-17T05:59`, `--es at
+  now`) moves `ParentNotesStore.now()` only; a release build's `NotesDebugClock` is 0.
+- **The refusal line** names the phone by id in the address (`done=notes_full&phone=<id>`), never the typed text.
+- **§7.2's `data-flash`** is `notes-sheet`, the landing group's id, as every summary form's flash (`tests::summary`).
 
 ## 16. Design QA of rev 1 (2026-12-16, on 8531ff021: 0 H, 7 M, 10 L, all taken in rev 2)
 

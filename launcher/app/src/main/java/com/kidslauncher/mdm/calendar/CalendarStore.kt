@@ -424,13 +424,11 @@ object CalendarStore {
      * (QA L3). */
     fun dagenOn(): Boolean = policy().let { it.usable && it.onHome }
 
-    /** Dagen's Home tile: a usable policy with Dagen on Home, a readable provider, and a calendar shown - or the kid's
-     * own calendar to come (the "+" from day one). */
+    /** Dagen's Home tile: a usable policy with Dagen on Home, and a readable provider with a calendar shown - or the
+     * kid's own calendar to come (the "+" from day one) - or, design 162 D19, any parent's note ([dayTileShown]). */
     fun tileShown(): Boolean {
-        val policy = policy()
         val now = state
-        return policy.usable && policy.onHome && now.readable &&
-            (now.calendars.any { calendarShown(it, policy) } || (policy.kidAdds && policy.kidCalendarKey == null))
+        return com.kidslauncher.mdm.notes.dayTileShown(policy(), now.readable, now.calendars, com.kidslauncher.mdm.notes.ParentNotesStore.hasNotes())
     }
 
     /** The kid's calendar now: the parent's pick when the phone has it and may write to it, else the phone's own; `null`

@@ -1295,6 +1295,8 @@ struct DeviceDetailTemplate {
     screen_week: Option<crate::screen_time::Card>,
     /// Design 161 D26: the setup steps' lines on this page (usage access off at `#screen-week`).
     setup_warnings: crate::setup_status::Warnings,
+    /// Design 162 §7.2: the Husk! sheet (`#notes-sheet`).
+    notes: crate::parent_notes::Sheet,
 }
 crate::i18n::words!(DeviceDetailTemplate);
 
@@ -3007,6 +3009,16 @@ async fn render_device(
             );
             (crate::handlers::lifts::summary_group(group), text, refused)
         });
+    // Design 162 §7: the Husk! tile and sheet; a read error is the page's 500, as the quick actions'.
+    let (notes_tile, notes) = match crate::parent_notes::sheet(&state.db, id, lang, query, now)
+        .await
+    {
+        Ok(notes) => notes,
+        Err(err) => {
+            tracing::error!(device_id = id, %err, "can't read the parent notes");
+            return crate::i18n::error(lang, StatusCode::INTERNAL_SERVER_ERROR, "error.read_phone");
+        }
+    };
     // Design 93: a refusal from the Regler sheet shows in the sheet it reopens; otherwise in Today's group.
     let refusal = done
         .as_ref()
@@ -3043,6 +3055,7 @@ async fn render_device(
             refusal,
             zone: &zone,
             now,
+            notes: notes_tile,
         },
     )
     .await
@@ -3083,6 +3096,7 @@ async fn render_device(
         DeviceDetailTemplate {
             screen_week,
             setup_warnings,
+            notes,
             key_wait,
             lang,
             title: device.name.clone(),

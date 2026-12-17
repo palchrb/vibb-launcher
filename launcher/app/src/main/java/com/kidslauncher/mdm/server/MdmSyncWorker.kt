@@ -241,6 +241,8 @@ suspend fun performMdmSync(context: Context): Boolean = syncMutex.withLock {
         com.kidslauncher.mdm.badges.GlanceStore.refreshPolicy(freshPolicy.lockGlance, fresh = true)
         // Dagen (design 69): the rules and the calendars' settings apply to the shown day at once.
         com.kidslauncher.mdm.calendar.CalendarStore.policyChanged()
+        // Design 162 D8: the parents' notes - an open glance or Kalender draws the new ones.
+        com.kidslauncher.mdm.notes.ParentNotesStore.policyChanged()
         // Round 7 §3: the parent's "Wake the screen for a notification" (memory, read by the lock) - and design 82 W3's
         // "Buzz for a notification" with it.
         com.kidslauncher.mdm.lock.PinLockRuntime.noticeWakeSwitch(freshPolicy.launcherUi)
@@ -503,6 +505,8 @@ suspend fun performMdmSync(context: Context): Boolean = syncMutex.withLock {
     // Design 161 D12: the finished days of screen time counted and, after a report the server took, the unsent ones
     // posted - cosmetic for the sync, after every time-critical step (R2-M4); never fails a sync.
     com.kidslauncher.mdm.timerules.ScreenUseHistory.countAndSend(context, api, policyAccepted = decision.policy != null, send = reportTaken)
+    // Design 162 D10: the kid's unsent ticks on the parents' notes, after the report; never fails a sync.
+    com.kidslauncher.mdm.notes.ParentNotesStore.sendPending(context)
     // Design 87 §4.4: the wanted app logos - cosmetic, after every time-critical step (R2-M4), at most 20 s in all;
     // never fails a sync.
     com.kidslauncher.mdm.appdisplay.AppLogos.upload(context, api, wantedLogos)

@@ -362,6 +362,7 @@ async fn policy_json_keys_snapshot() {
             "override_pin_hash",
             "override_pin_salt",
             "packages_to_uninstall",
+            "parent_notes",
             "pending_command",
             "quick_controls_mask",
             "rule_pause",
@@ -408,6 +409,7 @@ async fn policy_json_keys_snapshot() {
         "music",
         "notification_auto_cancel",
         "packages_to_uninstall",
+        "parent_notes",
         "quick_controls_mask",
         "rule_pause",
         "screen_timeout_seconds",
@@ -433,6 +435,9 @@ async fn policy_json_keys_snapshot() {
     // Design 98 §4.4.6: this server takes the phone's parent-code pause; a lift's `phone_key` is pinned with it
     // (`tests::rule_pause`, `rule_pause.json`'s `policy`).
     assert_eq!(object["rule_pause"], serde_json::json!(true));
+    // Design 162 §5: `parent_notes`, `{"notes": [...]}`, none for a new phone; every row in `tests::parent_notes`
+    // (`parent_notes.json`'s `policy`).
+    assert_eq!(object["parent_notes"], serde_json::json!({"notes": []}));
     // Design 102 §6.1: Wi-Fi sign-in on with the parent code for a new phone, the login role off (`null`, a nullable
     // field on the launcher's side); every row in `tests::logins` (`login_windows.json`'s `policy`).
     assert_eq!(

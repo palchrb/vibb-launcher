@@ -868,6 +868,9 @@ pub(crate) async fn build_policy(
     let setup = crate::setup_status::policy(&state.db, device_id).await?;
     // Design 129 §5.5: the phone key's state, a nudge to run the registration flow's step 1.
     let device_key = crate::device_key::policy_value(&state.db, device_id).await?;
+    // Design 162 D7: the parents' notes; a read error fails the policy, as `calendar` does.
+    let parent_notes =
+        crate::parent_notes::policy(&state.db, device_id, chrono::Utc::now()).await?;
     // The integrations' keys (design 110's `map_links`, always sent); a read error fails the policy.
     let integrations = state.integrations.policy(state, device_id).await?;
     let popped = pop_command(&state.db, device_id, policy.kid_pin_rev).await?;
@@ -1019,6 +1022,7 @@ pub(crate) async fn build_policy(
         unified_push,
         setup,
         device_key,
+        parent_notes,
         integrations,
     })
 }

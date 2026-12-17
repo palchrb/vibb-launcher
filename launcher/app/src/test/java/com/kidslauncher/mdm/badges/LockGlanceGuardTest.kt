@@ -348,7 +348,8 @@ class LockGlanceGuardTest {
         val held = horizontal.substringAfter("if (dismissRow != null) {")
         assertTrue(held, held.contains("swipeBlocked = true\n                    swipeMode = SwipeMode.HELD\n                    return SwipeTouch.CANCEL_VIEWS"))
         assertTrue(swipe.contains("if (swipeMode == SwipeMode.HELD) {\n            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) swipeReset()\n            return SwipeTouch.CONSUME"))
-        assertTrue(panel.contains("it !is GlanceCalendarRow }?.let { Dragged("))
+        // Design 162 D14: the held rows (Dagen's reminder, the parents' notes) are never taken.
+        assertTrue(panel.contains("!glanceRowHeld(it) }?.let { Dragged("))
         // A message row needs the listener before it slides off; else it springs back.
         assertTrue(body(panel, "release").contains("if (drag.row is GlanceMessageRow && !GlanceReader.canDismiss()) {"))
         // TalkBack's "Fjern" on the rows only; the timer tile keeps openAction.

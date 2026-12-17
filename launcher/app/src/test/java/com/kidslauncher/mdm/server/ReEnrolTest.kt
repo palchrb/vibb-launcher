@@ -57,4 +57,13 @@ class ReEnrolTest {
         val luminance = 0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4)
         assertTrue((1.05 / (luminance + 0.05)) >= 4.5)
     }
+
+    /** Design 162 D21: a new enrolment clears the kid's ticks on the old enrolment's notes, with the other stores. */
+    @Test
+    fun `a new enrolment clears the notes' ticks`() {
+        val main = listOf("src/main", "app/src/main").map(::File).first { it.isDirectory }
+        val enrol = File(main, "java/com/kidslauncher/mdm/server/Enrollment.kt").readText()
+        assertTrue(enrol.contains("com.kidslauncher.mdm.notes.ParentNotesStore.clear(context)"))
+        assertTrue(enrol.indexOf("ParentNotesStore.clear(context)") > enrol.indexOf("ScreenUseHistory.clear(context)"))
+    }
 }

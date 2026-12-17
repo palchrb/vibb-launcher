@@ -1,5 +1,5 @@
-//! The summary's Quick Actions as three tiles and their sheets (design 93 §6, §7): Skjermtid,
-//! Pause regler and Slå på regel, each with a state line only when it says something, the sheet
+//! The summary's Quick Actions as tiles and their sheets (design 93 §6, §7): Skjermtid,
+//! Pause regler, Slå på regel and Husk! (design 162), each with a state line only when it says something, the sheet
 //! the address opens (`?open=time|rules`, `mode=on|pause`, `rule=`), the running on-lock and
 //! pauses, and the row while the phone is open for setup. The words are built here, in the
 //! reader's language; the template lays them out.
@@ -56,7 +56,7 @@ pub(crate) struct SetupRow {
 }
 
 pub(crate) struct QuickActions {
-    /// The sheet the address opens: "time" or "rules".
+    /// The sheet the address opens: "time", "rules" or "notes" (design 162).
     pub open: Option<&'static str>,
     /// The Regler sheet opens in on mode (else pause).
     pub mode_on: bool,
@@ -94,6 +94,8 @@ pub(crate) struct QuickActions {
     pub setup: Option<SetupRow>,
     /// Design 139 §5.3: the phone's app groups (id, name) - the Skjermtid sheet's "Hva" while there is one.
     pub groups: Vec<(i64, String)>,
+    /// Design 162 §7.1: the Husk! tile's line and tint.
+    pub notes: crate::parent_notes::NotesTile,
 }
 
 impl QuickActions {
@@ -187,6 +189,8 @@ pub(crate) struct Inputs<'a> {
     pub refusal: Option<String>,
     pub zone: &'a Zone,
     pub now: DateTime<Utc>,
+    /// Design 162 §7.1: the Husk! tile (`parent_notes::sheet`).
+    pub notes: crate::parent_notes::NotesTile,
 }
 
 /// The opening's end: the setup hold's (design 114 §5.2, from the latest report), else the newest `start_pause` the
@@ -491,6 +495,8 @@ pub(crate) async fn build(
         Some("time") => Some("time"),
         // Design 123 §2: the Regler sheet opens with no rule too ("Ingen regler").
         Some("rules") => Some("rules"),
+        // Design 162 §7.2: the Husk! sheet.
+        Some("notes") => Some("notes"),
         _ => None,
     };
     let on_disabled = if let Some(l) = &lock {
@@ -579,6 +585,7 @@ pub(crate) async fn build(
             .into_iter()
             .map(|g| (g.id, g.name))
             .collect(),
+        notes: input.notes,
     })
 }
 

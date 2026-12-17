@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Design 162 D17: one note on the Husk! card - a box and the text (Dagen's row size, two lines at most), a 48 dp
+     target; a tap ticks and unticks at once. One checkable TalkBack node with Android's own state words. -->
+<CheckBox xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:buttonTint="@color/kid_page_accent"
+    android:ellipsize="end"
+    android:fontFamily="@font/nunito_bold"
+    android:maxLines="2"
+    android:minHeight="48dp"
+    android:paddingStart="8dp"
+    android:paddingEnd="4dp"
+    android:textColor="@color/kid_page_ink"
+    android:textSize="15sp" />

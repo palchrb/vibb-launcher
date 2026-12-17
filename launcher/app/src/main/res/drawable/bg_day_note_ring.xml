@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Design 162 D17: the Husk! card's ring before its heading while a note is left - the page's accent (D25). -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="oval">
+    <stroke
+        android:width="2dp"
+        android:color="@color/kid_page_accent" />
+</shape>

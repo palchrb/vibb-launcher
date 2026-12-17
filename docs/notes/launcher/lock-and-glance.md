@@ -655,6 +655,23 @@ name - Element X's "N new messages" fallback reads "Chat"; a conversation's or a
     falls to its own line), the glyph's centring on the baseline, the 18:00 and noon edges with the screen on, the
     card's push and its 8 dp, TalkBack on the date line.
 
+## Husk! - the parents' notes' row (design 162, `docs/design/162-parent-notes.md` D14-D16)
+
+- `GlanceNoteRow(epochDay, text, spoken, timeMs)`: second, right after Dagen's reminder row (`shownRows`:
+  `listOfNotNull(reminder, note) + glanceWithSms(kept, sms)`), counted toward `GLANCE_MAX_ROWS`, the "more" line and the
+  compact music tile like any row. "Husk!" over today's notes not yet ticked, joined " · "; gone when all are ticked,
+  before 06:00, after midnight, and while Kalender is off. No post: it never wakes, buzzes or sounds.
+- **Under a rule** (the owner, Q1, 2026-12-17): shown under any rule and the used-up budget (`glanceRowShownUnderLock`
+  lets a `GlanceNoteRow` through); its target stays `Day(today)`, so the tap's own test opens Kalender only where the
+  rule allows it - elsewhere the plain unlock. TalkBack's click label follows the same test ("Lås opp og åpne
+  Kalender" / "Lås opp").
+- **Held** as the reminder row (`glanceRowHeld`): no sideways drag, no "Fjern" (`bindNote` uses `openAction`, never
+  `describe`), `commitDismiss` answers `false`. The icon: `bg_glance_note_ring` (a 2 dp ring around `ic_parent_note`,
+  tinted `kid_accent`) on the reminder row's faint peach disc.
+- The panel listens to `ParentNotesStore` between start and stop (a change that leaves the row as it was renders
+  nothing) and posts one callback at the next 06:00 or midnight by the store's clock (`nextNotesBoundary`). Ticking is
+  Kalender's alone.
+
 ## Frosted glass on the glance's cards (frosted glass B, approved 2026-11-17; PLAN.md "Frosted glass on the lock glance's cards")
 
 - **What**: over a photo, the glance's cards are frosted glass instead of the solid `kid_music_tile` - the music tile

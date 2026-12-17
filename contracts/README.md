@@ -58,6 +58,7 @@ Prose written before 2026-11-25 names `server/testdata/<file>` (and the apps' co
 | `core/mobile_network.json` | 94, 95 rev. 3, 97, 116 | by hand | server `tests::mobile_network`; launcher `MobileNetworkTest` |
 | `core/notification_channels.json` | 107, 161 | by hand | server `notification_channels::tests`, `tests::notification_channels`; launcher `NotificationChannelsTest` |
 | `core/notification_listeners.json` | Android Auto (2026-11) | by hand | server `notification_listeners::tests`, `tests::notification_listeners`; launcher `SystemReadersTest` |
+| `core/parent_notes.json` | 162 | by hand | server `parent_notes::tests`, `tests::parent_notes`; launcher `ParentNotesContractTest` |
 | `core/phone_vectors.json` | 02 §3.4 | by hand | server `phone::tests`; launcher `PhoneNumbersTest` |
 | `core/power_report.json` | 38 §2 | by hand | server `tests::power`; launcher `PowerEventsTest` |
 | `core/restrictions_pause.json` | pause-end-report M1, 114 §6.1 | by hand | server `models::paused_at_tests`; launcher `RestrictionsPauseTest` |

@@ -133,6 +133,26 @@ glance's "Lås opp og åpne Kalender" (`day_title`, `glance_reminder_action`). "
   level, the local calendar's insert as a plain app, the two-line caps and "›" at font 1.0 and 1.3, the glance
   geometry, DAVx5's round trip of the `vibb-` UID, `requestSync`, a far-future day.
 
+## Husk! - the parents' notes in Kalender (design 162, `docs/design/162-parent-notes.md`)
+
+- **Where they come from**: the policy's `parent_notes`, read note by note (`notes/ParentNotes.kt`'s
+  `parentNotesPolicy`: a note without a positive id, a text, or exactly one of a date and 1-7 days is dropped alone);
+  `notes/ParentNotesStore` holds no copy - it reads the cached policy (one parse per cached policy) and keeps only the
+  kid's ticks (`parent_note_ticks.json`, CE storage, loaded in `Application.initRest`, cleared at an enrolment).
+  `ParentNotesStore.now()` is the notes' one wall-clock read (a debug build's offset: `ParentNotesDebugReceiver`).
+- **The day**: a note shows on the phone's local date (a one-off's date, a weekly note's weekdays), from 06:00 to
+  midnight, at most 8 a day by id (`notesNow`).
+- **The card**: first on today's page while `ParentNotesStore.today()` has notes and Dagen is on, whatever the day's
+  read (`dayItems(card, view)`: before the read the card alone, over an empty day with the EMPTY tile). One `CheckBox`
+  per note (`item_day_note`); a tap ticks or unticks at once (memory, then the file and a post 2 s after the last
+  change, again after every sync's report); a ticked row is struck through and dimmed, "Alt klart" beside the heading
+  when all are. Page tokens only (`item_day_notes`, `bg_day_note_ring`). `DayActivity` redraws the card on the store's
+  listener and its minute tick (06:00 and midnight fall on it); at midnight the page keeps its date and loses its card.
+- **The tick on the wire**: `POST /api/devices/parent-notes/ticks` (`noteSendPlan`: stored or refused marks sent,
+  `gone` drops, no answer or a 5xx keeps, a 400/413 drops the batch); `at_ms` = `max(now, previous + 1)`.
+- **The Home tile**: `CalendarStore.tileShown()` is `dayTileShown(policy, readable, calendars, hasNotes)` - a phone with
+  no calendar keeps Kalender on Home while it has any note; Kalender off hides it whatever the notes.
+
 ## Calendar links: the server's calendars in a local calendar (design 72 step 1, `docs/design/72-calendar-feeds.md`, at the monorepo root)
 
 - **What**: the parent pastes a calendar's link in the PWA; the server fetches and parses it
