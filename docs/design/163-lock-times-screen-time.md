@@ -1,8 +1,13 @@
 # Design 163: Lock Times and Screen Time - Device › Time Rules split in two
 
-Status: design note, **revision 1**, 2026-12-17, branch `design-163` (from `main` 28f4f02f4). Not built. No questions
-for the owner (§11): every choice left open by the approved mockup is decided here, with its reason. Builds after
-design 162 (Husk!) merges (§9).
+Status: design note, **revision 2**, 2026-12-17, branch `design-163` (from `main` 28f4f02f4). Not built. One choice
+**awaiting the owner**: D3 (two "today" numbers, (A) or (B), §11); everything else is decided here, with its reason.
+Builds after design 162 (Husk!) merges (§9).
+Revision 1: d07e64076. Revision 2 takes the design QA of rev 1 (0 H, 1 M, 8 L, all taken; §13): the three Settings
+footers that name the old page (M1), the tests that follow the moved forms (L1), the CI sentence (L2), the page key
+`screen-time` (L3), the (i) "as set up for the phone" (L4), a shorter Week (i) (L5), the fallback zone's row value
+(L6), the "Next:" line as a pure function (L7), the Screen Time tile's colour (L8); D3 rewritten for the owner's
+answer.
 PLAN's queue item "Time Rules / Screen Time split", approved 2026-12-16 and its mockup the same day (three boards on a
 private Design canvas, not in the repo: the phone page's Settings, Lock Times, Screen Time). The owner: the phone page
 ("Telefon 1") got design 161's week card, which takes room on the summary, and Device › Time Rules mixes two things
@@ -90,11 +95,17 @@ code). No emulator rows (§10).
 - **D2 - The Screen Time page's ids**: `#today` (new), `#screen-week` (the card's own, kept so its links, the setup
   anchor and the Monday target keep their fragment), `#screen-time` (Daily Limit, kept: its two forms' actions don't
   change), `#groups` (kept), `#for-child` (was `#weekly-report`; the heading changed, so the id follows).
-- **D3 - Today and the phone page's "Screen Time" value are the daily limit's count** (`time_state.used_minutes`, the
-  number the phone enforces), not 161's screen-on total: "Left" only means something against the limit, and the row
-  is the old "Screen time" row moved. The Week's today bar keeps 161's count (all screen-on time, calls included);
-  the two can differ, and the Week's (i) already says why (`device.screen_week.info`). Today's "Used" and the Quick
-  Actions tile ("55 min left today") read the same report.
+- **D3 - Today's numbers: AWAITING OWNER, (A) or (B).** Today and the phone page's "Screen Time" value read the daily
+  limit's count (`time_state.used_minutes`, the number the phone enforces, as the Quick Actions tile's "55 min left
+  today"), never 161's screen-on total: "Left" only means something against the limit. The Week's today bar keeps
+  161's count (all screen-on time, calls included), so the page can show two different numbers for today; the Week's
+  (i) says the limit counts differently (L5). The owner picks:
+  - **(A) as designed** - Today: **Used** always, **Left** with a limit. Phone page: "1 h 05 min today" (used).
+  - **(B) one number** - Today: **Left** only while a limit is set, **Used** only when there is none. Phone page the
+    same: "55 min left today" with a limit (`device.summary.qa.left`, "Used up today" once used up,
+    `device.summary.qa.used_up`), "40 min today" without.
+  Either is a few lines in the Today group and D5's value; §5, §6 and §7 name what each changes. Until the answer the
+  build takes (A).
 - **D4 - Lock Times' Now says only what a rule does.** "Locked by a rule": the badge words while a rule (or a rule
   turned on now) locks - "School until 14:00 · calls off" as today; **"No"** when nothing locks **or** only the used-up
   daily limit does (the badge's `name_key == devices.status.lock.screen_time`; that is Screen Time's "Left: Used up",
@@ -108,7 +119,9 @@ code). No emulator rows (§10).
     count ("3 rules") or "None". One quiet value, no lock state (Quick Actions say what holds now).
   - **Screen Time**: "Needs attention" (orange) for the screen-time record unreadable, storage full, or the own limit
     that doesn't read (the three warnings that now live on that page); else **"1 h 05 min today"** from D3's count
-    (`devices.status.screen.today`, the Devices list's words); no value when there is no count for today (no report
+    (`devices.status.screen.today`, the Devices list's words; in Phone Setup's fallback zone, where `ScreenTime.day`
+    is set, "1 h 05 min on 13 Oct", `devices.status.screen.on_day`; under D3 (B) with a limit, the left time instead);
+    no value when there is no count for today (no report
     today, or no limit and nothing used - `time_state::screen_time` is `None`). Usage access off is not an orange value
     here: Attention already counts it (161 D20), as the old row never showed setup lines.
 - **D6 - Old Monday-report links still land on the week.** The `screen_week` target becomes
@@ -119,7 +132,8 @@ code). No emulator rows (§10).
   file is frozen; the redirect costs nothing to keep. Old `storage_full` rows (`/devices/{id}/time`, no fragment) land
   on Lock Times - residue, the next day's event points right.
 - **D7 - The usage-access line goes to the Week, once.** Both features move to the new page with one anchor:
-  `app_groups` → page `screen_time`, anchor `screen-week`; `screen_week` → page `screen_time`, anchor `screen-week`.
+  `app_groups` → page `screen-time`, anchor `screen-week`; `screen_week` → page `screen-time`, anchor `screen-week`
+  (the page key is the sub-page's path segment, `/devices/{id}/<page>`, as `Feature.page`'s doc says; L3).
   With `app_groups` at `#groups` the step's line would sit at App Groups (below Daily Limit) whenever groups exist and
   the card above it would show "–" days unexplained; one anchor puts it on the card in both cases. The groups' own
   "Can't count" value and its (i) (`device.groups.cant_count_fix`) still say it at a group. The step's `features`
@@ -128,20 +142,29 @@ code). No emulator rows (§10).
 - **D8 - The Daily Limit (i) names what still works** (verified, §1): calls, Meldinger, the contacts' message apps,
   music, and emergency calls; calls and listening to music don't count. One key for both places that explain the limit
   (Settings › Daily Limit and the phone's Daily Limit): `settings.time_rules.budget_info`, its words fixed (§5). Kalender
-  is not named: it stays only under a rule that allows it, never under the used-up limit alone.
+  is not named: it stays only under a rule that allows it, never under the used-up limit alone. The list is the
+  general case, worded "as set up for the phone" (L4): the phone book and the contacts' message apps only while calls
+  are managed (`messagingAppPackages` is empty without call rules, `MessageButtons.kt:101-102`; the phone book row,
+  `TimeLockModel.kt:133`), Meldinger only while Home shows its tile, music only the signed Vibb app when installed. One
+  sentence for every phone, not a per-phone list (Words in the UI: say it once, short).
 - **D9 - The kid's switch**: heading "For the Child", switch "Show on the phone", the (i) from the mockup; the column,
   route and handler stay (`device_policy.screen_time_kid`, `POST /devices/{id}/screen-week/kid`, `kid_switch`); only
   its landing changes (`/devices/{id}/screen-time#for-child`). Off is a choice: no line.
-- **D10 - One "Next:" line, two readers.** The next-start block of `quick_actions::build` moves into
-  `pub(crate) async fn next_rule_line(db, device_id, latest, rules, zone, now) -> Result<Option<String>, sqlx::Error>`
-  in `quick_actions.rs` (it reads `lock_now::running` and the running rule pauses itself, as `build` does now, and
-  returns `None` while a rule is turned on now); `build` calls it for the tile, Lock Times for its footer. Same words,
-  same rule, one test.
+- **D10 - One "Next:" line, two readers, no extra reads** (L7). The next-start block of `quick_actions::build`
+  (`:340-366`) becomes a pure function in `quick_actions.rs`:
+  `pub(crate) fn next_rule_line(zone: &Zone, rules: &[TimeRuleRow], local_pauses: &[(Option<i64>, NaiveDateTime)],
+  tz: Option<Tz>, now_local: Option<NaiveDateTime>) -> Option<String>` - the next start within 24 h, "tomorrow" and
+  "(phone's time)" as now, over exactly what `build` has already read. `build` calls it only while no rule is turned
+  on now (`on_line` is `None`), as today; the summary reads nothing more. The pause rows → `local_pauses` step
+  (`:294-303`) becomes `pub(crate) fn local_pauses(rows, tz)` beside it. Lock Times reads `lock_now::running` and the
+  running rule pauses itself (two queries, on that page only), skips the line while a rule is turned on now, and
+  calls the same two functions. Same words, same rule; the line's cases are unit tests of the pure function.
 - **D11 - Nothing on the phones.** No launcher or music code, no API, no policy key, no migration. The one file in
   `contracts/` that changes is `core/setup_steps.json`'s two `features` rows (D7) - data only the server reads by
-  page and anchor; the launcher's `SetupStepsTest` compares the feature keys, which stay. A push to `contracts/`
-  starts the launcher and music CI builds by their path filters; they pass unchanged. Android versions: nothing to
-  check, no phone behaviour changes.
+  page and anchor; the launcher's `SetupStepsTest` compares the feature keys, which stay. A push to
+  `contracts/core/` starts `server-ci` and `launcher.yml` by their path filters (not `music.yml`, whose filter takes
+  only `contracts/music/` and `contracts/shipped/bridge-aidl/`; L2); the launcher build passes unchanged. Android
+  versions: nothing to check, no phone behaviour changes.
 - **D12 - The Own Rules (i) stays as today**, not the mockup's "Calls to the contacts you allow and emergency calls
   still work": a rule can turn calls off (`callsAllowed` per rule), so that sentence would be wrong for those; today's
   "They apply as well as everyone's rules that are on." and "Emergency calls always work." are right.
@@ -157,8 +180,11 @@ code). No emulator rows (§10).
   page's handler), its read of the app logos and own names, and the `screen-week.js` script tag.
 - Settings group, where "Time Rules" was (after Music, before Calendar):
   - **Lock Times** - `href="/devices/{id}/time"`, `data-row="time"` (kept), the clock tile (`tile-indigo`), D5's value.
-  - **Screen Time** - `href="/devices/{id}/screen-time"`, `data-row="screen-time"`, `tile-teal` with a bar-chart
-    glyph (three rounded bars in the 17 px box, as the mockup), D5's value.
+  - **Screen Time** - `href="/devices/{id}/screen-time"`, `data-row="screen-time"`, **`tile-orange`** with a
+    bar-chart glyph (three rounded bars in the 17 px box, as the mockup), D5's value. Not the mockup's teal (L8):
+    Calendar, the row below, is `tile-teal`, and teal's nearest other (`tile-green`, #3A7552) is too close to it;
+    orange (#B4532C, the identity's peach) sits between indigo (Lock Times) and teal (Calendar) and is two rows from
+    Home's orange. Calendar keeps its colour.
 - `GET /devices/{id}?st_week=…` → 303 (D6). Nothing else on the page changes; Quick Actions, the ask cards (`#ask`,
   `#ask-g{gid}`, `#ask-login`) and their answer route stay.
 
@@ -174,7 +200,7 @@ only (the ledger and storage full move, §3.3). Sections, ids as today:
 4. `#own-rules` "{name}'s Own Rules": rows, "Add Rule…", the notices, its (i) - as today (D12).
 
 The template struct loses `screen`, `own_limit`, `everyone_limit`, `budget*`, `groups*`, `group_notice`,
-`setup_warnings` (the page has no feature now) and `screen_time_kid`; it gains `next: Option<String>`.
+`setup_warnings` (the page has no feature now) and `screen_time_kid`; it gains `next: Option<String>` (D10).
 
 ### 3.3 Screen Time (`device_screen_time.html`, new; `handlers::screen_time::view_page`)
 
@@ -188,7 +214,8 @@ screen-time record unreadable, storage full (as on today's Time page). Sections:
    row was): **Used** "1 h 05 min" (`display_time::duration`; in Phone Setup's fallback zone "1 h 05 min on 13 Oct",
    `devices.status.screen.on_day`); **Left** only with a limit: "55 min", or "Used up" once used ≥ the limit (quiet: a
    reached limit is not wrong), its sub-line "Includes 30 min extra" while the report has extra minutes. Footer: the
-   old report's age line, as Lock Times'.
+   old report's age line, as Lock Times'. This is D3 (A); under (B) the Used row shows only when there is no limit,
+   the rest as written.
 2. `#screen-week` "Week" - the step's line (D7), then 161's card as it is (D13); a phone not enrolled (no card)
    shows the card's empty row "No data yet". `screen-week.js?v=2` at the page's end (`data-swap-ready`). The card's
    `base` becomes `/devices/{id}/screen-time`.
@@ -215,8 +242,9 @@ Every form here answers at its own group (§4): a save never lands at the top.
 | Storage full (`parent_events::Phone::storage_full`) | `/devices/{id}/time` | `/devices/{id}/screen-time` |
 | Attention: the ledger, storage full (`attention.rs`) | `/devices/{id}/time` | `/devices/{id}/screen-time` |
 | Attention: the clock | `/devices/{id}/time` | unchanged (Lock Times) |
-| Setup feature `app_groups` (server + contract) | page `time`, `#groups` | page `screen_time`, `#screen-week` (D7) |
-| Setup feature `screen_week` (server + contract) | page `summary`, `#screen-week` | page `screen_time`, `#screen-week` |
+| Setup feature `app_groups` (server + contract) | page `time`, `#groups` | page `screen-time`, `#screen-week` (D7) |
+| Setup feature `screen_week` (server + contract) | page `summary`, `#screen-week` | page `screen-time`, `#screen-week` |
+| The Settings footers that name the page (`settings.time_rules.{rules,when,budget}_footer`) | "Time Rules page" / "Time page" | "Lock Times page", "Screen Time page" (§5, M1) |
 | `screen-week.js` | the summary | the Screen Time page |
 | The phone page's Settings | one row to `/time` | `/time` and `/screen-time` |
 
@@ -254,14 +282,24 @@ never a warning. Nothing on the kid's phone changes.
 | `device.screen_time.for_child` | For the Child | For barnet | new (was `device.weekly_report.title`) |
 | `device.screen_time.show_on_phone` | Show on the phone | Vis på telefonen | new (was `device.weekly_report.kid`) |
 | `device.screen_time.for_child_info` | A Screen Time page in the phone's Settings, and a quiet notice about last week each Monday. | En Skjermtid-side under Innstillinger på telefonen, og et stille varsel om forrige uke hver mandag. | new (was `device.weekly_report.info`) |
-| `settings.time_rules.budget_info` | Calls and listening to music don't count. When it's used up, calls, Messages, the contacts' message apps and music still work, and emergency calls always do. | Anrop og musikklytting teller ikke. Når den er brukt opp, virker fortsatt anrop, Meldinger, kontaktenes meldingsapper og musikk, og nødanrop virker alltid. | words fixed (D8); both Daily Limits |
+| `settings.time_rules.budget_info` | Calls and listening to music don't count. When it's used up, calls, Messages, the contacts' message apps and music still work, as set up for the phone, and emergency calls always do. | Anrop og musikklytting teller ikke. Når den er brukt opp, virker fortsatt anrop, Meldinger, kontaktenes meldingsapper og musikk, slik telefonen er satt opp, og nødanrop virker alltid. | words fixed (D8, L4); both Daily Limits |
+| `device.screen_week.info` | Time with the screen on and the phone unlocked, calls included. The daily limit counts differently, so the numbers can differ. Days are kept 12 weeks. | Tid med skjermen på og telefonen låst opp, samtaler med. Dagsgrensen teller annerledes, så tallene kan være ulike. Dagene lagres i 12 uker. | words cut (L5): the Daily Limit (i) on the same page says what the limit counts; the old "exempt apps" claim was wrong (`screenTimeCounts` has no such exemption) |
+| `settings.time_rules.rules_footer` | Each rule is on for every phone until it is switched off on that phone's Lock Times page. | Hver regel er på for alle telefoner til den slås av på telefonens Låsetider-side. | words changed (M1; Settings › Time Rules) |
+| `settings.time_rules.when_footer` | … A night past midnight goes in Bedtime, on each phone's Lock Times page. | … En natt over midnatt hører hjemme under Leggetid, på hver telefons Låsetider-side. | last sentence changed (M1; the rule editor), the rest as is |
+| `settings.time_rules.budget_footer` | A phone with Own limit on has its own, on its Screen Time page. | En telefon med Egen grense på har sin egen, på telefonens Skjermtid-side. | words changed (M1; Settings › Daily Limit, beside `budget_info`): the own limit hangs on the Own limit switch, not on own rules |
+
+Under D3 (B) the table is the same: the phone page's value with a limit reuses `device.summary.qa.left` ("{left} left
+today" / "{left} igjen i dag") and `device.summary.qa.used_up` ("Used up today" / "Brukt opp i dag"); no key is added
+or dropped.
 
 Removed (no reader left; `every_key_is_used`): `device.time.screen_time`, `device.weekly_report.title`,
 `device.weekly_report.kid`, `device.weekly_report.info`. Kept as they are: "Now"/"Nå", "Bedtime"/"Leggetid",
 "Everyone's Rules", "{name}'s Own Rules", "Change everyone's rules", "Add Rule", "Daily Limit"/"Daglig grense", "Own
 limit", "Limit for everyone", "App groups"/"Appgrupper", "Add group", "Includes {extra} extra", "No report yet", every
-`device.screen_week.*` but the title, every (i) of Lock Times. "Messages" in the (i) is the PWA's name for Meldinger
-(`device.screen_week.vibb.messages`); a parent's own name for it is not looked up here (one sentence for every phone).
+`device.screen_week.*` but the title and the (i), every (i) of Lock Times. "Messages" in the (i) is the PWA's name for
+Meldinger (`device.screen_week.vibb.messages`); a parent's own name for it is not looked up here (one sentence for
+every phone). A grep of `en.json` for "Time Rules page", "Time page" and "Tidsregler-side" after the build finds none
+(the global Settings › Time Rules keeps its name, §12).
 
 ## 6. What shows when
 
@@ -282,25 +320,36 @@ limit", "Limit for everyone", "App groups"/"Appgrupper", "Add group", "Includes 
 | No groups | - | - | App groups: "Add group" only; the card one tone, no legend |
 | Kid's switch off | - | - | the switch off, nothing else |
 
+The rows with a limit are D3 (A). Under (B): "Limit, time left" reads "55 min left today" on the phone page and Today
+shows Left alone; "Limit used up" reads "Used up today" and Left "Used up"; the rows without a limit don't change.
+
 ## 7. Tests (lean)
 
 Server, in the existing files (no new test module):
 - `tests::time_pages`: Lock Times' title and band ("Lock Times · Anna"); Now reads "Locked by a rule" / "No" with the
   "Next:" line, a rule's badge without it, **the used-up limit reads "No"**; the page has no `#screen-time`,
-  `#groups`, `#today`, `#for-child`; the form-landing table (`:486-700`) moves the limit, budget, group and kid forms
-  to the Screen Time page; the refused budget save renders Screen Time (400) with the field's error.
+  `#groups`, `#today`, `#for-child`; the refused budget save renders Screen Time (400) with the field's error.
+  **`every_form_on_the_time_pages_returns_to_its_group`**: its `pages` list (`:519-528`) gains
+  `/devices/{id}/screen-time` - without it the limit, budget and kid forms are never posted and the test still passes
+  (it posts only the forms it finds; L1) - and its `weekly-report` arm (`:582-585`) becomes `for-child` on the new
+  page.
+- `tests::time_rules` (`:193`): the Own limit switch lands on `/devices/{id}/screen-time#screen-time`.
 - `tests::screen_time`: the card's states (`the_card_states`) on `/devices/{id}/screen-time` and its links' base; the
   summary has no `#screen-week`; **`/devices/{id}?st_week=…&st_day=…` answers 303 to the Screen Time page with both**;
-  Today's Used / Left / "Used up" / the extra line and no Today without a count; the kid's switch lands
-  `#for-child`; the page's sections in order.
-- `tests::app_groups` (`:420`): the usage-access line on Screen Time at `#screen-week`, none at `#groups`; a group's
-  delete lands `/screen-time?notice=group_deleted#groups`.
+  Today's rows per D3's answer (A: Used / Left / "Used up" / the extra line; B: Left alone with a limit, Used alone
+  without) and no Today without a count; the kid's switch lands `#for-child`; the page's sections in order.
+- `tests::app_groups` (`:69`, `:424`, `:841` read `#groups` through `Section::Time`; they move to
+  `Section::ScreenTime`): the usage-access line on Screen Time at `#screen-week`, none at `#groups`; a group's delete
+  lands `/screen-time?notice=group_deleted#groups`.
+- `tests::devices_list` (`:375-378`, "Device › Time's warnings sit at its top: the page answers"): GETs
+  `/screen-time` too.
 - The phone page's two rows (`tests::devices_list` or `time_pages`): "Bedtime 21:00" on a bedtime day, the rule count
   on a day without one, "Needs attention" on Lock Times for the clock and on Screen Time for storage full; "1 h 05 min
-  today".
+  today" (or D3 (B)'s left time), and "… on 13 Oct" in the fallback zone (L6).
 - Targets: `attention.rs`'s `target("screen-time-record")`, `parent_events`' `storage_full` and `screen_week` tests;
   `notifications.rs:1115` reads the storage-full note on Screen Time; `clock_skew.rs` keeps it on Lock Times.
-- `quick_actions`: the tile's "Next:" line unchanged through `next_rule_line` (the existing `lock_now` tests).
+- `quick_actions`: `next_rule_line` as a pure function (unit: a start today, tomorrow, another zone's "(phone's
+  time)", a pause that moves it, none within 24 h); the tile's line unchanged (the existing `lock_now` tests).
 - `setup_status::the_features_are_the_contracts` over the edited contract; `tests::shell` and `tests::mod`'s
   `Section` gain the new page (`Section::ScreenTime`); `i18n_pages::nb_pages_have_no_english` gains `/screen-time`;
   `i18n.rs`'s template list gains `device_screen_time.html`; `pages_restore_scroll_after_auto_save` and the i18n tests
@@ -313,11 +362,12 @@ No launcher or music test changes (`SetupStepsTest` reads the feature keys, unch
 `server/templates/device_detail.html`, `device_time.html`, `device_screen_time.html` (new), `device_group.html`;
 `server/src/handlers/devices.rs` (rows, the `st_week` redirect, the card's builder out), `schedules.rs` (Lock Times'
 render, the limit's redirects and refusal, helpers `pub(crate)`), `screen_time.rs` (the page, the kid's landing),
-`app_groups.rs` (`to_groups`), `quick_actions.rs` (`next_rule_line`); `server/src/main.rs` (the route),
+`app_groups.rs` (`to_groups`), `quick_actions.rs` (`next_rule_line`, `local_pauses`); `server/src/main.rs` (the route),
 `screen_time.rs` (the card's `base`), `parent_events.rs` (two targets), `attention.rs` (targets), `setup_status.rs`
 (two features), `i18n.rs` (template list), `i18n/{en,nb}.json`; tests as §7. `contracts/core/setup_steps.json` (two
 `features` rows), `contracts/README.md` (the row's designs gain 163). No `style.css` change (the card's `.st-*`
-classes and the rows are page-independent; `tile-teal` exists). Docs: `docs/notes/server/time-rules.md` (Device ›
+classes and the rows are page-independent; `tile-orange` exists). The three Settings footers (§5, M1) are words only:
+`schedules.html`, `schedule_rule.html` and `schedule_budget.html` don't change. Docs: `docs/notes/server/time-rules.md` (Device ›
 Time Rules → Lock Times and Screen Time, the redirects, Attention), `pwa.md` (161's card and "Ukesrapport" → the
 Screen Time page; the phone page's Settings), `setup-status.md` (the two features), `notifications.md` (the Monday
 target, D6).
@@ -334,7 +384,7 @@ here, so no number or `?v` to coordinate. The mockup's Quick Actions already sho
 ## 10. Size, build, PWA checks
 
 **Size:** server **S-M** - one new template made of moved markup, one page handler, two row values, one redirect,
-D10's extraction, targets and redirects in seven places, ~14 keys, and the tests that follow the sections (the
+D10's extraction, targets and redirects in seven places, ~18 keys, and the tests that follow the sections (the
 larger part). Contracts XS. No migration, no launcher/music change, one server release (a minor bump; no app needs it,
 so no `min_server` change).
 
@@ -354,10 +404,16 @@ changes):
 
 ## 11. Questions for the owner
 
-None. Choices made here that the owner may want to know: Today's "Used" is the daily limit's count, so it can differ
-from the Week's today bar (D3); the Lock Times row shows tonight's bedtime, falling back to the rule count (D5); the
-usage-access line sits at the Week, not at App groups (D7); the Own Rules (i) keeps today's words, not the mockup's,
-because a rule can turn calls off (D12).
+- **Q1 (D3, awaiting owner; asked by the coordinator)** - Screen Time can show two numbers for today: Today's "Used"
+  is the daily limit's count, the Week's today bar every minute the screen is on (calls included). (A) as designed,
+  the Week's (i) saying the limit counts differently; or (B) one number: Today shows only "Left" while a limit is set
+  and "Used" only when there is none, the phone page's value the same. The build takes (A) until the answer; (B) is
+  a few lines (D3).
+
+Decided here, for the owner to know: the Lock Times row shows tonight's bedtime, falling back to the rule count (D5);
+the usage-access line sits at the Week, not at App groups (D7); the Own Rules (i) keeps today's words, not the
+mockup's, because a rule can turn calls off (D12); the Screen Time tile is orange, not the mockup's teal, so it doesn't
+repeat Calendar's below it (§3.1).
 
 ## 12. Not in scope
 
@@ -365,3 +421,18 @@ because a rule can turn calls off (D12).
 - Settings › Time Rules (`/schedules`, everyone's rules and everyone's daily limit) keeps its name and layout.
 - Renaming the app-group editor's routes (D1) or the kid's switch route.
 - Anything on the kid's phone (the Skjermtid page, the Monday notice, the time-rule screen).
+
+## 13. Design QA of rev 1 (2026-12-17, on d07e64076: 0 H, 1 M, 8 L, all taken in rev 2)
+
+| # | Finding | Taken |
+|---|---|---|
+| M1 | Three Settings footers name "Time Rules page" / "Time page" (`rules_footer`, `when_footer`, `budget_footer`) | §5: new words, "Lock Times page" / "Screen Time page"; `budget_footer` says Own limit, not own rules |
+| L1 | Tests §7 didn't name: the form-landing test's page list, `time_rules.rs:193`, `app_groups.rs` via `Section::Time`, `devices_list.rs:375` | §7 |
+| L2 | A push to `contracts/core/` doesn't start the music CI | D11 reworded |
+| L3 | Page key `screen_time` against `Feature.page`'s doc (the path segment) | `screen-time` (D7, §4) |
+| L4 | The (i) promises more than a phone without managed calls gives | "as set up for the phone" / "slik telefonen er satt opp"; D8 names the conditions |
+| L5 | Two (i)s on one page describe what the limit counts; "exempt apps" wrong | `device.screen_week.info` cut to "The daily limit counts differently…" (§5) |
+| L6 | The row value in Phone Setup's fallback zone | `devices.status.screen.on_day` (D5) |
+| L7 | `next_rule_line` read the database again on every summary | a pure function over what `build` read; Lock Times reads its own (D10) |
+| L8 | `tile-teal` repeats Calendar's below it | `tile-orange` (§3.1) |
+| Owner | D3's two "today" numbers | Q1, awaiting the owner; D3 written for (A) or (B) |
