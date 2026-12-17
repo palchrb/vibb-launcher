@@ -134,6 +134,12 @@ pub fn device_routes(state: AppState) -> Router<AppState> {
             post(handlers::screen_time::days)
                 .layer(DefaultBodyLimit::max(crate::screen_time::BODY_LIMIT)),
         )
+        // Design 162 §5: the kid's ticks on the parents' notes, answered per tick.
+        .route(
+            "/api/devices/parent-notes/ticks",
+            post(handlers::parent_notes::ticks)
+                .layer(DefaultBodyLimit::max(crate::parent_notes::BODY_LIMIT)),
+        )
         // Design 77 D16: the phone's held and blocked senders - who and when, never what.
         .route(
             "/api/devices/sms-held",

@@ -68,6 +68,7 @@ function page() {
         time: h("a", { class: "qa", "data-sheet": "time-sheet" }, [h("span", { text: "Skjermtid" })]),
         pause: h("a", { class: "qa", "data-sheet": "rules-sheet", "data-mode": "pause" }, [h("span", { text: "Pause regler" })]),
         on: h("a", { class: "qa", "data-sheet": "rules-sheet", "data-mode": "on" }, [h("span", { text: "Slå på regel" })]),
+        notes: h("a", { class: "qa", "data-sheet": "notes-sheet" }, [h("span", { text: "Husk!" })]),
     };
     const timeForm = h("form", {}, [
         segment("minutes", "15", "15 min"),
@@ -106,11 +107,17 @@ function page() {
         h("a", { "data-qa-close": "" }),
         h("div", { class: "group" }, [rulesForm]),
     ]);
+    // Design 162 §7.5: Husk!'s sheet, its form left to the browser (the chips are CSS).
+    const notesSheet = h("div", { class: "qa-sheet", id: "notes-sheet", hidden: "" }, [
+        h("span", { id: "notes-sheet-title" }),
+        h("a", { "data-qa-close": "" }, [h("span", { text: "Lukk" })]),
+        h("div", { class: "group" }, [h("form", { class: "qa-form" }, [h("input", { id: "nw-today", name: "when", value: "today", checked: "" })])]),
+    ]);
     const section = h("section", {
         id: "quick", "data-now-minute": "990", "data-w-midnight": "midnatt",
         "data-w-on": "Slå på {rule} til {at}", "data-w-pause": "Sett {rule} på pause i {duration}",
         "data-w-pause-all": "Sett alle regler på pause i {duration}", "data-w-extra": "Gi {duration} ekstra",
-    }, [tiles.time, tiles.pause, tiles.on, timeSheet, rulesSheet]);
+    }, [tiles.time, tiles.pause, tiles.on, tiles.notes, timeSheet, rulesSheet, notesSheet]);
     const listeners = {};
     const doc = {
         getElementById: (id) => (section.id === id ? section : section.all().find((e) => e.id === id) || null),
@@ -127,7 +134,7 @@ function page() {
     const warnings = () => rulesForm.querySelectorAll("[data-qa-warn]").map((p) => p.textContent);
     const shown = () => rulesForm.querySelector("select").children.map((o) => o.getAttribute("value"));
     install(doc);
-    return { doc, tiles, timeSheet, rulesSheet, rulesForm, timeForm, options, fire, get, button, warnings, shown };
+    return { doc, tiles, timeSheet, rulesSheet, notesSheet, rulesForm, timeForm, options, fire, get, button, warnings, shown };
 }
 
 test("a minute is a clock time, midnight a word", () => {
@@ -249,4 +256,18 @@ test("switching the mode moves a selection the mode lacks", () => {
     p.fire("click", p.tiles.on);
     assert.deepStrictEqual(p.shown(), ["4", "9", "3"]);
     assert.strictEqual(p.options[1].selected, true);
+});
+
+test("Husk! opens its own sheet in place, the others close, and Lukk closes it (design 162)", () => {
+    const p = page();
+    p.fire("click", p.tiles.time);
+    assert.ok(p.fire("click", p.tiles.notes.children[0]));
+    assert.strictEqual(p.notesSheet.hidden, false);
+    assert.strictEqual(p.timeSheet.hidden, true);
+    assert.ok(p.tiles.notes.classList.contains("qa-chosen"));
+    assert.strictEqual(p.tiles.notes.getAttribute("aria-expanded"), "true");
+    assert.deepStrictEqual(p.get("notes-sheet-title").focused, [{ preventScroll: true }]);
+    assert.ok(p.fire("click", p.notesSheet.querySelector("a[data-qa-close]").children[0]));
+    assert.strictEqual(p.notesSheet.hidden, true);
+    assert.strictEqual(p.tiles.notes.getAttribute("aria-expanded"), "false");
 });

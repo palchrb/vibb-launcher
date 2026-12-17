@@ -1537,6 +1537,9 @@ pub struct PolicyResponse {
     /// always sent - only a nudge: `GET /api/devices/key`'s answer is what the phone acts on. Pinned by
     /// `policy_json_keys_snapshot`.
     pub device_key: serde_json::Value,
+    /// Design 162 §5: the parents' notes, `{"notes": [{id, text, date, days}]}` (`parent_notes::policy`), always sent;
+    /// the phone reads it leniently, note by note. Pinned by `policy_json_keys_snapshot`.
+    pub parent_notes: serde_json::Value,
     /// The integrations' keys (`integrations::Integrations::policy`), each at the top level: design 110's `map_links`
     /// (always sent).
     #[serde(flatten)]

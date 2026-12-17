@@ -68,6 +68,7 @@ mod net;
 mod notification_channels;
 mod notification_listeners;
 mod parent_events;
+mod parent_notes;
 mod parent_pin;
 mod parents;
 mod passkeys;
@@ -1251,6 +1252,12 @@ pub fn build_admin_router(
         .route(
             "/devices/{id}/rules-now",
             post(handlers::rules_now::rules_now),
+        )
+        // Design 162: the Husk! sheet's add and remove.
+        .route("/devices/{id}/notes", post(handlers::parent_notes::add))
+        .route(
+            "/devices/{id}/notes/{note}/remove",
+            post(handlers::parent_notes::remove),
         )
         .route(
             "/devices/{id}/lock-now/{lock_id}",

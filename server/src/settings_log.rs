@@ -51,6 +51,9 @@ const NOT_SAVES: &[&str] = &[
     "/devices/{id}/rules-now",
     "/devices/{id}/lock-now/{lock_id}",
     "/devices/{id}/lock-now/{lock_id}/end",
+    // Design 162 D23: the Husk! notes - neither a setting nor a security matter.
+    "/devices/{id}/notes",
+    "/devices/{id}/notes/{note}/remove",
     "/apps/tracked/{id}/check",
     "/apps/tracked/{id}/install-now/{device_id}",
     "/apps/tracked/{id}/install-now/{device_id}/cancel/{command_id}",

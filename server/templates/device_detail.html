@@ -244,6 +244,11 @@
                 <span class="tile tile-indigo"><svg viewBox="0 0 17 17" aria-hidden="true" focusable="false"><rect x="3" y="7.2" width="11" height="7.6" rx="1.7" fill="currentColor"/><path d="M5.4 7.2V5.3a3.1 3.1 0 0 1 6.2 0v1.9" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></span>
                 <span><span class="qa-label">{{ self.t("device.summary.qa.on") }}</span><span class="qa-sub">{% if let Some(line) = qa.on_line %}{{ line }}{% else if let Some(line) = qa.next_line %}{{ line }}{% else %}&nbsp;{% endif %}</span></span>
             </a>
+            {#- Design 162 §7.1: Husk! - today's notes and their ticks; the tint only from 06:00 on the phone (D6). -#}
+            <a class="qa{% if qa.open == Some("notes") %} qa-chosen{% endif %}{% if qa.notes.tint %} qa-on{% endif %}" href="/devices/{{ device.id }}?open=notes#quick" data-sheet="notes-sheet" aria-controls="notes-sheet" aria-expanded="{% if qa.open == Some("notes") %}true{% else %}false{% endif %}">
+                <span class="tile tile-orange"><svg viewBox="0 0 17 17" aria-hidden="true" focusable="false"><rect x="3.2" y="2.4" width="10.6" height="12.2" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M5.9 8.6l1.9 1.9 3.4-3.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                <span><span class="qa-label">{{ self.t("device.summary.qa.notes") }}</span><span class="qa-sub">{% if let Some(line) = qa.notes.line %}{{ line }}{% else %}&nbsp;{% endif %}</span></span>
+            </a>
         </div>
 
         {#- Skjermtid (§6.3): extra time for today, posted to /lifts as before. -#}
@@ -399,6 +404,71 @@
                     {% if qa.pause_form %}<button type="submit" class="row row-button when-pause" data-qa-button="pause">{{ self.t("device.summary.qa.pause_it") }}</button>{% endif %}
                 </form>
                 {% endif %}
+            </div>
+        </div>
+
+        {#- Design 162 §7.2: Husk! - the head with its (i), Kalender off (D19), a refusal (§7.4), today's notes with their
+            ticks, the later ones, and the form. Every post lands here open (?open=notes#notes-sheet); the sheet stays open
+            after a save. The `when` radios are the form's first children, so the weekday chips show by sibling selectors
+            alone (no JS). -#}
+        <div class="qa-sheet" id="notes-sheet" role="region" aria-labelledby="notes-sheet-title"{% if qa.open != Some("notes") %} hidden{% endif %}>
+            <div class="group">
+                <div class="row qa-head">
+                    <span class="tile tile-orange"><svg viewBox="0 0 17 17" aria-hidden="true" focusable="false"><rect x="3.2" y="2.4" width="10.6" height="12.2" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M5.9 8.6l1.9 1.9 3.4-3.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+                    <span class="row-label" id="notes-sheet-title" tabindex="-1">{{ self.t("device.summary.qa.notes") }}</span>
+                    <details class="info"><summary aria-label="{{ self.t("common.more_info") }}"><svg class="info-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="8.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 9v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="10" cy="6.2" r="1.1" fill="currentColor"/></svg></summary><div class="info-panel"><p>{{ self.t("device.parent_notes.info") }}</p></div></details>
+                    <a class="row-action" href="/devices/{{ device.id }}#quick" data-qa-close>{{ self.t("device.summary.qa.close") }}</a>
+                </div>
+                {% if notes.calendar_off %}<p class="row row-note qa-warn" data-notes-calendar-off><a href="/devices/{{ device.id }}/calendar#dagen">{{ self.t("device.parent_notes.calendar_off") }}</a></p>{% endif %}
+                {% if let Some(text) = notes.flash %}<p class="row row-note qa-warn" role="status" data-flash="notes-sheet">{{ text }}</p>{% endif %}
+            </div>
+            {% if !notes.today.is_empty() %}
+            <h3 class="group-header" id="notes-today">{{ self.t("device.parent_notes.today") }}</h3>
+            <div class="group" aria-labelledby="notes-today">
+                {% for r in notes.today %}
+                <div class="row" data-note="{{ r.id }}">
+                    <span class="row-label">{{ r.text }}<span class="row-sub{% if r.ticked %} note-ticked{% endif %}">{{ r.sub }}</span></span>
+                    {% if r.remove %}<form method="post" action="/devices/{{ device.id }}/notes/{{ r.id }}/remove#notes-sheet" class="row-end"><button type="submit" class="row-action note-remove" aria-label="{{ r.remove_label }}">×</button></form>{% endif %}
+                </div>
+                {% endfor %}
+            </div>
+            {% endif %}
+            {% if !notes.later.is_empty() %}
+            <h3 class="group-header" id="notes-later">{{ self.t("device.parent_notes.later") }}</h3>
+            <div class="group" aria-labelledby="notes-later">
+                {% for r in notes.later %}
+                <div class="row" data-note-later="{{ r.id }}">
+                    <span class="row-label">{{ r.text }}<span class="row-sub">{{ r.sub }}</span></span>
+                    <form method="post" action="/devices/{{ device.id }}/notes/{{ r.id }}/remove#notes-sheet" class="row-end"><button type="submit" class="row-action note-remove" aria-label="{{ r.remove_label }}">×</button></form>
+                </div>
+                {% endfor %}
+            </div>
+            {% endif %}
+            <div class="group">
+                <form method="post" action="/devices/{{ device.id }}/notes#notes-sheet" class="cell qa-form notes-form">
+                    <input type="radio" class="qa-mode" name="when" value="today" id="nw-today" checked>
+                    <input type="radio" class="qa-mode" name="when" value="tomorrow" id="nw-tomorrow">
+                    <input type="radio" class="qa-mode" name="when" value="weekly" id="nw-weekly">
+                    <label class="row"><span class="visually-hidden">{{ self.t("device.parent_notes.label") }}</span><input type="text" class="row-input" name="text" maxlength="40" required autocomplete="off" enterkeyhint="done" placeholder="{{ self.t("device.parent_notes.placeholder") }}"></label>
+                    <div class="row row-stacked notes-when"><div class="segmented">
+                        <label class="segment seg-today" for="nw-today"><span class="segment-face">{{ self.t("device.parent_notes.when.today") }}</span></label>
+                        <label class="segment seg-tomorrow" for="nw-tomorrow"><span class="segment-face">{{ self.t("device.parent_notes.when.tomorrow") }}</span></label>
+                        <label class="segment seg-weekly" for="nw-weekly"><span class="segment-face">{{ self.t("device.parent_notes.when.weekly") }}</span></label>
+                    </div></div>
+                    <div class="row row-stacked when-weekly"><div class="segmented">
+                        {% for (value, letter, name) in notes.days %}
+                        <label class="segment"><input type="checkbox" name="days" value="{{ value }}" aria-label="{{ name }}"><span class="segment-face" aria-hidden="true">{{ letter }}</span></label>
+                        {% endfor %}
+                    </div></div>
+                    {% if !notes.also.is_empty() %}
+                    <div class="row row-stacked notes-also"><div class="segmented">
+                        {% for (phone, name) in notes.also %}
+                        <label class="segment"><input type="checkbox" name="also" value="{{ phone }}"><span class="segment-face">{{ self.tp("device.parent_notes.also", [("phone", name.as_str())]) }}</span></label>
+                        {% endfor %}
+                    </div></div>
+                    {% endif %}
+                    <button type="submit" class="row row-button">{{ self.t("device.parent_notes.add") }}</button>
+                </form>
             </div>
         </div>
 

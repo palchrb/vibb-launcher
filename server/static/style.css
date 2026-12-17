@@ -3452,7 +3452,8 @@ a.act, a.act:hover { text-decoration: none; }
    sheet below the row. A state line only when it says something; an empty one keeps its height so the tiles stay
    level. The Regler sheet's mode radios are hoisted as the form's first children: the panels switch with sibling
    selectors (no :has, no :focus-visible alone - Chrome 80 / iOS 14), so every mode-dependent row is a child of the form. */
-.qa-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-gap: 10px; gap: 10px; margin: 0 0 12px; }
+/* Design 162 D24: two columns at every width - 2 x 2 with Husk! as the fourth tile; with three, Husk! alone at half width. */
+.qa-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-gap: 10px; gap: 10px; margin: 0 0 12px; }
 .qa { display: flex; flex-direction: column; align-items: flex-start; justify-content: flex-start; min-width: 0; min-height: 92px; margin: 0; padding: 12px; border: 0; border-radius: 14px; background: var(--surface); color: var(--label); font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
 .qa > * + * { margin-top: 8px; }
 .qa:hover { background: var(--row-active); color: var(--label); }
@@ -3481,6 +3482,30 @@ a.act, a.act:hover { text-decoration: none; }
 #m-on:focus ~ .qa-hva .face-on, #m-pause:focus ~ .qa-hva .face-pause { outline: 2px solid var(--tint); outline-offset: -2px; }
 #m-on:focus:not(:focus-visible) ~ .qa-hva .face-on, #m-pause:focus:not(:focus-visible) ~ .qa-hva .face-pause { outline: none; }
 .qa-hva .segment { cursor: pointer; }
+/* Design 162 §7.2: the Husk! sheet. The (i) in the head: open, it takes its own line under the head (Lukk stays up). */
+#notes-sheet .qa-head { flex-wrap: wrap; }
+#notes-sheet .qa-head > .row-action { order: 1; }
+#notes-sheet .qa-head > details.info[open] { order: 2; flex: 1 0 100%; }
+#notes-sheet .qa-head .info-panel { margin: 4px 0 0; }
+.note-ticked { color: var(--green-text); }
+.note-remove { min-width: 44px; min-height: 44px; font-size: 1.25rem; }
+/* The `when` chips switch by their hoisted radios (the Regler sheet's way): the face of the checked one, its keyboard
+   focus, and the weekday chips only with Hver uke. Every chip a 44 px target. */
+.notes-form .segment-face { min-height: 44px; }
+.notes-when .segment, .notes-also .segment { cursor: pointer; }
+.notes-also .segmented { flex-wrap: wrap; }
+.notes-also .segment { flex: 1 1 auto; }
+#nw-today:checked ~ .notes-when .seg-today .segment-face,
+#nw-tomorrow:checked ~ .notes-when .seg-tomorrow .segment-face,
+#nw-weekly:checked ~ .notes-when .seg-weekly .segment-face { background: var(--surface); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); }
+#nw-today:focus ~ .notes-when .seg-today .segment-face,
+#nw-tomorrow:focus ~ .notes-when .seg-tomorrow .segment-face,
+#nw-weekly:focus ~ .notes-when .seg-weekly .segment-face { outline: 2px solid var(--tint); outline-offset: -2px; }
+#nw-today:focus:not(:focus-visible) ~ .notes-when .seg-today .segment-face,
+#nw-tomorrow:focus:not(:focus-visible) ~ .notes-when .seg-tomorrow .segment-face,
+#nw-weekly:focus:not(:focus-visible) ~ .notes-when .seg-weekly .segment-face { outline: none; }
+.notes-form > .when-weekly { display: none; }
+#nw-weekly:checked ~ .when-weekly { display: flex; }
 /* Design 93 §6.6: a row that opens a sheet under it (Avansert's "Åpne for oppsett"). */
 .row-sheet > summary { list-style: none; cursor: pointer; }
 .row-sheet > summary::-webkit-details-marker { display: none; }

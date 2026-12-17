@@ -221,6 +221,11 @@ interface MdmApi {
      * status read by [com.kidslauncher.mdm.setup.tickAction]. */
     @POST("api/devices/setup/ticks")
     suspend fun postSetupTick(@Body body: com.kidslauncher.mdm.setup.SetupTickBody): Response<ResponseBody>
+
+    /** Design 162 §5: the kid's ticks on the parents' notes, answered per tick; 400/413 for a body the server refuses
+     * whole ([com.kidslauncher.mdm.notes.noteSendPlan] drops it). */
+    @POST("api/devices/parent-notes/ticks")
+    suspend fun postParentNoteTicks(@Body body: com.kidslauncher.mdm.server.dto.ParentNoteTicksBody): Response<com.kidslauncher.mdm.server.dto.ParentNoteTicksAnswer>
 }
 
 /** [callTimeoutMs] bounds a whole call (design 38's prepared shutdown client); `null` = none.

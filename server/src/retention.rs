@@ -185,6 +185,8 @@ pub struct Pruned {
     pub integration_health: u64,
     /// Design 161 §6: the phones' counted days of screen time before the Monday 12 weeks before the current week's.
     pub screen_time_days: u64,
+    /// Design 162 D13: the parents' one-off notes and the kid's ticks before UTC's date - 3 days.
+    pub parent_notes: u64,
     /// The tables whose statement failed in this pass (logged; security review L9): every other
     /// table was pruned all the same.
     pub failed: Vec<&'static str>,
@@ -651,6 +653,8 @@ pub async fn prune(db: &SqlitePool) -> Pruned {
         "screen_time_days",
         crate::screen_time::prune(db).await,
     );
+    // Design 162 D13: the notes' one-offs and ticks, about two days past their day.
+    let parent_notes = rows(failed, "parent_notes", crate::parent_notes::prune(db).await);
     // (No local is named `*_events`: `admin::every_written_event_has_a_label` reads the table names
     // next to such a `let` as event ids.)
     Pruned {
@@ -675,6 +679,7 @@ pub async fn prune(db: &SqlitePool) -> Pruned {
         app_push,
         integration_health,
         screen_time_days,
+        parent_notes,
         failed: std::mem::take(failed),
     }
 }

@@ -389,7 +389,8 @@ async fn the_tiles_open_their_sheets() {
         .await
         .text();
     let q = quick(&html);
-    let sheet = &q[q.find("id=\"rules-sheet\"").unwrap()..];
+    // Up to the next sheet (design 162's Husk!, last).
+    let sheet = &q[q.find("id=\"rules-sheet\"").unwrap()..q.find("id=\"notes-sheet\"").unwrap()];
     assert!(sheet.contains(">No rules</p>"), "{sheet}");
     assert!(
         sheet.contains("<a class=\"row row-button\" href=\"/schedules/rules/new\">Add Rule</a>"),

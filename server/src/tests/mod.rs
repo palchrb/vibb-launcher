@@ -71,6 +71,7 @@ mod notification_channels;
 mod notification_listeners;
 mod notifications;
 mod outbound_clients;
+mod parent_notes;
 mod parent_pin;
 mod parents;
 mod passkey_only;

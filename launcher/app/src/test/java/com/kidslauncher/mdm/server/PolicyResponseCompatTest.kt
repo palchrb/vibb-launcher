@@ -680,6 +680,31 @@ class PolicyResponseCompatTest {
         assertTrue(LauncherUi().homePortrait)
     }
 
+    /** Design 162 D8: `parent_notes` - present, missing, `null`, not an object, and one bad note among good ones (the
+     * others kept), each through the cache round trip; nothing in it fails the policy. */
+    @Test
+    fun `parent_notes never fails the policy, a bad note is dropped alone (162)`() {
+        fun policyWith(value: String?) = if (value == null) serverResponse else serverResponse.replaceFirst("{", """{"parent_notes": $value,""")
+        val good = """{"id": 41, "text": "Gymtøy", "date": "2026-12-17", "days": []}"""
+        val weekly = """{"id": 42, "text": "Ta med nøkkel", "date": null, "days": [2, 4]}"""
+        val bad = """{"id": 43, "text": "Bok", "date": "2026-12-17", "days": [4]}"""
+        for ((json, ids) in listOf(
+            """{"notes": [$good, $weekly]}""" to listOf(41L, 42L),
+            null to emptyList(),
+            "null" to emptyList(),
+            "[1, 2]" to emptyList(),
+            """{"notes": "x"}""" to emptyList(),
+            """{"notes": [$good, $bad, $weekly, 7]}""" to listOf(41L, 42L),
+        )) {
+            val cached = decodeCached(policyWith(json))
+            assertTrue("$json", cached is CachedPolicy.Ok)
+            val policy = (cached as CachedPolicy.Ok).policy
+            assertEquals("$json", ids, com.kidslauncher.mdm.notes.parentNotesPolicy(policy.parentNotes).map { it.id })
+            assertEquals(FreshDecode.Ok(policy), decodeFresh(policyWith(json)))
+            assertEquals(CachedPolicy.Ok(policy), decodeCached(ServerJson.encodeToString(PolicyResponse.serializer(), policy)))
+        }
+    }
+
     /** Design 161 D17: `launcher_ui.screen_time_kid` (always sent): true, false and missing (= off), through the cache
      * round trip. */
     @Test

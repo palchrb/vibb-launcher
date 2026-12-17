@@ -1,0 +1,104 @@
+{
+  "_comment": "Design 162: the parents' notes ('Husk!' in the UI). The policy's parent_notes (D7, read leniently by the phone, D8), POST /api/devices/parent-notes/ticks (D9, D10) and its answer, the limits, the phone's read of each note (notes_read), which notes are due on a date (due, the phone's local date), the 06:00-midnight window in local time (window) and the route's refusals. Read by server parent_notes::tests and tests::parent_notes; launcher ParentNotesContractTest.",
+  "policy": {
+    "notes": [
+      {"id": 41, "text": "Gymtøy", "date": "2026-12-17", "days": []},
+      {"id": 42, "text": "Ta med nøkkel", "date": null, "days": [2, 4]}
+    ]
+  },
+  "post": {
+    "ticks": [
+      {"note": 41, "day": "2026-12-17", "ticked": true, "at_ms": 1797490920000},
+      {"note": 9, "day": "2026-12-17", "ticked": true, "at_ms": 1797490921000}
+    ]
+  },
+  "answer": {
+    "ticks": [
+      {"note": 41, "day": "2026-12-17", "stored": true},
+      {"note": 9, "day": "2026-12-17", "stored": false, "reason": "gone"}
+    ]
+  },
+  "limits": {
+    "text_max": 40,
+    "day_max": 5,
+    "phone_max": 30,
+    "phone_day_max": 8,
+    "ticks_max": 20,
+    "body_max": 4096,
+    "from_minute": 360,
+    "worst_case_policy": {"_comment": "30 weekly notes of 40 four-byte characters, every day, seven-digit ids", "bytes_max": 8192}
+  },
+  "notes_read": [
+    {"case": "a one-off", "note": {"id": 41, "text": "Gymtøy", "date": "2026-12-17", "days": []}, "kept": true},
+    {"case": "a weekly note", "note": {"id": 42, "text": "Ta med nøkkel", "date": null, "days": [2, 4]}, "kept": true},
+    {"case": "a weekly note without date", "note": {"id": 43, "text": "Svømming", "days": [7]}, "kept": true},
+    {"case": "an unknown key", "note": {"id": 44, "text": "Bok", "date": "2026-12-18", "days": [], "colour": "red"}, "kept": true},
+    {"case": "id 0", "note": {"id": 0, "text": "Bok", "date": "2026-12-17", "days": []}, "kept": false},
+    {"case": "a negative id", "note": {"id": -3, "text": "Bok", "date": "2026-12-17", "days": []}, "kept": false},
+    {"case": "no id", "note": {"text": "Bok", "date": "2026-12-17", "days": []}, "kept": false},
+    {"case": "a string id", "note": {"id": "41", "text": "Bok", "date": "2026-12-17", "days": []}, "kept": false},
+    {"case": "no text", "note": {"id": 45, "date": "2026-12-17", "days": []}, "kept": false},
+    {"case": "an empty text", "note": {"id": 45, "text": "", "date": "2026-12-17", "days": []}, "kept": false},
+    {"case": "a text that isn't a string", "note": {"id": 45, "text": 7, "date": "2026-12-17", "days": []}, "kept": false},
+    {"case": "both a date and days", "note": {"id": 46, "text": "Bok", "date": "2026-12-17", "days": [4]}, "kept": false},
+    {"case": "neither", "note": {"id": 47, "text": "Bok", "date": null, "days": []}, "kept": false},
+    {"case": "a date that doesn't read", "note": {"id": 48, "text": "Bok", "date": "2026-13-01", "days": []}, "kept": false},
+    {"case": "day 0", "note": {"id": 49, "text": "Bok", "date": null, "days": [0, 3]}, "kept": false},
+    {"case": "day 8", "note": {"id": 50, "text": "Bok", "date": null, "days": [8]}, "kept": false},
+    {"case": "days not an array", "note": {"id": 51, "text": "Bok", "date": null, "days": "2"}, "kept": false},
+    {"case": "a note that isn't an object", "note": "Bok", "kept": false}
+  ],
+  "due": [
+    {"case": "a Thursday: the one-off and the weekly note", "date": "2026-12-17", "ids": [41, 42],
+     "notes": [
+       {"id": 41, "text": "Gymtøy", "date": "2026-12-17", "days": []},
+       {"id": 42, "text": "Ta med nøkkel", "date": null, "days": [2, 4]},
+       {"id": 43, "text": "Svømming", "date": null, "days": [3]},
+       {"id": 44, "text": "Bok", "date": "2026-12-18", "days": []}
+     ]},
+    {"case": "the Friday: tomorrow's one-off only", "date": "2026-12-18", "ids": [44],
+     "notes": [
+       {"id": 41, "text": "Gymtøy", "date": "2026-12-17", "days": []},
+       {"id": 42, "text": "Ta med nøkkel", "date": null, "days": [2, 4]},
+       {"id": 44, "text": "Bok", "date": "2026-12-18", "days": []}
+     ]},
+    {"case": "every day, on a DST Sunday (spring)", "date": "2027-03-28", "ids": [60],
+     "notes": [{"id": 60, "text": "Tannlege", "date": null, "days": [1, 2, 3, 4, 5, 6, 7]}]},
+    {"case": "a Sunday note on the DST Sunday (autumn)", "date": "2026-10-25", "ids": [61],
+     "notes": [{"id": 61, "text": "Lekser", "date": null, "days": [7]}, {"id": 62, "text": "Gym", "date": null, "days": [6]}]}
+  ],
+  "window": [
+    {"zone": "Europe/Oslo", "local": "2026-12-17T05:59", "shown": false},
+    {"zone": "Europe/Oslo", "local": "2026-12-17T06:00", "shown": true},
+    {"zone": "Europe/Oslo", "local": "2026-12-17T23:59", "shown": true},
+    {"zone": "Europe/Oslo", "local": "2026-12-18T00:00", "shown": false},
+    {"zone": "Europe/Oslo", "local": "2027-03-28T05:59", "shown": false},
+    {"zone": "Europe/Oslo", "local": "2027-03-28T06:00", "shown": true},
+    {"zone": "Europe/Oslo", "local": "2026-10-25T05:59", "shown": false},
+    {"zone": "Europe/Oslo", "local": "2026-10-25T06:00", "shown": true},
+    {"zone": "Asia/Tokyo", "local": "2026-12-18T06:00", "shown": true}
+  ],
+  "refusals": {
+    "today": "2026-12-17",
+    "notes": [
+      {"id": 41, "text": "Gymtøy", "date": "2026-12-17", "days": []},
+      {"id": 42, "text": "Ta med nøkkel", "date": null, "days": [2, 4]},
+      {"id": 43, "text": "Bok", "date": "2026-12-18", "days": []}
+    ],
+    "cases": [
+      {"case": "today's one-off", "tick": {"note": 41, "day": "2026-12-17", "ticked": true, "at_ms": 1797490920000}, "reason": null},
+      {"case": "an untick", "tick": {"note": 41, "day": "2026-12-17", "ticked": false, "at_ms": 1797490930000}, "reason": null},
+      {"case": "a weekly note on its Thursday", "tick": {"note": 42, "day": "2026-12-17", "ticked": true, "at_ms": 1797490920000}, "reason": null},
+      {"case": "tomorrow's one-off (the phone's clock ahead)", "tick": {"note": 43, "day": "2026-12-18", "ticked": true, "at_ms": 1797490920000}, "reason": null},
+      {"case": "no such note", "tick": {"note": 9, "day": "2026-12-17", "ticked": true, "at_ms": 1797490920000}, "reason": "gone"},
+      {"case": "the one-off on another day", "tick": {"note": 41, "day": "2026-12-18", "ticked": true, "at_ms": 1797490920000}, "reason": "not_due"},
+      {"case": "the weekly note on a Wednesday", "tick": {"note": 42, "day": "2026-12-16", "ticked": true, "at_ms": 1797490920000}, "reason": "not_due"},
+      {"case": "two days back", "tick": {"note": 41, "day": "2026-12-15", "ticked": true, "at_ms": 1797490920000}, "reason": "stale"},
+      {"case": "two days ahead", "tick": {"note": 42, "day": "2026-12-19", "ticked": true, "at_ms": 1797490920000}, "reason": "stale"},
+      {"case": "at_ms 0", "tick": {"note": 41, "day": "2026-12-17", "ticked": true, "at_ms": 0}, "reason": "invalid"},
+      {"case": "a day that doesn't read", "tick": {"note": 41, "day": "2026-12-32", "ticked": true, "at_ms": 1797490920000}, "reason": "invalid"},
+      {"case": "a string note", "tick": {"note": "41", "day": "2026-12-17", "ticked": true, "at_ms": 1797490920000}, "reason": "invalid"},
+      {"case": "no ticked", "tick": {"note": 41, "day": "2026-12-17", "at_ms": 1797490920000}, "reason": "invalid"}
+    ]
+  }
+}

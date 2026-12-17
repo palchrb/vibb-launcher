@@ -228,6 +228,8 @@ class SealedPrefsTest {
                 "places/WifiPlaces.kt" to 1,
                 // Design 154 §3.5: the keyboard dictionary's download.
                 "keyboard/KeyboardDictionary.kt" to 1,
+                // Design 162 D10: the kid's ticks on the parents' notes.
+                "notes/ParentNotesStore.kt" to 1,
             ),
             sites,
         )
