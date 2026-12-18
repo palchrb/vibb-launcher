@@ -1,19 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Design 162 D15: the glance's note row - a 2 dp ring around the note glyph, 36 dp, white; the row tints it
-     kid_accent (the glance's own token: it is no page). -->
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android"
+<!-- Design 162 D15: the glance's note row - a 2 dp ring on the 36 dp disc's edge around the note glyph
+     (ic_parent_note's paths at 24 dp, as the reminder row's calendar glyph), white; the row tints it kid_accent (the
+     glance's own token: it is no page). One vector, strokes only: a tinted shape drawable without a fill turned into
+     a filled disc that hid the glyph (gate 162 F1). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="36dp"
-    android:height="36dp">
-    <item>
-        <shape android:shape="oval">
-            <stroke
-                android:width="2dp"
-                android:color="#FFFFFFFF" />
-        </shape>
-    </item>
-    <item
-        android:drawable="@drawable/ic_parent_note"
-        android:gravity="center"
-        android:width="20dp"
-        android:height="20dp" />
-</layer-list>
+    android:height="36dp"
+    android:viewportWidth="36"
+    android:viewportHeight="36">
+    <path
+        android:pathData="M18,1a17,17 0,1 1,0 34a17,17 0,1 1,0 -34z"
+        android:strokeWidth="2"
+        android:strokeColor="#FFFFFFFF" />
+    <group
+        android:translateX="6"
+        android:translateY="6">
+        <path
+            android:pathData="M8,3.5h8a3,3 0,0 1,3 3v11a3,3 0,0 1,-3 3h-8a3,3 0,0 1,-3 -3v-11a3,3 0,0 1,3 -3z"
+            android:strokeWidth="2"
+            android:strokeColor="#FFFFFFFF" />
+        <path
+            android:pathData="M8.8,12.4l2.4,2.4l4.2,-4.6"
+            android:strokeWidth="2"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>
