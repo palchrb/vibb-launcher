@@ -24,7 +24,9 @@ import com.kidslauncher.mdm.server.SelfUpdate
 import com.kidslauncher.mdm.server.WindowRelock
 import com.kidslauncher.mdm.server.currentPolicyDecision
 import com.kidslauncher.mdm.server.effectiveAllowlist
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 private const val LOG_TAG = "Keyboard"
 
@@ -39,6 +41,22 @@ private const val MID_UPDATE_MS = 2 * 60_000L
 
 /** The observer's wait for the setting to settle (§3.2b). */
 private const val DEBOUNCE_MS = 500L
+
+/**
+ * Design 164 A-D3: our own unhides of the keyboard candidates (elapsed time, in memory), so the `onPackageAdded` each one
+ * fires isn't read as an install and sent to a full apply ([ownUnhideEcho]).
+ */
+object OwnUnhide {
+    private val marks = ConcurrentHashMap<String, Long>()
+
+    /** Right before the pass or the loop unhides [pkg]; only a keyboard candidate is marked. */
+    fun mark(pkg: String) {
+        if (pkg in KEYBOARD_CANDIDATES) marks[pkg] = SystemClock.elapsedRealtime()
+    }
+
+    /** [pkg]'s `onPackageAdded` now is the echo of our own unhide. */
+    fun isEcho(pkg: String): Boolean = ownUnhideEcho(pkg, marks[pkg], SystemClock.elapsedRealtime())
+}
 
 /**
  * Design 154 (rev 3): the Android side of HeliBoard as the phone's keyboard - the reads ([facts], the defaults, the
@@ -63,6 +81,10 @@ object KeyboardRuntime {
 
     @Volatile
     private var midUpdateSince: Long? = null
+
+    /** Design 164 A-D1: the refusal counter ([keyboardRefusals]), in memory; read and written only under `apply()`'s
+     * lock. */
+    private var refusals = 0
 
     // ---- the reads ----------------------------------------------------------------------------------------------
 
@@ -129,7 +151,7 @@ object KeyboardRuntime {
 
     /** [KNOWN_KEYBOARDS] and [VOICE_TYPING] installed for this user, hidden ones too. */
     private fun candidates(context: Context): Set<String> =
-        (KNOWN_KEYBOARDS + VOICE_TYPING).filterTo(mutableSetOf()) { installedFlag(context.packageManager, it) == true }
+        KEYBOARD_CANDIDATES.filterTo(mutableSetOf()) { installedFlag(context.packageManager, it) == true }
 
     /** M1, literally: which of [packages] themselves declare an accessibility service. Unreadable counts as declaring. */
     private fun declaresAccessibility(context: Context, packages: Collection<String>): Set<String> =
@@ -184,7 +206,8 @@ object KeyboardRuntime {
     private fun state(context: Context, allowlist: List<String>?, remember: Boolean): Read {
         val previous = lastDecision(context)
         val facts = facts(context)
-        val raw = keyboardState(facts, WindowRelock.store(context).catalogPins()[HELIBOARD], allowlist)
+        // Design 164 A-D2: an unreadable pin store is unknown, never "another signer".
+        val raw = keyboardState(facts, CatalogPin.of(WindowRelock.store(context).catalogPinsOrNull(), HELIBOARD), allowlist)
         if (remember && raw != KeyboardState.Unknown && facts.installTime != null) {
             try {
                 prefs(context).edit()
@@ -231,6 +254,7 @@ object KeyboardRuntime {
     private class AndroidOps(val context: Context, val dpm: DevicePolicyManager, val admin: ComponentName) : KeyboardOps {
         override fun unhide(pkg: String) {
             try {
+                OwnUnhide.mark(pkg)
                 dpm.setApplicationHidden(admin, pkg, false)
                 dpm.setPackagesSuspended(admin, arrayOf(pkg), false)
             } catch (e: Exception) {
@@ -281,11 +305,19 @@ object KeyboardRuntime {
 
     /**
      * §3.2: the pass at the top of `apply()`, before the plan - in its order (M4, [runKeyboardPass]): the hidden keyboards
-     * unhidden, then the write. [allowlist] is the effective one; [windowOpen] the pause or the override. Returns the
-     * plan's part (HeliBoard kept while verified, the hide set while it is the default, the candidates, a fallback just
-     * written), `null` when the pass failed (then the plan touches no keyboard). Never throws.
+     * unhidden, then the write. [allowlist] is the effective one; [windowOpen] the pause or the override; [kind] the
+     * policy decision's (the log line's). Returns the plan's part (HeliBoard kept while verified; design 164 A-D1's
+     * decision: the hide set, the candidates held, or neither; the candidates; a fallback just written), `null` when the
+     * pass failed (then the plan touches no keyboard). Never throws.
      */
-    fun beforePlan(context: Context, dpm: DevicePolicyManager, admin: ComponentName, allowlist: List<String>?, windowOpen: Boolean): KeyboardPlan? = try {
+    fun beforePlan(
+        context: Context,
+        dpm: DevicePolicyManager,
+        admin: ComponentName,
+        allowlist: List<String>?,
+        windowOpen: Boolean,
+        kind: String = "bare",
+    ): KeyboardPlan? = try {
         // Code QA L3: no write-back target until this pass has decided.
         wanted = null
         val (state, facts, previous) = state(context, allowlist, remember = true)
@@ -312,27 +344,51 @@ object KeyboardRuntime {
         pass.rememberInstall?.let { prefs(context).edit().putLong(WRITTEN_INSTALL, it).apply() }
         val verified = state as? KeyboardState.Verified
         // Code QA M1: the others are hidden only while HeliBoard is the default - a failed write leaves them.
-        val isDefault = verified != null && defaultId(context) == verified.imeId
-        if (verified != null && managed && !windowOpen && !isDefault) {
-            Log.w(LOG_TAG, "HeliBoard isn't the default after the write: the other keyboards stay")
-        }
-        val hide = if (verified != null && allowlist != null && isDefault) {
+        val defaultAfter = defaultId(context)
+        val isDefault = verified != null && defaultAfter == verified.imeId
+        // Design 164 A-D1: the hide set lifts only on a definite reason; a refusal holds once (one retry), then lifts.
+        refusals = keyboardRefusals(refusals, verified != null && managed && !windowOpen, isDefault)
+        val decision = keyboardHideDecision(state, managed, windowOpen, isDefault, refusals) {
             keyboardHideSet(
-                candidates, declaresAccessibility(context, candidates intersect KNOWN_KEYBOARDS.toSet()), allowlist,
+                candidates, declaresAccessibility(context, candidates intersect KNOWN_KEYBOARDS.toSet()), allowlist.orEmpty(),
                 context.packageName, accessibilityEnabled(context),
             )
-        } else {
-            emptySet()
         }
+        if (decision is KeyboardHideDecision.Hold && decision.retry) retryLater(context.applicationContext)
+        // A-D4: one line per pass, package names only.
+        Log.i(
+            LOG_TAG,
+            "Pass: policy $kind, state ${stateWord(state)}, default ${defaultAfter?.let { ComponentName.unflattenFromString(it)?.packageName ?: it }}, " +
+                "hidden ${hidden.sorted()}, ${decision.word} (${decision.reason})",
+        )
         wanted = verified?.imeId?.takeIf { managed && !windowOpen }
         KeyboardPlan(
-            heliBoard = HELIBOARD.takeIf { verified != null }, hide = hide, candidates = candidates,
+            heliBoard = HELIBOARD.takeIf { verified != null },
+            hide = (decision as? KeyboardHideDecision.Hide)?.set.orEmpty(),
+            candidates = candidates,
             fallback = fallback?.let { ComponentName.unflattenFromString(it)?.packageName },
+            hold = if (decision is KeyboardHideDecision.Hold) candidates else emptySet(),
         )
     } catch (e: Exception) {
         wanted = null
         Log.w(LOG_TAG, "The keyboard pass failed: ${e.javaClass.simpleName}")
         null
+    }
+
+    /** A-D4's state word: `verified`, `unknown` or `not:<why>`. */
+    private fun stateWord(state: KeyboardState): String = when (state) {
+        is KeyboardState.Verified -> "verified"
+        is KeyboardState.NotVerifiedState -> "not:${state.why.name.lowercase()}"
+        KeyboardState.Unknown -> "unknown"
+    }
+
+    /** A-D1: the run of refusals' one retry, an apply in [KEYBOARD_REFUSAL_RETRY_MS]. */
+    private fun retryLater(app: Context) {
+        try {
+            applier.schedule({ applyNow(app, "keyboard_refused") }, KEYBOARD_REFUSAL_RETRY_MS, TimeUnit.MILLISECONDS)
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "Couldn't schedule the retry: ${e.javaClass.simpleName}")
+        }
     }
 
     // ---- the observers (§3.2b, §3.3) --------------------------------------------------------------------------
@@ -341,7 +397,7 @@ object KeyboardRuntime {
     private var watching = false
     private val writes = ArrayDeque<Long>()
     private var budgetLogged = false
-    private val applier = Executors.newSingleThreadExecutor { r -> Thread(r, "keyboard-apply").apply { isDaemon = true } }
+    private val applier = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "keyboard-apply").apply { isDaemon = true } }
 
     /**
      * Registered once per process (`Application.onCreate`): the default's observer writes HeliBoard back at once while
@@ -399,13 +455,15 @@ object KeyboardRuntime {
     }
 
     private fun applySoon(app: Context, why: String) {
-        applier.execute {
-            try {
-                Log.i(LOG_TAG, "Apply ($why)")
-                AppEnforcer.applyCurrent(app)
-            } catch (e: Exception) {
-                Log.w(LOG_TAG, "The apply ($why) failed: ${e.javaClass.simpleName}")
-            }
+        applier.execute { applyNow(app, why) }
+    }
+
+    private fun applyNow(app: Context, why: String) {
+        try {
+            Log.i(LOG_TAG, "Apply ($why)")
+            AppEnforcer.applyCurrent(app)
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "The apply ($why) failed: ${e.javaClass.simpleName}")
         }
     }
 

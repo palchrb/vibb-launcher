@@ -661,7 +661,7 @@ object AppEnforcer {
         // Design 154 §3.2: the keyboard pass, before the plan and its suspend/hide loop - HeliBoard written the default
         // while verified; not verified while it is the default, the phone's own keyboards unhidden and one written first
         // (M4). Its result keeps a verified HeliBoard whatever Android's state (H1) and hides the others outside windows.
-        val keyboardPlan = com.kidslauncher.mdm.keyboard.KeyboardRuntime.beforePlan(context, dpm, admin, allowlist, overrideActive)
+        val keyboardPlan = com.kidslauncher.mdm.keyboard.KeyboardRuntime.beforePlan(context, dpm, admin, allowlist, overrideActive, kind)
         val plan = computeEnforcementPlan(
             allowlist = allowlist,
             kioskDesired = policy?.kioskDesired == true,
@@ -739,6 +739,8 @@ object AppEnforcer {
         // The plan's packages outside the controllable set (Android Auto, the other Home apps) are visited too.
         for (packageName in installedPackages + plan.extraPackages) {
             if (packageName == ownPackage) continue
+            // Design 164 A-D1: a keyboard candidate the pass holds is left as it is.
+            if (packageName in plan.keyboardHold) continue
 
             // Only apps that aren't allowed at all are hidden; the schedule lock only suspends
             // (hiding broadcasts PACKAGE_REMOVED and drops alarms/jobs - QA step 4 #2).
@@ -792,6 +794,8 @@ object AppEnforcer {
                     }
                 }
                 if (hideCall) {
+                    // Design 164 A-D3: our own unhide of a keyboard candidate is marked, so its onPackageAdded is no install.
+                    if (!shouldBeHidden) com.kidslauncher.mdm.keyboard.OwnUnhide.mark(packageName)
                     val hiddenOk = if (roleChrome && packageName == com.kidslauncher.mdm.logins.CHROME_PACKAGE) {
                         com.kidslauncher.mdm.logins.LoginWindow.chromeStep(context, dpm, admin, playState.updateWindow)
                     } else if (packageName == com.kidslauncher.mdm.assistant.SETTINGS_PACKAGE) {
@@ -1956,6 +1960,11 @@ object AppEnforcer {
             packageName == com.kidslauncher.mdm.keyboard.HELIBOARD || packageName in com.kidslauncher.mdm.keyboard.KNOWN_KEYBOARDS ||
             packageName == com.kidslauncher.mdm.keyboard.VOICE_TYPING
         ) {
+            // Design 164 A-D3: the echo of our own unhide of a keyboard candidate runs no apply of its own.
+            if (com.kidslauncher.mdm.keyboard.OwnUnhide.isEcho(packageName)) {
+                Log.i(LOG_TAG, "$packageName added by our own unhide: no apply")
+                return false
+            }
             applyCurrent(context)
             return false
         }

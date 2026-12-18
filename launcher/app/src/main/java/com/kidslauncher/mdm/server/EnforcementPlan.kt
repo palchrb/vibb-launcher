@@ -23,9 +23,17 @@ import com.kidslauncher.mdm.play.playStoreSuspended
  * whatever Android's state, H1), `null` otherwise; [hide] the phone's own keyboards and Voice Typing to hide while it is
  * verified, apps are managed and no window is open (`keyboardHideSet`); [candidates] every installed one of them, visited
  * every pass so a hide the plan drops is undone; [fallback] the phone's own keyboard the pass just wrote as the default
- * (code QA L5: kept, though Android's enabled list read before the pass doesn't have it yet).
+ * (code QA L5: kept, though Android's enabled list read before the pass doesn't have it yet). Design 164 A-D1: [hold] the
+ * candidates this pass neither hides nor unhides (`keyboardHideDecision`'s Hold) - left out of `extraPackages` and
+ * skipped by the loop, so a keyboard hidden before stays hidden.
  */
-data class KeyboardPlan(val heliBoard: String?, val hide: Set<String>, val candidates: Set<String>, val fallback: String? = null)
+data class KeyboardPlan(
+    val heliBoard: String?,
+    val hide: Set<String>,
+    val candidates: Set<String>,
+    val fallback: String? = null,
+    val hold: Set<String> = emptySet(),
+)
 
 /** `DevicePolicyManager.LOCK_TASK_FEATURE_KEYGUARD`, duplicated so this file stays Android-free. */
 const val LOCK_TASK_FEATURE_KEYGUARD = 32
@@ -115,6 +123,9 @@ data class EnforcementPlan(
      * them, dimmed (§4.3). An app also suspended by anything else (a rule's lock, the allowlist, SMS) is hidden as
      * before. */
     val groupOnly: Set<String> = emptySet(),
+    /** Design 164 A-D1: the keyboard candidates held this pass ([KeyboardPlan.hold]) - `apply()`'s loop skips them as it
+     * skips our own package, so they are neither hidden nor unhidden, suspended nor unsuspended. */
+    val keyboardHold: Set<String> = emptySet(),
 )
 
 /**
@@ -257,6 +268,8 @@ fun computeEnforcementPlan(
     // Design 154 §3.2 (H1): a verified HeliBoard is kept whatever Android's state (not yet enabled or the default in the
     // pass that makes it so); §3.3: the keyboards hidden for it leave the kept set, outside windows only.
     val keyboardHide = if (keyboard?.heliBoard != null && allowlist != null && !overrideActive) keyboard.hide else emptySet()
+    // Design 164 A-D1: a held candidate is left as it is (never one the plan hides, never ours).
+    val keyboardHold = keyboard?.hold.orEmpty() - keyboardHide - ownPackage
     val keptKeyboards = inputMethods + setOfNotNull(keyboard?.heliBoard, keyboard?.fallback) - keyboardHide
     val neverRestrict = setOfNotNull(ownPackage, systemDialer, recentsPackage, emergencySos, webViewProvider) + keptKeyboards + PLAY_NEVER_RESTRICT
     // Design 139 D8: what a closed group may suspend - never what is spared from every restriction, an alarm app or ours.
@@ -388,8 +401,9 @@ fun computeEnforcementPlan(
         restrictTethering = appsManaged,
         permittedAccessibility = allowed.sorted().takeIf { allowlist != null },
         permittedInputMethods = allowed.sorted().takeIf { appsManaged },
-        extraPackages = (homes + setOfNotNull(auto) + keyboard?.candidates.orEmpty()) - controllable.toSet(),
+        extraPackages = (homes + setOfNotNull(auto) + keyboard?.candidates.orEmpty()) - controllable.toSet() - keyboardHold,
         groupOnly = suspend.filterTo(mutableSetOf()) { it in groupClosed && it !in withoutGroups && it !in hide },
+        keyboardHold = keyboardHold,
     )
 }
 

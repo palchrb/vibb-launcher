@@ -8,7 +8,8 @@ three setup steps (`setup/`). Tests: `KeyboardTest`, `KeyboardDictionaryContract
 
 - **Verified** (`keyboardState`): apps managed (an allowlist), HeliBoard (`helium314.keyboard`) installed for this
   user, in the effective allowlist, signed with the catalog's pin (`catalogPins()`; no pin = another signer), no
-  `INTERNET` requested, an IME declared (its id read from its `android.view.InputMethod` service). A throw or an
+  `INTERNET` requested, an IME declared (its id read from its `android.view.InputMethod` service). A throw, an
+  unreadable pin store (`catalogPinsOrNull()` `null`, `CatalogPin.Unreadable`; design 164 A-D2) or an
   update in flight (`PACKAGE_REMOVED` with `EXTRA_REPLACING`, no `PACKAGE_REPLACED` yet, at most 2 min) is unknown and
   keeps the last decision made for this install (`keyboard` prefs, device-protected: an apply may run before unlock);
   unknown with none acts on nothing.
@@ -27,14 +28,24 @@ three setup steps (`setup/`). Tests: `KeyboardTest`, `KeyboardDictionaryContract
   open, the hide set is hidden (and suspended): Gboard and AOSP's keyboard unless one declares an accessibility service
   itself (M1, literal, per package) or the parent allowed it; **Speech Services by Google** (`com.google.android.tts`,
   Voice Typing and the TTS engine) unless any accessibility service is enabled (unreadable = kept) - its own rule, not
-  M1. Every installed candidate is in `extraPackages`, so a pause unhides them (the standing rule; they come back
+  M1. **Design 164 A-D1: the hide set lifts only on a definite reason** (`keyboardHideDecision`): Hide as above;
+  Lift (the candidates visited and unhidden) while unmanaged, in a window, with HeliBoard definitely not verified, or
+  at the second refusal in a run; Hold otherwise - an unknown read with no last decision, or the first pass whose own
+  write of HeliBoard didn't read back (`keyboardRefusals`, in memory, reset by a write that does; that first refusal
+  schedules the run's one apply in 30 s). Held candidates go into `KeyboardPlan.hold`, out of `extraPackages`, and the
+  loop skips them (`EnforcementPlan.keyboardHold`): neither hidden nor unhidden. Every installed candidate not held
+  is in `extraPackages`, so a pause unhides them (the standing rule; they come back
   switched off or still on - hiding doesn't always disable an IME, §6da L2) and the relock hides them again. TalkBack's package is never on the list. Play services' autofill
   keyboard can't be hidden (Play services).
 - **The observers** (`KeyboardRuntime.watch`, from `Application`'s unlocked tail): `DEFAULT_INPUT_METHOD` moved while the
   last apply wanted HeliBoard (verified, managed, no window) -> written back at once after 500 ms, at most 5 writes in
   any 60 s (`observerWriteAllowed`), each logged, the sixth logged once and left to the next apply. In a window it does
   nothing. `ENABLED_ACCESSIBILITY_SERVICES` changed -> an apply (TalkBack on by the volume keys gets its voice back);
-  HeliBoard's `PACKAGE_REPLACED` -> an apply. `enforceOnNewPackage` sends HeliBoard and the candidates to the full apply.
+  HeliBoard's `PACKAGE_REPLACED` -> an apply. `enforceOnNewPackage` sends HeliBoard and the candidates to the full apply,
+  except a candidate's `onPackageAdded` within 10 s of our own unhide of it (`OwnUnhide.mark` right before the pass's or
+  the loop's unhide, `ownUnhideEcho`; design 164 A-D3) - no echo apply.
+- **The pass's log line** (design 164 A-D4, tag `Keyboard`, package names only): `Pass: policy <kind>, state
+  verified|unknown|not:<why>, default <package>, hidden [<candidates hidden before the pass>], hide|hold|lift (<reason>)`.
 
 ## What step 0 showed (emulator.md §6cz, 14 and 16)
 

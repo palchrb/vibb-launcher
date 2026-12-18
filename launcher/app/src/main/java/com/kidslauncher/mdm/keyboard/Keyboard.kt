@@ -19,6 +19,9 @@ val KNOWN_KEYBOARDS = listOf(GBOARD, AOSP_KEYBOARD)
  * TalkBack speaks with (rev 3, §3.3). Never a fallback. */
 const val VOICE_TYPING = "com.google.android.tts"
 
+/** Design 164: the keyboards the pass and the plan may hide or unhide - [KNOWN_KEYBOARDS] and [VOICE_TYPING]. */
+val KEYBOARD_CANDIDATES = KNOWN_KEYBOARDS + VOICE_TYPING
+
 /** Android Accessibility Suite (TalkBack): never hidden - not on the list, and it declares services (M1). */
 const val TALKBACK = "com.google.android.marvin.talkback"
 
@@ -55,20 +58,42 @@ data class HeliBoardFacts(
 )
 
 /**
+ * Design 164 A-D2: the catalog's pin for HeliBoard, read three ways. [None] (no entry) reads as another signer, as
+ * before; [Unreadable] (the store's read or parse failed) is unknown, never "another signer".
+ */
+sealed interface CatalogPin {
+    data class Pinned(val sha256: String) : CatalogPin
+    data object None : CatalogPin
+    data object Unreadable : CatalogPin
+
+    companion object {
+        /** [pins] `null`: the store couldn't be read. */
+        fun of(pins: Map<String, String>?, pkg: String): CatalogPin = when {
+            pins == null -> Unreadable
+            else -> pins[pkg]?.let(::Pinned) ?: None
+        }
+    }
+}
+
+/**
  * §3.1: verified when apps are managed ([allowlist] - the effective one, less the relock's blocks - not `null`), HeliBoard
  * is installed for this user, signed with the catalog's [pin], in the allowlist, requests no INTERNET and declares an IME.
- * A definite other answer is not verified (a missing pin reads as another signer: HeliBoard not from the catalog); a throw
- * or an update in flight is unknown. The signer comes before the allowlist (code QA L2): a HeliBoard under another key is
+ * A definite other answer is not verified (a missing pin reads as another signer: HeliBoard not from the catalog); a throw,
+ * an update in flight or an unreadable pin store (design 164 A-D2) is unknown. The signer comes before the allowlist (code QA L2): a HeliBoard under another key is
  * relock-blocked out of the effective allowlist, and must still read `signer`, not "not allowed".
  */
-fun keyboardState(facts: HeliBoardFacts, pin: String?, allowlist: Collection<String>?): KeyboardState {
+fun keyboardState(facts: HeliBoardFacts, pin: CatalogPin, allowlist: Collection<String>?): KeyboardState {
     if (allowlist == null) return KeyboardState.NotVerifiedState(NotVerified.UNMANAGED)
     if (facts.midUpdate) return KeyboardState.Unknown
     val installed = facts.installed ?: return KeyboardState.Unknown
     if (!installed) return KeyboardState.NotVerifiedState(NotVerified.NOT_INSTALLED)
-    if (pin == null) return KeyboardState.NotVerifiedState(NotVerified.SIGNER)
+    val pinned = when (pin) {
+        CatalogPin.Unreadable -> return KeyboardState.Unknown
+        CatalogPin.None -> return KeyboardState.NotVerifiedState(NotVerified.SIGNER)
+        is CatalogPin.Pinned -> pin.sha256
+    }
     val signers = facts.signers ?: return KeyboardState.Unknown
-    if (!sameSigner(setOf(pin), signers)) return KeyboardState.NotVerifiedState(NotVerified.SIGNER)
+    if (!sameSigner(setOf(pinned), signers)) return KeyboardState.NotVerifiedState(NotVerified.SIGNER)
     if (HELIBOARD !in allowlist) return KeyboardState.NotVerifiedState(NotVerified.NOT_ALLOWED)
     val requested = facts.requested ?: return KeyboardState.Unknown
     if (INTERNET_PERMISSION in requested) return KeyboardState.NotVerifiedState(NotVerified.NETWORK)
@@ -171,6 +196,82 @@ fun keyboardPass(
         KeyboardState.Unknown -> KeyboardPass()
     }
 }
+
+/**
+ * Design 164 A-D1: what the plan does with the hide-set candidates in this pass.
+ * - [Hide]: the set is hidden (HeliBoard verified, apps managed, no window, HeliBoard the default after the write).
+ * - [Hold]: the candidates are neither hidden nor unhidden (`KeyboardPlan.hold`): a keyboard hidden before stays hidden.
+ *   [retry]: the first refusal in a run, which schedules the run's one apply in [KEYBOARD_REFUSAL_RETRY_MS].
+ * - [Lift]: the candidates are visited and unhidden, as before.
+ * [reason] is the pass's log line's.
+ */
+sealed interface KeyboardHideDecision {
+    val reason: String
+
+    data class Hide(val set: Set<String>) : KeyboardHideDecision {
+        override val reason: String get() = "verified"
+    }
+
+    data class Hold(override val reason: String, val retry: Boolean = false) : KeyboardHideDecision
+
+    data class Lift(override val reason: String) : KeyboardHideDecision
+
+    /** `hide`/`hold`/`lift`, for the log line. */
+    val word: String get() = when (this) {
+        is Hide -> "hide"
+        is Hold -> "hold"
+        is Lift -> "lift"
+    }
+}
+
+/** A-D1's refusal rule: the one apply after the first refusal in a run. */
+const val KEYBOARD_REFUSAL_RETRY_MS = 30_000L
+
+/**
+ * A-D1's refusal counter after this pass: the passes in a row whose own write of HeliBoard didn't read back, since the
+ * last write that did. Counted only while HeliBoard is verified outside a window ([verifiedOutsideWindow]); a pass where
+ * HeliBoard is the default ([isDefault]) resets it; any other pass leaves it as it was.
+ */
+fun keyboardRefusals(previous: Int, verifiedOutsideWindow: Boolean, isDefault: Boolean): Int = when {
+    !verifiedOutsideWindow -> previous
+    isDefault -> 0
+    else -> minOf(previous + 1, 1_000)
+}
+
+/**
+ * Design 164 A-D1: the hide set lifts only on a definite reason. [state] is the resolved read; [isDefault] HeliBoard
+ * reads back as the default after the pass's write; [refusals] the counter after this pass ([keyboardRefusals]);
+ * [hideSet] is read only for [KeyboardHideDecision.Hide].
+ * - Lift: apps unmanaged, a window open (the standing rule), HeliBoard definitely not verified, or the second refusal
+ *   in a run (and every one after, until a write reads back).
+ * - Hide: verified, managed, no window, the default.
+ * - Hold: an unknown read with no last decision, or verified but not the default before the refusal rule fires (the
+ *   first refusal, with the run's one retry).
+ */
+fun keyboardHideDecision(
+    state: KeyboardState,
+    managed: Boolean,
+    windowOpen: Boolean,
+    isDefault: Boolean,
+    refusals: Int,
+    hideSet: () -> Set<String>,
+): KeyboardHideDecision = when {
+    !managed -> KeyboardHideDecision.Lift("unmanaged")
+    windowOpen -> KeyboardHideDecision.Lift("window")
+    state is KeyboardState.NotVerifiedState -> KeyboardHideDecision.Lift("not:${state.why.name.lowercase()}")
+    state !is KeyboardState.Verified -> KeyboardHideDecision.Hold("unknown")
+    isDefault -> KeyboardHideDecision.Hide(hideSet())
+    refusals >= 2 -> KeyboardHideDecision.Lift("refused")
+    else -> KeyboardHideDecision.Hold("refused", retry = refusals == 1)
+}
+
+/** A-D3: how long after our own unhide of a keyboard candidate its `onPackageAdded` is read as that unhide's echo. */
+const val OWN_UNHIDE_ECHO_MS = 10_000L
+
+/** A-D3: [pkg]'s `onPackageAdded` at [now] (elapsed ms) is the echo of our own unhide marked at [markedAt] - a keyboard
+ * candidate marked within [OWN_UNHIDE_ECHO_MS]. An install or a re-enable by anyone else still applies at once. */
+fun ownUnhideEcho(pkg: String, markedAt: Long?, now: Long): Boolean =
+    pkg in KEYBOARD_CANDIDATES && markedAt != null && now - markedAt in 0..OWN_UNHIDE_ECHO_MS
 
 /** What [runKeyboardPass] does on the phone - Android in `KeyboardRuntime`, a recording fake in `KeyboardTest`. */
 interface KeyboardOps {
