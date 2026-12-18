@@ -186,13 +186,30 @@ class KeyboardTest {
         )
     }
 
+    /** A-D2's store read: a corrupt map is `null` (unknown), none stored or an empty one is empty (no pin). */
+    @Test
+    fun `the pin store reads null only when it can't be read`() {
+        val prefs = com.kidslauncher.mdm.server.ParentPinStoreTest.FakePrefs()
+        val store = com.kidslauncher.mdm.server.WindowRelockStore(prefs)
+        assertEquals(emptyMap<String, String>(), store.catalogPinsOrNull())
+        assertTrue(store.saveCatalogPins(mapOf(HELIBOARD to pin)))
+        assertEquals(mapOf(HELIBOARD to pin), store.catalogPinsOrNull())
+        prefs.edit().putString("catalog_pins", "{}").commit()
+        assertEquals(emptyMap<String, String>(), store.catalogPinsOrNull())
+        prefs.edit().putString("catalog_pins", "{not json").commit()
+        assertNull(store.catalogPinsOrNull())
+        // The old read still says "no pins" there - the keyboard no longer uses it.
+        assertEquals(emptyMap<String, String>(), store.catalogPins())
+    }
+
     /** Design 164 A-D1: the hide set lifts only on a definite reason. */
     @Test
     fun `the hide decision - lift, hide, hold`() {
         val verified = KeyboardState.Verified(id)
         val set = setOf(GBOARD, VOICE_TYPING)
-        fun decide(state: KeyboardState, managed: Boolean = true, window: Boolean = false, isDefault: Boolean = true, refusals: Int = 0) =
-            keyboardHideDecision(state, managed, window, isDefault, refusals) { set }
+        val now = 100_000L
+        fun decide(state: KeyboardState, managed: Boolean = true, window: Boolean = false, isDefault: Boolean = true, run: RefusalRun = RefusalRun()) =
+            keyboardHideDecision(state, managed, window, isDefault, run, now) { set }
         assertEquals(KeyboardHideDecision.Hide(set), decide(verified))
         assertEquals(KeyboardHideDecision.Lift("unmanaged"), decide(KeyboardState.NotVerifiedState(NotVerified.UNMANAGED), managed = false))
         assertEquals(KeyboardHideDecision.Lift("window"), decide(verified, window = true))
@@ -201,47 +218,89 @@ class KeyboardTest {
         assertEquals(KeyboardHideDecision.Lift("not:signer"), decide(KeyboardState.NotVerifiedState(NotVerified.SIGNER), isDefault = false))
         // An unknown read with no last decision holds, never lifts.
         assertEquals(KeyboardHideDecision.Hold("unknown"), decide(KeyboardState.Unknown, isDefault = false))
-        // Verified but not the default: the first refusal holds with the run's one retry, the second lifts.
-        assertEquals(KeyboardHideDecision.Hold("refused", retry = true), decide(verified, isDefault = false, refusals = 1))
-        assertEquals(KeyboardHideDecision.Lift("refused"), decide(verified, isDefault = false, refusals = 2))
+        // Verified but not the default: held until the run's retry has had its time, then lifted.
+        assertEquals(KeyboardHideDecision.Hold("refused"), decide(verified, isDefault = false, run = RefusalRun(1, now, now)))
+        assertEquals(KeyboardHideDecision.Hold("refused"), decide(verified, isDefault = false, run = RefusalRun(2, now - 2_000L, now)))
+        assertEquals(
+            KeyboardHideDecision.Lift("refused"),
+            decide(verified, isDefault = false, run = RefusalRun(2, now - KEYBOARD_REFUSAL_RETRY_MS, now)),
+        )
         assertEquals(listOf("hide", "hold", "lift"), listOf(decide(verified), decide(KeyboardState.Unknown), decide(verified, window = true)).map { it.word })
     }
 
-    /** A-D1's refusal rule over a run of passes: the decisions and how often the candidates are hidden and unhidden. */
-    private fun run(defaults: List<Boolean>): Triple<Int, Int, Int> {
-        var refusals = 0
-        var hidden = true
-        var lifts = 0
-        var hides = 0
+    /** One pass of the refusal rule's run: at [at] s, HeliBoard verified and refused, the default, unknown, or in a window. */
+    private enum class P { REFUSED, DEFAULT, UNKNOWN, WINDOW }
+
+    /** A-D1's refusal rule over timed passes (seconds): each pass's decision word, and how many retries are scheduled
+     * (one only while none is pending, as the runtime does). */
+    private fun run(vararg passes: Pair<Int, P>): Pair<String, Int> {
+        var refusals = RefusalRun()
+        val words = mutableListOf<String>()
         var retries = 0
-        for (isDefault in defaults) {
-            refusals = keyboardRefusals(refusals, verifiedOutsideWindow = true, isDefault = isDefault)
-            when (val d = keyboardHideDecision(KeyboardState.Verified(id), true, false, isDefault, refusals) { setOf(GBOARD) }) {
-                is KeyboardHideDecision.Hide -> if (!hidden) {
-                    hides++
-                    hidden = true
-                }
-                is KeyboardHideDecision.Lift -> if (hidden) {
-                    lifts++
-                    hidden = false
-                }
-                is KeyboardHideDecision.Hold -> if (d.retry) retries++
+        var retryAt: Long? = null
+        for ((at, p) in passes) {
+            val now = at * 1000L
+            val state = if (p == P.UNKNOWN) KeyboardState.Unknown else KeyboardState.Verified(id)
+            val isDefault = p == P.DEFAULT
+            val window = p == P.WINDOW
+            refusals = keyboardRefusals(refusals, state, true, window, isDefault, now)
+            words += keyboardHideDecision(state, true, window, isDefault, refusals, now) { setOf(GBOARD) }.word
+            val delay = refusalRetryDelay(refusals, now)
+            if (delay != null && (retryAt == null || retryAt <= now)) {
+                retries++
+                retryAt = now + delay
             }
         }
-        return Triple(lifts, hides, retries)
+        return words.joinToString(" ") to retries
     }
 
     @Test
-    fun `refusals hold once, then lift once, and the hide comes back with a write that reads back`() {
-        // Refuse, refuse, succeed: one lift and one hide, one retry.
-        assertEquals(Triple(1, 1, 1), run(listOf(false, false, true)))
-        // Five refusals: one lift, one retry.
-        assertEquals(Triple(1, 0, 1), run(List(5) { false }))
+    fun `refusals hold until the retry has had its time, then lift, and the hide comes back with a write that reads back`() {
+        // Refuse, refuse (the retry), succeed: one lift and one hide, one retry.
+        assertEquals("hold lift hide" to 1, run(0 to P.REFUSED, 30 to P.REFUSED, 60 to P.DEFAULT))
+        // Five refusals, 30 s apart: one lift (the candidates stay unhidden after it), one retry.
+        assertEquals("hold lift lift lift lift" to 1, run(0 to P.REFUSED, 30 to P.REFUSED, 60 to P.REFUSED, 90 to P.REFUSED, 120 to P.REFUSED))
         // One refusal, then the retry reads back: no lift at all.
-        assertEquals(Triple(0, 0, 1), run(listOf(false, true)))
-        // A pass outside the rule (a window, an unknown read) leaves the counter; a write that reads back resets it.
-        assertEquals(2, keyboardRefusals(2, verifiedOutsideWindow = false, isDefault = false))
-        assertEquals(0, keyboardRefusals(2, verifiedOutsideWindow = true, isDefault = true))
+        assertEquals("hold hide" to 1, run(0 to P.REFUSED, 30 to P.DEFAULT))
+        // Code QA M1: the unlock's burst - refusals at 0 s and 2 s, the write reads back at 30 s: no lift.
+        assertEquals("hold hold hide" to 1, run(0 to P.REFUSED, 2 to P.REFUSED, 30 to P.DEFAULT))
+    }
+
+    @Test
+    fun `a leftover run never lifts a lone later refusal at once, and a lost retry is scheduled again`() {
+        // Code QA L1: the retry ran in a pause (the run ends); hours later one refusal holds, with a retry of its own.
+        assertEquals("hold lift hold" to 2, run(0 to P.REFUSED, 30 to P.WINDOW, 3 * 3600 to P.REFUSED))
+        // The retry read unknown (the run stays, its retry scheduled again), hours later one refusal: a new run, held.
+        assertEquals("hold hold hold" to 3, run(0 to P.REFUSED, 30 to P.UNKNOWN, 3 * 3600 to P.REFUSED))
+        // Code QA L2: the retry read unknown, so another is scheduled; its refusal lifts.
+        assertEquals("hold hold lift" to 2, run(0 to P.REFUSED, 30 to P.UNKNOWN, 60 to P.REFUSED))
+        assertEquals(KEYBOARD_REFUSAL_RETRY_MS, refusalRetryDelay(RefusalRun(1, 0L, 0L), 0L))
+        assertEquals(KEYBOARD_REFUSAL_RETRY_MS - 2_000L, refusalRetryDelay(RefusalRun(2, 0L, 2_000L), 2_000L))
+        assertEquals(KEYBOARD_REFUSAL_RETRY_MS, refusalRetryDelay(RefusalRun(1, 0L, 0L), 40_000L))
+        assertNull(refusalRetryDelay(RefusalRun(2, 0L, 30_000L), 30_000L))
+        assertNull(refusalRetryDelay(RefusalRun(), 0L))
+        // A write that reads back, a window or a definite not-verified ends the run; unknown leaves it.
+        val running = RefusalRun(2, 0L, 2_000L)
+        assertEquals(RefusalRun(), keyboardRefusals(running, KeyboardState.Verified(id), true, false, true, 3_000L))
+        assertEquals(RefusalRun(), keyboardRefusals(running, KeyboardState.Verified(id), true, true, false, 3_000L))
+        assertEquals(RefusalRun(), keyboardRefusals(running, KeyboardState.NotVerifiedState(NotVerified.NETWORK), true, false, false, 3_000L))
+        assertEquals(running, keyboardRefusals(running, KeyboardState.Unknown, true, false, false, 3_000L))
+    }
+
+    /** A-D3's wiring: the echo is checked before the apply, and the mark comes before each unhide. */
+    @Test
+    fun `the echo is checked before the apply, and every unhide is marked first`() {
+        val main = listOf("src/main", "app/src/main").map(::File).first { it.isDirectory }
+        val enforcer = File(main, "java/com/kidslauncher/mdm/server/AppEnforcer.kt").readText()
+        val onNew = enforcer.substringAfter("fun enforceOnNewPackage(")
+        val echo = onNew.indexOf("OwnUnhide.isEcho(packageName)")
+        assertTrue(echo > 0 && echo < onNew.indexOf("applyCurrent(context)"))
+        val loop = enforcer.substringAfter("for (packageName in installedPackages + plan.extraPackages) {")
+        val mark = loop.indexOf("if (!shouldBeHidden) com.kidslauncher.mdm.keyboard.OwnUnhide.mark(packageName)")
+        assertTrue(mark > 0 && mark < loop.indexOf("dpm.setApplicationHidden(admin, packageName, shouldBeHidden)"))
+        val ops = File(main, "java/com/kidslauncher/mdm/keyboard/KeyboardRuntime.kt").readText().substringAfter("override fun unhide(pkg: String) {")
+        val opsMark = ops.indexOf("OwnUnhide.mark(pkg)")
+        assertTrue(opsMark > 0 && opsMark < ops.indexOf("dpm.setApplicationHidden(admin, pkg, false)"))
     }
 
     /** A-D3: our own unhide's onPackageAdded runs no apply within 10 s; anything else (another package, later) does. */

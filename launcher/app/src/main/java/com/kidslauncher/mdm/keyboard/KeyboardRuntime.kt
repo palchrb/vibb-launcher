@@ -82,9 +82,12 @@ object KeyboardRuntime {
     @Volatile
     private var midUpdateSince: Long? = null
 
-    /** Design 164 A-D1: the refusal counter ([keyboardRefusals]), in memory; read and written only under `apply()`'s
+    /** Design 164 A-D1: the run of refusals ([keyboardRefusals]), in memory; read and written only under `apply()`'s
      * lock. */
-    private var refusals = 0
+    private var refusals = RefusalRun()
+
+    /** The run's pending retry ([refusalRetryDelay]); `null` or done when none is pending. */
+    private var retry: java.util.concurrent.ScheduledFuture<*>? = null
 
     // ---- the reads ----------------------------------------------------------------------------------------------
 
@@ -346,15 +349,17 @@ object KeyboardRuntime {
         // Code QA M1: the others are hidden only while HeliBoard is the default - a failed write leaves them.
         val defaultAfter = defaultId(context)
         val isDefault = verified != null && defaultAfter == verified.imeId
-        // Design 164 A-D1: the hide set lifts only on a definite reason; a refusal holds once (one retry), then lifts.
-        refusals = keyboardRefusals(refusals, verified != null && managed && !windowOpen, isDefault)
-        val decision = keyboardHideDecision(state, managed, windowOpen, isDefault, refusals) {
+        // Design 164 A-D1: the hide set lifts only on a definite reason; a run of refusals holds until its retry has had
+        // its time (code QA M1), then lifts.
+        val now = SystemClock.elapsedRealtime()
+        refusals = keyboardRefusals(refusals, state, managed, windowOpen, isDefault, now)
+        val decision = keyboardHideDecision(state, managed, windowOpen, isDefault, refusals, now) {
             keyboardHideSet(
                 candidates, declaresAccessibility(context, candidates intersect KNOWN_KEYBOARDS.toSet()), allowlist.orEmpty(),
                 context.packageName, accessibilityEnabled(context),
             )
         }
-        if (decision is KeyboardHideDecision.Hold && decision.retry) retryLater(context.applicationContext)
+        retryIfDue(context.applicationContext)
         // A-D4: one line per pass, package names only.
         Log.i(
             LOG_TAG,
@@ -372,6 +377,8 @@ object KeyboardRuntime {
     } catch (e: Exception) {
         wanted = null
         Log.w(LOG_TAG, "The keyboard pass failed: ${e.javaClass.simpleName}")
+        // Code QA L2: a run still holding keeps its retry, though this pass failed.
+        retryIfDue(context.applicationContext)
         null
     }
 
@@ -382,10 +389,13 @@ object KeyboardRuntime {
         KeyboardState.Unknown -> "unknown"
     }
 
-    /** A-D1: the run of refusals' one retry, an apply in [KEYBOARD_REFUSAL_RETRY_MS]. */
-    private fun retryLater(app: Context) {
+    /** A-D1: the run of refusals' retry, an apply when [refusalRetryDelay] says - scheduled again whenever the run
+     * still holds and none is pending (code QA L2: a retry whose pass threw or read unknown). */
+    private fun retryIfDue(app: Context) {
         try {
-            applier.schedule({ applyNow(app, "keyboard_refused") }, KEYBOARD_REFUSAL_RETRY_MS, TimeUnit.MILLISECONDS)
+            val delay = refusalRetryDelay(refusals, SystemClock.elapsedRealtime()) ?: return
+            if (retry?.isDone == false) return
+            retry = applier.schedule({ applyNow(app, "keyboard_refused") }, delay, TimeUnit.MILLISECONDS)
         } catch (e: Exception) {
             Log.w(LOG_TAG, "Couldn't schedule the retry: ${e.javaClass.simpleName}")
         }

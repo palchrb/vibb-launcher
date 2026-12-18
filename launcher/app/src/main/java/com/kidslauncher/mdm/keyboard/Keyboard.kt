@@ -201,7 +201,6 @@ fun keyboardPass(
  * Design 164 A-D1: what the plan does with the hide-set candidates in this pass.
  * - [Hide]: the set is hidden (HeliBoard verified, apps managed, no window, HeliBoard the default after the write).
  * - [Hold]: the candidates are neither hidden nor unhidden (`KeyboardPlan.hold`): a keyboard hidden before stays hidden.
- *   [retry]: the first refusal in a run, which schedules the run's one apply in [KEYBOARD_REFUSAL_RETRY_MS].
  * - [Lift]: the candidates are visited and unhidden, as before.
  * [reason] is the pass's log line's.
  */
@@ -212,7 +211,7 @@ sealed interface KeyboardHideDecision {
         override val reason: String get() = "verified"
     }
 
-    data class Hold(override val reason: String, val retry: Boolean = false) : KeyboardHideDecision
+    data class Hold(override val reason: String) : KeyboardHideDecision
 
     data class Lift(override val reason: String) : KeyboardHideDecision
 
@@ -224,36 +223,73 @@ sealed interface KeyboardHideDecision {
     }
 }
 
-/** A-D1's refusal rule: the one apply after the first refusal in a run. */
+/** A-D1's refusal rule: a run of refusals holds this long from its first refusal (the run's retry comes then). */
 const val KEYBOARD_REFUSAL_RETRY_MS = 30_000L
 
+/** A-D1 (code QA L1): a refusal more than this long after the run's last one starts a new run. */
+const val KEYBOARD_REFUSAL_GAP_MS = 5 * 60_000L
+
 /**
- * A-D1's refusal counter after this pass: the passes in a row whose own write of HeliBoard didn't read back, since the
- * last write that did. Counted only while HeliBoard is verified outside a window ([verifiedOutsideWindow]); a pass where
- * HeliBoard is the default ([isDefault]) resets it; any other pass leaves it as it was.
+ * A-D1's run of refusals: the passes whose own write of HeliBoard didn't read back, since the last write that did.
+ * [firstAt] and [lastAt] are elapsed ms of its first and last refusal; [count] 0 is no run.
  */
-fun keyboardRefusals(previous: Int, verifiedOutsideWindow: Boolean, isDefault: Boolean): Int = when {
-    !verifiedOutsideWindow -> previous
-    isDefault -> 0
-    else -> minOf(previous + 1, 1_000)
+data class RefusalRun(val count: Int = 0, val firstAt: Long? = null, val lastAt: Long? = null) {
+    /** Code QA M1: lifted only once the run's retry has had its time - a burst of refusals seconds apart holds. */
+    fun lifts(now: Long): Boolean = count >= 2 && firstAt != null && now - firstAt >= KEYBOARD_REFUSAL_RETRY_MS
+}
+
+/**
+ * A-D1's run after this pass at [now]:
+ * - a definite lift for another reason (apps unmanaged, a window, HeliBoard not verified) ends it (code QA L1);
+ * - an unknown read leaves it;
+ * - HeliBoard the default after the write ([isDefault]) ends it;
+ * - a refusal counts, and starts a new run when there is none or the last refusal is older than
+ *   [KEYBOARD_REFUSAL_GAP_MS] (code QA L1: a leftover count never lifts a lone later refusal at once).
+ */
+fun keyboardRefusals(
+    previous: RefusalRun,
+    state: KeyboardState,
+    managed: Boolean,
+    windowOpen: Boolean,
+    isDefault: Boolean,
+    now: Long,
+): RefusalRun = when {
+    !managed || windowOpen || state is KeyboardState.NotVerifiedState -> RefusalRun()
+    state !is KeyboardState.Verified -> previous
+    isDefault -> RefusalRun()
+    previous.count == 0 || previous.lastAt == null || now - previous.lastAt > KEYBOARD_REFUSAL_GAP_MS ->
+        RefusalRun(1, now, now)
+    else -> previous.copy(count = minOf(previous.count + 1, 1_000), lastAt = now)
+}
+
+/**
+ * A-D1 (code QA L2): when the run's retry apply is due from [now] - `null` with no run, or once it lifts. Before the
+ * run's [KEYBOARD_REFUSAL_RETRY_MS] are up: at their end; after (the retry was lost: its pass threw or read unknown):
+ * another [KEYBOARD_REFUSAL_RETRY_MS]. The caller schedules it only while no retry is pending.
+ */
+fun refusalRetryDelay(run: RefusalRun, now: Long): Long? {
+    val first = run.firstAt ?: return null
+    if (run.count < 1 || run.lifts(now)) return null
+    val left = first + KEYBOARD_REFUSAL_RETRY_MS - now
+    return if (left > 0) left else KEYBOARD_REFUSAL_RETRY_MS
 }
 
 /**
  * Design 164 A-D1: the hide set lifts only on a definite reason. [state] is the resolved read; [isDefault] HeliBoard
- * reads back as the default after the pass's write; [refusals] the counter after this pass ([keyboardRefusals]);
- * [hideSet] is read only for [KeyboardHideDecision.Hide].
- * - Lift: apps unmanaged, a window open (the standing rule), HeliBoard definitely not verified, or the second refusal
- *   in a run (and every one after, until a write reads back).
+ * reads back as the default after the pass's write; [run] the refusal run after this pass ([keyboardRefusals]) at
+ * [now]; [hideSet] is read only for [KeyboardHideDecision.Hide].
+ * - Lift: apps unmanaged, a window open (the standing rule), HeliBoard definitely not verified, or a run of refusals
+ *   whose retry has had its time ([RefusalRun.lifts]) - and every refusal after, until a write reads back.
  * - Hide: verified, managed, no window, the default.
- * - Hold: an unknown read with no last decision, or verified but not the default before the refusal rule fires (the
- *   first refusal, with the run's one retry).
+ * - Hold: an unknown read with no last decision, or verified but not the default before the run lifts.
  */
 fun keyboardHideDecision(
     state: KeyboardState,
     managed: Boolean,
     windowOpen: Boolean,
     isDefault: Boolean,
-    refusals: Int,
+    run: RefusalRun,
+    now: Long,
     hideSet: () -> Set<String>,
 ): KeyboardHideDecision = when {
     !managed -> KeyboardHideDecision.Lift("unmanaged")
@@ -261,8 +297,8 @@ fun keyboardHideDecision(
     state is KeyboardState.NotVerifiedState -> KeyboardHideDecision.Lift("not:${state.why.name.lowercase()}")
     state !is KeyboardState.Verified -> KeyboardHideDecision.Hold("unknown")
     isDefault -> KeyboardHideDecision.Hide(hideSet())
-    refusals >= 2 -> KeyboardHideDecision.Lift("refused")
-    else -> KeyboardHideDecision.Hold("refused", retry = refusals == 1)
+    run.lifts(now) -> KeyboardHideDecision.Lift("refused")
+    else -> KeyboardHideDecision.Hold("refused")
 }
 
 /** A-D3: how long after our own unhide of a keyboard candidate its `onPackageAdded` is read as that unhide's echo. */

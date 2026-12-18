@@ -30,9 +30,11 @@ three setup steps (`setup/`). Tests: `KeyboardTest`, `KeyboardDictionaryContract
   Voice Typing and the TTS engine) unless any accessibility service is enabled (unreadable = kept) - its own rule, not
   M1. **Design 164 A-D1: the hide set lifts only on a definite reason** (`keyboardHideDecision`): Hide as above;
   Lift (the candidates visited and unhidden) while unmanaged, in a window, with HeliBoard definitely not verified, or
-  at the second refusal in a run; Hold otherwise - an unknown read with no last decision, or the first pass whose own
-  write of HeliBoard didn't read back (`keyboardRefusals`, in memory, reset by a write that does; that first refusal
-  schedules the run's one apply in 30 s). Held candidates go into `KeyboardPlan.hold`, out of `extraPackages`, and the
+  once a run of refusals has had its retry; Hold otherwise - an unknown read with no last decision, or a refused write
+  of HeliBoard before the run lifts. The run (`RefusalRun`, `keyboardRefusals`, in memory): the passes whose own write
+  didn't read back; it lifts at two or more refusals 30 s after its first (`RefusalRun.lifts`), ends on a write that
+  reads back or a lift for another reason, and a refusal 5 min after the last starts a new one. Its retry apply
+  (`refusalRetryDelay`) is scheduled again whenever the run still holds and none is pending. Held candidates go into `KeyboardPlan.hold`, out of `extraPackages`, and the
   loop skips them (`EnforcementPlan.keyboardHold`): neither hidden nor unhidden. Every installed candidate not held
   is in `extraPackages`, so a pause unhides them (the standing rule; they come back
   switched off or still on - hiding doesn't always disable an IME, §6da L2) and the relock hides them again. TalkBack's package is never on the list. Play services' autofill
