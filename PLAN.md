@@ -30,6 +30,8 @@ findings, merge to `main`, full suite once.
 
 ### Approved, not built - the queue (kept current; checked against the code 2026-11-16)
 
+- **Jelly bugs 2026-12-18 (the owner's phone, rc.6) - IN INVESTIGATION (two read-only agents)**: (a) after a flat battery and restart, "Gboard has stopped" shows right after Vibb's loading pulse screen (the owner: "det må være en feil vi har skapt"); (b) at low battery Android offers Battery Saver, and a tap on that warning opens a screen Vibb blocks, so the kid gets "app not available" and can't turn Battery Saver on. Bugs, not new features: they go ahead of the locked list's next item once the cause is known.
+
 - **LOCKED LIST (the owner, 2026-11-24: no new features or ideas before this list is done; checked against the code
   2026-11-24)** - the order of work. Anything new goes to "Inbox (not prioritised)" below and is not built until the
   owner and I have discussed where it goes.
