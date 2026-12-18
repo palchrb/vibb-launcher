@@ -106,8 +106,15 @@ class BatteryReportTest {
         assertTrue("POWER_EDGE_ACTIONS.forEach(::addAction)" in watch)
         assertTrue("SyncRunner.request(app, POWER_SYNC_REASON)" in watch)
         assertEquals("power", POWER_SYNC_REASON)
-        // A receiver fault must never take the home process down: both requests, the edge's post and the
-        // registration are each caught.
-        assertEquals(4, Regex("""catch \(e: Exception\)""").findAll(watch).count())
+        // The power edges return before LowBatteryFix (its episode is the low edge's); the low/okay sync tells the gate.
+        val receiver = watch.substringAfter("override fun onReceive(")
+        assertTrue(receiver.indexOf("return\n") in 0 until receiver.indexOf("LowBatteryFix.onBatteryEdge(app, intent?.action)"))
+        assertTrue("gate.onBatterySync(SystemClock.elapsedRealtime())" in receiver)
+        // Code QA L4: a timed wake lock over the settle, released once the sync is asked for.
+        assertTrue("wake?.acquire(minOf(at - now, POWER_EDGE_BURST_CAP_MS) + POWER_EDGE_WAKE_SLACK_MS)" in watch)
+        assertTrue("wake?.takeIf { it.isHeld }?.release()" in watch)
+        // A receiver fault must never take the home process down: the wake lock, both requests, the release, the
+        // edge's post and the registration are each caught.
+        assertEquals(6, Regex("""catch \(e: Exception\)""").findAll(watch).count())
     }
 }
