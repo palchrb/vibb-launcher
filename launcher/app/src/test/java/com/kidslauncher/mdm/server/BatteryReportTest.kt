@@ -17,7 +17,7 @@ import org.junit.Test
 import java.io.File
 
 /** Design 35 step 3: the battery reading, its place in the status report, and the receiver for
- * Android's battery-low edge. */
+ * Android's battery-low edge (and design 164's power and saver edges). */
 class BatteryReportTest {
     private fun of(level: Int, scale: Int = 100, status: Int = BATTERY_STATUS_DISCHARGING, plugged: Int = 0, low: Boolean = false) =
         BatteryReport.of(level, scale, status, plugged, low)
@@ -94,8 +94,20 @@ class BatteryReportTest {
         assertTrue("ContextCompat.RECEIVER_NOT_EXPORTED" in watch)
         assertTrue("SyncRunner.request(app, BATTERY_SYNC_REASON)" in watch)
         assertEquals("battery", BATTERY_SYNC_REASON)
-        // A receiver fault must never take the home process down: the request and the
+        // Design 164 B-D1: the charger's and battery saver's edges, in the same receiver, through the gate.
+        assertEquals(
+            setOf(
+                "android.intent.action.ACTION_POWER_CONNECTED",
+                "android.intent.action.ACTION_POWER_DISCONNECTED",
+                "android.os.action.POWER_SAVE_MODE_CHANGED",
+            ),
+            POWER_EDGE_ACTIONS,
+        )
+        assertTrue("POWER_EDGE_ACTIONS.forEach(::addAction)" in watch)
+        assertTrue("SyncRunner.request(app, POWER_SYNC_REASON)" in watch)
+        assertEquals("power", POWER_SYNC_REASON)
+        // A receiver fault must never take the home process down: both requests, the edge's post and the
         // registration are each caught.
-        assertEquals(2, Regex("""catch \(e: Exception\)""").findAll(watch).count())
+        assertEquals(4, Regex("""catch \(e: Exception\)""").findAll(watch).count())
     }
 }
