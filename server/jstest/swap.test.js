@@ -482,6 +482,39 @@ test("103-9: the focused field - in the saved form the server's when it still ho
     assert.strictEqual(input.value, "Ola");
 });
 
+test("gate 162 F2: a saved form the server answers refused (data-refused) keeps what the parent entered", () => {
+    const form = (refused, line) => h("form", Object.assign({ action: "/devices/1/notes#notes-add" }, refused ? { "data-refused": "" } : {}),
+        h("input", { type: "radio", name: "when", value: "today", checked: true }),
+        h("input", { type: "radio", name: "when", value: "weekly" }),
+        h("input", { type: "text", name: "text", value: "" }),
+        h("input", { type: "checkbox", name: "days", value: "2" }),
+        ...(line ? [h("p", { "data-flash": "notes-add" }, "Pick at least one day")] : []),
+        h("button", { type: "submit" }, "Add"));
+    const fill = (f) => {
+        f.querySelectorAll("input[type=radio]")[1].checked = true;
+        f.querySelector("input[type=text]").value = "Gym";
+        f.querySelector("input[type=checkbox]").checked = true;
+    };
+    let doc = page([form(false, false)]);
+    let f = doc.querySelector("form");
+    fill(f);
+    morph(mainOf(doc), mainOf(page([form(true, true)])), ctxFor(doc, { saved: (x) => x === f }));
+    assert.strictEqual(f.querySelector("input[type=text]").value, "Gym", "the typed text stays");
+    assert.strictEqual(f.querySelectorAll("input[type=radio]")[1].checked, true, "the picked chip stays");
+    assert.strictEqual(f.querySelectorAll("input[type=radio]")[0].checked, false);
+    assert.strictEqual(f.querySelector("input[type=checkbox]").checked, true);
+    assert.strictEqual(f.querySelector("[data-flash]").textContent, "Pick at least one day", "the line in the form");
+    assert.deepStrictEqual(shape(f).slice(-2), ["P[data-flash=notes-add]", "BUTTON"], "above the button");
+    // Stored (no data-refused): the server's empty form, as every saved form.
+    doc = page([form(false, false)]);
+    f = doc.querySelector("form");
+    fill(f);
+    morph(mainOf(doc), mainOf(page([form(false, false)])), ctxFor(doc, { saved: (x) => x === f }));
+    assert.strictEqual(f.querySelector("input[type=text]").value, "");
+    assert.strictEqual(f.querySelectorAll("input[type=radio]")[0].checked, true);
+    assert.strictEqual(f.querySelector("input[type=checkbox]").checked, false);
+});
+
 // ---- The place ----
 
 test("103-2: a form in a sheet that closes anchors on the sheet's row; one that left its group scrolls nothing", () => {

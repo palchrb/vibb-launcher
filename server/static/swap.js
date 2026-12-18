@@ -19,7 +19,9 @@
 // The morph (§2.3): a node keeps its identity when it can. Children are matched by key - the id, else the tag and the
 // first of `action`, `data-flash`, `data-warning`, `data-mobile-line`, `data-choice`, `data-row`, `data-setup-step`,
 // `for` or `name`, else the tag - with a lookahead, so a line that comes in before a form never replaces that form.
-// A control takes the server's value in a saved form, keeps the parent's when changed and not saved; an open
+// A control takes the server's value in a saved form, keeps the parent's when changed and not saved, and in a saved
+// form the server answers refused (`data-refused` on the form fetched: its line says why, what was typed stays to fix,
+// never in the address - gate 162 F2, the Husk! sheet); an open
 // <details> stays open unless the button that saved sat in it. `<noscript>` and `<script>` are left alone,
 // `data-swap-keep` is a script's own, `[data-flash]` is always new and spoken through `#swap-status`.
 //
@@ -301,7 +303,10 @@
         var focusedText = cur === ctx.focused && kind === "text" && !ctx.saved(formOfCur);
         if (kind && kind !== "hidden" && kind !== "file") {
             var savedForm = ctx.saved(formOfCur);
-            if (savedForm) {
+            if (savedForm && formOfCur.hasAttribute("data-refused")) {
+                // A refused save (the form's attributes are the fetched page's by now): every control keeps the parent's.
+                keepParent = true;
+            } else if (savedForm) {
                 // 103-9, code QA L2: in the saved form a text field takes the server's value only while it still holds
                 // what was sent (typed on during the round trip: the parent's).
                 keepParent = kind === "text" && !ctx.unchangedSince(formOfCur, cur);

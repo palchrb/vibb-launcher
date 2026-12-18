@@ -2076,7 +2076,7 @@ async fn every_page_carries_the_connecting_script_and_its_ping() {
         "<script src=\"/static/scroll-restore.js?v=12\"></script>\n\
          <!-- Saves in place (design 103)"
     ));
-    assert!(head.contains("<script src=\"/static/swap.js?v=2\"></script>"));
+    assert!(head.contains("<script src=\"/static/swap.js?v=3\"></script>"));
     assert!(
         head.find("/static/scroll-restore.js").unwrap() < head.find("/static/swap.js").unwrap()
             && head.find("/static/swap.js").unwrap() < head.find("/static/autosave.js").unwrap()

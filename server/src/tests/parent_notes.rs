@@ -87,7 +87,7 @@ async fn an_add_stores_a_row_per_phone_and_nudges_each() {
         .await;
     assert_eq!(
         res.location(),
-        Some(format!("/devices/{one}?open=notes#notes-sheet").as_str())
+        Some(format!("/devices/{one}?open=notes#notes-add").as_str())
     );
     app.assert_lands(&res, &cookie).await;
     let rows: Vec<(i64, String, Option<String>)> =
@@ -112,6 +112,7 @@ async fn an_add_stores_a_row_per_phone_and_nudges_each() {
         .await
         .text();
     assert!(page.contains("id=\"notes-today\""));
+    assert!(!page.contains("data-refused"));
     assert!(page.contains("Also Telefon 2"));
     assert!(!page.contains("Also Testtelefon"));
     assert!(!page.contains(
@@ -191,14 +192,28 @@ async fn refusals_store_nothing_and_say_why_in_the_open_sheet() {
     .await;
     assert_eq!(
         res.location(),
-        Some(format!("/devices/{one}?done=notes_full&phone={two}&open=notes#notes-sheet").as_str())
+        Some(format!("/devices/{one}?done=notes_full&phone={two}&open=notes#notes-add").as_str())
     );
     app.assert_lands(&res, &cookie).await;
     let page = app
         .get_page(res.location().unwrap().split('#').next().unwrap(), &cookie)
         .await
         .text();
-    assert!(page.contains("data-flash=\"notes-sheet\">Telefon 2 has 30 notes</p>"));
+    // Gate 162 F2: the line is the form's own, right above Legg til (where the parent is, the place kept), and the
+    // form is marked refused so static/swap.js keeps what was typed.
+    let form = &page[page
+        .find(&format!("action=\"/devices/{one}/notes#notes-add\""))
+        .unwrap()..];
+    let form = &form[..form.find("</form>").unwrap()];
+    assert!(
+        form.contains("class=\"cell qa-form notes-form\" data-refused>"),
+        "{form}"
+    );
+    let line = form
+        .find("data-flash=\"notes-add\">Telefon 2 has 30 notes</p>")
+        .expect("the refusal's line in the form");
+    assert!(line < form.find("type=\"submit\"").unwrap(), "{form}");
+    assert_eq!(page.matches("data-flash=").count(), 1, "{page}");
     assert_eq!(
         count(
             &app,

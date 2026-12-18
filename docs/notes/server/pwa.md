@@ -2787,7 +2787,9 @@ the 3 s refresh, pull to refresh and the return after being away change only wha
   form's `aria-busy`/`data-held` and its button's `disabled` are left alone. Controls: a saved form takes the
   server's values; one with a queued flip (`again`) or one changed and not saved keeps the parent's (the defaults move
   to the server's); the focused field keeps its caret (in the saved form the server's value when it still holds what
-  was sent). A POST answer's `data-post-answer` goes from the body.
+  was sent); a saved form the server answers refused (`data-refused` on the fetched form, its line in the form: the
+  Husk! sheet's add, gate 162 F2) keeps every control as the parent left it - the typed text never goes into the
+  address. A POST answer's `data-post-answer` goes from the body.
 - **The place**: before the morph the saved form's top and its id'd ancestors' (or, without a save, the first id'd
   element below the top strip); after it the first of them still connected and drawn is put back where it was - a
   closed `<details>` hides its content (both engines still give such content client rects, so `drawn` checks the

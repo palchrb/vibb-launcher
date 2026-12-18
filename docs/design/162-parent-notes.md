@@ -419,7 +419,8 @@ Below the grid with the others, `hidden` unless `qa.open == Some("notes")`. Top 
    class="info">`, the owner's text, §10), Lukk (`data-qa-close`).
 2. **The orange line** (D19), only while the phone's Kalender is off: "Kalender er av på telefonen", a link to
    `/devices/{id}/calendar#dagen`.
-3. **A refusal's line** (§7.4), only after one: one short orange line (`.qa-warn`, `data-flash="notes"`).
+3. **A refusal's line** (§7.4), only after one: one short orange line (`.qa-warn`). As built after gate 162 F2: in
+   the form, right above "Legg til" (item 6), not here.
 4. **"I dag"** (only with notes due today): one row each, id order - the text, under it "Huket av 07:42" (green,
    `--green-text`) or, not ticked, "Ikke huket av" for a one-off / its repeat line ("Hver tirsdag") for a weekly note;
    a one-off's × at the row's end (D12).
@@ -433,7 +434,9 @@ Below the grid with the others, `hidden` unless `qa.open == Some("notes")`. Top 
    so a keyboard focus shows on the face), so `.when-weekly` (seven checkboxes `days` = 1..7, "M T O T F L S", each
    with its weekday's full name as `aria-label`) shows with sibling selectors only, no JS (Chrome 80 / iOS 14, the
    Regler sheet's way); one checkbox chip `also` = `<id>` "Også Telefon 2" per other enrolled phone (`enrolled_at`
-   set), none with one phone; "Legg til". Every chip a `.segment` face with a 44 px hit area.
+   set), none with one phone; "Legg til". Every chip a `.segment` face with a 44 px hit area. (Gate 162 F2: the form's
+   group is `#notes-add`, the form posts to `#notes-add`, and a refusal's line, `data-flash="notes-add"`, stands right
+   above "Legg til", the form marked `data-refused`.)
 
 Empty (no notes at all): the head and the form only - nothing to say otherwise (the words rule).
 
@@ -442,7 +445,8 @@ Empty (no notes at all): the head and the form only - nothing to say otherwise (
 - `POST /devices/{id}/notes`: `Bytes` + `form_urlencoded` (repeated `days`, `also`). Clean the text (D3); the date
   from `when` (`today` or `tomorrow`) and the phone's today (D5); `weekly` needs 1-7 days; any other `when` is a 400. Targets: this phone plus each `also` that is an enrolled phone other than this one (an id that isn't is left
   out: the list may have changed since the page was drawn). The caps per target (D4); one transaction; then a nudge per
-  target. -> 303 `/devices/{id}?open=notes#notes-sheet`. 404 for an unknown phone, 500 on a DB error.
+  target. -> 303 `/devices/{id}?open=notes#notes-sheet` (gate 162 F2: `#notes-add`, the form's own group, refusals
+  too). 404 for an unknown phone, 500 on a DB error.
 - `POST /devices/{id}/notes/{note}/remove`: deletes the note if it is this phone's (else 404), nudges. -> 303
   `/devices/{id}?open=notes#notes-sheet`.
 - Both in `settings_log::NOT_SAVES` (D23).
@@ -458,6 +462,11 @@ typed text is not kept (nothing of it goes into the address): `required` and `ma
 browser, and the caps are rare. Codes: `notes_empty` "Skriv en lapp" (only characters the cleaning drops),
 `notes_days` "Velg minst én dag", `notes_day_full` "{phone} har 5 lapper den dagen", `notes_full` "{phone} har 30
 lapper".
+
+Gate 162 F2 (2026-12-18): with JS the place-keeping swap held the view at the form while the line sat at the sheet's
+top, off-screen, and the form came back empty. Now the line is the form's own, above "Legg til", and the landing is the
+form's group (`#notes-add`), so JS off lands on it too; with JS, `static/swap.js` keeps what the parent entered in a
+saved form the server marks `data-refused` (text, `when`, days, "Også"), so nothing of it goes into the address.
 
 ### 7.5 `quick-sheets.js` (`?v=5`)
 
@@ -679,7 +688,11 @@ Where the build left the note's words, and why:
 - **§13's debug clock**: `ParentNotesDebugReceiver` (src/debug, DUMP-guarded; `--es at 2026-12-17T05:59`, `--es at
   now`) moves `ParentNotesStore.now()` only; a release build's `NotesDebugClock` is 0.
 - **The refusal line** names the phone by id in the address (`done=notes_full&phone=<id>`), never the typed text.
-- **§7.2's `data-flash`** is `notes-sheet`, the landing group's id, as every summary form's flash (`tests::summary`).
+- **§7.2's `data-flash`** is `notes-add` (since gate 162 F2; `notes-sheet` before), the landing group's id, as every
+  summary form's flash (`tests::summary`).
+- **The glance row's ring** (gate 162 F1): one 36 dp vector (`bg_glance_note_ring`: a 2 dp ring on the disc's edge and
+  `ic_parent_note`'s paths at 24 dp, strokes only, tinted `kid_accent`); the first build's `layer-list` of a fill-less
+  oval drew a filled 20 dp disc once tinted.
 
 ## 16. Design QA of rev 1 (2026-12-16, on 8531ff021: 0 H, 7 M, 10 L, all taken in rev 2)
 

@@ -484,12 +484,13 @@ async fn every_form_on_the_summary_returns_to_its_group() {
             format!("{summary}?done=pause"),
             "quick",
         ),
-        // Design 162 §7.4: the Husk! sheet's add, refused (only a character the cleaning drops) - its line in the sheet.
+        // Design 162 §7.4: the Husk! sheet's add, refused (only a character the cleaning drops) - its line in the
+        // form's own group (gate 162 F2).
         (
-            format!("/devices/{id}/notes#notes-sheet"),
+            format!("/devices/{id}/notes#notes-add"),
             vec![("text", "\u{200B}"), ("when", "today")],
             format!("{summary}?done=notes_empty&phone={id}&open=notes"),
-            "notes-sheet",
+            "notes-add",
         ),
         (
             format!("/devices/{id}/lifts/1/end#quick"),
@@ -555,7 +556,7 @@ async fn every_form_on_the_summary_returns_to_its_group() {
         app.assert_lands(&res, &cookie).await;
         // The flash is in that group, where the page lands (design 162: the Husk! sheet is inside Quick Actions).
         let page = app.get_page(path, &cookie).await.text();
-        let section = if *fragment == "notes-sheet" {
+        let section = if *fragment == "notes-add" {
             "quick"
         } else {
             fragment
