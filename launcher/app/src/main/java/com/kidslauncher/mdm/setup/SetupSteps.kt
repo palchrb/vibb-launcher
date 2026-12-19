@@ -17,7 +17,7 @@ enum class StepReadBy { PHONE, SERVER, PARENT }
 /** §2.3: when a step applies. */
 enum class StepWhen {
     ALWAYS, CALLS_MANAGED, CALLS_UNMANAGED, WRITE_SETTINGS_USED, AIRPLANE, AIRPLANE_ROLE, ANDROID_LOCK, MAP_LINKS, LINK_GATE,
-    LOCATION_INTERVAL, UPDATE_STORE, KEYBOARD, KEYBOARD_READY,
+    UPDATE_STORE, KEYBOARD, KEYBOARD_READY,
 }
 
 enum class StepSummary { COUNT, OWN_ROW }
@@ -183,9 +183,10 @@ enum class SetupStep(
         R.string.setup_step_fingerprint, null,
     ),
     // Design 125: Google's location accuracy off (the `network` provider off while Location is on), so Vibb learns its
-    // places itself and nothing goes to Google. Optional: a privacy trade-off, the parent's choice.
+    // places itself and nothing goes to Google. Required, always (2026-12-19): Keep location on (`lock_location`) keeps
+    // Location on in every location mode, so Google's scans would otherwise run all day.
     LOCATION_PRIVATE(
-        "location_private", StepNeed.OPTIONAL, StepReadBy.PHONE, StepWhen.LOCATION_INTERVAL, StepSummary.COUNT, StepLevel.ACTION,
+        "location_private", StepNeed.REQUIRED, StepReadBy.PHONE, StepWhen.ALWAYS, StepSummary.COUNT, StepLevel.ACTION,
         emptyList(), listOf("android.settings.LOCATION_SOURCE_SETTINGS"),
         R.string.setup_step_location_private, R.string.setup_how_location_private,
     ),
@@ -274,8 +275,6 @@ data class SetupInputs(
     val mapAppInstalled: Boolean,
     /** Design 119: the link gate is on (the report's `login_browser.browser_role` isn't `null`). */
     val linkGate: Boolean = false,
-    /** Design 125: location is Regularly (the policy's `location_policy.mode` `interval`). */
-    val locationInterval: Boolean = false,
     /** Design 139: an app group limits some day ([com.kidslauncher.mdm.timerules.groupsLimit]). */
     val appGroups: Boolean = false,
     /** Design 144 §7.14: the policy's `launcher_ui.lock_front_reads` - the lock screen reads what is in front. */
@@ -318,7 +317,6 @@ fun setupApplies(step: SetupStep, inputs: SetupInputs, readings: Map<String, Boo
     StepWhen.ANDROID_LOCK -> inputs.androidLock
     StepWhen.MAP_LINKS -> inputs.mapLinksOn && inputs.mapAppInstalled
     StepWhen.LINK_GATE -> inputs.linkGate
-    StepWhen.LOCATION_INTERVAL -> inputs.locationInterval
     StepWhen.UPDATE_STORE -> inputs.updateStore
     StepWhen.KEYBOARD -> inputs.keyboard
     // Design 154 §3.7 (QA M3): the dictionary's dialog waits for a switched-on HeliBoard - as `airplane_role`, it reads

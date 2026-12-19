@@ -58,8 +58,6 @@ pub enum When {
     MapLinks,
     /// Design 119: Vibb One's link gate is on (the report's `login_browser.browser_role` isn't null).
     LinkGate,
-    /// Location is Regularly (`location_mode` `interval`): design 125's Wi-Fi places learn there.
-    LocationInterval,
     /// Design 150 §2.6: Aurora Store (the update store) is installed and allowlisted.
     UpdateStore,
     /// Design 154 §3.7: HeliBoard is installed and allowlisted ([keyboard_input]).
@@ -438,12 +436,13 @@ pub const STEPS: &[Step] = &[
         None
     ),
     // Design 125: Google Location Accuracy off (Android's `network` provider off while Location is on), so Vibb learns
-    // its places itself and nothing goes to Google. Optional: a privacy trade-off, the parent's choice.
+    // its places itself and nothing goes to Google. Required, always (2026-12-19): Keep location on (`lock_location`)
+    // keeps Location on in every location mode, so Google's scans would otherwise run all day.
     step!(
         "location_private",
-        Optional,
+        Required,
         Phone,
-        LocationInterval,
+        Always,
         Count,
         Action,
         [],
@@ -698,8 +697,6 @@ pub struct Inputs {
     pub map_app_installed: bool,
     /// Design 119: the phone's link gate is on - its report's `login_browser.browser_role` isn't null.
     pub link_gate: bool,
-    /// Design 125: location is Regularly (`location_mode` `interval`).
-    pub location_interval: bool,
     /// Design 139: an app group limits some day (`app_groups::setup_input`, carried in the setup part's inputs).
     pub app_groups: bool,
     /// Design 144 §7.14: the lock screen's usage reads are on (`device_policy.lock_front_reads`).
@@ -751,7 +748,6 @@ pub fn applies(step: &Step, inputs: &Inputs, readings: &Readings) -> bool {
         When::AndroidLock => inputs.android_lock,
         When::MapLinks => inputs.map_links_on && inputs.map_app_installed,
         When::LinkGate => inputs.link_gate,
-        When::LocationInterval => inputs.location_interval,
         When::UpdateStore => inputs.update_store,
         When::Keyboard => inputs.keyboard,
         When::KeyboardReady => {
@@ -913,7 +909,6 @@ pub fn inputs_of(policy: &DevicePolicy, latest: Option<&DeviceStatus>, part: &Se
         map_links_on: part.inputs.contains(&"map_links"),
         map_app_installed,
         link_gate: browser_role(latest).is_some(),
-        location_interval: policy.location_mode == "interval",
         app_groups: part.inputs.contains(&APP_GROUPS_INPUT),
         front_reads: policy.lock_front_reads,
         update_store: update_store_input(policy, latest),
@@ -1641,7 +1636,6 @@ mod tests {
             When::AndroidLock => "android_lock",
             When::MapLinks => "map_links",
             When::LinkGate => "link_gate",
-            When::LocationInterval => "location_interval",
             When::UpdateStore => "update_store",
             When::Keyboard => "keyboard",
             When::KeyboardReady => "keyboard_ready",
@@ -1724,7 +1718,6 @@ mod tests {
             map_links_on: row["map_links_on"].as_bool().unwrap(),
             map_app_installed: row["map_app_installed"].as_bool().unwrap(),
             link_gate: row["link_gate"].as_bool().unwrap(),
-            location_interval: row["location_interval"].as_bool().unwrap(),
             app_groups: row["app_groups"].as_bool().unwrap(),
             front_reads: row["front_reads"].as_bool().unwrap(),
             update_store: row["update_store"].as_bool().unwrap(),

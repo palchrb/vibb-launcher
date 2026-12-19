@@ -199,7 +199,6 @@ object SetupReadings {
             mapLinksOn = mapLinksOn(policy),
             mapAppInstalled = mapAppInstalled(packages),
             linkGate = com.kidslauncher.mdm.logins.LinkGateRuntime.enabled(context),
-            locationInterval = policy.locationPolicy?.mode == "interval",
             appGroups = com.kidslauncher.mdm.timerules.groupsLimit(policy.timePolicy),
             frontReads = policy.launcherUi?.lockFrontReads == true,
             updateStore = updateStoreInput(packages, policy.allowlist),
