@@ -482,6 +482,65 @@ test("103-9: the focused field - in the saved form the server's when it still ho
     assert.strictEqual(input.value, "Ola");
 });
 
+test("gate 162 F2: a saved form the server answers refused (data-refused) keeps what the parent entered", () => {
+    const form = (refused, line) => h("form", Object.assign({ action: "/devices/1/notes#notes-add" }, refused ? { "data-refused": "" } : {}),
+        h("input", { type: "radio", name: "when", value: "today", checked: true }),
+        h("input", { type: "radio", name: "when", value: "weekly" }),
+        h("input", { type: "text", name: "text", value: "" }),
+        h("input", { type: "checkbox", name: "days", value: "2" }),
+        ...(line ? [h("p", { "data-flash": "notes-add" }, "Pick at least one day")] : []),
+        h("button", { type: "submit" }, "Add"));
+    const fill = (f) => {
+        f.querySelectorAll("input[type=radio]")[1].checked = true;
+        f.querySelector("input[type=text]").value = "Gym";
+        f.querySelector("input[type=checkbox]").checked = true;
+    };
+    let doc = page([form(false, false)]);
+    let f = doc.querySelector("form");
+    fill(f);
+    morph(mainOf(doc), mainOf(page([form(true, true)])), ctxFor(doc, { saved: (x) => x === f }));
+    assert.strictEqual(f.querySelector("input[type=text]").value, "Gym", "the typed text stays");
+    assert.strictEqual(f.querySelectorAll("input[type=radio]")[1].checked, true, "the picked chip stays");
+    assert.strictEqual(f.querySelectorAll("input[type=radio]")[0].checked, false);
+    assert.strictEqual(f.querySelector("input[type=checkbox]").checked, true);
+    assert.strictEqual(f.querySelector("[data-flash]").textContent, "Pick at least one day", "the line in the form");
+    assert.deepStrictEqual(shape(f).slice(-2), ["P[data-flash=notes-add]", "BUTTON"], "above the button");
+    // Stored (no data-refused): the server's empty form, as every saved form.
+    doc = page([form(false, false)]);
+    f = doc.querySelector("form");
+    fill(f);
+    morph(mainOf(doc), mainOf(page([form(false, false)])), ctxFor(doc, { saved: (x) => x === f }));
+    assert.strictEqual(f.querySelector("input[type=text]").value, "");
+    assert.strictEqual(f.querySelectorAll("input[type=radio]")[0].checked, true);
+    assert.strictEqual(f.querySelector("input[type=checkbox]").checked, false);
+});
+
+test("gate 162 code QA L3: a refused answer, then a stored add of the same form: the mark goes, the form empties", () => {
+    const form = (refused, line) => h("form", Object.assign({ action: "/devices/1/notes#notes-add" }, refused ? { "data-refused": "" } : {}),
+        h("input", { type: "radio", name: "when", value: "today", checked: true }),
+        h("input", { type: "radio", name: "when", value: "weekly" }),
+        h("input", { type: "text", name: "text", value: "" }),
+        ...(line ? [h("p", { "data-flash": "notes-add" }, "Pick at least one day")] : []),
+        h("button", { type: "submit" }, "Add"));
+    const doc = page([form(false, false)]);
+    const f = doc.querySelector("form");
+    f.querySelectorAll("input[type=radio]")[1].checked = true;
+    f.querySelector("input[type=text]").value = "Gym";
+    morph(mainOf(doc), mainOf(page([form(true, true)])), ctxFor(doc, { saved: (x) => x === f }));
+    assert.strictEqual(f.hasAttribute("data-refused"), true);
+    assert.strictEqual(f.querySelector("input[type=text]").value, "Gym");
+    // Fixed and sent again (the same form node), stored: the server's form, no mark, no line.
+    f.querySelectorAll("input[type=radio]")[0].checked = true;
+    f.querySelector("input[type=text]").value = "Gym 2";
+    morph(mainOf(doc), mainOf(page([form(false, false)])), ctxFor(doc, { saved: (x) => x === f }));
+    assert.strictEqual(doc.querySelector("form"), f, "the same form node");
+    assert.strictEqual(f.hasAttribute("data-refused"), false, "the mark is gone");
+    assert.strictEqual(f.querySelector("input[type=text]").value, "", "the server's empty text");
+    assert.strictEqual(f.querySelectorAll("input[type=radio]")[0].checked, true, "I dag, the server's");
+    assert.strictEqual(f.querySelectorAll("input[type=radio]")[1].checked, false);
+    assert.strictEqual(f.querySelector("[data-flash]"), null, "the line is gone");
+});
+
 // ---- The place ----
 
 test("103-2: a form in a sheet that closes anchors on the sheet's row; one that left its group scrolls nothing", () => {
@@ -623,6 +682,31 @@ test("a refresh: the page morphed in place, the address without one-shot words, 
     w.timers.forEach((fn) => fn());
     assert.strictEqual(doc.getElementById("swap-status").textContent, "Saved.", "the flash is spoken");
     assert.strictEqual(withoutOneShot("/a?saved=1&app=x&b=2#g"), "/a?b=2#g");
+});
+
+test("gate 162 code QA L1: a refused landing brings its button just into view (nearest), never one above the screen", async () => {
+    const form = (refused) => h("form", Object.assign({ id: "f", action: "/devices/1/notes#notes-add" }, refused ? { "data-refused": "" } : {}),
+        h("input", { type: "text", name: "text", value: "" }),
+        ...(refused ? [h("p", { "data-flash": "notes-add" }, "Pick at least one day")] : []),
+        h("button", { type: "submit" }, "Add"));
+    const run = async (refused, top) => {
+        const stay = { inflight: () => 0, entry: () => null, landed: () => {} };
+        const doc = page([form(false)], { bodyExtra: [h("div", { id: "swap-status" })] });
+        const w = flowWindow({ doc, stay });
+        const f = doc.getElementById("f");
+        const button = f.querySelector("button[type=submit]");
+        const asked = [];
+        button.scrollIntoView = (opts) => asked.push(opts);
+        button.getBoundingClientRect = () => ({ top, bottom: top + 44 });
+        w.answer(w.pageAnswer(page([form(refused)])));
+        assert.strictEqual(w.api.refresh("https://vibb.example/devices/1?done=notes_days&open=notes#notes-add", { forms: [f] }), true);
+        await settle();
+        await settle();
+        return asked;
+    };
+    assert.deepStrictEqual(await run(true, 700), [{ block: "nearest", inline: "nearest" }], "refused: just into view");
+    assert.deepStrictEqual(await run(false, 700), [], "stored: the place only");
+    assert.deepStrictEqual(await run(true, -50), [], "never toward the top");
 });
 
 test("what can't be swapped is reloaded for real: lang, lock, CSS, scripts, an unready page script, no main", async () => {

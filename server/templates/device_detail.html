@@ -407,10 +407,11 @@
             </div>
         </div>
 
-        {#- Design 162 §7.2: Husk! - the head with its (i), Kalender off (D19), a refusal (§7.4), today's notes with their
-            ticks, the later ones, and the form. Every post lands here open (?open=notes#notes-sheet); the sheet stays open
-            after a save. The `when` radios are the form's first children, so the weekday chips show by sibling selectors
-            alone (no JS). -#}
+        {#- Design 162 §7.2: Husk! - the head with its (i), Kalender off (D19), today's notes with their ticks, the later
+            ones, and the form. Every post lands here open (?open=notes), a remove on #notes-sheet, an add on its own
+            group #notes-add; the sheet stays open after a save. A refusal (§7.4) is the form's own line above Legg til,
+            where the parent is (gate 162 F2), and `data-refused` lets static/swap.js keep what was typed. The `when`
+            radios are the form's first children, so the weekday chips show by sibling selectors alone (no JS). -#}
         <div class="qa-sheet" id="notes-sheet" role="region" aria-labelledby="notes-sheet-title"{% if qa.open != Some("notes") %} hidden{% endif %}>
             <div class="group">
                 <div class="row qa-head">
@@ -420,7 +421,6 @@
                     <a class="row-action" href="/devices/{{ device.id }}#quick" data-qa-close>{{ self.t("device.summary.qa.close") }}</a>
                 </div>
                 {% if notes.calendar_off %}<p class="row row-note qa-warn" data-notes-calendar-off><a href="/devices/{{ device.id }}/calendar#dagen">{{ self.t("device.parent_notes.calendar_off") }}</a></p>{% endif %}
-                {% if let Some(text) = notes.flash %}<p class="row row-note qa-warn" role="status" data-flash="notes-sheet">{{ text }}</p>{% endif %}
             </div>
             {% if !notes.today.is_empty() %}
             <h3 class="group-header" id="notes-today">{{ self.t("device.parent_notes.today") }}</h3>
@@ -444,8 +444,8 @@
                 {% endfor %}
             </div>
             {% endif %}
-            <div class="group">
-                <form method="post" action="/devices/{{ device.id }}/notes#notes-sheet" class="cell qa-form notes-form">
+            <div class="group" id="notes-add">
+                <form method="post" action="/devices/{{ device.id }}/notes#notes-add" class="cell qa-form notes-form"{% if notes.flash.is_some() %} data-refused{% endif %}>
                     <input type="radio" class="qa-mode" name="when" value="today" id="nw-today" checked>
                     <input type="radio" class="qa-mode" name="when" value="tomorrow" id="nw-tomorrow">
                     <input type="radio" class="qa-mode" name="when" value="weekly" id="nw-weekly">
@@ -467,6 +467,7 @@
                         {% endfor %}
                     </div></div>
                     {% endif %}
+                    {% if let Some(text) = notes.flash %}<p class="row row-note qa-warn" role="status" data-flash="notes-add">{{ text }}</p>{% endif %}
                     <button type="submit" class="row row-button">{{ self.t("device.parent_notes.add") }}</button>
                 </form>
             </div>

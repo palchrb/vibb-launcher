@@ -1,7 +1,8 @@
 //! Design 162's routes: the Husk! sheet's add and remove on the phone's page (§7.3), and the phone's `POST
 //! /api/devices/parent-notes/ticks` (§5). The model, the caps and the sheet are `crate::parent_notes`. Neither PWA route
 //! is a setting or a security matter (D23: both in `settings_log::NOT_SAVES`); none makes an inbox event or a push.
-//! Every answer lands on the open sheet (`?open=notes#notes-sheet`), never the top of the page.
+//! Every answer lands on the open sheet (`?open=notes`), never the top of the page: an add on its form's group
+//! (`#notes-add`, where a refusal's line is), a remove on the sheet (`#notes-sheet`).
 
 use axum::Extension;
 use axum::Json;
@@ -17,12 +18,18 @@ use crate::i18n::Lang;
 use crate::parent_notes::{self, NewNote};
 use crate::security::AuthedDevice;
 
-/// Back to the open sheet; a refusal's code (and the phone it names) in the address (§7.4).
+/// An add's answer: back to the open sheet's form (`#notes-add`, the form's group); a refusal's code (and the phone it
+/// names) in the address (§7.4), its line drawn in the form above Legg til (gate 162 F2).
 fn back(id: i64, refusal: Option<(&str, i64)>) -> Response {
     let done = refusal
         .map(|(code, phone)| format!("done={code}&phone={phone}&"))
         .unwrap_or_default();
-    Redirect::to(&format!("/devices/{id}?{done}open=notes#notes-sheet")).into_response()
+    Redirect::to(&format!("/devices/{id}?{done}open=notes#notes-add")).into_response()
+}
+
+/// A remove's answer: back to the open sheet (its lists).
+fn back_to_sheet(id: i64) -> Response {
+    Redirect::to(&format!("/devices/{id}?open=notes#notes-sheet")).into_response()
 }
 
 fn server_error(lang: Lang, err: impl std::fmt::Display, what: &str) -> Response {
@@ -182,13 +189,13 @@ pub async fn remove(
                 Ok(Some(_)) => {
                     crate::i18n::error(lang, StatusCode::NOT_FOUND, "error.no_such_note")
                 }
-                Ok(None) => back(id, None),
+                Ok(None) => back_to_sheet(id),
                 Err(err) => server_error(lang, err, "can't read a parent note"),
             }
         }
         Ok(_) => {
             let _ = state.command_notify.send(id);
-            back(id, None)
+            back_to_sheet(id)
         }
         Err(err) => server_error(lang, err, "can't remove a parent note"),
     }
