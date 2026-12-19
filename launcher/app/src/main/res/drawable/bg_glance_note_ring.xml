@@ -1,15 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Design 162 D15: the glance's note row - a 2 dp ring on the 36 dp disc's edge around the note glyph
-     (ic_parent_note's paths at 24 dp, as the reminder row's calendar glyph), white; the row tints it kid_accent (the
-     glance's own token: it is no page). One vector, strokes only: a tinted shape drawable without a fill turned into
-     a filled disc that hid the glyph (gate 162 F1). -->
+<!-- Design 162 D15: the glance's note row - a 2 dp ring just inside the 36 dp disc's edge (r 16.5, clear of the
+     bounds) around the note glyph (ic_parent_note's paths at 24 dp, as the reminder row's calendar glyph), white; the
+     row tints it kid_accent (the glance's own token: it is no page). One vector, strokes only: a tinted shape drawable
+     without a fill turned into a filled disc that hid the glyph (gate 162 F1). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="36dp"
     android:height="36dp"
     android:viewportWidth="36"
     android:viewportHeight="36">
     <path
-        android:pathData="M18,1a17,17 0,1 1,0 34a17,17 0,1 1,0 -34z"
+        android:pathData="M18,1.5a16.5,16.5 0,1 1,0 33a16.5,16.5 0,1 1,0 -33z"
         android:strokeWidth="2"
         android:strokeColor="#FFFFFFFF" />
     <group
