@@ -690,9 +690,12 @@ Where the build left the note's words, and why:
 - **The refusal line** names the phone by id in the address (`done=notes_full&phone=<id>`), never the typed text.
 - **§7.2's `data-flash`** is `notes-add` (since gate 162 F2; `notes-sheet` before), the landing group's id, as every
   summary form's flash (`tests::summary`).
-- **The glance row's ring** (gate 162 F1): one 36 dp vector (`bg_glance_note_ring`: a 2 dp ring on the disc's edge and
-  `ic_parent_note`'s paths at 24 dp, strokes only, tinted `kid_accent`); the first build's `layer-list` of a fill-less
-  oval drew a filled 20 dp disc once tinted.
+- **The glance row's ring** (gate 162 F1): one 36 dp vector (`bg_glance_note_ring`: a 2 dp ring just inside the
+  disc's edge, r 16.5, and `ic_parent_note`'s paths at 24 dp, strokes only, tinted `kid_accent`); the first build's
+  `layer-list` of a fill-less oval drew a filled 20 dp disc once tinted.
+- **A refused add's button** (code QA L1 of the gate fixes): the line above "Legg til" pushes it down, at the screen's
+  foot under the tab bar; `static/swap.js` then brings that button just into view (`scrollIntoView`, `nearest`), never
+  one above the screen - the form's place otherwise kept.
 
 ## 16. Design QA of rev 1 (2026-12-16, on 8531ff021: 0 H, 7 M, 10 L, all taken in rev 2)
 

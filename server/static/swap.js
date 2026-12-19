@@ -21,7 +21,7 @@
 // `for` or `name`, else the tag - with a lookahead, so a line that comes in before a form never replaces that form.
 // A control takes the server's value in a saved form, keeps the parent's when changed and not saved, and in a saved
 // form the server answers refused (`data-refused` on the form fetched: its line says why, what was typed stays to fix,
-// never in the address - gate 162 F2, the Husk! sheet); an open
+// never in the address - gate 162 F2, the Husk! sheet; its button then brought just into view); an open
 // <details> stays open unless the button that saved sat in it. `<noscript>` and `<script>` are left alone,
 // `data-swap-keep` is a script's own, `[data-flash]` is always new and spoken through `#swap-status`.
 //
@@ -654,6 +654,7 @@
             if (record.lost) lostLine(nowOf(lastForm), ctx.focused, record.byButton);
             var dy = anchorDelta(doc, chain);
             if (dy) scroller(main)(dy);
+            for (var r = 0; r < landedForms.length; r++) refusedButtonInView(nowOf(landedForms[r]));
             try {
                 win.history.replaceState(win.history.state, "", withoutOneShot(record.url));
             } catch (e) {}
@@ -692,6 +693,22 @@
                 return;
             }
             if (doc.title !== title) doc.title = title;
+        }
+
+        /**
+         * Gate 162 code QA L1: a saved form answered refused (`data-refused`) has its line above its button, which the
+         * kept place pushes down by that line - under the tab bar at the screen's foot. The button is brought just into
+         * view (`nearest`, within the scroller's scroll-padding), and only when it isn't above the screen: the page
+         * moves down by the overlap at most, never toward the top. Every other form's place is untouched.
+         */
+        function refusedButtonInView(form) {
+            if (!form || !form.hasAttribute || !form.hasAttribute("data-refused") || !form.querySelector) return;
+            var button = form.querySelector("button[type=submit]");
+            if (!button || typeof button.scrollIntoView !== "function" || !button.getBoundingClientRect) return;
+            if (button.getBoundingClientRect().top < 0) return;
+            try {
+                button.scrollIntoView({ block: "nearest", inline: "nearest" });
+            } catch (e) {}
         }
 
         /** `form` as it is on the page after a morph: itself, else the form with its id or its action. */
