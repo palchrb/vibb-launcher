@@ -18,7 +18,14 @@ Moved from launcher/CLAUDE.md on 2026-11-01.
   (`RECEIVER_NOT_EXPORTED`; the system's broadcasts still reach it) for `ACTION_BATTERY_LOW` and `ACTION_BATTERY_OKAY`
   that calls `SyncRunner.request(app, "battery")`, so the report with `low=true` lands within seconds (OKAY: the
   re-arm). The request and the registration are each caught. While the process isn't running (killed, or before the
-  first unlock) the edge is lost and the next report carries the sticky state.
+  first unlock) the edge is lost and the next report carries the sticky state. **Design 164 B-D1:** the same receiver
+  takes `ACTION_POWER_CONNECTED`/`DISCONNECTED` and `PowerManager.ACTION_POWER_SAVE_MODE_CHANGED`
+  (`POWER_EDGE_ACTIONS`) through the pure `PowerEdgeGate` (`PowerEdgeGateTest`): an edge (re)starts a 20 s settle
+  (a wobbly cable gives one sync, and the sticky intent has the new `plugged`/`status` by then), capped at the burst's
+  first edge + 60 s, then one `SyncRunner.request(app, "power")`, at most one per 3 min from these edges - an edge
+  inside those minutes gives one more when they end. A handler post on the main thread under a timed partial wake lock
+  (`kidslauncher:power_edge`, released when the sync is asked for). Battery saver's edge is skipped within 3 min of a
+  low/okay sync. These edges don't go to `LowBatteryFix`.
 - **After an emergency call connects** (`calls/EmergencyConnects.kt`, one per `KidInCallService`): every connected
   state of a platform-confirmed emergency call (active, active again after hold, disconnected after connecting) goes
   through `connected(call, connectTimeMillis, now) { CallPrefs.recordEmergencyConnected(this, it, creationTimeMillis) }`, which commits

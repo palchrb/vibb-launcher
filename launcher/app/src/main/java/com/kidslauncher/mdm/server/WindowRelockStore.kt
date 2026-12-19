@@ -89,6 +89,14 @@ class WindowRelockStore(
      * server's app list - the relock's expected signers for those packages. */
     fun catalogPins(): Map<String, String> = decode(CATALOG_PINS) { ServerJson.decodeFromString(PINS_SERIALIZER, it) }.orEmpty()
 
+    /** Design 164 A-D2: [catalogPins], but `null` when the stored map can't be read or parsed (an empty map only when none
+     * is stored, or the stored one is empty) - the keyboard's read takes a failure as unknown, never as "no pin". */
+    fun catalogPinsOrNull(): Map<String, String>? = try {
+        prefs.getString(CATALOG_PINS, null)?.let { ServerJson.decodeFromString(PINS_SERIALIZER, it) } ?: emptyMap()
+    } catch (e: Exception) {
+        null
+    }
+
     fun saveCatalogPins(pins: Map<String, String>): Boolean =
         if (pins == catalogPins()) true else prefs.edit().putString(CATALOG_PINS, ServerJson.encodeToString(PINS_SERIALIZER, pins)).commit()
 
