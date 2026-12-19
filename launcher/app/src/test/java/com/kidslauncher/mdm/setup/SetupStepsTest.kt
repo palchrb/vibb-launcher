@@ -93,7 +93,6 @@ class SetupStepsTest {
         mapLinksOn = row.getValue("map_links_on").jsonPrimitive.boolean,
         mapAppInstalled = row.getValue("map_app_installed").jsonPrimitive.boolean,
         linkGate = row.getValue("link_gate").jsonPrimitive.boolean,
-        locationInterval = row.getValue("location_interval").jsonPrimitive.boolean,
         appGroups = row.getValue("app_groups").jsonPrimitive.boolean,
         frontReads = row.getValue("front_reads").jsonPrimitive.boolean,
         updateStore = row.getValue("update_store").jsonPrimitive.boolean,

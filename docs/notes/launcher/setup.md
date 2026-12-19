@@ -42,9 +42,10 @@
   verification a VIEW of `https://account.google.com/939230913671/devicesettings/start` sent to Play services alone),
   then Android's public page. All four resolve on the Jelly Star (Android 16, 2026-12-03); `gms.settings.GOOGLE_SETTINGS`,
   used before, does not exist there.
-- `location_private` (2026-11-22, design 125: "Posisjon uten Google"): optional, `when` `location_interval` (the cached
-  policy's `location_policy.mode` is `interval`, `SetupInputs.locationInterval`). Done when Android's `network` provider
-  is off while Location is on (`LocationManager.isProviderEnabled(NETWORK_PROVIDER)` false - Google Location Accuracy
+- `location_private` (2026-11-22, design 125: "Posisjon uten Google"): required, counted, `when` `always`. 2026-12-19:
+  it was optional, only with `location_policy.mode` `interval` - Keep location on (`lock_location`, on by default) keeps
+  Location on under Only when asked too (`LocationPolicies.systemLocationTarget`), so Google's scans ran all day while
+  the step was hidden. Done when Android's `network` provider is off while Location is on (`LocationManager.isProviderEnabled(NETWORK_PROVIDER)` false - Google Location Accuracy
   off, or no network provider at all); `null` with Location off. It goes in the report's `setup`. "Åpne" opens
   `ACTION_LOCATION_SOURCE_SETTINGS` (Location), from where the parent goes to Location services › Google Location
   Accuracy - a setting of Play services that no Device Owner API sets; no Play-services intent is tried (none is a

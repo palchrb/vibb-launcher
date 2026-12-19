@@ -21,10 +21,11 @@
     (`child_pin_missing`).
   - `call_filter_early` (optional, `When::CallsUnmanaged`) reads `call_state`'s two roles, as `call_filter` does.
 - **`location_private`** (2026-11-22, design 125: Google Location Accuracy off, so Vibb learns its Wi-Fi places itself):
-  optional, `When::LocationInterval` (`location_mode` `interval`, the input `location_interval`), read from the
-  report's `setup.location_private`. A quiet row under Valgfritt with its `setup.why.location_private` behind the ⓘ;
-  never counted, never a line elsewhere. Its `setup.how.location_private` (2026-11-22) names Advanced › Restrictions ›
-  "Hold posisjon på" off first (`DISALLOW_CONFIG_LOCATION` greys Google's "Forbedre posisjonsnøyaktigheten"), then the
+  required, `When::Always`, read from the report's `setup.location_private`; counted, a row under På telefonen with
+  its `setup.why.location_private` behind the ⓘ, never a line elsewhere. 2026-12-19: required and always (it was
+  optional, only with `location_mode` `interval`) - Keep location on (`lock_location`, on by default) keeps Location
+  on under Only when asked too, so Google's scans ran all day while the step was hidden. Its
+  `setup.how.location_private` (2026-11-22) names Advanced › Restrictions › "Hold posisjon på" off first (`DISALLOW_CONFIG_LOCATION` greys Google's "Forbedre posisjonsnøyaktigheten"), then the
   switch on the phone, Wi-Fi scanning left on, and "Hold posisjon på" on again; the launcher's string says the same.
 - **`usage_access`** (design 139, widened by design 144 §7.10, and by design 161 D20 to `When::Always`: the screen time
   history counts with it, on every phone - before 161 an app group with a limit or the lock screen's usage reads on
