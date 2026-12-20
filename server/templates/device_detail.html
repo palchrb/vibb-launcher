@@ -229,7 +229,7 @@
         <h2 class="group-header" id="quick-title">{{ self.t("device.summary.quick") }}</h2>
         {#- What the tiles say is the phone's word at its newest report: an old one says so (QA of pause-end-report M1). -#}
         {% if let Some(age) = relock.report_age %}<p class="quick-note" data-report-age>{{ self.tp("device.summary.report_age", [("age", age.as_str())]) }}</p>{% endif %}
-        <div class="qa-grid">
+        <div class="qa-grid{% if !qa.pause_tile %} qa-grid-3{% endif %}">
             <a class="qa{% if qa.open == Some("time") %} qa-chosen{% endif %}" href="/devices/{{ device.id }}?open=time#quick" data-sheet="time-sheet" aria-controls="time-sheet" aria-expanded="{% if qa.open == Some("time") %}true{% else %}false{% endif %}">
                 <span class="tile tile-teal"><svg viewBox="0 0 17 17" aria-hidden="true" focusable="false"><circle cx="8.5" cy="8.5" r="6.3" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8.5 5.4v6.2M5.4 8.5h6.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></span>
                 <span><span class="qa-label">{{ self.t("device.summary.qa.time") }}</span><span class="qa-sub">{% if let Some(line) = qa.time_line %}{{ line }}{% else %}&nbsp;{% endif %}</span></span>
