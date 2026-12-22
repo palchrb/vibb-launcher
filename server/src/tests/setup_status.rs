@@ -473,10 +473,10 @@ async fn no_line_at_a_choice_that_is_off() {
     assert!(summary.contains("data-attention=\"setup\""), "{summary}");
 }
 
-/// Design 144 §7.10: App usage data off in the `setup` report, a Child PIN stored - its line at the Lock Screen page's
-/// "Usage data on the lock screen" while the reads are on, and none (and no step) while they are off.
+/// Design 144 §7.10: App usage data off in the `setup` report, a Child PIN stored - its line at the lock screen reads'
+/// debug switch (Advanced since 2026-12-22) while the reads are on, and none while they are off.
 #[tokio::test]
-async fn usage_access_warns_at_the_lock_screens_reads_while_on() {
+async fn usage_access_warns_at_the_lock_screen_reads_switch_while_on() {
     let app = TestApp::new().await;
     let cookie = app.admin_cookie().await;
     let (id, token) = app.enrolled_device("Telefon 1").await;
@@ -500,9 +500,9 @@ async fn usage_access_warns_at_the_lock_screens_reads_while_on() {
         let end = html[start..].find("</section>").unwrap() + start;
         html[start..end].to_string()
     };
-    let lock = format!("/devices/{id}/lock");
+    let advanced = format!("/devices/{id}/advanced");
     let setup = format!("/devices/{id}/setup");
-    let html = section(&app.get_page(&lock, &cookie).await.text());
+    let html = section(&app.get_page(&advanced, &cookie).await.text());
     assert!(
         html.contains(r#"data-setup-warning="usage_access""#),
         "{html}"
@@ -516,7 +516,7 @@ async fn usage_access_warns_at_the_lock_screens_reads_while_on() {
         .execute(&app.db)
         .await
         .unwrap();
-    let page = app.get_page(&lock, &cookie).await.text();
+    let page = app.get_page(&advanced, &cookie).await.text();
     assert!(
         !page.contains(r#"data-setup-warning="usage_access""#),
         "{page}"

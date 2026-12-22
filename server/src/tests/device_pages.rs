@@ -277,7 +277,7 @@ async fn advanced_forms_return_to_their_groups() {
         Option<(String, Option<&'a str>)>,
     );
     // Leave Tailnet shows only for a phone on the tailnet: `tests::leave_tailnet` checks its return.
-    let table: [Row; 10] = [
+    let table: [Row; 11] = [
         // The Name row: the first form on the page, back to its own row.
         (
             "name#name",
@@ -323,6 +323,12 @@ async fn advanced_forms_return_to_their_groups() {
                 format!("{advanced}?notice=access_revoked"),
                 Some("connection"),
             )),
+        ),
+        // Design 144 §7.14: the lock screen's usage reads, a debug switch since 2026-12-22, back to its group.
+        (
+            "lock-front-reads#lock-front-reads",
+            &[("reads", "on")],
+            Some((advanced.clone(), Some("lock-front-reads"))),
         ),
         // The password again (2026-12-01); the answer leaves for the list.
         (
@@ -678,7 +684,7 @@ async fn lock_forms_return_to_the_page() {
     let lock = device_page(id, Section::Lock);
     // (route, the fields a parent sends, the expected Location: path and fragment).
     type Row<'a> = (&'a str, &'a [(&'a str, &'a str)], (String, Option<&'a str>));
-    let table: [Row; 10] = [
+    let table: [Row; 9] = [
         (
             "kid-lock#child-pin",
             &[("new_kid_pin", "7391")],
@@ -720,12 +726,6 @@ async fn lock_forms_return_to_the_page() {
             "lock-alert#lock-alert",
             &[("alert", "sound")],
             (lock.clone(), Some("lock-alert")),
-        ),
-        // Design 144 §7.14: the lock screen's usage reads, On / Off, back to its group.
-        (
-            "lock-front-reads#lock-front-reads",
-            &[("reads", "off")],
-            (lock.clone(), Some("lock-front-reads")),
         ),
         // Design 75 §6: the weather's switch, in the page's Weather group, back to its row.
         (
