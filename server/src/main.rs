@@ -1681,6 +1681,10 @@ pub fn build_admin_router(
             post(handlers::tracked_apps::set_include_prereleases),
         )
         .route(
+            "/apps/tracked/{id}/fdroid-build",
+            post(handlers::tracked_apps::set_fdroid_build),
+        )
+        .route(
             "/apps/tracked/{id}/is-launcher",
             post(handlers::tracked_apps::set_is_launcher),
         )

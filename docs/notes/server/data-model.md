@@ -4,7 +4,9 @@ Moved from server/CLAUDE.md on 2026-11-27 (the table list of "Data model" and th
 
 ## Recent migrations
 
-What each recent file adds (newest first; the next free number is in the core's "Migrations"): 0195 design 162's
+What each recent file adds (newest first; the next free number is in the core's "Migrations"): 0196 `tracked_apps.fdroid_newest`
+(default 0; an `fdroid` app follows F-Droid's newest stable build instead of its suggested one, 2026-12-22,
+play-and-updates.md, "F-Droid source"). 0195 design 162's
 `parent_notes` (the parents' "Husk!" notes, one row per phone: `text` cleaned to 1-40 code points, `day` a one-off's
 date in the phone's zone or NULL for a weekly note, `weekdays` its bits (bit 0 Monday), one of the two by a CHECK;
 `AUTOINCREMENT`, so an id is never reused) and `parent_note_ticks` (the kid's tick per note and phone date: `ticked`,

@@ -1957,6 +1957,7 @@ async fn every_form_on_the_app_pages_returns_to_its_page() {
                 "/display" => (Some("display"), None),
                 "/enabled"
                 | "/include-prereleases"
+                | "/fdroid-build"
                 | "/is-launcher"
                 | "/always-ask"
                 | "/release-wait" => (Some("updates"), Some("source")),
@@ -1978,6 +1979,7 @@ async fn every_form_on_the_app_pages_returns_to_its_page() {
                 "/display" => &[("label", "Chat"), ("icon", "chat"), ("color", "peach")],
                 "/enabled" => &[("enabled", "on")],
                 "/include-prereleases" => &[("include_prereleases", "on")],
+                "/fdroid-build" => &[("build", "newest")],
                 "/confirm-package" => &[("package", "me.vibb.testfixture")],
                 "/always-ask" => &[("always_ask", "on")],
                 "/release-wait" => &[("release_wait_hours", "24")],
@@ -2052,6 +2054,7 @@ async fn every_form_on_the_app_pages_returns_to_its_page() {
         "/update-now",
         "/release-wait",
         "/always-ask",
+        "/fdroid-build",
     ] {
         assert!(seen.contains(route), "{route} was never rendered");
     }

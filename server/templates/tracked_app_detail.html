@@ -302,6 +302,18 @@
                 <noscript><div class="row"><button type="submit" class="button-small">{{ self.t("common.save") }}</button></div></noscript>
             </form>
             {% endif %}
+            {% if fdroid_build %}
+            <form method="post" action="/apps/tracked/{{ app.id }}/fdroid-build#updates" class="cell" data-form="fdroid-build">
+                <label class="row">
+                    <span class="row-label">{{ self.t("apps.app.fdroid_build") }}</span>
+                    <select class="pick" name="build" data-autosave>
+                        <option value="recommended"{% if !app.fdroid_newest %} selected{% endif %}>{{ self.t("apps.app.fdroid_recommended") }}</option>
+                        <option value="newest"{% if app.fdroid_newest %} selected{% endif %}>{{ self.t("apps.app.fdroid_newest") }}</option>
+                    </select><svg class="pick-arrows" viewBox="0 0 10 16" aria-hidden="true" focusable="false"><path d="M2 6l3-3 3 3M2 10l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </label>
+                <noscript><div class="row"><button type="submit" class="button-small">{{ self.t("common.save") }}</button></div></noscript>
+            </form>
+            {% endif %}
             <form method="post" action="/apps/tracked/{{ app.id }}/enabled#updates" class="cell">
                 <label class="row">
                     <span class="row-label">{{ self.t("apps.app.enabled") }}</span>
@@ -339,7 +351,7 @@
             </form>
             {% endif %}
         </div>
-        <div class="group-footer"><details class="info"><summary aria-label="{{ self.t("apps.app.switches_aria") }}"><svg class="info-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="8.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 9v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="10" cy="6.2" r="1.1" fill="currentColor"/></svg></summary><div class="info-panel"><p>{{ self.t("apps.app.switches_info") }}</p>{% if app.source_type == "github" %}<p>{{ self.t("apps.app.prereleases_sub") }}</p>{% endif %}{% if wait.is_some() %}<p>{{ self.t("apps.app.always_ask_sub") }}</p><p>{{ self.t("apps.wait.footer") }}</p>{% endif %}</div></details></div>
+        <div class="group-footer"><details class="info"><summary aria-label="{{ self.t("apps.app.switches_aria") }}"><svg class="info-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="8.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 9v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="10" cy="6.2" r="1.1" fill="currentColor"/></svg></summary><div class="info-panel"><p>{{ self.t("apps.app.switches_info") }}</p>{% if app.source_type == "github" %}<p>{{ self.t("apps.app.prereleases_sub") }}</p>{% endif %}{% if fdroid_build %}<p data-note="fdroid-build">{{ self.t("apps.app.fdroid_build_info") }}</p>{% endif %}{% if wait.is_some() %}<p>{{ self.t("apps.app.always_ask_sub") }}</p><p>{{ self.t("apps.wait.footer") }}</p>{% endif %}</div></details></div>
 
         {% if app.source_type == "manual" %}
         <h2 class="group-header">{{ self.t("apps.app.upload_header") }}</h2>

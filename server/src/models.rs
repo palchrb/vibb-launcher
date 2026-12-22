@@ -837,6 +837,9 @@ pub struct TrackedApp {
     pub waiting_release_since: Option<String>,
     pub declined_release_tag: Option<String>,
     pub declined_release_asset_id: Option<i64>,
+    /// An `fdroid` app follows F-Droid's newest stable build, not the API's suggested version
+    /// (migrations/0196, the page's "Newest"; `tracked_apps::fdroid_releases`).
+    pub fdroid_newest: bool,
 }
 
 impl TrackedApp {
