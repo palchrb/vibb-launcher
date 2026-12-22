@@ -183,6 +183,14 @@ family's one backup row (`backups::backup_state`, `#backup-warning`, to `/backup
   `device_policy.home_portrait`, sent as `launcher_ui.home_portrait`, on by default). On and off are said behind the
   (i) only; off is the parent's choice, never a warning. The kid's own "Roter skjermen" is Home Screen ›
   Hurtigkontroller's row (bit 256, below).
+- **Feilsøkingsbrytere / Debug switches** (2026-12-22, the owner: "Legg den under avansert men merket som debug
+  bryter"): design 144 §7.14's off switch of the lock screen's usage reads moved here from Lock Screen & PINs (where it
+  was "Appbruk på låseskjermen", On / Off radios, and parents read it as a feature). Advanced's group just above Remove
+  Phone (`#lock-front-reads`), one switch "Låseskjermen leser appbruk" / "Lock screen reads app usage", what on and off
+  do behind the (i). `POST /devices/{id}/lock-front-reads` (`lock_glance::save_front_reads`: `reads=on`, none or the
+  old `off` = off) answers at `advanced#lock-front-reads`; `device_policy.lock_front_reads`, the policy's
+  `launcher_ui.lock_front_reads` and the default (on) are unchanged, and design 144 §7.10's usage-access line sits at
+  this group (`setup_status` feature `lock_front`, page `advanced`).
 - **Android Auto and notification access** (2026-11-23, migration 0170): Advanced › Android Auto, one switch "Tillat"
   (`POST /devices/{id}/android-auto`, answered at `#android-auto`; `device_policy.allow_android_auto`, sent as the
   policy's `allow_android_auto`, off by default - the phone hides Android Auto). About › Software's "Varseltilgang" row

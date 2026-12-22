@@ -309,11 +309,11 @@ pub async fn save_alert(
     }
 }
 
-/// `POST /devices/{id}/lock-front-reads` (design 144 §7.14): the radio `reads` - `on` or `off` (anything else, or
-/// none, a 400 with nothing written) - "Usage data on the lock screen", the per-phone off switch of the lock screen's
-/// usage reads, sent as `launcher_ui.lock_front_reads`. As [`save_wake`]: back to `#lock-front-reads`, the phone
-/// nudged, a `lock_front_reads_changed` line when the value changed; 404 for an unknown device, 500 on a DB error -
-/// each with nothing written.
+/// `POST /devices/{id}/lock-front-reads` (design 144 §7.14): the per-phone off switch of the lock screen's usage reads,
+/// sent as `launcher_ui.lock_front_reads` - since 2026-12-22 Advanced's debug switch (it was Lock Screen & PINs'
+/// "Usage data on the lock screen"). The checkbox `reads`: `on` (or the old radio's `off`), none = off; anything else a
+/// 400 with nothing written. Back to Advanced's `#lock-front-reads`, the phone nudged, a `lock_front_reads_changed`
+/// line when the value changed; 404 for an unknown device, 500 on a DB error - each with nothing written.
 pub async fn save_front_reads(
     State(state): State<AppState>,
     lang: Lang,
@@ -323,7 +323,7 @@ pub async fn save_front_reads(
 ) -> Response {
     let on = match form.get("reads").map(String::as_str) {
         Some("on") => true,
-        Some("off") => false,
+        Some("off") | None => false,
         _ => return crate::i18n::error(lang, StatusCode::BAD_REQUEST, "error.unknown_setting"),
     };
     let before: Option<bool> = match sqlx::query_scalar(
@@ -359,7 +359,8 @@ pub async fn save_front_reads(
                 )
                 .await;
             }
-            saved(&state, id, "lock-front-reads")
+            let _ = state.command_notify.send(id);
+            Redirect::to(&format!("/devices/{id}/advanced#lock-front-reads")).into_response()
         }
         Err(err) => {
             tracing::error!(device_id = id, %err, "couldn't save the lock screen's usage data switch");

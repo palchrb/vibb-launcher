@@ -44,7 +44,7 @@
     {"key": "clock_format", "page": "home", "anchor": "layout"},
     {"key": "badges", "page": "home", "anchor": "layout"},
     {"key": "glance", "page": "lock", "anchor": "notifications"},
-    {"key": "lock_front", "page": "lock", "anchor": "lock-front-reads"},
+    {"key": "lock_front", "page": "advanced", "anchor": "lock-front-reads"},
     {"key": "music_card", "page": "music", "anchor": "on-phone"},
     {"key": "notification_filter", "page": "advanced", "anchor": "updates"},
     {"key": "calls", "page": "calls", "anchor": "settings"},

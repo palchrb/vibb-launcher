@@ -614,10 +614,11 @@ pub const FEATURES: &[Feature] = &[
         page: "lock",
         anchor: "notifications",
     },
-    // Design 144 §7.10: the Lock Screen page's "Usage data on the lock screen" switch.
+    // Design 144 §7.10: the lock screen's usage reads switch, Advanced's debug switch since 2026-12-22 (it was the Lock
+    // Screen page's "Usage data on the lock screen").
     Feature {
         key: "lock_front",
-        page: "lock",
+        page: "advanced",
         anchor: "lock-front-reads",
     },
     Feature {
