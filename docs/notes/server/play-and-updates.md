@@ -250,7 +250,8 @@ developer's key); its keyboard dictionary is not a catalog file - `keyboard_dict
   a GitHub row's ("1.0.57"). The phones' catalog is unchanged - they only download what the server serves
   (`tests::fdroid::the_phone_gets_an_fdroid_app_as_any_other`).
 - **The newest version, by the repo** (`src/fdroid.rs`): **f-droid.org** (`API_HOSTS`) asks its per-package API,
-  `https://f-droid.org/api/v1/packages/<id>` (`suggestedVersionCode`, else the highest listed `versionCode`; a 404 is
+  `https://f-droid.org/api/v1/packages/<id>` (`suggestedVersionCode`, else the highest listed `versionCode`; the
+  app's Newest, "Recommended or Newest" below, takes the index's highest stable build instead; a 404 is
   `FdroidUnknown`); a version that is cached already (code and tag) ends the check there - no entry.json, no index.
   **Any other repo** (IzzyOnDroid `https://apt.izzysoft.de/fdroid/repo`, a self-hosted one) takes the index alone: the
   highest `versionCode` without a `releaseChannels` entry (betas are never picked; no "include betas" switch yet).
@@ -407,6 +408,31 @@ developer's key); its keyboard dictionary is not a catalog file - `keyboard_dict
   launcher switch and the upload, the ABI line, the cached index going with its repo's last app, the phones'
   catalog), `tests::tracked_apps::every_form_on_the_app_pages_returns_to_its_page` (an F-Droid row too),
   `music_spotify::migrations_73_to_95_in_order`. QA: `docs/review/qa-fdroid-source-code.md` (Q-1..Q-9 fixed).
+- **Recommended or Newest** (2026-12-22, the owner's approval; migration `0196_tracked_app_fdroid_newest.sql`):
+  F-Droid's `suggestedVersionCode` can lag its own builds badly - Aurora Store (`com.aurora.store`) has 4.8.5 (77)
+  and 4.8.6 (78) built and F-Droid-signed, but its metadata (`UpdateCheckMode: None`, `CurrentVersionCode: 76`)
+  kept the suggestion at 4.8.4. Updates has one row for an F-Droid app on a repo with the per-package API
+  (`fdroid_build`; f-droid.org): "F-Droid-versjon" / "F-Droid version", "Anbefalt" (default, the behaviour before) or
+  "Nyeste" ("Recommended" / "Newest"), the reason behind the group's (i) (`apps.app.fdroid_build_info`). An
+  index-only repo (IzzyOnDroid, a self-hosted one) has no suggestion and always takes the newest stable build, so it
+  shows no row. `POST /apps/tracked/{id}/fdroid-build` (`build=recommended|newest`, `fdroid` rows only, back to
+  `?open=source#updates`): a change forgets the held, waiting and declined releases (as Include pre-releases), writes
+  the Security Log's `catalog_fdroid_build_changed` ("{app}: follows F-Droid's newest build." / "...recommended
+  version.") and starts a sync of the app at once in the background (the hourly kind, not forced; the page shows the
+  check running). `hold_release`'s same-source guard includes `fdroid_newest`. **The pick**: with Newest the API's
+  word is its highest listed code (`pick_api(.., newest)`) - only for the "already cached" shortcut, since the API
+  doesn't show release channels; the version synced is `fdroid::pick(.., None)` over the signed index, the highest
+  code outside a release channel (a beta the API lists above it is never taken; an index read every hourly check
+  while such a beta is the API's top). Every trust check is unchanged (entry.jar's signature under the pinned key, the
+  index's SHA-256, the APK's SHA-256, the package and key pins). **Never back** (`fdroid::fdroid_target`): with
+  Recommended the index pick is the suggestion, but never below the stored release while the index still lists it as
+  a stable build - after Newest is turned off the stored build stays until the suggestion passes it, at the hourly
+  check and at Check Now; the hourly check skips the index while the suggestion is below a stored build the API still
+  lists. A stored build F-Droid dropped still meets S4 fix round M1's guard ("Rollback and freeze": the hourly sync
+  refuses the lower code, Check Now takes it). Tests: `fdroid::tests::the_api_suggests_the_version`,
+  `the_newest_build_is_the_index_s_highest_stable_one`, `tracked_apps::tests::a_newest_build_is_kept_when_newest_is_turned_off`,
+  `the_fdroid_build_choice_saves_and_syncs_at_once`, the redirect table in
+  `tests::tracked_apps::every_form_on_the_app_pages_returns_to_its_page`.
 
 ## Update holds and the per-app wait (design 90, `docs/design/90-catalog-update-holds.md` - §17 its revision 2, migration `0141_catalog_update_holds.sql`)
 

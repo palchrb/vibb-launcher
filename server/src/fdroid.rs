@@ -334,9 +334,16 @@ struct ApiVersion {
     version_code: i64,
 }
 
-/// The API's version: `suggestedVersionCode` when it has one (with its listed name), else the
-/// highest listed `versionCode`.
-pub(crate) fn pick_api(answer: &ApiPackage, package: &str) -> Result<(i64, String), Failure> {
+/// The API's version: `suggestedVersionCode` when it has one (with its listed name), else - and
+/// always when `newest` (the app's "Newest", 2026-12-22) - the highest listed `versionCode`. The API
+/// lists only built versions but not their release channel: with `newest` its pick may be a beta,
+/// so it only says whether the stored release is still the newest ([fdroid_target] and [pick]
+/// decide from the signed index).
+pub(crate) fn pick_api(
+    answer: &ApiPackage,
+    package: &str,
+    newest: bool,
+) -> Result<(i64, String), Failure> {
     let name_of = |code: i64| {
         answer
             .packages
@@ -344,7 +351,7 @@ pub(crate) fn pick_api(answer: &ApiPackage, package: &str) -> Result<(i64, Strin
             .find(|v| v.version_code == code)
             .map(|v| v.version_name.clone())
     };
-    let code = match answer.suggested_version_code {
+    let code = match answer.suggested_version_code.filter(|_| !newest) {
         Some(code) => code,
         None => answer
             .packages
@@ -361,13 +368,42 @@ pub(crate) fn pick_api(answer: &ApiPackage, package: &str) -> Result<(i64, Strin
     Ok((code, name_of(code).unwrap_or_default()))
 }
 
-/// The newest version of `package` by the repo's per-package API (`<api>/<package>`): a 404 is a
-/// package the repo doesn't know.
-pub async fn api_version(
+/// The versionCode [pick] is asked for: `None` (the index's highest stable build) without the
+/// API's word or when the app follows the newest build; else the API's suggested `api` code - but
+/// never below the `stored` release while the index still lists it as a stable build (a phone
+/// can't go back: after "Newest" is turned off the stored release stays until the suggested
+/// version passes it).
+pub(crate) fn fdroid_target(
+    api: Option<i64>,
+    newest: bool,
+    stored: Option<i64>,
+    versions: &[IndexVersion],
+) -> Option<i64> {
+    let suggested = api.filter(|_| !newest)?;
+    match stored {
+        Some(stored)
+            if stored > suggested && versions.iter().any(|v| v.code == stored && !v.beta) =>
+        {
+            Some(stored)
+        }
+        _ => Some(suggested),
+    }
+}
+
+impl ApiPackage {
+    /// The API lists `code`: F-Droid has that build (it lists only built versions).
+    pub(crate) fn lists(&self, code: i64) -> bool {
+        self.packages.iter().any(|v| v.version_code == code)
+    }
+}
+
+/// The repo's per-package API's answer for `package` (`<api>/<package>`; [pick_api] reads its
+/// version): a 404 is a package the repo doesn't know.
+pub(crate) async fn api_package(
     client: &reqwest::Client,
     api: &str,
     package: &str,
-) -> Result<(i64, String), Failure> {
+) -> Result<ApiPackage, Failure> {
     let url = format!("{api}/{package}");
     let (status, body) = get_small(client, &url).await?;
     if status == reqwest::StatusCode::NOT_FOUND {
@@ -382,13 +418,12 @@ pub async fn api_version(
             format!("{url} answered {status}"),
         ));
     }
-    let answer: ApiPackage = serde_json::from_slice(&body).map_err(|e| {
+    serde_json::from_slice(&body).map_err(|e| {
         Failure::new(
             SyncProblem::RepoError,
             format!("{url} isn't F-Droid's package answer: {e}"),
         )
-    })?;
-    pick_api(&answer, package)
+    })
 }
 
 /// entry.json's index: the file, its SHA-256 (lower-case hex) and size.
@@ -1168,7 +1203,7 @@ pub(crate) mod tests {
                 {"versionName":"1.0.56","versionCode":56}]}"#,
         );
         assert_eq!(
-            pick_api(&etar, "ws.xsoh.etar").unwrap(),
+            pick_api(&etar, "ws.xsoh.etar", false).unwrap(),
             (57, "1.0.57".to_string())
         );
         let no_suggestion = answer(
@@ -1176,13 +1211,62 @@ pub(crate) mod tests {
                 {"versionName":"3","versionCode":3}]}"#,
         );
         assert_eq!(
-            pick_api(&no_suggestion, "a.b").unwrap(),
+            pick_api(&no_suggestion, "a.b", false).unwrap(),
             (3, "3".to_string())
         );
         let empty = answer(r#"{"packageName":"a.b","packages":[]}"#);
         assert_eq!(
-            pick_api(&empty, "a.b").unwrap_err().problem,
+            pick_api(&empty, "a.b", false).unwrap_err().problem,
             SyncProblem::NoRelease
+        );
+        // "Newest" (2026-12-22): the highest listed code whatever F-Droid suggests - the beta here,
+        // which only the index can tell ([the_newest_build_is_the_index_s_highest_stable_one]).
+        assert_eq!(
+            pick_api(&etar, "ws.xsoh.etar", true).unwrap(),
+            (58, "1.0.58-beta".to_string())
+        );
+    }
+
+    /// "Recommended" or "Newest" (2026-12-22) over the signed index: Newest is the highest build
+    /// outside a release channel, never a beta even when the API lists one higher; Recommended the
+    /// API's suggestion, but never below the stored release while the index lists it as stable.
+    #[test]
+    fn the_newest_build_is_the_index_s_highest_stable_one() {
+        let sha = |n: u8| format!("{n:02x}").repeat(32);
+        let file = |code: i64| format!("com.aurora.store_{code}.apk");
+        let index = index_json(&[(
+            "com.aurora.store",
+            vec![
+                (sha(1), 76, "4.8.4", file(76), false),
+                (sha(2), 77, "4.8.5", file(77), false),
+                (sha(3), 78, "4.8.6", file(78), false),
+                (sha(4), 79, "4.9.0-beta", file(79), true),
+            ],
+        )]);
+        let versions = package_versions(index.as_bytes(), "com.aurora.store")
+            .unwrap()
+            .unwrap();
+        let picked = |api: Option<i64>, newest: bool, stored: Option<i64>| {
+            let code = fdroid_target(api, newest, stored, &versions);
+            pick(&versions, "com.aurora.store", code).unwrap().code
+        };
+        // Recommended: the suggested 76; Newest: 78, not the beta 79.
+        assert_eq!(picked(Some(76), false, None), 76);
+        assert_eq!(picked(Some(76), true, None), 78);
+        assert_eq!(picked(Some(79), true, Some(78)), 78);
+        assert_eq!(picked(None, true, None), 78, "the index path");
+        // Newest turned off with 78 stored: 78 stays until the suggestion passes it.
+        assert_eq!(picked(Some(76), false, Some(78)), 78);
+        assert_eq!(picked(Some(78), false, Some(77)), 78);
+        // A stored release the index no longer lists (or lists as a beta) holds nothing: the
+        // suggestion, which the sync's own guard keeps from replacing a higher stored one.
+        assert_eq!(
+            fdroid_target(Some(76), false, Some(80), &versions),
+            Some(76)
+        );
+        assert_eq!(
+            fdroid_target(Some(76), false, Some(79), &versions),
+            Some(76)
         );
     }
 
@@ -1715,9 +1799,10 @@ pub(crate) mod tests {
             .lock()
             .unwrap()
             .insert("a.b".to_string(), big.clone());
-        let err = api_version(&client, repo.api.as_deref().unwrap(), "a.b")
+        let err = api_package(&client, repo.api.as_deref().unwrap(), "a.b")
             .await
-            .unwrap_err();
+            .err()
+            .unwrap();
         assert_eq!(err.problem, SyncProblem::RepoError);
         assert!(err.detail.contains("is over 1024 KB"), "{}", err.detail);
         *fake.jar.lock().unwrap() = Some(big.into_bytes());
@@ -1733,10 +1818,12 @@ pub(crate) mod tests {
             "x".repeat(MAX_SMALL_BYTES - 200)
         );
         fake.api.lock().unwrap().insert("a.b".to_string(), fits);
+        let answer = api_package(&client, repo.api.as_deref().unwrap(), "a.b")
+            .await
+            .ok()
+            .unwrap();
         assert_eq!(
-            api_version(&client, repo.api.as_deref().unwrap(), "a.b")
-                .await
-                .unwrap(),
+            pick_api(&answer, "a.b", false).unwrap(),
             (1, "1".to_string())
         );
     }

@@ -2243,17 +2243,32 @@ async fn fdroid_releases(
         ));
     };
     let client = fdroid::client()?;
-    let from_api = match &repo.api {
-        Some(api) => Some(fdroid::api_version(&client, api, package).await?),
+    // The API's suggested version, or with "Newest" its highest listed one (2026-12-22): either
+    // way only a word to compare with; the version synced is picked from the signed index below.
+    let answer = match &repo.api {
+        Some(api) => Some(fdroid::api_package(&client, api, package).await?),
         None => None,
     };
-    if shortcut
-        && let Some((code, name)) = &from_api
-        && app.latest_release_asset_id == Some(*code)
-        && app.latest_release_tag.as_deref() == Some(fdroid::tag_of(name, *code).as_str())
-    {
-        touch_checked(state, app.id).await;
-        return Ok(None);
+    let from_api = match &answer {
+        Some(answer) => Some(fdroid::pick_api(answer, package, app.fdroid_newest)?),
+        None => None,
+    };
+    let stored = app
+        .latest_release_asset_id
+        .filter(|_| app.latest_release_tag.is_some());
+    if shortcut && let (Some(answer), Some((code, name))) = (&answer, &from_api) {
+        let cached = stored == Some(*code)
+            && app.latest_release_tag.as_deref() == Some(fdroid::tag_of(name, *code).as_str());
+        // "Newest" turned off: a suggestion below the stored release, which F-Droid still has,
+        // offers nothing - a phone can't go back - so the hourly check reads no index until the
+        // suggestion passes it. A stored build F-Droid dropped goes on to the index (S4 fix round
+        // M1's guard in [sync_listed]).
+        let behind =
+            !app.fdroid_newest && !forced && stored.is_some_and(|s| *code < s && answer.lists(s));
+        if cached || behind {
+            touch_checked(state, app.id).await;
+            return Ok(None);
+        }
     }
     let key = repo_key(state, &repo.url).await?;
     let not_before = repo_timestamp(state, &repo.url).await?;
@@ -2274,7 +2289,12 @@ async fn fdroid_releases(
     let newest = fdroid::pick(
         &read.versions,
         package,
-        from_api.as_ref().map(|(code, _)| *code),
+        fdroid::fdroid_target(
+            from_api.as_ref().map(|(code, _)| *code),
+            app.fdroid_newest,
+            stored,
+            &read.versions,
+        ),
     )?;
     touch_checked(state, app.id).await;
     // The stored release keeps its stored tag (the API's name may differ from the index's), so
@@ -2297,9 +2317,9 @@ async fn fdroid_releases(
         },
         published: crate::catalog_holds::anchor_ms(version.added),
     };
-    // The API's name when there is one, so the shortcut above matches next time.
+    // The API's name when it names this version, so the shortcut above matches next time.
     let name = match &from_api {
-        Some((_, name)) if !name.trim().is_empty() => name.as_str(),
+        Some((code, name)) if *code == newest.code && !name.trim().is_empty() => name.as_str(),
         _ => newest.name.as_str(),
     };
     let mut releases = vec![listed(newest, name)];
@@ -2864,7 +2884,7 @@ async fn hold_release(
          WHERE EXISTS (SELECT 1 FROM tracked_apps WHERE id = ?1 AND source_type = ?13 \
          AND github_repo = ?14 AND fdroid_repo IS ?15 AND fdroid_package IS ?16 \
          AND asset_pattern IS ?17 AND release_tag_prefix IS ?18 AND include_prereleases = ?19 \
-         AND signer_sha256 IS ?20) \
+         AND signer_sha256 IS ?20 AND fdroid_newest = ?22) \
          ON CONFLICT(tracked_app_id) DO UPDATE SET release_tag = excluded.release_tag, \
          asset_id = excluded.asset_id, file_path = excluded.file_path, \
          asset_name = excluded.asset_name, asset_size = excluded.asset_size, \
@@ -2896,6 +2916,7 @@ async fn hold_release(
     .bind(app.include_prereleases)
     .bind(&app.signer_sha256)
     .bind(&release.min_server)
+    .bind(app.fdroid_newest)
     .execute(&state.db)
     .await;
     match written {
@@ -4101,6 +4122,10 @@ struct TrackedAppDetailTemplate {
     fdroid_source: Option<String>,
     fdroid_page: Option<String>,
     fdroid_note: &'static str,
+    /// Updates' "F-Droid version" row (Recommended / Newest, 2026-12-22): only for an F-Droid app
+    /// whose repo has the per-package API (f-droid.org) - an index-only repo has no suggested
+    /// version and always takes the newest stable build.
+    fdroid_build: bool,
     /// Design 90: the `#update` group (held, waiting, declined), the served release's "Asks for"
     /// row, and the wait field under Updates (`None`: no wait - a manual app, or ours).
     update: Option<UpdateGroup>,
@@ -4354,6 +4379,8 @@ async fn render_detail_full(
     let fdroid_page = is_fdroid
         .then(|| crate::fdroid::package_page(fdroid_repo, fdroid_package))
         .flatten();
+    let fdroid_build = is_fdroid
+        && crate::fdroid::Repo::from_stored(fdroid_repo).is_some_and(|repo| repo.api.is_some());
     let fdroid_note = if fdroid_page.is_some() || source_label == "F-Droid" {
         t(lang, "apps.app.fdroid_note")
     } else {
@@ -4546,6 +4573,7 @@ async fn render_detail_full(
             fdroid_source,
             fdroid_page,
             fdroid_note,
+            fdroid_build,
             update,
             asks,
             wait,
@@ -6092,6 +6120,64 @@ pub async fn set_include_prereleases(
     }
 
     Redirect::to(&format!("/apps/tracked/{id}?open=source#updates"))
+}
+
+/// `POST /apps/tracked/{id}/fdroid-build` (2026-12-22): an F-Droid app follows F-Droid's
+/// recommended version (`build=recommended`, the default) or its newest stable build
+/// (`build=newest`). A change forgets the held, waiting and declined releases (as
+/// [set_include_prereleases]), writes the Security Log's line and syncs the app at once, in the
+/// background (the page shows the check running). Only for an `fdroid` row.
+pub async fn set_fdroid_build(
+    State(state): State<AppState>,
+    Extension(CurrentAdmin(admin)): Extension<CurrentAdmin>,
+    Path(id): Path<i64>,
+    Form(form): Form<HashMap<String, String>>,
+) -> impl IntoResponse {
+    let back = Redirect::to(&format!("/apps/tracked/{id}?open=source#updates"));
+    let newest = match form.get("build").map(String::as_str) {
+        Some("newest") => true,
+        Some("recommended") => false,
+        _ => return back,
+    };
+    let name: Option<String> = sqlx::query_scalar(
+        "UPDATE tracked_apps SET fdroid_newest = ? WHERE id = ? AND source_type = 'fdroid' \
+         AND fdroid_newest != ? RETURNING name",
+    )
+    .bind(newest)
+    .bind(id)
+    .bind(newest)
+    .fetch_optional(&state.db)
+    .await
+    .unwrap_or_else(|err| {
+        tracing::error!(app_id = id, %err, "can't save the app's F-Droid build");
+        None
+    });
+    let Some(name) = name else {
+        return back;
+    };
+    forget_holds(&state, id, false).await;
+    crate::security::record_security_event(
+        &state.db,
+        "catalog_fdroid_build_changed",
+        Some(&admin.username),
+        None,
+        Some(crate::security::Detail::words(
+            if newest {
+                "security.detail.catalog_fdroid_newest"
+            } else {
+                "security.detail.catalog_fdroid_recommended"
+            },
+            &[("app", &name)],
+        )),
+    )
+    .await;
+    let task_state = state.clone();
+    tokio::spawn(async move {
+        if let Err(SyncError::Failed(e)) = sync_app(&task_state, id, false).await {
+            tracing::warn!("tracked app {id} check failed: {e}");
+        }
+    });
+    back
 }
 
 pub async fn delete_tracked_app(
@@ -8636,8 +8722,16 @@ mod tests {
         let (repo, fake) = crate::fdroid::tests::fake_repo("127.0.0.1").await;
         let (apk, sha) = fixture_apk();
         serve_fixture(&fake, "me.vibb.testfixture", &sha, &apk);
+        // As if 1.0.58 were cached and the repo now offers 1.0.57 only: F-Droid's API no longer
+        // lists 58 either (a build it still lists is kept quietly, without the index -
+        // [a_newest_build_is_kept_when_newest_is_turned_off]).
+        fake.api.lock().unwrap().insert(
+            "me.vibb.testfixture".to_string(),
+            r#"{"packageName":"me.vibb.testfixture","suggestedVersionCode":57,"packages":[
+                {"versionName":"1.0.57","versionCode":57}]}"#
+                .to_string(),
+        );
         let id = fdroid_row(&app, &repo, "me.vibb.testfixture").await;
-        // As if 1.0.58 were cached and the repo now offers 1.0.57 only.
         sqlx::query(
             "UPDATE tracked_apps SET latest_release_tag = 'v1.0.58', latest_release_asset_id = 58 \
              WHERE id = ?",
@@ -8676,6 +8770,149 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(notices, 0);
+    }
+
+    /// F-Droid's build choice (2026-12-22), through a real sync: "Newest" takes the index's
+    /// highest stable build over the API's suggestion and never the beta the API lists above it;
+    /// turned back to "Recommended" the stored build stays - neither the hourly check nor Check Now
+    /// goes back to the lower suggestion.
+    #[tokio::test]
+    async fn a_newest_build_is_kept_when_newest_is_turned_off() {
+        use crate::fdroid::tests::FakeRepo;
+        let app = crate::tests::TestApp::new().await;
+        let (repo, fake) = crate::fdroid::tests::fake_repo("127.0.0.1").await;
+        let (apk, sha) = fixture_apk();
+        // 56 and 57 stable, 58 a beta; F-Droid suggests 56 and lists all three.
+        serve_fixture(&fake, "me.vibb.testfixture", &sha, &apk);
+        fake.api.lock().unwrap().insert(
+            "me.vibb.testfixture".to_string(),
+            r#"{"packageName":"me.vibb.testfixture","suggestedVersionCode":56,"packages":[
+                {"versionName":"1.0.58-beta","versionCode":58},
+                {"versionName":"1.0.57","versionCode":57},
+                {"versionName":"1.0.56","versionCode":56}]}"#
+                .to_string(),
+        );
+        let id = fdroid_row(&app, &repo, "me.vibb.testfixture").await;
+        let set_newest = |on: bool| {
+            let db = app.db.clone();
+            async move {
+                sqlx::query("UPDATE tracked_apps SET fdroid_newest = ? WHERE id = ?")
+                    .bind(on)
+                    .bind(id)
+                    .execute(&db)
+                    .await
+                    .unwrap();
+            }
+        };
+        let stored = || async {
+            let row = row_of(&app, id).await;
+            (row.latest_release_tag, row.latest_release_asset_id)
+        };
+        let v57 = (Some("v1.0.57".to_string()), Some(57));
+
+        set_newest(true).await;
+        sync_one_app(&app.state, id, false).await.unwrap();
+        assert_eq!(stored().await, v57, "the newest stable build, not the beta");
+
+        set_newest(false).await;
+        let indexes = FakeRepo::count(&fake.index_gets) + FakeRepo::count(&fake.entry_gets);
+        sync_one_app(&app.state, id, false).await.unwrap();
+        assert_eq!(stored().await, v57, "the hourly check keeps it");
+        assert_eq!(
+            FakeRepo::count(&fake.index_gets) + FakeRepo::count(&fake.entry_gets),
+            indexes,
+            "and reads no index while F-Droid still has it"
+        );
+        sync_one_app(&app.state, id, true).await.unwrap();
+        assert_eq!(stored().await, v57, "Check Now keeps it too");
+        assert_eq!(FakeRepo::count(&fake.file_gets), 1, "one download in all");
+    }
+
+    /// The page's F-Droid version row (2026-12-22): only on an F-Droid app with the per-package
+    /// API; a change saves, lands back on Updates, writes the Security Log's line and syncs at once.
+    #[tokio::test]
+    async fn the_fdroid_build_choice_saves_and_syncs_at_once() {
+        let app = crate::tests::TestApp::new().await;
+        let cookie = app.admin_cookie().await;
+        let (repo, fake) = crate::fdroid::tests::fake_repo("127.0.0.1").await;
+        let (apk, sha) = fixture_apk();
+        serve_fixture(&fake, "me.vibb.testfixture", &sha, &apk);
+        fake.api.lock().unwrap().insert(
+            "me.vibb.testfixture".to_string(),
+            r#"{"packageName":"me.vibb.testfixture","suggestedVersionCode":56,"packages":[
+                {"versionName":"1.0.57","versionCode":57},
+                {"versionName":"1.0.56","versionCode":56}]}"#
+                .to_string(),
+        );
+        let id = fdroid_row(&app, &repo, "me.vibb.testfixture").await;
+        let (index_repo, _) = crate::fdroid::tests::fake_repo("localhost").await;
+        let index_only = fdroid_row(&app, &index_repo, "me.vibb.other").await;
+        let github: i64 = sqlx::query_scalar(
+            "INSERT INTO tracked_apps (name, package_name, github_repo) VALUES ('Notes', '', 'a/b') \
+             RETURNING id",
+        )
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+        let action = |id: i64| format!(r#"action="/apps/tracked/{id}/fdroid-build#updates""#);
+        let page = |id: i64| format!("/apps/tracked/{id}");
+        let html = app.get_page(&page(id), &cookie).await.text();
+        assert!(html.contains(&action(id)), "{html}");
+        assert!(html.contains(r#"<option value="recommended" selected>"#));
+        assert!(html.contains(r#"data-note="fdroid-build""#));
+        for other in [index_only, github] {
+            let html = app.get_page(&page(other), &cookie).await.text();
+            assert!(!html.contains(&action(other)), "{other}");
+            assert!(!html.contains(r#"data-note="fdroid-build""#), "{other}");
+        }
+
+        let res = app
+            .request_form(
+                axum::http::Method::POST,
+                &format!("/apps/tracked/{id}/fdroid-build"),
+                Some(&cookie),
+                &[("build", "newest")],
+            )
+            .await;
+        assert_eq!(
+            res.location(),
+            Some(format!("/apps/tracked/{id}?open=source#updates").as_str())
+        );
+        assert!(row_of(&app, id).await.fdroid_newest);
+        let lines: Vec<Option<String>> = sqlx::query_scalar(
+            "SELECT params FROM security_events WHERE event_type = 'catalog_fdroid_build_changed'",
+        )
+        .fetch_all(&app.db)
+        .await
+        .unwrap();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        // Synced at once, in the background: the newest build, not the suggested 56.
+        let waited = std::time::Instant::now();
+        while row_of(&app, id).await.latest_release_asset_id != Some(57) {
+            assert!(waited.elapsed() < Duration::from_secs(10), "never synced");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let html = app.get_page(&page(id), &cookie).await.text();
+        assert!(html.contains(r#"<option value="newest" selected>"#));
+        // The same choice again changes nothing and logs nothing; a GitHub row takes none.
+        for (row, build) in [(id, "newest"), (github, "newest"), (id, "beta")] {
+            app.request_form(
+                axum::http::Method::POST,
+                &format!("/apps/tracked/{row}/fdroid-build"),
+                Some(&cookie),
+                &[("build", build)],
+            )
+            .await;
+        }
+        assert!(!row_of(&app, github).await.fdroid_newest);
+        assert!(row_of(&app, id).await.fdroid_newest);
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM security_events WHERE event_type = 'catalog_fdroid_build_changed'",
+        )
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+        assert_eq!(count, 1);
     }
 
     /// Q-1's rule for each source: F-Droid by the versionCode; GitHub by the versions (an RC before
