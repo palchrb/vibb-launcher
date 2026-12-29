@@ -274,10 +274,14 @@ class PowerEventsTest {
         val line = receiver.indexOf("AndroidLock.onShutdown(app)")
         assertTrue(line in cover until power)
         // Each in its own try/catch.
-        assertEquals(3, Regex("""try \{""").findAll(receiver).count())
+        assertEquals(4, Regex("""try \{""").findAll(receiver).count())
         assertTrue(receiver.substring(cover, line).contains("} catch (e: Exception)"))
         assertTrue(receiver.substring(line, power).contains("} catch (e: Exception)"))
-        assertTrue(receiver.substring(power).contains("} catch (e: Exception)"))
+        // Design 164 A-D6: the keyboards' unhide last, after the record's.
+        val keyboards = receiver.indexOf("KeyboardRuntime.atShutdown(app)")
+        assertTrue(keyboards > power)
+        assertTrue(receiver.substring(power, keyboards).contains("} catch (e: Exception)"))
+        assertTrue(receiver.substring(keyboards).contains("} catch (e: Exception)"))
         // The record committed before goAsync; finish() in a finally, also when the executor refuses.
         val shutdown = body(code("PowerEvents.kt"), "fun onShutdown(")
         assertTrue(shutdown.indexOf("update(app) { withShutdown(it, off) }") in 0 until shutdown.indexOf("receiver.goAsync()"))

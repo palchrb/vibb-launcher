@@ -346,7 +346,9 @@ object BootCover {
      * writes first, exactly as before, then design 59's restart line ([AndroidLock.onShutdown]), then the
      * phone's shutdown for the parent
      * ([com.kidslauncher.mdm.server.PowerEvents.onShutdown]: its record committed, then `goAsync`
-     * for the POST). Each part in its own `try`, so a throw in one never skips the other (QA N5).
+     * for the POST), then design 164 A-D6's keyboards unhidden
+     * ([com.kidslauncher.mdm.keyboard.KeyboardRuntime.atShutdown]). Each part in its own `try`, so a throw in one never
+     * skips the other (QA N5).
      */
     private val shutdownReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -367,6 +369,12 @@ object BootCover {
                 com.kidslauncher.mdm.server.PowerEvents.onShutdown(app, intent, this)
             } catch (e: Exception) {
                 Log.w(LOG_TAG, "The shutdown record failed: ${e.javaClass.simpleName}")
+            }
+            try {
+                // Design 164 A-D6: the hidden keyboards visible for the next boot's direct-boot keyboard.
+                com.kidslauncher.mdm.keyboard.KeyboardRuntime.atShutdown(app)
+            } catch (e: Exception) {
+                Log.w(LOG_TAG, "The keyboards' shutdown unhide failed: ${e.javaClass.simpleName}")
             }
         }
     }

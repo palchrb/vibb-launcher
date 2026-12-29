@@ -353,13 +353,20 @@ object KeyboardRuntime {
         // its time (code QA M1), then lifts.
         val now = SystemClock.elapsedRealtime()
         refusals = keyboardRefusals(refusals, state, managed, windowOpen, isDefault, now)
-        val decision = keyboardHideDecision(state, managed, windowOpen, isDefault, refusals, now) {
+        // A-D6: the boot's first unlock as this process saw it; a later process start holds nothing.
+        val sinceUnlock = com.kidslauncher.mdm.Application.instance?.unlockedAtElapsed
+            ?.takeIf { com.kidslauncher.mdm.lock.AndroidLock.firstCeStartOfBoot }?.let { now - it }
+        val decision = keyboardHideDecision(
+            state, managed, windowOpen, isDefault, refusals, now,
+            hidden = hidden, sinceUnlock = sinceUnlock, shuttingDown = com.kidslauncher.mdm.lock.BootCover.shuttingDown,
+        ) {
             keyboardHideSet(
                 candidates, declaresAccessibility(context, candidates intersect KNOWN_KEYBOARDS.toSet()), allowlist.orEmpty(),
                 context.packageName, accessibilityEnabled(context),
             )
         }
         retryIfDue(context.applicationContext)
+        if (decision == KeyboardHideDecision.Hold("boot") && sinceUnlock != null) settleAfterBoot(context.applicationContext, sinceUnlock)
         // A-D4: one line per pass, package names only.
         Log.i(
             LOG_TAG,
@@ -399,6 +406,42 @@ object KeyboardRuntime {
         } catch (e: Exception) {
             Log.w(LOG_TAG, "Couldn't schedule the retry: ${e.javaClass.simpleName}")
         }
+    }
+
+    /** A-D6: the one apply at the end of the boot hold, so the hide lands without waiting for the next pass. */
+    private var bootSettle: java.util.concurrent.ScheduledFuture<*>? = null
+
+    private fun settleAfterBoot(app: Context, sinceUnlock: Long) {
+        try {
+            if (bootSettle != null) return
+            bootSettle = applier.schedule({ applyNow(app, "boot_settle") }, KEYBOARD_BOOT_HOLD_MS - sinceUnlock + 1_000L, TimeUnit.MILLISECONDS)
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "Couldn't schedule the boot's hide: ${e.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * Design 164 A-D6: `ACTION_SHUTDOWN` (BootCover's receiver, last, its own try) - every hidden candidate unhidden and
+     * unsuspended, so the next boot's direct-boot keyboard (Android's pick before the unlock; HeliBoard isn't direct-boot
+     * aware) starts a visible Gboard. The default stays HeliBoard; the hide comes back after the next unlock's hold.
+     * Main thread; a few binder calls.
+     */
+    fun atShutdown(context: Context) {
+        val app = context.applicationContext
+        val dpm = app.getSystemService(DevicePolicyManager::class.java) ?: return
+        if (!dpm.isDeviceOwnerApp(app.packageName)) return
+        val admin = ComponentName(app, MdmDeviceAdminReceiver::class.java)
+        val hidden = KEYBOARD_CANDIDATES.filter {
+            try {
+                dpm.isApplicationHidden(admin, it)
+            } catch (e: Exception) {
+                false
+            }
+        }
+        if (hidden.isEmpty()) return
+        val ops = AndroidOps(app, dpm, admin)
+        for (pkg in hidden) ops.unhide(pkg)
+        Log.i(LOG_TAG, "Shutdown: unhidden $hidden")
     }
 
     // ---- the observers (§3.2b, §3.3) --------------------------------------------------------------------------

@@ -39,6 +39,18 @@ three setup steps (`setup/`). Tests: `KeyboardTest`, `KeyboardDictionaryContract
   is in `extraPackages`, so a pause unhides them (the standing rule; they come back
   switched off or still on - hiding doesn't always disable an IME, §6da L2) and the relock hides them again. TalkBack's package is never on the list. Play services' autofill
   keyboard can't be hidden (Play services).
+- **Boot and shutdown** (design 164 A-D6). HeliBoard isn't direct-boot aware, so before the first unlock Android's input
+  method service starts a direct-boot keyboard, Gboard; a hidden Gboard crashes then ("Gboard has stopped" at every
+  boot). Vibb runs nothing before the unlock, so: at `ACTION_SHUTDOWN` (BootCover's receiver, last, its own try)
+  `KeyboardRuntime.atShutdown` unhides and unsuspends every hidden candidate; the default stays HeliBoard. A pass while
+  shutting down holds a visible candidate (`Hold(shutdown)`). After the boot's first unlock (`unlockedAtElapsed` with
+  `AndroidLock.firstCeStartOfBoot`) a visible candidate's hide waits `KEYBOARD_BOOT_HOLD_MS` (60 s, `Hold(boot)`), so
+  the boot broadcasts queued to Gboard at the unlock reach it while visible (a hide before them crashed it: uptime
+  20.9 s and 33.3 s, the unlock near 17 s); one `boot_settle` apply at the hold's end hides it. The hold
+  (`keyboardHideWait`) only delays a Hide: it never lifts, a window or another reason wins, and with every candidate
+  hidden it does nothing. If Android left Gboard the default after the direct-boot pick, the first pass after the unlock
+  writes HeliBoard back (verified, outside a window). A flat battery's shutdown is Android's own and sends it; a hard cut
+  without it (a kernel crash, a forced reset) leaves them hidden: the dialog can come once at that boot.
 - **The observers** (`KeyboardRuntime.watch`, from `Application`'s unlocked tail): `DEFAULT_INPUT_METHOD` moved while the
   last apply wanted HeliBoard (verified, managed, no window) -> written back at once after 500 ms, at most 5 writes in
   any 60 s (`observerWriteAllowed`), each logged, the sixth logged once and left to the next apply. In a window it does
