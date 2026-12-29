@@ -1131,6 +1131,13 @@ It is **off for every phone** until the parent turns on "Wi-Fi lookup at Apple" 
     `WIFI_LOOKUP_PROXY=socks5h://127.0.0.1:9050`. An install from before 0.89.0: copy the new `compose.yaml`, add that
     line to `.env`, `docker compose up -d --build`. Tor's own updates come with `docker compose build --pull tor`
     after the digest is moved on (`docker buildx imagetools inspect alpine:3.24`); Watchtower doesn't rebuild it.
+    Its command has `--DormantTimeoutEnabled 0`: the lookups can be days apart, and a Tor that went dormant was seen
+    not to recover when woken (a few MB a day keep its directory fresh). A compose from before: add the two words to
+    `tor`'s command, `docker compose up -d --build tor`.
+  - **A router that blocks Tor** (an IPS with the "ET TOR" rules, as on UniFi gateways) stops every lookup: Tor's
+    log sticks at `Bootstrapped 5%` with `connect()` timeouts to relays, and after a day the PWA shows "Apple
+    lookups aren't working". Allow Tor for the server's address only (a suppression or exclusion for that host), not
+    for the whole network, then `docker compose restart tor` and look for `Bootstrapped 100%`.
   - **A compose without host networking** (the server on the default bridge network with `ports:`): give the
     `tor` service no `network_mode` and no `ports:`, change its `--SocksPort` to `0.0.0.0:9050` (inside the
     container, so `handy` reaches it over the compose network; nothing is published outside it - Tor's warning about
