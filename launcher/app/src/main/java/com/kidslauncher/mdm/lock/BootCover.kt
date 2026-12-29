@@ -343,9 +343,10 @@ object BootCover {
 
     /**
      * The process's one `ACTION_SHUTDOWN` receiver (design 38 §4.2, QA M3): the cover's synchronous
-     * writes first, exactly as before, then design 59's restart line ([AndroidLock.onShutdown]), then the
-     * phone's shutdown for the parent
-     * ([com.kidslauncher.mdm.server.PowerEvents.onShutdown]: its record committed, then `goAsync`
+     * writes first, exactly as before, then design 59's restart line ([AndroidLock.onShutdown]), then design 164
+     * A-D6's keyboards unhidden ([com.kidslauncher.mdm.keyboard.KeyboardRuntime.atShutdown]; before the `goAsync`,
+     * code QA M2: its `finish()` can end the broadcast's slot and let the shutdown go on), then the phone's shutdown
+     * for the parent ([com.kidslauncher.mdm.server.PowerEvents.onShutdown]: its record committed, then `goAsync`
      * for the POST). Each part in its own `try`, so a throw in one never skips the other (QA N5).
      */
     private val shutdownReceiver = object : BroadcastReceiver() {
@@ -362,6 +363,13 @@ object BootCover {
                 AndroidLock.onShutdown(app)
             } catch (e: Exception) {
                 Log.w(LOG_TAG, "The restart line failed: ${e.javaClass.simpleName}")
+            }
+            try {
+                // Design 164 A-D6: the hidden keyboards visible for the next boot's direct-boot keyboard - before the
+                // record's goAsync (code QA M2).
+                com.kidslauncher.mdm.keyboard.KeyboardRuntime.atShutdown(app)
+            } catch (e: Exception) {
+                Log.w(LOG_TAG, "The keyboards' shutdown unhide failed: ${e.javaClass.simpleName}")
             }
             try {
                 com.kidslauncher.mdm.server.PowerEvents.onShutdown(app, intent, this)

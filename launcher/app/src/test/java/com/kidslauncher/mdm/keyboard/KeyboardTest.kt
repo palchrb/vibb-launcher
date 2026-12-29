@@ -228,6 +228,42 @@ class KeyboardTest {
         assertEquals(listOf("hide", "hold", "lift"), listOf(decide(verified), decide(KeyboardState.Unknown), decide(verified, window = true)).map { it.word })
     }
 
+    /** Design 164 A-D6: a visible candidate stays visible for the boot hold and through the shutdown; nothing else. */
+    @Test
+    fun `the boot hold and the shutdown hold only delay a hide`() {
+        val verified = KeyboardState.Verified(id)
+        val set = setOf(GBOARD, VOICE_TYPING)
+        fun decide(
+            sinceUnlock: Long?,
+            hidden: Set<String> = emptySet(),
+            shutdown: Boolean = false,
+            window: Boolean = false,
+            state: KeyboardState = verified,
+            isDefault: Boolean = true,
+        ) = keyboardHideDecision(state, true, window, isDefault, RefusalRun(), 100_000L, hidden, sinceUnlock, shutdown) { set }
+        assertEquals(KeyboardHideDecision.Hold("boot"), decide(0L))
+        assertEquals(KeyboardHideDecision.Hold("boot"), decide(KEYBOARD_BOOT_HOLD_MS - 1, hidden = setOf(VOICE_TYPING)))
+        // After the hold, or no unlock seen by this process: the hide.
+        assertEquals(KeyboardHideDecision.Hide(set), decide(KEYBOARD_BOOT_HOLD_MS))
+        assertEquals(KeyboardHideDecision.Hide(set), decide(null))
+        // Nothing visible: the hide (a no-op), never a hold.
+        assertEquals(KeyboardHideDecision.Hide(set), decide(0L, hidden = set))
+        assertEquals(KeyboardHideDecision.Hide(set), decide(null, hidden = set, shutdown = true))
+        assertEquals(KeyboardHideDecision.Hold("shutdown"), decide(null, shutdown = true))
+        // It never lifts, and never stands in the way of a window or another reason.
+        assertEquals(KeyboardHideDecision.Lift("window"), decide(0L, window = true))
+        assertEquals(KeyboardHideDecision.Lift("not:network"), decide(0L, state = KeyboardState.NotVerifiedState(NotVerified.NETWORK)))
+        assertEquals(KeyboardHideDecision.Hold("refused"), decide(0L, isDefault = false))
+        assertEquals("boot", keyboardHideWait(false, 30_000L, set, emptySet()))
+        assertNull(keyboardHideWait(false, -1L, set, emptySet()))
+        // Code QA L2: a settle that held or threw runs once more; a hide or a lift ends it.
+        assertTrue(bootSettleAgain(KeyboardHideDecision.Hold("unknown"), 1))
+        assertTrue(bootSettleAgain(null, 1))
+        assertFalse(bootSettleAgain(KeyboardHideDecision.Hold("unknown"), 2))
+        assertFalse(bootSettleAgain(KeyboardHideDecision.Hide(set), 1))
+        assertFalse(bootSettleAgain(KeyboardHideDecision.Lift("window"), 1))
+    }
+
     /** One pass of the refusal rule's run: at [at] s, HeliBoard verified and refused, the default, unknown, or in a window. */
     private enum class P { REFUSED, DEFAULT, UNKNOWN, WINDOW }
 

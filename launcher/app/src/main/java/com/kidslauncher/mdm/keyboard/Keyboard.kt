@@ -200,7 +200,8 @@ fun keyboardPass(
 /**
  * Design 164 A-D1: what the plan does with the hide-set candidates in this pass.
  * - [Hide]: the set is hidden (HeliBoard verified, apps managed, no window, HeliBoard the default after the write).
- * - [Hold]: the candidates are neither hidden nor unhidden (`KeyboardPlan.hold`): a keyboard hidden before stays hidden.
+ * - [Hold]: the candidates are neither hidden nor unhidden (`KeyboardPlan.hold`): each stays as it is - hidden, or
+ *   visible (after the shutdown's unhide, A-D6).
  * - [Lift]: the candidates are visited and unhidden, as before.
  * [reason] is the pass's log line's.
  */
@@ -275,12 +276,41 @@ fun refusalRetryDelay(run: RefusalRun, now: Long): Long? {
 }
 
 /**
+ * Design 164 A-D6: how long after the boot's first unlock a visible candidate stays visible. Before the unlock Android
+ * starts Gboard (HeliBoard isn't direct-boot aware) and queues the boot broadcasts to it for the unlock; a hide before
+ * they are delivered crashes it ("Gboard has stopped"; the Jelly's came at uptime 20.9 s and 33.3 s, the unlock near
+ * 17 s): 60 s is about four times the latest seen, and Gboard is visible for one minute only.
+ */
+const val KEYBOARD_BOOT_HOLD_MS = 60_000L
+
+/**
+ * A-D6: why a hide of [hideSet] waits this pass - `shutdown` ([shuttingDown]: the shutdown's unhide stands until the
+ * phone is off) or `boot` ([sinceUnlock]: ms since the boot's first unlock, `null` when this process didn't see it,
+ * within [KEYBOARD_BOOT_HOLD_MS]) - else `null`. Only a candidate still visible waits ([hidden]: the hidden ones).
+ */
+fun keyboardHideWait(shuttingDown: Boolean, sinceUnlock: Long?, hideSet: Set<String>, hidden: Set<String>): String? = when {
+    (hideSet - hidden).isEmpty() -> null
+    shuttingDown -> "shutdown"
+    sinceUnlock != null && sinceUnlock in 0 until KEYBOARD_BOOT_HOLD_MS -> "boot"
+    else -> null
+}
+
+/**
+ * A-D6 (code QA L2): whether the boot's settle apply runs once more, [KEYBOARD_BOOT_HOLD_MS] later - when its pass
+ * ([decision], `null`: no pass, or it threw) didn't hide and had no definite reason to lift, and only after the first
+ * settle ([attempt] 1).
+ */
+fun bootSettleAgain(decision: KeyboardHideDecision?, attempt: Int): Boolean =
+    attempt < 2 && (decision == null || decision is KeyboardHideDecision.Hold)
+
+/**
  * Design 164 A-D1: the hide set lifts only on a definite reason. [state] is the resolved read; [isDefault] HeliBoard
  * reads back as the default after the pass's write; [run] the refusal run after this pass ([keyboardRefusals]) at
  * [now]; [hideSet] is read only for [KeyboardHideDecision.Hide].
  * - Lift: apps unmanaged, a window open (the standing rule), HeliBoard definitely not verified, or a run of refusals
  *   whose retry has had its time ([RefusalRun.lifts]) - and every refusal after, until a write reads back.
- * - Hide: verified, managed, no window, the default.
+ * - Hide: verified, managed, no window, the default - unless [keyboardHideWait] holds it (A-D6: [hidden],
+ *   [sinceUnlock], [shuttingDown]).
  * - Hold: an unknown read with no last decision, or verified but not the default before the run lifts.
  */
 fun keyboardHideDecision(
@@ -290,13 +320,18 @@ fun keyboardHideDecision(
     isDefault: Boolean,
     run: RefusalRun,
     now: Long,
+    hidden: Set<String> = emptySet(),
+    sinceUnlock: Long? = null,
+    shuttingDown: Boolean = false,
     hideSet: () -> Set<String>,
 ): KeyboardHideDecision = when {
     !managed -> KeyboardHideDecision.Lift("unmanaged")
     windowOpen -> KeyboardHideDecision.Lift("window")
     state is KeyboardState.NotVerifiedState -> KeyboardHideDecision.Lift("not:${state.why.name.lowercase()}")
     state !is KeyboardState.Verified -> KeyboardHideDecision.Hold("unknown")
-    isDefault -> KeyboardHideDecision.Hide(hideSet())
+    isDefault -> hideSet().let { set ->
+        keyboardHideWait(shuttingDown, sinceUnlock, set, hidden)?.let { KeyboardHideDecision.Hold(it) } ?: KeyboardHideDecision.Hide(set)
+    }
     run.lifts(now) -> KeyboardHideDecision.Lift("refused")
     else -> KeyboardHideDecision.Hold("refused")
 }

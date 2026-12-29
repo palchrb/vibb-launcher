@@ -39,6 +39,13 @@ three setup steps (`setup/`). Tests: `KeyboardTest`, `KeyboardDictionaryContract
   is in `extraPackages`, so a pause unhides them (the standing rule; they come back
   switched off or still on - hiding doesn't always disable an IME, §6da L2) and the relock hides them again. TalkBack's package is never on the list. Play services' autofill
   keyboard can't be hidden (Play services).
+- **Boot and shutdown** (design 164 A-D6, the figures there). Before the first unlock Android starts a direct-boot
+  keyboard, Gboard (HeliBoard isn't direct-boot aware); hidden, it crashes. So `ACTION_SHUTDOWN` unhides and
+  unsuspends the hidden candidates (`KeyboardRuntime.atShutdown`, BootCover's receiver, before the shutdown record), and
+  from then on no pass hides or suspends one. After the boot's first unlock a visible candidate's hide waits 60 s
+  (`Hold(boot)`, `keyboardHideWait`), then a `boot_settle` apply hides it. The hold never lifts and yields to a window.
+  Cost: the keyboards visible (not the default) from the shutdown to a minute after the unlock. A hard cut without
+  `ACTION_SHUTDOWN` can still give the dialog once.
 - **The observers** (`KeyboardRuntime.watch`, from `Application`'s unlocked tail): `DEFAULT_INPUT_METHOD` moved while the
   last apply wanted HeliBoard (verified, managed, no window) -> written back at once after 500 ms, at most 5 writes in
   any 60 s (`observerWriteAllowed`), each logged, the sixth logged once and left to the next apply. In a window it does
