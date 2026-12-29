@@ -275,13 +275,20 @@ class PowerEventsTest {
         assertTrue(line in cover until power)
         // Each in its own try/catch.
         assertEquals(4, Regex("""try \{""").findAll(receiver).count())
-        assertTrue(receiver.substring(cover, line).contains("} catch (e: Exception)"))
-        assertTrue(receiver.substring(line, power).contains("} catch (e: Exception)"))
-        // Design 164 A-D6: the keyboards' unhide last, after the record's.
+        // Design 164 A-D6 (code QA M2): the keyboards' unhide after the restart line, before the record's goAsync.
         val keyboards = receiver.indexOf("KeyboardRuntime.atShutdown(app)")
-        assertTrue(keyboards > power)
-        assertTrue(receiver.substring(power, keyboards).contains("} catch (e: Exception)"))
-        assertTrue(receiver.substring(keyboards).contains("} catch (e: Exception)"))
+        assertTrue(keyboards in line until power)
+        assertTrue(receiver.substring(cover, line).contains("} catch (e: Exception)"))
+        assertTrue(receiver.substring(line, keyboards).contains("} catch (e: Exception)"))
+        assertTrue(receiver.substring(keyboards, power).contains("} catch (e: Exception)"))
+        assertTrue(receiver.substring(power).contains("} catch (e: Exception)"))
+        // Code QA M1: a pass already running never hides or suspends a keyboard candidate again once shutting down -
+        // the flag read in the loop, right before the writes.
+        val loop = code("AppEnforcer.kt").substringAfter("for (packageName in installedPackages + plan.extraPackages) {")
+        val keeps = loop.indexOf("com.kidslauncher.mdm.lock.BootCover.shuttingDown")
+        assertTrue(keeps > 0 && keeps < loop.indexOf("if (!suspendCall && !hideCall) continue"))
+        assertTrue("!(shutdownKeeps && shouldBeSuspended)" in loop && "!(shutdownKeeps && shouldBeHidden)" in loop)
+        assertTrue(loop.indexOf("if (!suspendCall && !hideCall) continue") < loop.indexOf("dpm.setPackagesSuspended(admin, arrayOf(packageName), shouldBeSuspended)"))
         // The record committed before goAsync; finish() in a finally, also when the executor refuses.
         val shutdown = body(code("PowerEvents.kt"), "fun onShutdown(")
         assertTrue(shutdown.indexOf("update(app) { withShutdown(it, off) }") in 0 until shutdown.indexOf("receiver.goAsync()"))

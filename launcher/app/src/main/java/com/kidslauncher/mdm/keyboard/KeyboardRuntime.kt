@@ -366,6 +366,7 @@ object KeyboardRuntime {
             )
         }
         retryIfDue(context.applicationContext)
+        lastHideDecision = decision
         if (decision == KeyboardHideDecision.Hold("boot") && sinceUnlock != null) settleAfterBoot(context.applicationContext, sinceUnlock)
         // A-D4: one line per pass, package names only.
         Log.i(
@@ -383,6 +384,7 @@ object KeyboardRuntime {
         )
     } catch (e: Exception) {
         wanted = null
+        lastHideDecision = null
         Log.w(LOG_TAG, "The keyboard pass failed: ${e.javaClass.simpleName}")
         // Code QA L2: a run still holding keeps its retry, though this pass failed.
         retryIfDue(context.applicationContext)
@@ -408,20 +410,36 @@ object KeyboardRuntime {
         }
     }
 
-    /** A-D6: the one apply at the end of the boot hold, so the hide lands without waiting for the next pass. */
+    /** A-D6: the apply at the end of the boot hold, so the hide lands without waiting for the next pass. Scheduled once
+     * per process; the executor's delay doesn't count deep sleep (elapsedRealtime does), so it never runs early. */
+    @Volatile
     private var bootSettle: java.util.concurrent.ScheduledFuture<*>? = null
 
+    /** The last pass's hide decision (`null` before a pass, or when it threw) - the settle's check (code QA L2). */
+    @Volatile
+    private var lastHideDecision: KeyboardHideDecision? = null
+
     private fun settleAfterBoot(app: Context, sinceUnlock: Long) {
+        if (bootSettle != null) return
+        scheduleSettle(app, KEYBOARD_BOOT_HOLD_MS - sinceUnlock + 1_000L, attempt = 1)
+    }
+
+    private fun scheduleSettle(app: Context, delayMs: Long, attempt: Int) {
         try {
-            if (bootSettle != null) return
-            bootSettle = applier.schedule({ applyNow(app, "boot_settle") }, KEYBOARD_BOOT_HOLD_MS - sinceUnlock + 1_000L, TimeUnit.MILLISECONDS)
+            bootSettle = applier.schedule({
+                lastHideDecision = null
+                applyNow(app, "boot_settle")
+                // Code QA L2: a settle whose pass held (unknown, refused) or threw runs once more.
+                if (bootSettleAgain(lastHideDecision, attempt)) scheduleSettle(app, KEYBOARD_BOOT_HOLD_MS, attempt + 1)
+            }, delayMs, TimeUnit.MILLISECONDS)
         } catch (e: Exception) {
             Log.w(LOG_TAG, "Couldn't schedule the boot's hide: ${e.javaClass.simpleName}")
         }
     }
 
     /**
-     * Design 164 A-D6: `ACTION_SHUTDOWN` (BootCover's receiver, last, its own try) - every hidden candidate unhidden and
+     * Design 164 A-D6: `ACTION_SHUTDOWN` (BootCover's receiver, before the shutdown record's `goAsync`, code QA M2; its
+     * own try) - every hidden candidate unhidden and
      * unsuspended, so the next boot's direct-boot keyboard (Android's pick before the unlock; HeliBoard isn't direct-boot
      * aware) starts a visible Gboard. The default stays HeliBoard; the hide comes back after the next unlock's hold.
      * Main thread; a few binder calls.

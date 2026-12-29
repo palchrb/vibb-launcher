@@ -256,6 +256,12 @@ class KeyboardTest {
         assertEquals(KeyboardHideDecision.Hold("refused"), decide(0L, isDefault = false))
         assertEquals("boot", keyboardHideWait(false, 30_000L, set, emptySet()))
         assertNull(keyboardHideWait(false, -1L, set, emptySet()))
+        // Code QA L2: a settle that held or threw runs once more; a hide or a lift ends it.
+        assertTrue(bootSettleAgain(KeyboardHideDecision.Hold("unknown"), 1))
+        assertTrue(bootSettleAgain(null, 1))
+        assertFalse(bootSettleAgain(KeyboardHideDecision.Hold("unknown"), 2))
+        assertFalse(bootSettleAgain(KeyboardHideDecision.Hide(set), 1))
+        assertFalse(bootSettleAgain(KeyboardHideDecision.Lift("window"), 1))
     }
 
     /** One pass of the refusal rule's run: at [at] s, HeliBoard verified and refused, the default, unknown, or in a window. */

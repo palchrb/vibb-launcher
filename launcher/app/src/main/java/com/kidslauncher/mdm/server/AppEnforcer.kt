@@ -762,8 +762,13 @@ object AppEnforcer {
             // hidden must be released outright.
             val currentlyHidden = isHidden(dpm, admin, packageName)
             // A restriction the platform refused as exempt on this boot and build isn't asked for again (compat-fix-1).
-            val suspendCall = restrictCallDue(shouldBeSuspended, currentlySuspended, packageName, refused.suspend)
-            val hideCall = restrictCallDue(shouldBeHidden, currentlyHidden, packageName, refused.hide)
+            // Design 164 A-D6 (code QA M1): from ACTION_SHUTDOWN on, a keyboard candidate is never hidden or suspended
+            // again - a pass that decided before it would undo the shutdown's unhide. Read right before the writes.
+            val shutdownKeeps = packageName in com.kidslauncher.mdm.keyboard.KEYBOARD_CANDIDATES &&
+                com.kidslauncher.mdm.lock.BootCover.shuttingDown
+            val suspendCall = restrictCallDue(shouldBeSuspended, currentlySuspended, packageName, refused.suspend) &&
+                !(shutdownKeeps && shouldBeSuspended)
+            val hideCall = restrictCallDue(shouldBeHidden, currentlyHidden, packageName, refused.hide) && !(shutdownKeeps && shouldBeHidden)
             if (!suspendCall && !hideCall) continue
             // The system's callbacks about this package after the pass are its trail (`AppLoadHold`: 3 s quiet / 30 s).
             com.kidslauncher.mdm.ui.home.AppLoadHold.touch(packageName)

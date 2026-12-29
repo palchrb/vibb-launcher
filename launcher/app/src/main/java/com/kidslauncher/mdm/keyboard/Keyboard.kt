@@ -200,7 +200,8 @@ fun keyboardPass(
 /**
  * Design 164 A-D1: what the plan does with the hide-set candidates in this pass.
  * - [Hide]: the set is hidden (HeliBoard verified, apps managed, no window, HeliBoard the default after the write).
- * - [Hold]: the candidates are neither hidden nor unhidden (`KeyboardPlan.hold`): a keyboard hidden before stays hidden.
+ * - [Hold]: the candidates are neither hidden nor unhidden (`KeyboardPlan.hold`): each stays as it is - hidden, or
+ *   visible (after the shutdown's unhide, A-D6).
  * - [Lift]: the candidates are visited and unhidden, as before.
  * [reason] is the pass's log line's.
  */
@@ -293,6 +294,14 @@ fun keyboardHideWait(shuttingDown: Boolean, sinceUnlock: Long?, hideSet: Set<Str
     sinceUnlock != null && sinceUnlock in 0 until KEYBOARD_BOOT_HOLD_MS -> "boot"
     else -> null
 }
+
+/**
+ * A-D6 (code QA L2): whether the boot's settle apply runs once more, [KEYBOARD_BOOT_HOLD_MS] later - when its pass
+ * ([decision], `null`: no pass, or it threw) didn't hide and had no definite reason to lift, and only after the first
+ * settle ([attempt] 1).
+ */
+fun bootSettleAgain(decision: KeyboardHideDecision?, attempt: Int): Boolean =
+    attempt < 2 && (decision == null || decision is KeyboardHideDecision.Hold)
 
 /**
  * Design 164 A-D1: the hide set lifts only on a definite reason. [state] is the resolved read; [isDefault] HeliBoard
