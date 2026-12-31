@@ -1,5 +1,6 @@
 package com.kidslauncher.mdm.lock
 
+import com.kidslauncher.mdm.server.LOCK_TASK_FEATURE_NOTIFICATIONS
 import com.kidslauncher.mdm.server.LOCK_TASK_FEATURE_SYSTEM_INFO
 import com.kidslauncher.mdm.server.LockTaskSetting
 
@@ -198,6 +199,20 @@ fun statusBarHealKind(trigger: HealTrigger, barDisabled: Boolean, lockTaskRunnin
  */
 fun statusBarHealFeatures(setting: LockTaskSetting): Int? =
     if (setting.packages == null) null else setting.features xor LOCK_TASK_FEATURE_SYSTEM_INFO
+
+/**
+ * Design 166 part 1 (emulator gate F2): the lock-task features that collapse an open notification shade at the boot's
+ * first lock task - [setting]'s without [LOCK_TASK_FEATURE_NOTIFICATIONS], for a moment: Android's LockTaskController
+ * then sets `DISABLE2_NOTIFICATION_SHADE` and SystemUI collapses the shade (as the route window's features,
+ * `routeWindowFeatures`); the next pass writes [setting]'s back. `null` when nothing is pinned, or the shade is already
+ * blocked in lock task (no NOTIFICATIONS feature: lock task's own start collapsed it).
+ */
+fun shadeCollapseFeatures(setting: LockTaskSetting): Int? =
+    if (setting.packages == null || setting.features and LOCK_TASK_FEATURE_NOTIFICATIONS == 0) {
+        null
+    } else {
+        setting.features and LOCK_TASK_FEATURE_NOTIFICATIONS.inv()
+    }
 
 /** A heal's first write ([flipped], from [original]) that no pass has written over yet. */
 data class HealFlip(val original: Int, val flipped: Int)

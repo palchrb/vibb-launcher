@@ -220,7 +220,10 @@ value is `true` in kiosk use and Android re-applies it at boot.
 - **The stamp:** Home's `reconcileKioskMode` tells `BootHold.lockTaskStarted` at every lock-task start (on 14 and 15,
   where the start is oneway, 300 ms later): the boot count is stamped once per process (`lock/BootHold.kt`,
   device-protected prefs `boot_hold`), and a chrome pass follows the first stamp and any start while the last written
-  value isn't `true` - so after a pause's end the stored value is `true` again inside the kiosk.
+  value isn't `true` - so after a pause's end the stored value is `true` again inside the kiosk. The boot's first
+  lock task also collapses a notification shade left open over it (a moment without the NOTIFICATIONS lock-task
+  feature, `shadeCollapseFeatures`; seen on 14 after a SystemUI restart during a call before the unlock): an app
+  can't collapse it otherwise (`collapsePanels` needs `STATUS_BAR`, `ACTION_CLOSE_SYSTEM_DIALOGS` is refused).
 - **A self-update holds it again until the next lock task:** the update fence's commit path clears the stamp
   (`BootHold.forget`), so the new process holds as after a restart.
 - **The bound:** 10 minutes after the first unlock a process saw, with the kiosk on, still no lock task this boot, no

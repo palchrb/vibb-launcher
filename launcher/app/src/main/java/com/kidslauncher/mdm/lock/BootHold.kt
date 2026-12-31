@@ -73,20 +73,26 @@ object BootHold {
 
     private fun afterStart(app: Context) {
         if (!LockTaskChrome.lockTaskRunning(app)) return
-        val first = stamp(app)
-        if (lockTaskStartPassDue(first, LockTaskChrome.statusBarLastWritten)) PinLockRuntime.requestChromePass(app)
+        val stamp = stamp(app)
+        when {
+            // Emulator gate F2: the boot's first lock task collapses a shade left open over it, then the pass.
+            stamp == Stamp.BOOT -> PinLockRuntime.firstLockTaskPass(app)
+            lockTaskStartPassDue(stamp != Stamp.NONE, LockTaskChrome.statusBarLastWritten) -> PinLockRuntime.requestChromePass(app)
+        }
     }
 
-    /** This boot's stamp, once per process. Returns whether this call was the process's first. */
-    private fun stamp(app: Context): Boolean {
-        if (seenInProcess) return false
+    /** What a lock-task start stamped: nothing new, the process's first, or the boot's first. */
+    private enum class Stamp { NONE, PROCESS, BOOT }
+
+    /** This boot's stamp, once per process. */
+    private fun stamp(app: Context): Stamp {
+        if (seenInProcess) return Stamp.NONE
         seenInProcess = true
         val boot = BootCoverGuard.bootCount(app)
-        if (!lockTaskSeenThisBoot(stored(app), boot)) {
-            write(app, boot)
-            Log.i(LOG_TAG, "First lock task of boot $boot")
-        }
-        return true
+        if (lockTaskSeenThisBoot(stored(app), boot)) return Stamp.PROCESS
+        write(app, boot)
+        Log.i(LOG_TAG, "First lock task of boot $boot")
+        return Stamp.BOOT
     }
 
     /**

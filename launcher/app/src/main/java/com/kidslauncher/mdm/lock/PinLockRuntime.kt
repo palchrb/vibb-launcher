@@ -787,6 +787,24 @@ object PinLockRuntime {
      * the pass that follows a bring of Home, [HomeRootStop.step]). Any thread. */
     fun requestChromePass(context: Context) = refreshChrome(context)
 
+    /**
+     * Design 166 part 1 (emulator gate F2): the boot's first lock task's pass ([BootHold]) - an open notification shade
+     * collapsed first ([LockTaskChrome.collapseShade], a moment without the NOTIFICATIONS feature, waited outside the
+     * monitor), then [refreshChrome]'s pass, queued behind it on the same thread, which writes the computed features
+     * back. Any thread.
+     */
+    fun firstLockTaskPass(context: Context) {
+        val app = context.applicationContext
+        chromeExecutor.execute {
+            try {
+                if (LockTaskChrome.collapseShade(app)) Thread.sleep(STATUS_BAR_HEAL_FLIP_MS)
+            } catch (e: Exception) {
+                Log.w(LOG_TAG, "First lock task's shade collapse failed", e)
+            }
+        }
+        refreshChrome(app)
+    }
+
     /** Tells the [chromeListeners] on the main thread that a chrome pass landed: [refreshChrome]'s, or a policy's
      * (`LockTaskChrome.applyPlan` - the lock's entry check follows a kiosk or face change at once, E7 M2). Any thread. */
     fun chromePassLanded() {

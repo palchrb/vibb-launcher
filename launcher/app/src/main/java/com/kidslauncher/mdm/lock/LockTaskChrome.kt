@@ -476,6 +476,28 @@ object LockTaskChrome {
         }
     }
 
+    /**
+     * Design 166 part 1 (emulator gate F2): at the boot's first lock task, an open notification shade collapsed - this
+     * pass's lock-task features without NOTIFICATIONS ([shadeCollapseFeatures]), kept as a heal's flip ([healFlip]), so
+     * a pass without a plan reads the original back; the caller waits [STATUS_BAR_HEAL_FLIP_MS] outside the monitor and
+     * runs a pass, which writes the computed features again. Returns whether the flip is up. Background thread.
+     */
+    fun collapseShade(context: Context): Boolean = synchronized(this) {
+        val dpm = dpm(context) ?: return false
+        val pass = currentPass(context) ?: return false
+        val setting = LockTaskDebug.adjust(context, pass.setting)
+        val flipped = shadeCollapseFeatures(setting) ?: return false
+        try {
+            dpm.setLockTaskFeatures(admin(context), flipped)
+            healFlip = HealFlip(setting.features, flipped)
+            Log.i(LOG_TAG, "First lock task: lock-task features ${setting.features} -> $flipped written, back in $STATUS_BAR_HEAL_FLIP_MS ms")
+            true
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "First lock task: the shade collapse failed", e)
+            false
+        }
+    }
+
     /** The status bar's value last written (`null` = unknown) - [BootHold.lockTaskStarted]'s pass check. */
     val statusBarLastWritten: Boolean? get() = statusBar.last
 

@@ -205,6 +205,21 @@ class StatusBarHealTest {
         assertTrue(body(chrome, "statusBarWanted").contains("synchronized(this)"))
     }
 
+    /** Design 166 part 1 (emulator gate F2): the boot's first lock task drops NOTIFICATIONS for a moment, nothing else. */
+    @Test
+    fun `the first lock task's shade collapse drops only NOTIFICATIONS, and only while pinned with it`() {
+        val kiosk = setOf("me.vibb.launcher")
+        val features = LOCK_TASK_FEATURE_NOTIFICATIONS or LOCK_TASK_FEATURE_HOME or LOCK_TASK_FEATURE_KEYGUARD or
+            LOCK_TASK_FEATURE_SYSTEM_INFO or LOCK_TASK_FEATURE_GLOBAL_ACTIONS or LOCK_TASK_FEATURE_BLOCK_ACTIVITY_START_IN_TASK
+        val pinned = LockTaskSetting(kiosk, features, statusBarDisabled = true, createWindowsBlocked = false)
+        assertEquals(features and LOCK_TASK_FEATURE_NOTIFICATIONS.inv(), shadeCollapseFeatures(pinned))
+        assertEquals("KEYGUARD stays", LOCK_TASK_FEATURE_KEYGUARD, shadeCollapseFeatures(pinned)!! and LOCK_TASK_FEATURE_KEYGUARD)
+        assertNull("the shade is already blocked in lock task", shadeCollapseFeatures(pinned.copy(features = features and LOCK_TASK_FEATURE_NOTIFICATIONS.inv())))
+        assertNull("nothing pinned", shadeCollapseFeatures(pinned.copy(packages = null)))
+        // The pass that follows reads a heal's flip back as the original.
+        assertEquals(features, healBase(shadeCollapseFeatures(pinned)!!, HealFlip(features, shadeCollapseFeatures(pinned)!!)))
+    }
+
     /**
      * Design 59d §8.16 (§8.9's option (b)): where SystemUI never tells Quickstep that Home is disabled (the user's AVD: no
      * navigation bar of SystemUI's), every edge swipe gets through and no heal helps - so the lock the system's Home brings
