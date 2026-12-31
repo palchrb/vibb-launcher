@@ -27,7 +27,8 @@ private const val LOG_TAG = "LockTaskChrome"
  * ([applyPlan]); [PinLockRuntime] calls [refresh] when LOCKED begins or ends - fast single DPM
  * calls outside apply()'s lock, both synchronized here, and both through the pure
  * [lockTaskWhileLocked], so neither can undo the other. Since step 11 the update fence is an
- * input too ([UpdateFence.fenced], [fenceChanged]): the status bar is off while LOCKED or fenced.
+ * input too ([UpdateFence.fenced], [fenceChanged]): the status bar is off while LOCKED or fenced. Design 166 part 1:
+ * and, with the kiosk on, while a lock task runs or none has yet this boot ([BootHold], [atShutdown]).
  * Since design 17 a VoIP call's pinned package ([VoipCalls.pinnedPackage]) is one more input of the
  * kiosk-off lock list; [VoipCalls] calls [refresh] whenever it changes.
  * Debug builds only: `LockTaskDebug.adjust` puts the design 16d emulator override on top of the
@@ -303,13 +304,14 @@ object LockTaskChrome {
 
     /**
      * Design 59b R2 (code QA L1, [statusBarHealKind]'s DISABLE_TOGGLE): `setStatusBarDisabled` written off and on
-     * again, at once, so SystemUI is sent DPM's disable flags anew - only while the plan wants the status bar off
-     * (LOCKED). The "on" write is tried twice; if both fail the latch is cleared and a normal pass runs, which writes it
-     * again (the shade must never stay open). Returns whether both writes went through. Background thread, screen off.
+     * again, at once, so SystemUI is sent DPM's disable flags anew - only while the pass wants the status bar off
+     * (LOCKED, fenced, or design 166's boot hold: [statusBarWanted]). The "on" write is tried twice; if both fail the
+     * latch is cleared and a normal pass runs, which writes it again (the shade must never stay open). Returns whether
+     * both writes went through. Background thread; the screen off, or one of the process start's heals.
      */
     fun healStatusBarDisable(context: Context): Boolean = synchronized(this) {
         val dpm = dpm(context) ?: return false
-        if (!PinLockRuntime.chromeLocked) return false
+        if (currentPass(context)?.setting?.statusBarDisabled != true) return false
         val admin = admin(context)
         val off = try {
             dpm.setStatusBarDisabled(admin, false)
@@ -323,7 +325,7 @@ object LockTaskChrome {
             try {
                 if (dpm.setStatusBarDisabled(admin, true)) {
                     statusBar.written(true)
-                    Log.i(LOG_TAG, "Status bar disable heal (screen off, no lock task): written off and on")
+                    Log.i(LOG_TAG, "Status bar disable heal (no lock task): written off and on")
                     return true
                 }
             } catch (e: Exception) {
@@ -359,10 +361,19 @@ object LockTaskChrome {
         return if (wanted) cached.orEmpty() else emptySet()
     }
 
+    /** A pass's computed setting, with the inputs [apply] needs. */
+    private data class Pass(val setting: LockTaskSetting, val kioskOn: Boolean, val locked: Boolean)
+
     /** A pass from the plan; with [heal] only a heal's flip ([healStatusBar]) - whether it is up. */
     private fun applyNow(context: Context, heal: HealTrigger? = null): Boolean {
         val dpm = dpm(context) ?: return false
-        val current = plan ?: return false
+        val (setting, kioskOn, locked) = planPass(context) ?: return false
+        return apply(context, dpm, setting, heal, kioskOn = kioskOn, locked = locked)
+    }
+
+    /** The setting from the plan (`null` before the first apply in this process). */
+    private fun planPass(context: Context): Pass? {
+        val current = plan ?: return null
         val locked = PinLockRuntime.chromeLocked
         val kioskOn = current.kioskPackages != null
         val setting = lockTaskWhileLocked(
@@ -375,13 +386,21 @@ object LockTaskChrome {
             routeClosing = routeClosing,
             ruleClockPins = current.ruleClockPins,
             dark = current.ruleClockPins.isNotEmpty() && dark(context),
+            lockTaskRunning = kioskOn && lockTaskRunning(context),
+            lockTaskSeenThisBoot = !kioskOn || BootHold.seenThisBoot(context),
         )
+        return Pass(setting, kioskOn, locked)
+    }
+
+    /** A pass without a plan, from the platform's state ([fallbackPass]). */
+    private fun applyFallback(context: Context, heal: HealTrigger? = null): Boolean {
+        val dpm = dpm(context) ?: return false
+        val (setting, kioskOn, locked) = fallbackPass(context, dpm)
         return apply(context, dpm, setting, heal, kioskOn = kioskOn, locked = locked)
     }
 
-    /** A pass without a plan, from the platform's state ([healBase]: a heal's flip reads as its original). */
-    private fun applyFallback(context: Context, heal: HealTrigger? = null): Boolean {
-        val dpm = dpm(context) ?: return false
+    /** The setting without a plan, from the platform's state ([healBase]: a heal's flip reads as its original). */
+    private fun fallbackPass(context: Context, dpm: DevicePolicyManager): Pass {
         val admin = admin(context)
         val locked = PinLockRuntime.chromeLocked
         val kiosk = LauncherPreferences.mdm().kioskEnabled()
@@ -416,8 +435,47 @@ object LockTaskChrome {
             fenced = UpdateFence.fenced,
             voipPackages = if (locked && !kiosk) voipPackages() else emptySet(),
             recentsPin = pin,
+            // Design 166 part 1: the kiosk-on case holds the status bar as a plan's pass does.
+            lockTaskRunning = kiosk && lockTaskRunning(context),
+            lockTaskSeenThisBoot = !kiosk || BootHold.seenThisBoot(context),
         )
-        return apply(context, dpm, setting, heal, kioskOn = kiosk, locked = locked)
+        return Pass(setting, kiosk, locked)
+    }
+
+    /** This pass's computed setting (from the plan, or without one from the platform). Under the monitor. */
+    private fun currentPass(context: Context): Pass? {
+        val dpm = dpm(context) ?: return null
+        return planPass(context) ?: fallbackPass(context, dpm)
+    }
+
+    /**
+     * Design 166 part 1 ([statusBarHealKind]'s `barDisabled`): whether a pass now wants the status bar disabled - LOCKED,
+     * fenced, or the kiosk's boot hold. `false` when not the Device Owner. Background thread.
+     */
+    fun statusBarWanted(context: Context): Boolean = synchronized(this) {
+        currentPass(context)?.setting?.statusBarDisabled == true
+    }
+
+    /**
+     * Design 166 part 1: at `ACTION_SHUTDOWN` with the kiosk on, the status bar's stored disable is written `true`, so
+     * the next boot starts held (Android re-applies the stored value at boot) even after a pass outside lock task wrote
+     * `false`; the status bar then stays disabled from the shutdown until the boot's first lock task. Not under the
+     * monitor: a pass running at the shutdown must not hold the broadcast up. From BootCover's shutdown receiver.
+     */
+    fun atShutdown(context: Context) {
+        val dpm = dpm(context) ?: return
+        if (!LauncherPreferences.mdm().kioskEnabled()) return
+        if (dpm.setStatusBarDisabled(admin(context), true)) {
+            statusBar.written(true)
+            Log.i(LOG_TAG, "Shutdown: the status bar held for the next boot")
+        }
+    }
+
+    /** Any lock task runs now; unreadable counts as running (the status bar then stays disabled). */
+    private fun lockTaskRunning(context: Context): Boolean = try {
+        context.getSystemService(android.app.ActivityManager::class.java)?.lockTaskModeState != android.app.ActivityManager.LOCK_TASK_MODE_NONE
+    } catch (e: Exception) {
+        true
     }
 
     /**

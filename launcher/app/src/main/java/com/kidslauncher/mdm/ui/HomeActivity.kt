@@ -690,6 +690,12 @@ class HomeActivity : UIObjectActivity() {
         } catch (e: Exception) {
             android.util.Log.w("HomeActivity", "Lock task change failed - retried at the next resume", e)
         }
+        // Design 166 part 1: the boot's first lock task ends the boot hold (a stamp, then a chrome pass).
+        if (!com.kidslauncher.mdm.lock.BootHold.seenInProcess &&
+            activityManager.lockTaskModeState != ActivityManager.LOCK_TASK_MODE_NONE
+        ) {
+            com.kidslauncher.mdm.lock.BootHold.lockTaskSeen(this)
+        }
     }
 
     /**

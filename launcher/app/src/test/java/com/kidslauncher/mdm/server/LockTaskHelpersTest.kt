@@ -462,8 +462,14 @@ class PinLockTaskTest {
         assertEquals(featuresWhileLocked(serverFeatures, true), locked.features)
         assertTrue(locked.statusBarDisabled)
         assertTrue("no overlays over the lock", locked.createWindowsBlocked)
-        val open = lockTaskWhileLocked(kiosk, serverFeatures, restrictCreateWindows = false, locked = false, ownPackage = own, lockHelpers = helpers)
-        assertEquals(LockTaskSetting(kiosk, serverFeatures, statusBarDisabled = false, createWindowsBlocked = false), open)
+        // Design 166 part 1: unlocked, the status bar is held while lock task runs (only recorded there) ...
+        val open = lockTaskWhileLocked(kiosk, serverFeatures, restrictCreateWindows = false, locked = false, ownPackage = own, lockHelpers = helpers,
+            lockTaskRunning = true, lockTaskSeenThisBoot = true)
+        assertEquals(LockTaskSetting(kiosk, serverFeatures, statusBarDisabled = true, createWindowsBlocked = false), open)
+        // ... and given back with none running once this boot has seen one.
+        val gap = lockTaskWhileLocked(kiosk, serverFeatures, restrictCreateWindows = false, locked = false, ownPackage = own, lockHelpers = helpers,
+            lockTaskRunning = false, lockTaskSeenThisBoot = true)
+        assertEquals(LockTaskSetting(kiosk, serverFeatures, statusBarDisabled = false, createWindowsBlocked = false), gap)
     }
 
     @Test
@@ -474,21 +480,26 @@ class PinLockTaskTest {
         assertEquals(LOCK_TASK_FEATURE_KEYGUARD or LOCK_TASK_FEATURE_GLOBAL_ACTIONS or LOCK_TASK_FEATURE_SYSTEM_INFO, locked.features)
         assertTrue(locked.statusBarDisabled)
         assertTrue(locked.createWindowsBlocked)
+        // Design 166 part 1: the boot hold is the kiosk's only - with it off nothing holds the status bar.
+        for (running in listOf(false, true)) for (seen in listOf(false, true)) {
+            val open = lockTaskWhileLocked(null, serverFeatures, restrictCreateWindows = true, locked = false, ownPackage = own, lockHelpers = helpers,
+                lockTaskRunning = running, lockTaskSeenThisBoot = seen)
+            assertEquals(null, open.packages)
+            assertFalse("running=$running seen=$seen", open.statusBarDisabled)
+        }
         val open = lockTaskWhileLocked(null, serverFeatures, restrictCreateWindows = true, locked = false, ownPackage = own, lockHelpers = helpers)
-        assertEquals(null, open.packages)
-        assertFalse(open.statusBarDisabled)
         assertTrue("the budget's own overlay block stays", open.createWindowsBlocked)
     }
 
     @Test
-    fun `the update fence disables the status bar - status bar = locked or fenced (qa-11 4)`() {
-        for (kioskList in listOf(kiosk, null)) {
-            for (locked in listOf(false, true)) {
-                for (fenced in listOf(false, true)) {
-                    val setting = lockTaskWhileLocked(kioskList, serverFeatures, restrictCreateWindows = false, locked = locked,
-                        ownPackage = own, lockHelpers = helpers, fenced = fenced)
-                    assertEquals("kiosk=${kioskList != null} locked=$locked fenced=$fenced", locked || fenced, setting.statusBarDisabled)
-                }
+    fun `the status bar = locked or fenced or the kiosk's boot hold (qa-11 4, design 166 part 1)`() {
+        for (kioskList in listOf(kiosk, null)) for (locked in listOf(false, true)) for (fenced in listOf(false, true)) {
+            for (running in listOf(false, true)) for (seen in listOf(false, true)) {
+                val setting = lockTaskWhileLocked(kioskList, serverFeatures, restrictCreateWindows = false, locked = locked,
+                    ownPackage = own, lockHelpers = helpers, fenced = fenced, lockTaskRunning = running, lockTaskSeenThisBoot = seen)
+                val kioskOn = kioskList != null
+                assertEquals("kiosk=$kioskOn locked=$locked fenced=$fenced running=$running seen=$seen",
+                    locked || fenced || (kioskOn && (running || !seen)), setting.statusBarDisabled)
             }
         }
         // Nothing else changes: the fence never touches lock-task packages or features.
@@ -518,6 +529,55 @@ class PinLockTaskTest {
         latch.invalidate()
         assertEquals(true, pass(locked = true, fenced = false))
     }
+
+    /**
+     * Design 166 part 1, the boot hold: the stored value is `true` in kiosk use (written while lock task runs, only
+     * recorded), so a boot starts held; until this boot's first lock task the kiosk keeps it, after that a moment with
+     * the kiosk on and no lock task gives it back.
+     */
+    @Test
+    fun `the boot hold - the status bar stays disabled until the boot's first lock task`() {
+        fun bar(running: Boolean, seen: Boolean, fenced: Boolean = false) = lockTaskWhileLocked(kiosk, serverFeatures, false, locked = false,
+            ownPackage = own, lockHelpers = helpers, fenced = fenced, lockTaskRunning = running, lockTaskSeenThisBoot = seen).statusBarDisabled
+        assertTrue("the gap after the unlock: no lock task yet this boot", bar(running = false, seen = false))
+        assertTrue("the first lock task", bar(running = true, seen = false))
+        assertTrue("kiosk use: written while lock task runs", bar(running = true, seen = true))
+        assertFalse("seen this boot, none running now (a call at the relock)", bar(running = false, seen = true))
+        assertTrue("the fence holds it either way", bar(running = false, seen = true, fenced = true))
+        // The rows with Settings pinned for a window keep their own `true`.
+        assertTrue(lockTaskWhileLocked(kiosk, serverFeatures, false, false, own, helpers, routePin = "com.android.settings",
+            lockTaskRunning = false, lockTaskSeenThisBoot = true).statusBarDisabled)
+    }
+
+    @Test
+    fun `seen this boot - only the stamp of this boot's count`() {
+        assertTrue(com.kidslauncher.mdm.lock.lockTaskSeenThisBoot(stampedBoot = 42, boot = 42))
+        assertFalse("an earlier boot's stamp", com.kidslauncher.mdm.lock.lockTaskSeenThisBoot(stampedBoot = 41, boot = 42))
+        assertFalse("no stamp", com.kidslauncher.mdm.lock.lockTaskSeenThisBoot(stampedBoot = -1, boot = 42))
+        assertFalse("the count unreadable", com.kidslauncher.mdm.lock.lockTaskSeenThisBoot(stampedBoot = -1, boot = -1))
+    }
+
+    /** Design 166 part 1: both passes (the plan's and applyFallback's kiosk-on case) hand the rule its hold inputs; Home
+     * stamps the boot when it sees lock task running, and the stamp asks for a chrome pass. */
+    @Test
+    fun `the boot hold is wired into both passes and Home's reconcile`() {
+        val chrome = code("lock/LockTaskChrome.kt")
+        for (pass in listOf("private fun planPass(", "private fun fallbackPass(")) {
+            val body = chrome.substringAfter(pass).substringBefore("\n    }\n")
+            assertTrue(pass, Regex("""lockTaskRunning = (kioskOn|kiosk) && lockTaskRunning\(context\)""").containsMatchIn(body))
+            assertTrue(pass, Regex("""lockTaskSeenThisBoot = !(kioskOn|kiosk) \|\| BootHold\.seenThisBoot\(context\)""").containsMatchIn(body))
+        }
+        assertTrue(chrome.substringAfter("private fun applyFallback(").substringBefore("\n    }\n").contains("fallbackPass(context, dpm)"))
+        val reconcile = code("ui/HomeActivity.kt").substringAfter("private fun reconcileKioskMode() {").substringBefore("\n    }\n")
+        assertTrue(reconcile, reconcile.contains("com.kidslauncher.mdm.lock.BootHold.lockTaskSeen(this)"))
+        assertTrue(reconcile.indexOf("startLockTask()") < reconcile.indexOf("BootHold.lockTaskSeen(this)"))
+        val seen = code("lock/BootHold.kt").substringAfter("fun lockTaskSeen(").substringBefore("\n    }\n")
+        assertTrue(seen.indexOf("putInt(KEY_BOOT, boot)") in 0 until seen.indexOf("PinLockRuntime.requestChromePass(context)"))
+        assertTrue("device-protected", code("lock/BootHold.kt").contains("createDeviceProtectedStorageContext()"))
+    }
+
+    private fun code(rel: String): String =
+        listOf("src/main/java/com/kidslauncher/mdm", "app/src/main/java/com/kidslauncher/mdm").map { java.io.File(it, rel) }.first { it.exists() }.readText()
 
     @Test
     fun `a VoIP call - kiosk off pins its app and the permission controller with the block bit (design 17)`() {

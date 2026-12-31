@@ -210,6 +210,21 @@ the pause. Android 17 (`google_apis`, API 37.2) only in part (§6ar): there the 
 Android's "App is not available" - no crash, but not the quiet sink either; Settings' filters sit at priority 1 above the
 sink there too. Whether Settings can be hidden on the Jelly Star's own Android 17 is owed.
 
+## The boot hold (design 166 part 1)
+
+With the kiosk on, the status bar stays disabled from the shutdown until the boot's first lock task, so the lock screen
+after a restart has no pull-down or Quick Settings. `lockTaskWhileLocked`'s not-LOCKED row: `statusBarDisabled = fenced
+|| (kioskOn && (lockTaskRunning || !lockTaskSeenThisBoot))` - in lock task the write is only recorded, so the stored
+value is `true` in kiosk use and Android re-applies it at boot. Home's `reconcileKioskMode` stamps the boot count when
+it sees lock task running (`lock/BootHold.kt`, device-protected prefs `boot_hold`) and a chrome pass follows; the
+shutdown receiver writes `true` while the kiosk is on (`LockTaskChrome.atShutdown`). `statusBarHealKind` writes the
+disable off and on again at the screen-off heal and the process start's heals while a pass wants it and no lock task
+runs, so a SystemUI or Quickstep restart before Home is up doesn't lose it.
+
+- **The visible cost, until the kid has unlocked after a restart and Home is up:** other apps' notifications are silent
+  (no sound, vibration or heads-up); calls ring; an alarm shows its screen on the lock screen. After a night-time
+  restart, message sounds stay silent until the morning's unlock.
+
 ## Android Auto, the other Home apps, the notification listeners (2026-11-23)
 
 - **Android Auto** (`ANDROID_AUTO`, `server/SystemReaders.kt`) is hidden (and suspended) while apps are managed, unless

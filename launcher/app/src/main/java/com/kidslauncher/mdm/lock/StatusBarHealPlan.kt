@@ -174,15 +174,20 @@ enum class StatusBarHeal {
  * whose features SystemUI is sent through LockTaskController. Without one SystemUI hears no lock-task features at all
  * (the face's glance with the kiosk off and Android locked, a kiosk-off VoIP call, a lock not yet pinned, unlocked with
  * the kiosk off) - and a lock task that starts later sends them itself - so the flip is dead work (E7 L3) and nothing
- * runs; except that LOCKED the status bar's only block is then `setStatusBarDisabled`, so a SystemUI or Quickstep
- * restart that lost DPM's disable (the shade and Quick Settings over the locked keyguard) is healed by writing it off
- * and on again ([StatusBarHeal.DISABLE_TOGGLE], code QA L1 of 59b R2: the net flags change twice and SystemUI is sent
- * both). That only at the screen-off heal ([HealTrigger.SCREEN_OFF], read [interactive] false right before the writes):
- * between the two writes the shade isn't blocked at all, which must never be with the screen on.
+ * runs; except that while the pass wants the status bar disabled ([barDisabled]: LOCKED, the update fence, design
+ * 166's boot hold) its only block is then `setStatusBarDisabled`, so a SystemUI or Quickstep restart that lost DPM's
+ * disable (the shade and Quick Settings back) is healed by writing it off and on again ([StatusBarHeal.DISABLE_TOGGLE],
+ * code QA L1 of 59b R2: the net flags change twice and SystemUI is sent both). That at the screen-off heal
+ * ([HealTrigger.SCREEN_OFF], read [interactive] false right before the writes: between the two writes the shade isn't
+ * blocked at all), and - design 166 part 1 - at the process start's heals ([HealTrigger.PROCESS_START],
+ * [HealTrigger.BOOT_COMPLETED]), where the boot hold's restarts of SystemUI and Quickstep fall: the two writes are
+ * back to back, and the screen-off heal may be far off.
  */
-fun statusBarHealKind(trigger: HealTrigger, locked: Boolean, lockTaskRunning: Boolean, interactive: Boolean): StatusBarHeal = when {
+fun statusBarHealKind(trigger: HealTrigger, barDisabled: Boolean, lockTaskRunning: Boolean, interactive: Boolean): StatusBarHeal = when {
     lockTaskRunning -> StatusBarHeal.FLIP
-    trigger == HealTrigger.SCREEN_OFF && locked && !interactive -> StatusBarHeal.DISABLE_TOGGLE
+    !barDisabled -> StatusBarHeal.NONE
+    trigger == HealTrigger.SCREEN_OFF && !interactive -> StatusBarHeal.DISABLE_TOGGLE
+    trigger == HealTrigger.PROCESS_START || trigger == HealTrigger.BOOT_COMPLETED -> StatusBarHeal.DISABLE_TOGGLE
     else -> StatusBarHeal.NONE
 }
 

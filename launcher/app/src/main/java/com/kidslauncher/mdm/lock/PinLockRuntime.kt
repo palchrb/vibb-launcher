@@ -799,9 +799,10 @@ object PinLockRuntime {
         val app = context.applicationContext
         chromeExecutor.execute {
             try {
-                // Without lock task the flip reaches nothing (E7 L3); LOCKED and still dark, DPM's own disable is written
-                // off and on instead (59b R2, code QA L1).
-                when (statusBarHealKind(trigger, chromeLocked, lockTaskRunning(app), interactive(app))) {
+                // Without lock task the flip reaches nothing (E7 L3); while the pass wants the status bar disabled, DPM's
+                // own disable is written off and on instead - still dark, or at the process start (59b R2, code QA L1;
+                // design 166 part 1).
+                when (statusBarHealKind(trigger, LockTaskChrome.statusBarWanted(app), lockTaskRunning(app), interactive(app))) {
                     StatusBarHeal.FLIP -> if (LockTaskChrome.healStatusBar(app, trigger)) {
                         Thread.sleep(trigger.flipMs)
                         LockTaskChrome.endStatusBarHeal(app)
