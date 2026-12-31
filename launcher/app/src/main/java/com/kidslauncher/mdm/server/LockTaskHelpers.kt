@@ -387,7 +387,17 @@ class StatusBarLatch {
     fun invalidate() {
         applied = null
     }
+
+    /** The value last accepted, `null` when unknown (design 166 part 1, code QA M3). */
+    val last: Boolean?
+        @Synchronized get() = applied
 }
+
+/**
+ * Design 166 part 1 (code QA L2): once the shutdown is under way ([shuttingDown]) a pass with the kiosk on never stores
+ * `false` - the shutdown's `true` stays for the next boot.
+ */
+fun statusBarAtShutdown(wanted: Boolean, kioskOn: Boolean, shuttingDown: Boolean): Boolean = wanted || (kioskOn && shuttingDown)
 
 /**
  * The system packages the lock pins with the kiosk off: whatever handles the emergency dialer and

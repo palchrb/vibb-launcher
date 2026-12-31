@@ -215,15 +215,25 @@ sink there too. Whether Settings can be hidden on the Jelly Star's own Android 1
 With the kiosk on, the status bar stays disabled from the shutdown until the boot's first lock task, so the lock screen
 after a restart has no pull-down or Quick Settings. `lockTaskWhileLocked`'s not-LOCKED row: `statusBarDisabled = fenced
 || (kioskOn && (lockTaskRunning || !lockTaskSeenThisBoot))` - in lock task the write is only recorded, so the stored
-value is `true` in kiosk use and Android re-applies it at boot. Home's `reconcileKioskMode` stamps the boot count when
-it sees lock task running (`lock/BootHold.kt`, device-protected prefs `boot_hold`) and a chrome pass follows; the
-shutdown receiver writes `true` while the kiosk is on (`LockTaskChrome.atShutdown`). `statusBarHealKind` writes the
-disable off and on again at the screen-off heal and the process start's heals while a pass wants it and no lock task
-runs, so a SystemUI or Quickstep restart before Home is up doesn't lose it.
+value is `true` in kiosk use and Android re-applies it at boot.
 
-- **The visible cost, until the kid has unlocked after a restart and Home is up:** other apps' notifications are silent
-  (no sound, vibration or heads-up); calls ring; an alarm shows its screen on the lock screen. After a night-time
-  restart, message sounds stay silent until the morning's unlock.
+- **The stamp:** Home's `reconcileKioskMode` tells `BootHold.lockTaskStarted` at every lock-task start (on 14 and 15,
+  where the start is oneway, 300 ms later): the boot count is stamped once per process (`lock/BootHold.kt`,
+  device-protected prefs `boot_hold`), and a chrome pass follows the first stamp and any start while the last written
+  value isn't `true` - so after a pause's end the stored value is `true` again inside the kiosk.
+- **A self-update holds it again until the next lock task:** the update fence's commit path clears the stamp
+  (`BootHold.forget`), so the new process holds as after a restart.
+- **The bound:** 10 minutes after the first unlock a process saw, with the kiosk on, still no lock task this boot, no
+  call live and the keyguard gone, the hold ends with one log line ("boot hold released: no lock task 10 min after the
+  unlock") and a pass gives the status bar back - a kiosk whose lock task never starts isn't a silent phone all day.
+- **The shutdown:** the shutdown receiver writes `true` while the kiosk is on (`LockTaskChrome.atShutdown`), and from
+  `BootCover.shuttingDown` on no kiosk-on pass writes `false` (`statusBarAtShutdown`).
+- **The heal:** `statusBarHealKind` writes the disable off and on again at the screen-off heal and the process start's
+  heals while a pass wants it and no lock task runs, so a SystemUI or Quickstep restart before Home is up doesn't lose
+  it. The lit toggle blinks the notification icons for a moment.
+- **The visible cost, until the kid has unlocked after a restart (or a self-update) and Home is up:** other apps'
+  notifications are silent (no sound, vibration or heads-up); calls ring; an alarm shows its screen on the lock screen.
+  After a night-time restart or update, message sounds stay silent until the morning's unlock.
 
 ## Android Auto, the other Home apps, the notification listeners (2026-11-23)
 

@@ -193,7 +193,9 @@ class StatusBarHealTest {
             assertEquals(trigger.name, StatusBarHeal.NONE, statusBarHealKind(trigger, bar, lockTaskRunning = false, interactive = true))
         }
         val heal = body(code("java/com/kidslauncher/mdm/lock/PinLockRuntime.kt"), "healStatusBar")
-        assertTrue(heal, heal.contains("when (statusBarHealKind(trigger, LockTaskChrome.statusBarWanted(app), lockTaskRunning(app), interactive(app))) {"))
+        // Code QA L3: lock task read first; a whole pass is computed only without one.
+        assertTrue(heal, heal.contains("val running = lockTaskRunning(app)"))
+        assertTrue(heal, heal.contains("when (statusBarHealKind(trigger, !running && LockTaskChrome.statusBarWanted(app), running, interactive(app))) {"))
         assertTrue(heal, heal.contains("StatusBarHeal.DISABLE_TOGGLE -> LockTaskChrome.healStatusBarDisable(app)"))
         // The toggle checks the same computed pass under the monitor, never the LOCKED state alone.
         val chrome = code("java/com/kidslauncher/mdm/lock/LockTaskChrome.kt")

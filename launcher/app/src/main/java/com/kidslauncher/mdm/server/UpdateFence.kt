@@ -219,11 +219,16 @@ object UpdateFence {
      * the update goes in unfenced (switch off, unmanaged, not device owner, nothing readable).
      * Never throws.
      */
-    fun fenceBeforeCommit(context: Context, sessionId: Int, releaseTag: String): Boolean = try {
-        synchronized(AppEnforcer) { fenceLocked(context.applicationContext, sessionId, releaseTag) }
-    } catch (e: Exception) {
-        Log.w(LOG_TAG, "Fencing failed - the update goes in unfenced", e)
-        false
+    fun fenceBeforeCommit(context: Context, sessionId: Int, releaseTag: String): Boolean {
+        // Design 166 part 1 (code QA M1): a self-update holds the status bar again until the next lock task - the new
+        // process reads no stamp for this boot.
+        com.kidslauncher.mdm.lock.BootHold.forget(context.applicationContext)
+        return try {
+            synchronized(AppEnforcer) { fenceLocked(context.applicationContext, sessionId, releaseTag) }
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "Fencing failed - the update goes in unfenced", e)
+            false
+        }
     }
 
     private fun fenceLocked(app: Context, sessionId: Int, releaseTag: String): Boolean {

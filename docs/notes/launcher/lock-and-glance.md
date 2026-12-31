@@ -242,9 +242,10 @@ Moved from launcher/CLAUDE.md on 2026-11-01.
     turned off with Android locked stops the glance's own (STOP_OWN); the face switched off roots the own mode's.
     **The status-bar heal** (16d) flips lock-task features, which SystemUI never hears without lock task, and a lock
     task that starts later sends them itself: so without one no flip runs (`statusBarHealKind` -> NONE; E7 L3), except
-    that LOCKED the screen-off heal, still dark, writes `setStatusBarDisabled` off and on (DISABLE_TOGGLE,
-    `LockTaskChrome.healStatusBarDisable`; L1) - never lit, since the shade is unblocked between the two writes; a
-    failed "on" write is retried and then rewritten by a normal pass. The system-Home heal (59d §8.9 (a)) and its "a home gesture got through" line need a
+    that while the pass wants the bar disabled (LOCKED, the update fence, design 166's boot hold) it writes
+    `setStatusBarDisabled` off and on (DISABLE_TOGGLE, `LockTaskChrome.healStatusBarDisable`; L1) at the dark
+    screen-off heal, and since design 166 part 1 at the process start's heals, lit too (the two writes are back to
+    back); a failed "on" write is retried and then rewritten by a normal pass. The system-Home heal (59d §8.9 (a)) and its "a home gesture got through" line need a
     lock task running (`systemHomeHealDue(.., lockTaskRunning)`, L3); §8.16's gesture ask is unchanged. Pinned in
     `LockTaskRootTest` (the R2 and STOP_OWN rows, every other input against the old rule, the policy recheck) and
     `StatusBarHealTest`.

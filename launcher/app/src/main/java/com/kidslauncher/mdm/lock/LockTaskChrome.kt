@@ -15,6 +15,7 @@ import com.kidslauncher.mdm.server.StatusBarLatch
 import com.kidslauncher.mdm.server.UpdateFence
 import com.kidslauncher.mdm.server.chromeWriteOrder
 import com.kidslauncher.mdm.server.ruleClocksIn
+import com.kidslauncher.mdm.server.statusBarAtShutdown
 import com.kidslauncher.mdm.server.fallbackKioskPackages
 import com.kidslauncher.mdm.server.lockTaskWhileLocked
 import com.kidslauncher.mdm.server.unpinFeatures
@@ -311,6 +312,8 @@ object LockTaskChrome {
      */
     fun healStatusBarDisable(context: Context): Boolean = synchronized(this) {
         val dpm = dpm(context) ?: return false
+        // The off write must never be the last one at the shutdown (code QA L2).
+        if (BootCover.shuttingDown) return false
         if (currentPass(context)?.setting?.statusBarDisabled != true) return false
         val admin = admin(context)
         val off = try {
@@ -386,8 +389,8 @@ object LockTaskChrome {
             routeClosing = routeClosing,
             ruleClockPins = current.ruleClockPins,
             dark = current.ruleClockPins.isNotEmpty() && dark(context),
-            lockTaskRunning = kioskOn && lockTaskRunning(context),
-            lockTaskSeenThisBoot = !kioskOn || BootHold.seenThisBoot(context),
+            lockTaskRunning = kioskOn && !locked && lockTaskRunning(context),
+            lockTaskSeenThisBoot = !kioskOn || locked || BootHold.seenThisBoot(context),
         )
         return Pass(setting, kioskOn, locked)
     }
@@ -436,8 +439,8 @@ object LockTaskChrome {
             voipPackages = if (locked && !kiosk) voipPackages() else emptySet(),
             recentsPin = pin,
             // Design 166 part 1: the kiosk-on case holds the status bar as a plan's pass does.
-            lockTaskRunning = kiosk && lockTaskRunning(context),
-            lockTaskSeenThisBoot = !kiosk || BootHold.seenThisBoot(context),
+            lockTaskRunning = kiosk && !locked && lockTaskRunning(context),
+            lockTaskSeenThisBoot = !kiosk || locked || BootHold.seenThisBoot(context),
         )
         return Pass(setting, kiosk, locked)
     }
@@ -460,7 +463,9 @@ object LockTaskChrome {
      * Design 166 part 1: at `ACTION_SHUTDOWN` with the kiosk on, the status bar's stored disable is written `true`, so
      * the next boot starts held (Android re-applies the stored value at boot) even after a pass outside lock task wrote
      * `false`; the status bar then stays disabled from the shutdown until the boot's first lock task. Not under the
-     * monitor: a pass running at the shutdown must not hold the broadcast up. From BootCover's shutdown receiver.
+     * monitor: a pass running at the shutdown must not hold the broadcast up; a pass after it never writes `false` with
+     * the kiosk on ([statusBarAtShutdown], [BootCover.shuttingDown], set first in the same receiver). From BootCover's
+     * shutdown receiver.
      */
     fun atShutdown(context: Context) {
         val dpm = dpm(context) ?: return
@@ -471,8 +476,11 @@ object LockTaskChrome {
         }
     }
 
+    /** The status bar's value last written (`null` = unknown) - [BootHold.lockTaskStarted]'s pass check. */
+    val statusBarLastWritten: Boolean? get() = statusBar.last
+
     /** Any lock task runs now; unreadable counts as running (the status bar then stays disabled). */
-    private fun lockTaskRunning(context: Context): Boolean = try {
+    fun lockTaskRunning(context: Context): Boolean = try {
         context.getSystemService(android.app.ActivityManager::class.java)?.lockTaskModeState != android.app.ActivityManager.LOCK_TASK_MODE_NONE
     } catch (e: Exception) {
         true
@@ -489,7 +497,8 @@ object LockTaskChrome {
         if (heal != null) return writeHealFlip(dpm, admin, setting, heal)
         for (write in chromeWriteOrder(locked)) {
             when (write) {
-                ChromeWrite.STATUS_BAR -> writeStatusBar(dpm, admin, setting.statusBarDisabled)
+                // Design 166 part 1 (code QA L2): never `false` with the kiosk on once the shutdown is under way.
+                ChromeWrite.STATUS_BAR -> writeStatusBar(dpm, admin, statusBarAtShutdown(setting.statusBarDisabled, kioskOn, BootCover.shuttingDown))
                 ChromeWrite.CREATE_WINDOWS -> writeCreateWindows(dpm, admin, setting.createWindowsBlocked)
                 ChromeWrite.LOCK_TASK -> if (writeLockTask(context, dpm, admin, setting, kioskOn)) healFlip = null
             }

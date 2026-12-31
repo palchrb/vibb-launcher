@@ -202,7 +202,7 @@ class HomeGateTest {
         assertTrue(plan.contains("ticket > helpersTicket"))
         assertFalse("applyPlan is not @Synchronized", chrome.substringBefore("fun applyPlan(").trimEnd().endsWith("@Synchronized"))
         // Inside the monitor only cached helpers.
-        for (pass in listOf("applyNow", "applyFallback", "planPass", "fallbackPass", "voipPackages", "lockHelpers", "apply")) {
+        for (pass in listOf("applyNow", "applyFallback", "planPass", "fallbackPass", "currentPass", "statusBarWanted", "healStatusBarDisable", "voipPackages", "lockHelpers", "apply")) {
             assertFalse(pass, body(chrome, pass).contains("AppEnforcer.resolve"))
         }
         val refresh = body(chrome, "refresh")
