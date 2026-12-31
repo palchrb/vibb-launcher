@@ -675,9 +675,11 @@ class HomeActivity : UIObjectActivity() {
         // Guarded (design 16, QA #3): the platform throws "Invalid task, not in foreground" when
         // Home and the lock start back to back (boot); a crash here would count for the lock's
         // crash guard. The next resume tries again, and the lock's own fallback starts it.
+        var started = false
         try {
             if (shouldBeLocked && !currentlyLocked) {
                 startLockTask()
+                started = true
             } else if (!shouldBeLocked && currentlyLocked && contentAllowed()) {
                 // With the kiosk off, a running lock task while LOCKED is the PIN lock's own (step
                 // 10) - never stopped from here; nor while not decided with a kid PIN (16c).
@@ -689,6 +691,11 @@ class HomeActivity : UIObjectActivity() {
             }
         } catch (e: Exception) {
             android.util.Log.w("HomeActivity", "Lock task change failed - retried at the next resume", e)
+        }
+        // Design 166 part 1: every lock-task start (and a running one this process hasn't stamped) - the boot's first
+        // ends the boot hold, and a pass follows whenever the status bar's last written value isn't `true` (code QA M3).
+        if (started || (currentlyLocked && !com.kidslauncher.mdm.lock.BootHold.seenInProcess)) {
+            com.kidslauncher.mdm.lock.BootHold.lockTaskStarted(this)
         }
     }
 

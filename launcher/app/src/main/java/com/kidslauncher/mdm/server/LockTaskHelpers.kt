@@ -224,7 +224,7 @@ fun routeWindowFeatures(base: Int): Int = base and LOCK_TASK_FEATURE_NOTIFICATIO
 /**
  * What to set on the platform: lock-task [packages] (`null` = none, kiosk off and unlocked),
  * [features], `setStatusBarDisabled` ([statusBarDisabled]: a backstop while LOCKED - ineffective
- * while pinned - and the shade block of the update fence, step 11) and `DISALLOW_CREATE_WINDOWS`
+ * while pinned - the shade block of the update fence, step 11, and design 166's boot hold) and `DISALLOW_CREATE_WINDOWS`
  * ([createWindowsBlocked]: no chat heads or other overlays over the lock, QA 10 #10).
  */
 data class LockTaskSetting(
@@ -267,6 +267,12 @@ data class LockTaskSetting(
  * while [dark] ([clockDark]: the gap before the keyguard locks, a phone without a lock), so a full-screen intent in the
  * dark finds the clock allowed. Unlocked and lit they are out, and Android closes the clock's task. The SOS-narrowed
  * row (its helpers carry the clocks) and the kiosk off are unchanged.
+ *
+ * Design 166 part 1, the boot hold: not LOCKED with the kiosk on, the status bar is disabled while a lock task runs
+ * ([lockTaskRunning] - there the write is only recorded, so the stored value is `true` in normal kiosk use) and until
+ * the boot's first lock task ([lockTaskSeenThisBoot] false). Android re-applies the stored value at boot, so the
+ * status bar stays disabled from the shutdown until the boot's first lock task, and the lock screen after a restart
+ * has no pull-down or Quick Settings. After that first lock task, the kiosk on with none running writes `false`.
  */
 fun lockTaskWhileLocked(
     kioskPackages: Set<String>?,
@@ -282,14 +288,17 @@ fun lockTaskWhileLocked(
     routeClosing: Boolean = false,
     ruleClockPins: Set<String> = emptySet(),
     dark: Boolean = false,
+    lockTaskRunning: Boolean = false,
+    lockTaskSeenThisBoot: Boolean = true,
 ): LockTaskSetting {
     val darkPins = if (dark) ruleClockPins else emptySet()
+    val held = kioskPackages != null && (lockTaskRunning || !lockTaskSeenThisBoot)
     return when {
         !locked && kioskPackages != null && routePin != null ->
             LockTaskSetting(kioskPackages + darkPins + routePin, routeWindowFeatures(baseFeatures), statusBarDisabled = true, createWindowsBlocked = restrictCreateWindows)
         !locked && kioskPackages != null && routeClosing ->
             LockTaskSetting(kioskPackages + darkPins, routeWindowFeatures(baseFeatures), statusBarDisabled = true, createWindowsBlocked = restrictCreateWindows)
-        !locked -> LockTaskSetting(kioskPackages?.plus(darkPins), baseFeatures, statusBarDisabled = fenced, createWindowsBlocked = restrictCreateWindows)
+        !locked -> LockTaskSetting(kioskPackages?.plus(darkPins), baseFeatures, statusBarDisabled = fenced || held, createWindowsBlocked = restrictCreateWindows)
         kioskPackages != null -> LockTaskSetting(
             kioskPackages + ruleClockPins - setOfNotNull(recentsPin), featuresWhileLocked(baseFeatures, true), statusBarDisabled = true, createWindowsBlocked = true,
         )
@@ -378,7 +387,17 @@ class StatusBarLatch {
     fun invalidate() {
         applied = null
     }
+
+    /** The value last accepted, `null` when unknown (design 166 part 1, code QA M3). */
+    val last: Boolean?
+        @Synchronized get() = applied
 }
+
+/**
+ * Design 166 part 1 (code QA L2): once the shutdown is under way ([shuttingDown]) a pass with the kiosk on never stores
+ * `false` - the shutdown's `true` stays for the next boot.
+ */
+fun statusBarAtShutdown(wanted: Boolean, kioskOn: Boolean, shuttingDown: Boolean): Boolean = wanted || (kioskOn && shuttingDown)
 
 /**
  * The system packages the lock pins with the kiosk off: whatever handles the emergency dialer and

@@ -381,6 +381,8 @@ object PinLockRuntime {
         // Design 141 §3.3: our resumed activity, for the kiosk end's retry.
         (app as? android.app.Application)?.let(HomeRootStop::init)
         decide(app)
+        // Design 166 part 1 (code QA M2): a process that starts unlocked starts the boot hold's bound now.
+        if (!KeyguardCover.keyguardLockedNow(app)) BootHold.unlocked(app)
         // Design 132 (QA L5): the own lock's stored keys go once, before the first apply.
         try {
             PinLockStore.dropOldKeys(app)
@@ -458,6 +460,8 @@ object PinLockRuntime {
             handler.post { com.kidslauncher.mdm.badges.AlarmNoticeReader.clocksKnown() }
             LockTaskChrome.prefetchHelpers(app)
             LockTaskChrome.prefetchRecentsPin(app)
+            // Design 166 part 1 (code QA L3): the boot hold's stamp read off main, before a main-thread pass needs it.
+            BootHold.warm(app)
             sosPackage = runCatching { emergencySosPackage(app) }.getOrNull()
             // Design 144 §7.5: the emergency set, and usage access as it is now.
             emergencyPackages = runCatching { emergencyFrontPackages(app) }.getOrDefault(emptySet())
@@ -783,6 +787,24 @@ object PinLockRuntime {
      * the pass that follows a bring of Home, [HomeRootStop.step]). Any thread. */
     fun requestChromePass(context: Context) = refreshChrome(context)
 
+    /**
+     * Design 166 part 1 (emulator gate F2): the boot's first lock task's pass ([BootHold]) - an open notification shade
+     * collapsed first ([LockTaskChrome.collapseShade], a moment without the NOTIFICATIONS feature, waited outside the
+     * monitor), then [refreshChrome]'s pass, queued behind it on the same thread, which writes the computed features
+     * back. Any thread.
+     */
+    fun firstLockTaskPass(context: Context) {
+        val app = context.applicationContext
+        chromeExecutor.execute {
+            try {
+                if (LockTaskChrome.collapseShade(app)) Thread.sleep(STATUS_BAR_HEAL_FLIP_MS)
+            } catch (e: Exception) {
+                Log.w(LOG_TAG, "First lock task's shade collapse failed", e)
+            }
+        }
+        refreshChrome(app)
+    }
+
     /** Tells the [chromeListeners] on the main thread that a chrome pass landed: [refreshChrome]'s, or a policy's
      * (`LockTaskChrome.applyPlan` - the lock's entry check follows a kiosk or face change at once, E7 M2). Any thread. */
     fun chromePassLanded() {
@@ -799,9 +821,11 @@ object PinLockRuntime {
         val app = context.applicationContext
         chromeExecutor.execute {
             try {
-                // Without lock task the flip reaches nothing (E7 L3); LOCKED and still dark, DPM's own disable is written
-                // off and on instead (59b R2, code QA L1).
-                when (statusBarHealKind(trigger, chromeLocked, lockTaskRunning(app), interactive(app))) {
+                // Without lock task the flip reaches nothing (E7 L3); while the pass wants the status bar disabled, DPM's
+                // own disable is written off and on instead - still dark, or at the process start (59b R2, code QA L1;
+                // design 166 part 1).
+                val running = lockTaskRunning(app)
+                when (statusBarHealKind(trigger, !running && LockTaskChrome.statusBarWanted(app), running, interactive(app))) {
                     StatusBarHeal.FLIP -> if (LockTaskChrome.healStatusBar(app, trigger)) {
                         Thread.sleep(trigger.flipMs)
                         LockTaskChrome.endStatusBarHeal(app)
@@ -1009,6 +1033,8 @@ object PinLockRuntime {
     private val userPresentReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action != Intent.ACTION_USER_PRESENT) return
+            // Design 166 part 1 (code QA M2): the boot hold's bound counts from the first unlock.
+            BootHold.unlocked(context.applicationContext)
             // Design 105 (code QA L1): Android's keyguard is gone - a rule's clocks leave the list (whatever the face).
             if (LockTaskChrome.ruleClockPins.isNotEmpty()) refreshChrome(context.applicationContext)
             // Design 161 D21: every unlock reaches the kid's Monday notice (it counts the due days first, off this thread).

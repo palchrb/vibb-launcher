@@ -172,22 +172,52 @@ class StatusBarHealTest {
     }
 
     /** Code QA L1 (59b R2) and E7 L3: with lock task the flip; without it nothing reaches SystemUI's lock-task flags, so
-     * nothing runs - except the screen-off heal while LOCKED and still dark, which writes DPM's disable off and on. */
+     * nothing runs - except, while the pass wants the status bar disabled, the screen-off heal still dark and (design 166
+     * part 1, the boot hold) the process start's heals, which write DPM's disable off and on. */
     @Test
-    fun `without lock task no flip, only the dark LOCKED screen-off toggles the status bar disable`() {
-        for (trigger in HealTrigger.entries) for (locked in listOf(false, true)) for (interactive in listOf(false, true)) {
-            assertEquals("lock task runs", StatusBarHeal.FLIP, statusBarHealKind(trigger, locked, lockTaskRunning = true, interactive))
+    fun `without lock task no flip, only a wanted disable toggles - dark at screen-off, or at the process start`() {
+        for (trigger in HealTrigger.entries) for (bar in listOf(false, true)) for (interactive in listOf(false, true)) {
+            assertEquals("lock task runs", StatusBarHeal.FLIP, statusBarHealKind(trigger, bar, lockTaskRunning = true, interactive))
         }
-        assertEquals(StatusBarHeal.DISABLE_TOGGLE, statusBarHealKind(HealTrigger.SCREEN_OFF, locked = true, lockTaskRunning = false, interactive = false))
-        assertEquals("lit: the shade would open between the writes", StatusBarHeal.NONE, statusBarHealKind(HealTrigger.SCREEN_OFF, locked = true, lockTaskRunning = false, interactive = true))
-        assertEquals("unlocked: nothing disabled to heal", StatusBarHeal.NONE, statusBarHealKind(HealTrigger.SCREEN_OFF, locked = false, lockTaskRunning = false, interactive = false))
+        assertEquals(StatusBarHeal.DISABLE_TOGGLE, statusBarHealKind(HealTrigger.SCREEN_OFF, barDisabled = true, lockTaskRunning = false, interactive = false))
+        assertEquals("lit: the shade would open between the writes", StatusBarHeal.NONE, statusBarHealKind(HealTrigger.SCREEN_OFF, barDisabled = true, lockTaskRunning = false, interactive = true))
+        assertEquals("not wanted: nothing disabled to heal", StatusBarHeal.NONE, statusBarHealKind(HealTrigger.SCREEN_OFF, barDisabled = false, lockTaskRunning = false, interactive = false))
+        // Design 166 part 1: the boot hold's gap - a SystemUI or Quickstep restart after the unlock is healed at the
+        // process start's heals, lit or dark; never when nothing wants the bar disabled.
+        for (trigger in listOf(HealTrigger.PROCESS_START, HealTrigger.BOOT_COMPLETED)) for (interactive in listOf(false, true)) {
+            assertEquals(trigger.name, StatusBarHeal.DISABLE_TOGGLE, statusBarHealKind(trigger, barDisabled = true, lockTaskRunning = false, interactive))
+            assertEquals(trigger.name, StatusBarHeal.NONE, statusBarHealKind(trigger, barDisabled = false, lockTaskRunning = false, interactive))
+        }
         // E7 L3: the face's glance with the kiosk off - the lock-resumed and first screen-on heals wrote a dead flip.
-        for (trigger in HealTrigger.entries.filter { it != HealTrigger.SCREEN_OFF }) {
-            assertEquals(trigger.name, StatusBarHeal.NONE, statusBarHealKind(trigger, locked = true, lockTaskRunning = false, interactive = true))
+        for (trigger in listOf(HealTrigger.FIRST_SCREEN_ON, HealTrigger.LOCK_RESUMED, HealTrigger.SYSTEM_HOME)) for (bar in listOf(false, true)) {
+            assertEquals(trigger.name, StatusBarHeal.NONE, statusBarHealKind(trigger, bar, lockTaskRunning = false, interactive = true))
         }
         val heal = body(code("java/com/kidslauncher/mdm/lock/PinLockRuntime.kt"), "healStatusBar")
-        assertTrue(heal, heal.contains("when (statusBarHealKind(trigger, chromeLocked, lockTaskRunning(app), interactive(app))) {"))
+        // Code QA L3: lock task read first; a whole pass is computed only without one.
+        assertTrue(heal, heal.contains("val running = lockTaskRunning(app)"))
+        assertTrue(heal, heal.contains("when (statusBarHealKind(trigger, !running && LockTaskChrome.statusBarWanted(app), running, interactive(app))) {"))
         assertTrue(heal, heal.contains("StatusBarHeal.DISABLE_TOGGLE -> LockTaskChrome.healStatusBarDisable(app)"))
+        // The toggle checks the same computed pass under the monitor, never the LOCKED state alone.
+        val chrome = code("java/com/kidslauncher/mdm/lock/LockTaskChrome.kt")
+        val toggle = body(chrome, "healStatusBarDisable")
+        assertTrue(toggle, toggle.contains("if (currentPass(context)?.setting?.statusBarDisabled != true) return false"))
+        assertFalse(toggle, toggle.contains("chromeLocked"))
+        assertTrue(body(chrome, "statusBarWanted").contains("synchronized(this)"))
+    }
+
+    /** Design 166 part 1 (emulator gate F2): the boot's first lock task drops NOTIFICATIONS for a moment, nothing else. */
+    @Test
+    fun `the first lock task's shade collapse drops only NOTIFICATIONS, and only while pinned with it`() {
+        val kiosk = setOf("me.vibb.launcher")
+        val features = LOCK_TASK_FEATURE_NOTIFICATIONS or LOCK_TASK_FEATURE_HOME or LOCK_TASK_FEATURE_KEYGUARD or
+            LOCK_TASK_FEATURE_SYSTEM_INFO or LOCK_TASK_FEATURE_GLOBAL_ACTIONS or LOCK_TASK_FEATURE_BLOCK_ACTIVITY_START_IN_TASK
+        val pinned = LockTaskSetting(kiosk, features, statusBarDisabled = true, createWindowsBlocked = false)
+        assertEquals(features and LOCK_TASK_FEATURE_NOTIFICATIONS.inv(), shadeCollapseFeatures(pinned))
+        assertEquals("KEYGUARD stays", LOCK_TASK_FEATURE_KEYGUARD, shadeCollapseFeatures(pinned)!! and LOCK_TASK_FEATURE_KEYGUARD)
+        assertNull("the shade is already blocked in lock task", shadeCollapseFeatures(pinned.copy(features = features and LOCK_TASK_FEATURE_NOTIFICATIONS.inv())))
+        assertNull("nothing pinned", shadeCollapseFeatures(pinned.copy(packages = null)))
+        // The pass that follows reads a heal's flip back as the original.
+        assertEquals(features, healBase(shadeCollapseFeatures(pinned)!!, HealFlip(features, shadeCollapseFeatures(pinned)!!)))
     }
 
     /**
@@ -280,7 +310,7 @@ class StatusBarHealTest {
         val apply = body(chrome, "apply")
         assertTrue(apply.indexOf("LockTaskDebug.adjust(context, computed)") in 0 until apply.indexOf("if (heal != null) return writeHealFlip("))
         assertTrue(apply.contains("if (writeLockTask(context, dpm, admin, setting, kioskOn)) healFlip = null"))
-        assertTrue(body(chrome, "applyFallback").contains("healBase(dpm.getLockTaskFeatures(admin), healFlip)"))
+        assertTrue(body(chrome, "fallbackPass").contains("healBase(dpm.getLockTaskFeatures(admin), healFlip)"))
         assertTrue(body(chrome, "healStatusBar").contains("synchronized(this)"))
         assertTrue(body(chrome, "endStatusBarHeal").contains("if (healFlip != null) refresh(context)"))
     }

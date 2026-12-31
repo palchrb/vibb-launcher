@@ -345,7 +345,8 @@ object BootCover {
      * The process's one `ACTION_SHUTDOWN` receiver (design 38 §4.2, QA M3): the cover's synchronous
      * writes first, exactly as before, then design 59's restart line ([AndroidLock.onShutdown]), then design 164
      * A-D6's keyboards unhidden ([com.kidslauncher.mdm.keyboard.KeyboardRuntime.atShutdown]; before the `goAsync`,
-     * code QA M2: its `finish()` can end the broadcast's slot and let the shutdown go on), then the phone's shutdown
+     * code QA M2: its `finish()` can end the broadcast's slot and let the shutdown go on), then design 166 part 1's
+     * status bar held for the next boot ([LockTaskChrome.atShutdown], before the `goAsync` too), then the phone's shutdown
      * for the parent ([com.kidslauncher.mdm.server.PowerEvents.onShutdown]: its record committed, then `goAsync`
      * for the POST). Each part in its own `try`, so a throw in one never skips the other (QA N5).
      */
@@ -370,6 +371,13 @@ object BootCover {
                 com.kidslauncher.mdm.keyboard.KeyboardRuntime.atShutdown(app)
             } catch (e: Exception) {
                 Log.w(LOG_TAG, "The keyboards' shutdown unhide failed: ${e.javaClass.simpleName}")
+            }
+            try {
+                // Design 166 part 1: with the kiosk on, the status bar stays disabled from the shutdown until the next
+                // boot's first lock task - before the record's goAsync.
+                LockTaskChrome.atShutdown(app)
+            } catch (e: Exception) {
+                Log.w(LOG_TAG, "The status bar's shutdown hold failed: ${e.javaClass.simpleName}")
             }
             try {
                 com.kidslauncher.mdm.server.PowerEvents.onShutdown(app, intent, this)

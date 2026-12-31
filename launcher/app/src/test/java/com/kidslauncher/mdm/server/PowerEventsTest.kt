@@ -274,13 +274,19 @@ class PowerEventsTest {
         val line = receiver.indexOf("AndroidLock.onShutdown(app)")
         assertTrue(line in cover until power)
         // Each in its own try/catch.
-        assertEquals(4, Regex("""try \{""").findAll(receiver).count())
+        assertEquals(5, Regex("""try \{""").findAll(receiver).count())
         // Design 164 A-D6 (code QA M2): the keyboards' unhide after the restart line, before the record's goAsync.
         val keyboards = receiver.indexOf("KeyboardRuntime.atShutdown(app)")
         assertTrue(keyboards in line until power)
         assertTrue(receiver.substring(cover, line).contains("} catch (e: Exception)"))
         assertTrue(receiver.substring(line, keyboards).contains("} catch (e: Exception)"))
-        assertTrue(receiver.substring(keyboards, power).contains("} catch (e: Exception)"))
+        // Design 166 part 1: the status bar held for the next boot after the keyboards, before the record's goAsync.
+        val hold = receiver.indexOf("LockTaskChrome.atShutdown(app)")
+        assertTrue(hold in keyboards until power)
+        assertTrue(receiver.substring(keyboards, hold).contains("} catch (e: Exception)"))
+        assertTrue(receiver.substring(hold, power).contains("} catch (e: Exception)"))
+        val atShutdown = code("LockTaskChrome.kt").substringAfter("fun atShutdown(").substringBefore("\n    }\n")
+        assertTrue(atShutdown, atShutdown.indexOf("if (!LauncherPreferences.mdm().kioskEnabled()) return") in 0 until atShutdown.indexOf("dpm.setStatusBarDisabled(admin(context), true)"))
         assertTrue(receiver.substring(power).contains("} catch (e: Exception)"))
         // Code QA M1: a pass already running never hides or suspends a keyboard candidate again once shutting down -
         // the flag read in the loop, right before the writes.

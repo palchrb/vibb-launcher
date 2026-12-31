@@ -256,6 +256,8 @@ applied)`.
 
 **Design 132: while Vibb One holds the password quality NUMERIC (a managed phone whose Android PIN Vibb set) `adb shell locksettings clear --old <PIN>` is refused ("New credential doesn't satisfy admin policies"); every clear step below needs the phone unmanaged first (the apply then writes UNSPECIFIED) - design 132 §11, G12b.**
 
+**Design 166 part 1: removing the debug Device Owner while the kiosk is on leaves the status bar disabled until a reboot (Android drops the record without writing it back) - unmanage the phone first, or reboot after removing it.**
+
 Screen lock: since step 10 the phone has **no Android screen lock** - handy's own PIN lock
 replaces it (set the Child PIN on the phone's Lock Screen & PINs page; the Parent PIN must be set
 first). An Android PIN keeps handy's lock off (no double lock) and Lock Screen & PINs says
