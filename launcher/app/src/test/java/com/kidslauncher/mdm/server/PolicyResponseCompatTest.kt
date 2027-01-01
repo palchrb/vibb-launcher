@@ -1492,6 +1492,23 @@ class PolicyResponseCompatTest {
         assertEquals(emptyList<Any>(), policy.locationPolicy!!.zones.first().networks)
     }
 
+    /** Design 167 §3: `location_policy.follow` - absent without a session (the server never sends `null`), the
+     * session's id and end with one - surviving the cache's round trip. */
+    @Test
+    fun `location_policy follow decodes, and its absence is no session`() {
+        fun withLocation(location: String) = serverResponse.replace(
+            "\"packages_to_uninstall\"",
+            "\"location_policy\": $location,\n\"packages_to_uninstall\"",
+        )
+        val live = (decodeCached(withLocation("""{"mode": "on_request", "interval_minutes": 30, "zones": [],
+            "follow": {"id": 41, "until_ms": 1798790400000}}""")) as CachedPolicy.Ok).policy
+        assertEquals(com.kidslauncher.mdm.server.dto.LocationFollow(41, 1798790400000), live.locationPolicy!!.follow)
+        val reencoded = ServerJson.encodeToString(PolicyResponse.serializer(), live)
+        assertEquals(CachedPolicy.Ok(live), decodeCached(reencoded))
+        val none = (decodeCached(withLocation("""{"mode": "on_request", "interval_minutes": 30, "zones": []}""")) as CachedPolicy.Ok).policy
+        assertNull(none.locationPolicy!!.follow)
+    }
+
     /** Design 36 §4.1: the server's `dns_upstream` (its `custom_server_in_the_policy` shapes) and anything
      * else - nothing in it can fail the policy, and only a whole, valid pair is a custom server. */
     @Test

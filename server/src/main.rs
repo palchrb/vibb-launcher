@@ -33,6 +33,7 @@ mod emergency;
 mod enrol_key;
 mod enrollment;
 mod fdroid;
+mod follow;
 mod gate;
 mod handlers;
 mod i18n;
@@ -1285,6 +1286,9 @@ pub fn build_admin_router(
         )
         // Design 85: Update All, every phone's Update Location.
         .route("/devices/locate/all", post(handlers::locate::locate_all))
+        // Design 167: Følg, a live location for 10, 30 or 60 min, and its Stop.
+        .route("/devices/{id}/follow", post(handlers::follow::start))
+        .route("/devices/{id}/follow/stop", post(handlers::follow::stop))
         .route(
             "/devices/new",
             get(handlers::devices::new_device_form).post(handlers::devices::create_device),
@@ -1591,6 +1595,10 @@ pub fn build_admin_router(
         .route(
             "/devices/{id}/locate-result.json",
             get(handlers::locate::locate_result_json),
+        )
+        .route(
+            "/devices/{id}/follow.json",
+            get(handlers::follow::follow_json),
         )
         // Design 64: a phone's zones (the list is the Zones page since design 88; design 135: one
         // auto-saving form, a switch per family zone).

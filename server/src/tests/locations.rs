@@ -375,7 +375,7 @@ async fn the_maps_load_their_tiles_through_the_server() {
     assert_eq!(page.status, StatusCode::OK);
     assert!(
         page.text()
-            .contains("<script src=\"/static/locate.js?v=11\"></script>")
+            .contains("<script src=\"/static/locate.js?v=12\"></script>")
     );
     for file in ["locate.js", "locate-all.js", "zones.js"] {
         let script = std::fs::read_to_string(format!("static/{file}")).unwrap();

@@ -235,6 +235,16 @@ data class LocationPolicy(
     val mode: String = "on_request",
     val intervalMinutes: Int = 30,
     val zones: List<PolicyZone> = emptyList(),
+    /** Design 167 §3: the live Følg session - absent (never null) when none or under Off. */
+    val follow: LocationFollow? = null,
+)
+
+/** `LocationPolicy.follow` (design 167): the session's id and its end by the server's clock; the phone reads the time
+ * left once per apply against [com.kidslauncher.mdm.server.TrustedClock] (D2). Pinned by `location_follow.json`. */
+@Serializable
+data class LocationFollow(
+    val id: Long,
+    val untilMs: Long,
 )
 
 /** `LocationPolicy.zones` (design 64 step 2): a zone's id, centre and radius in metres - never its

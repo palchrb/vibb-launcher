@@ -776,6 +776,13 @@ pub(crate) async fn build_policy(
             crate::zones::watching(watch.as_ref()),
         ),
         zones: crate::zones::policy_zones(&policy.location_mode, &zones, &networks),
+        follow: crate::follow::policy_follow(
+            &state.db,
+            device_id,
+            &policy.location_mode,
+            chrono::Utc::now(),
+        )
+        .await?,
     };
 
     // Design 36 §4.1: Custom with a valid pair is the `dns_upstream` object (the provider then the

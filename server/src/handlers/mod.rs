@@ -18,6 +18,7 @@ pub mod device_avatar;
 pub mod device_pages;
 pub mod devices;
 pub mod dns_filter;
+pub mod follow;
 pub mod install_now;
 pub mod lifts;
 pub mod locate;

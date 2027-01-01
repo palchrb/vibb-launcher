@@ -418,6 +418,7 @@ async fn pruning_keeps_only_what_retention_allows() {
             integration_health: 0,
             screen_time_days: 0,
             parent_notes: 0,
+            location_follows: 0,
             failed: vec![],
         }
     );

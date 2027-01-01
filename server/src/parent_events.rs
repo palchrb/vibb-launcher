@@ -109,6 +109,10 @@ pub enum Kind {
     ContactAdded,
     CustomDnsSet,
     LocationRegular,
+    /// Design 167 D13: a parent started Følg on a phone (10, 30 or 60 min of live location) - pushed to every parent at
+    /// once (no switch), as [Kind::LocationRegular], keyed by the session's id. Told from [ChangeParams] (`what` the
+    /// minutes).
+    LocationFollow,
     /// Privacy review 2026-11-17 M1: a parent downloaded a backup (the whole database), or restored one - no phone,
     /// no switch, as [Kind::PasskeyAdded]. Told from their parameters ([ChangeParams]).
     BackupDownloaded,
@@ -147,7 +151,7 @@ pub struct PushBudget {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 35] = [
+    pub const ALL: [Kind; 36] = [
         Kind::EmergencyCall,
         Kind::PinUsed,
         Kind::PinLockout,
@@ -175,6 +179,7 @@ impl Kind {
         Kind::ContactAdded,
         Kind::CustomDnsSet,
         Kind::LocationRegular,
+        Kind::LocationFollow,
         Kind::BackupDownloaded,
         Kind::BackupRestored,
         Kind::FilterDown,
@@ -214,6 +219,7 @@ impl Kind {
             Kind::ContactAdded => "contact_added",
             Kind::CustomDnsSet => "custom_dns_set",
             Kind::LocationRegular => "location_regular",
+            Kind::LocationFollow => "location_follow",
             Kind::BackupDownloaded => "backup_downloaded",
             Kind::BackupRestored => "backup_restored",
             Kind::FilterDown => "filter_down",
@@ -263,6 +269,7 @@ impl Kind {
             Kind::AppAdded
                 | Kind::ContactAdded
                 | Kind::LocationRegular
+                | Kind::LocationFollow
                 | Kind::ServerTlsOff
                 | Kind::EraseSent
                 | Kind::PhoneRemoved
@@ -291,6 +298,7 @@ impl Kind {
             | Kind::ContactAdded
             | Kind::CustomDnsSet
             | Kind::LocationRegular
+            | Kind::LocationFollow
             | Kind::BackupDownloaded
             | Kind::BackupRestored => None,
             // 2026-12-01: a phone erased or removed.
@@ -3055,6 +3063,33 @@ pub fn location_regular(device_id: i64, phone: &str, parent: &str, at: DateTime<
     )
 }
 
+/// `parent` started Følg for `minutes` on the phone (`device_id`, `phone`) at `at` (design 167 D13): key = the session's
+/// id (one push per session), target Locate's Følg row.
+pub fn location_follow(
+    device_id: i64,
+    phone: &str,
+    parent: &str,
+    minutes: i64,
+    session: i64,
+    at: DateTime<Utc>,
+) -> NewEvent {
+    let params = ChangeParams {
+        parent: parent.to_string(),
+        phone: phone.to_string(),
+        what: minutes.to_string(),
+        at: instant(at),
+    };
+    change(
+        Kind::LocationFollow,
+        Some(device_id),
+        session.to_string(),
+        format!("/devices/locate?device={device_id}#follow"),
+        &params,
+        at,
+        Push::Now,
+    )
+}
+
 /// `parent` downloaded the backup `file` at `at`: no phone, target Backups.
 pub fn backup_downloaded(parent: &str, file: &str, at: DateTime<Utc>) -> NewEvent {
     let params = ChangeParams {
@@ -3145,6 +3180,7 @@ fn change_told(kind: Kind, p: &ChangeParams, zone: &Zone, now: DateTime<Utc>) ->
         Kind::ContactAdded => "events.contact_added.title",
         Kind::CustomDnsSet => "events.custom_dns_set.title",
         Kind::LocationRegular => "events.location_regular.title",
+        Kind::LocationFollow => "events.location_follow.title",
         Kind::BackupDownloaded => "events.backup_downloaded.title",
         Kind::EraseSent => "events.erase_sent.title",
         Kind::PhoneRemoved => "events.phone_removed.title",
@@ -3163,8 +3199,11 @@ fn change_told(kind: Kind, p: &ChangeParams, zone: &Zone, now: DateTime<Utc>) ->
             ],
         )
     };
-    let title = if p.what.is_empty() {
-        fit_name(&p.phone, TITLE_MAX, |name| words(&phone_of(lang, name), ""))
+    // Følg's minutes are never cut: the phone's name is.
+    let title = if p.what.is_empty() || kind == Kind::LocationFollow {
+        fit_name(&p.phone, TITLE_MAX, |name| {
+            words(&phone_of(lang, name), &p.what)
+        })
     } else {
         fit_name(&p.what, TITLE_MAX, |what| words(&phone, what))
     };
@@ -3487,6 +3526,7 @@ pub fn told_as(
         | Kind::ContactAdded
         | Kind::CustomDnsSet
         | Kind::LocationRegular
+        | Kind::LocationFollow
         | Kind::BackupDownloaded
         | Kind::BackupRestored
         | Kind::EraseSent
@@ -4723,6 +4763,12 @@ mod tests {
                 "/devices/3/location-settings#location-settings",
             ),
             (
+                location_follow(3, "Anna", "Mamma", 30, 41, two),
+                "Mamma is following Anna's phone for 30 min",
+                "14:02",
+                "/devices/locate?device=3#follow",
+            ),
+            (
                 backup_downloaded("Mamma", "backup-20261018-020000.zip", two),
                 "Mamma downloaded a backup",
                 "14:02",
@@ -5852,6 +5898,7 @@ mod tests {
             ),
             custom_dns_set("Mamma", two),
             location_regular(3, &phone.name, "Mamma", two),
+            location_follow(3, &phone.name, "Mamma", 60, 41, two),
             backup_downloaded("Mamma", "backup-20261018-020000.zip", two),
             backup_restored("Mamma", "backup-20261018-020000.zip", two, Push::No),
             backup_restored("", "backup-20261018-020000.zip", two, Push::No),

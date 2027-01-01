@@ -34,6 +34,9 @@ const NOT_SAVES: &[&str] = &[
     "/devices/{id}/command/locate",
     // Update All (design 85): a command per phone, logged as each one's own.
     "/devices/locate/all",
+    // Design 167 D13: Følg's start and Stop, logged as their own events.
+    "/devices/{id}/follow",
+    "/devices/{id}/follow/stop",
     "/devices/{id}/command/ring",
     "/devices/{id}/command/stop-ring",
     "/devices/{id}/command/lock",

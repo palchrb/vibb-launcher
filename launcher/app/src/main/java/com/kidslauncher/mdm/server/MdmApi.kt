@@ -226,6 +226,11 @@ interface MdmApi {
      * whole ([com.kidslauncher.mdm.notes.noteSendPlan] drops it). */
     @POST("api/devices/parent-notes/ticks")
     suspend fun postParentNoteTicks(@Body body: com.kidslauncher.mdm.server.dto.ParentNoteTicksBody): Response<com.kidslauncher.mdm.server.dto.ParentNoteTicksAnswer>
+
+    /** Design 167 §3: Følg's batch - 200 `on` (with `until_ms`) or `over`; 404 `over` for a session that isn't this
+     * phone's (the body then in the error body: read the code, `com.kidslauncher.mdm.follow.FollowSessions`). */
+    @POST("api/devices/follow")
+    suspend fun postFollow(@Body body: com.kidslauncher.mdm.server.dto.FollowBatch): Response<com.kidslauncher.mdm.server.dto.FollowAnswer>
 }
 
 /** [callTimeoutMs] bounds a whole call (design 38's prepared shutdown client); `null` = none.

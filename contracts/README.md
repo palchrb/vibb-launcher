@@ -53,10 +53,11 @@ Prose written before 2026-11-25 names `server/testdata/<file>` (and the apps' co
 | `core/keyboard_dictionary.json` | 154 §3.5 | by hand | server `keyboard_dictionary::tests`; launcher `KeyboardDictionaryContractTest` |
 | `core/launcher_tag_codes.json` | release tags (`scripts/release-version.sh`) | by hand, a row per tag | server `install_now::tests`, `device_pages::tests`, `launcher_check::tests`; launcher `SelfUpdatePlanTest`; `scripts/release-version.sh --selftest`, through which `launcher.yml`'s and `music.yml`'s changes jobs and release builds read it |
 | `core/leave_tailnet.json` | security review S-L10 | by hand | server `tests::leave_tailnet`; launcher `SecurityLowsBTest` |
+| `core/location_follow.json` | 167 §3 | by hand | server `tests::location_follow`; launcher `LocationFollowContractTest` |
 | `core/lock_now.json` | 93, 123, 156 | `LOCK_NOW_CONTRACT_WRITE=1` (`lock_now::tests::the_contract`) | server `lock_now::tests`; launcher `LockNowTest` |
 | `core/login_windows.json` | 102, 156 §6 | by hand | server `tests::logins`; launcher `LoginWindowsTest` |
 | `core/mobile_network.json` | 94, 95 rev. 3, 97, 116 | by hand | server `tests::mobile_network`; launcher `MobileNetworkTest` |
-| `core/notification_channels.json` | 107, 161 | by hand | server `notification_channels::tests`, `tests::notification_channels`; launcher `NotificationChannelsTest` |
+| `core/notification_channels.json` | 107, 161, 167 | by hand | server `notification_channels::tests`, `tests::notification_channels`; launcher `NotificationChannelsTest` |
 | `core/notification_listeners.json` | Android Auto (2026-11) | by hand | server `notification_listeners::tests`, `tests::notification_listeners`; launcher `SystemReadersTest` |
 | `core/parent_notes.json` | 162 | by hand | server `parent_notes::tests`, `tests::parent_notes`; launcher `ParentNotesContractTest` |
 | `core/phone_vectors.json` | 02 §3.4 | by hand | server `phone::tests`; launcher `PhoneNumbersTest` |

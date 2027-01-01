@@ -55,6 +55,7 @@ mod launcher_ui;
 mod leave_tailnet;
 mod listeners;
 mod locate_page;
+mod location_follow;
 mod locations;
 mod lock_glance;
 mod lock_now;

@@ -187,6 +187,8 @@ pub struct Pruned {
     pub screen_time_days: u64,
     /// Design 162 D13: the parents' one-off notes and the kid's ticks before UTC's date - 3 days.
     pub parent_notes: u64,
+    /// Design 167 D16: Følg's sessions, with the phone's location history and at Off's erase.
+    pub location_follows: u64,
     /// The tables whose statement failed in this pass (logged; security review L9): every other
     /// table was pruned all the same.
     pub failed: Vec<&'static str>,
@@ -245,7 +247,9 @@ fn rows(
 /// - a heartbeat's kept body past `status_heartbeat::MAX_AGE_HOURS`, never expanded again (design 95 §3.5);
 /// - an integration's health row with neither a success nor a failure in 30 days (design 116 §2.1);
 /// - a phone's counted day of screen time before the Monday of the week `screen_time::KEEP_WEEKS` weeks before the
-///   current one, in Phone Setup's zone (design 161 §6).
+///   current one, in Phone Setup's zone (design 161 §6);
+/// - a Følg session once its end by time is older than the phone's location history, and at once under Off (design
+///   167 D16).
 ///
 /// Each statement runs on its own: one that fails is logged and named in [Pruned::failed], and the
 /// rest of the pass goes on (security review L9).
@@ -655,6 +659,21 @@ pub async fn prune(db: &SqlitePool) -> Pruned {
     );
     // Design 162 D13: the notes' one-offs and ticks, about two days past their day.
     let parent_notes = rows(failed, "parent_notes", crate::parent_notes::prune(db).await);
+    // Design 167 D16: Følg's sessions (who followed, when, how long) go with the phone's location history, and at
+    // once while its location is Off.
+    let location_follows = rows(
+        failed,
+        "location_follows",
+        sqlx::query(&format!(
+            "DELETE FROM location_follows WHERE device_id IN ({LOCATION_OFF}) \
+             OR until_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-' || MAX(1, COALESCE( \
+                 (SELECT p.location_retention_days FROM device_policy p \
+                  WHERE p.device_id = location_follows.device_id), ?)) || ' days')",
+        ))
+        .bind(DEFAULT_LOCATION_RETENTION_DAYS)
+        .execute(db)
+        .await,
+    );
     // (No local is named `*_events`: `admin::every_written_event_has_a_label` reads the table names
     // next to such a `let` as event ids.)
     Pruned {
@@ -680,6 +699,7 @@ pub async fn prune(db: &SqlitePool) -> Pruned {
         integration_health,
         screen_time_days,
         parent_notes,
+        location_follows,
         failed: std::mem::take(failed),
     }
 }

@@ -963,6 +963,8 @@ pub fn no_store_path(path: &str) -> bool {
             | ["devices", "locate", "phones.json"]
             | ["devices", _, "locations"]
             | ["devices", _, "locate-result.json"]
+            // Design 167: Følg's trail.
+            | ["devices", _, "follow.json"]
             // Design 64: a zone's centre is a child's home or school.
             | ["devices", _, "zones.json"]
             | ["devices", _, "zones", ..]
@@ -1350,6 +1352,7 @@ mod tests {
             // Every kept fix (design 44 §1.4).
             "/devices/3/locations",
             "/devices/3/locate-result.json",
+            "/devices/3/follow.json",
             "/devices/3/zones.json",
             // Design 88: the Zones page.
             "/devices/3/zones",
