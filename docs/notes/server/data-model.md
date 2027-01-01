@@ -4,7 +4,11 @@ Moved from server/CLAUDE.md on 2026-11-27 (the table list of "Data model" and th
 
 ## Recent migrations
 
-What each recent file adds (newest first; the next free number is in the core's "Migrations"): 0196 `tracked_apps.fdroid_newest`
+What each recent file adds (newest first; the next free number is in the core's "Migrations"): 0197 design 167's
+`location_follows` (Følg: a parent's live location session, one live per phone - `started_at`, `until_at`, `ended_at`
+and `end_reason` `stopped`/`location_off`, who started and stopped it, the phone's last batch `phone_seen_at` and
+`searching_at`; times as `zones::instant`, so they compare with `captured_at` as text; pruned with the location history
+and at Off's erase), `docs/notes/server/zones.md` "Følg". 0196 `tracked_apps.fdroid_newest`
 (default 0; an `fdroid` app follows F-Droid's newest stable build instead of its suggested one, 2026-12-22,
 play-and-updates.md, "F-Droid source"). 0195 design 162's
 `parent_notes` (the parents' "Husk!" notes, one row per phone: `text` cleaned to 1-40 code points, `day` a one-off's
@@ -72,3 +76,4 @@ design 126's `device_policy.allow_2g_abroad`, 0168 design 87b's `device_app_logo
 - `music_settings`, `music_check_requests`, `music_listings`, `music_items` - the music sweep, see "Vibb music: the server sweep" (and "Vibb music: episode art" for their `art_*`/`cover_*print` columns)
 - `device_locations` - location history per device (kept `device_policy.location_retention_days`, default 7, the newest fix per phone past it while location is on; none stored while location is Off, and Off erases every fix and `phone_off` position at once - 0.57.0; a fix is stored once since design 64 - the same phone, `captured_at` and coordinates are one row, `zones::store_fix`; `provider`/`mock` since 0093, the phone's words, only in the Locate fix row's title; `resent_at` since 0093, the phone's last still re-send, which "Here now" counts from; `still_since` since 0185, when that re-send said the phone went still; `shutdown_at` since 0097, the
   shutdown whose last position the fix was), `family_zones` - the family's safe zones (name, centre, radius; design 135, 0182) and `device_zones` - a phone's link to one, with the rule's state (side, pending side, the cursor of the newest fix judged; its id is the policy's and the events' zone id; design 64, `docs/notes/server/zones.md`), `zone_alerts` - each parent's Arrive/Leave pushes per link (no row = on), `zone_networks` - the routers a parent confirmed for a zone (design 138, 0180; one row per link, kept the same on every link of a family zone), `device_commands` - the Find My Device remote-command queue (and design 24b's `end_windows`/`allow_blocked`/`start_pause`) (`requested_at`/`delivered_at` (the last delivery)/`deliveries`/`received_at`/`acknowledged_at`/`result`/`succeeded`/`cancelled_at`/`cancel_reason`/`payload` - `allow_blocked`'s list, `install_update`'s release tag), see the Find My Device architecture bullet above
+- `location_follows` (0197, design 167) - Følg's sessions: one live per phone, `until_at` the end by time, `ended_at`/`end_reason`/`stopped_by` an early end, `admin_id` who started it (NULL once the account goes), `phone_seen_at`/`searching_at` the phone's last batch; pruned with the location history and at Off's erase (`zones.md`, "Følg").

@@ -2895,6 +2895,26 @@ Pinned by `shell::the_app_shell_scrolls_main_not_the_document`; measured by `jst
   `locations_json_takes_a_span_and_keeps_the_newest` (`?newest=1`), the nb/en page words; `jstest/locate.test.js`
   (no trail on load, the chip's choice, Escape and the tap outside, the Locations page's pick), `jstest/map-full.test.js`.
 
+## Locate's Følg row (design 167 §5, `docs/design/167-live-location.md`; the model in `zones.md`, "Følg")
+
+- **The row** `#follow` on a chosen phone's Locate page, after Update Location, drawn unless the phone can't answer
+  (`locate::skip_reason`: Off, not set up, access removed). Both states are drawn by the server, one `hidden`
+  (`handlers::follow::Row`): at rest "Følg", its (i) and the lengths "10 min" "30 min" "60 min" (one form, the pressed
+  button's `minutes`); live "Følger" with the time left as its value ("24 min igjen", or the quiet "Venter på telefonen
+  …"/"Leter etter posisjon …"), the orange line in a `role="status"` span (the only live region: "Telefonen svarer
+  ikke", "Siste posisjon 14:02"), its (i), and "Stopp" (its own form). No confirm. Both forms land on `#follow`
+  (`/devices/locate?device={id}#follow`). While live Update Location's row is `hidden` and its wait isn't started (a
+  Følg fix would reload the page). `.row`'s display beats `[hidden]`, so `style.css` hides `.follow-row[hidden]` and
+  `form.cell[hidden]` itself.
+- **The live view** (`static/locate.js`, `data-follow` = the newest fix row's id): every 10 s while the page is visible
+  `GET /devices/{id}/follow.json?after=<row id>` (no-store; `{state, line, orange, left, points}`, every word the
+  server's in the page's language, the points the session window's rows with an id above `after`, insert order). New
+  points go in `captured_at` order into a Leaflet layer of their own (the trail's colour and dots; the trail chip's
+  `draw()` never clears it); the marker moves to the newest and the map follows it until the parent drags it. On
+  `over`/`none` the two states swap in place, Update Location shows again and the poll stops - no page fetch (Locate's
+  scripts aren't swap-ready). Without JS each load draws the state and both forms work. Tests:
+  `jstest/locate.test.js` (the Følg tests), `tests::location_follow`.
+
 ## Skjermtid and Ukesrapport (design 161, `docs/design/161-screen-time-history.md` §7, migration `0194_screen_time.sql`)
 
 - **The Week card** (design 163 moved it from the summary to Device › Screen Time's `#screen-week`, heading "Week"/"Uke";

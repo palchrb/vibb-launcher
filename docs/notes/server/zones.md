@@ -348,3 +348,34 @@ Server only: no launcher code, no contract file, no change to the policy JSON. N
   `tests::zones` (adapted), `handlers::zones::tests` (`a_save_writes_only_what_differs_from_the_page`), `jstest/zones.test.js`.
 - The phone: nothing changes (`docs/notes/launcher/zones-and-power.md`): a policy zone's id is the phone's link to a
   family zone.
+
+## Følg: a live location for a while (design 167, migration `0197_location_follows.sql`; `docs/design/167-live-location.md`)
+
+- **The session** (`follow.rs`): a `location_follows` row, one live per phone (live = `ended_at IS NULL AND until_at >
+  now`), started by a parent for 10, 30 or 60 min (`FOLLOW_MINUTES`), stopped early by any parent (`end_reason`
+  `stopped`), ended by a switch to Off (`location_off`, in `update_location_policy`), or by time alone (no job). The
+  start is one conditional `INSERT ... WHERE NOT EXISTS` a live one: two parents pressing at once get one session,
+  the first press's length. No extend; one tap after the end starts a new one. State, not a command (D1): the policy
+  carries it, so a missed nudge or a restart converges at the next sync; start and Stop nudge (`command_notify`).
+- **The policy**: `location_policy.follow {id, until_ms}` only while a session is live and the mode isn't Off
+  (`follow::policy_follow`), else absent - never `null` (`skip_serializing_if`), so `policy_json_keys_snapshot`'s
+  fixture has none; `tests::location_follow` checks the key against `contracts/core/location_follow.json`.
+- **The batches**: `POST /api/devices/follow` (`handlers::follow::batch`, device-api.md): fixes through
+  `report_fixes` + `intake` unchanged (Off stores nothing, each fix once, the zones judged as usual - an arrival during
+  a Følg is an arrival), only those captured inside the session's window (start - 1 min to end + 1 min), for 24 h
+  after the end. Its answer is the second stop path: `on` with `until_ms`, or `over`. The daily storage budget
+  (`retention::Budget::Locations`, 3000) holds: an hour of fixes every 15 s is 240.
+- **The states** (`follow::state`, pure): `waiting` (no batch yet, under 2 min), `no_answer` (no batch yet, 2 min or
+  more), `searching` (batches, no fix of the session yet, under 2 min into it), `live` (a fix and a batch, both under 2
+  min old), `stale` (else), `over`, `none`; `follow::view` words them (the time left, the state's line, orange for
+  `no_answer` and `stale`). The Locate row and `follow.json` are in `pwa.md`, "Locate's Følg row".
+- **The parents hear of each start** (D13, as Regularly's, privacy review 2026-11-17 M2): `parent_events::location_follow`,
+  kind `location_follow`, pushed to every parent at once (no switch), dedup key = the session's id, target Locate's
+  `#follow`, "{parent} følger {phone} i {minutes} min". Stop and the end by time raise nothing. Security log:
+  `location_follow_started` (the minutes) and `location_follow_stopped`, the phone in their detail; both routes in
+  `settings_log::NOT_SAVES`.
+- **Retention** (Q3): the session's fixes are ordinary `device_locations` rows under the phone's "Keep history for";
+  the session rows (no coordinates) go with the history (by `until_at`) and at once under Off (`retention::prune`).
+- Tests: `follow::tests` (the states at their edges, the words), `tests::location_follow` (start, serve, push once,
+  Stop by another parent, Off refused and ending, the batches - another phone's 404, Off stores none, the window, the
+  24 h -, `follow.json` by row id, the live row), `tests::locate_page` (the row's forms land on `#follow`).
