@@ -128,6 +128,17 @@ use crate::config::ForkConfig;
 use crate::{AppState, build_admin_router, connect_db, dns_engine, security};
 
 /// The password of every account [TestApp::admin_cookie] and [TestApp::admin_cookie_as] sign in (a re-auth form's).
+/// A fixture's 2026 date as the pages show it now ("6 Oct", or "6 Oct 2026" once the clock is past 2026:
+/// `display_time::Zone::date_of` adds the year for another year than today's).
+pub fn in_2026(day_month: &str) -> String {
+    use chrono::Datelike;
+    if chrono::Utc::now().year() == 2026 {
+        day_month.to_string()
+    } else {
+        format!("{day_month} 2026")
+    }
+}
+
 pub const ADMIN_PASSWORD: &str = "correct horse battery staple";
 
 pub struct TestApp {

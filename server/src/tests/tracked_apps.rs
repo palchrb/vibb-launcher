@@ -1200,14 +1200,19 @@ async fn app_downloads_are_stored_and_shown() {
         .await
         .text();
     assert!(
-        page.contains("Waiting for Wi-Fi · since 6 Oct · 120 of 326 MB"),
+        page.contains(&format!(
+            "Waiting for Wi-Fi · since {} · 120 of 326 MB",
+            in_2026("6 Oct")
+        )),
         "{page}"
     );
     assert!(page.contains("Installing 50%"));
     assert!(
-        page.contains(
-            "Installed · update 0.32.0 waiting for Wi-Fi · since 6 Oct · any network from 9 Oct"
-        ),
+        page.contains(&format!(
+            "Installed · update 0.32.0 waiting for Wi-Fi · since {} · any network from {}",
+            in_2026("6 Oct"),
+            in_2026("9 Oct")
+        )),
         "{page}"
     );
     // The phone's network at its last report, with when: Oslo's clock (never the UTC 10:00), the

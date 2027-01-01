@@ -2729,7 +2729,7 @@ async fn the_cards_say_what_the_sweep_knows() {
     // An old report says when, in the Phone Setup zone (no "UTC").
     assert_eq!(
         super::music::phone_line(&ok_page, "Max").as_deref(),
-        Some("Has an older list (as of 1 Oct)")
+        Some(format!("Has an older list (as of {})", super::in_2026("1 Oct")).as_str())
     );
     assert_eq!(
         super::music::phone_line(&ok_page, "Ida").as_deref(),
