@@ -333,6 +333,8 @@ fixes fed by `adb emu geo fix` in a loop or a GPX route):
 
 ## 12. Questions for the owner
 
+Answered 2027-01-01 (the owner: "2. Ok 3. Ok", then "ok kjør på" after Q1 was explained): Q1, Q2 and Q3 as recommended.
+
 - **Q1 - Location "Off".** Recommended: **no Følg while Off** - Off means off (it erases every fix); switch to "Bare
   når jeg spør" first, a choice that takes a second. Other: Følg turns Location on for the session only.
 - **Q2 - The push at each start.** Since the privacy review (2026-11-17, M2), turning location to Regularly is pushed
