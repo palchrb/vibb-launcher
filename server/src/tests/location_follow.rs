@@ -374,7 +374,8 @@ async fn follow_json_by_row_id() {
     assert_eq!(points[0]["latitude"], json!(0.0071));
     assert!(points[0]["captured_at"].as_str().unwrap() < shown[0]["captured_at"].as_str().unwrap());
 
-    // The row, live: Update Location hidden and not waiting, Stopp drawn.
+    // The row, live (code QA L7): a `?requested=1` load - Update Location's own redirect - starts no wait while a
+    // session runs (a Følg fix would reload the page at the map): the row hidden, no `data-waiting`, no wait line.
     let page = app
         .get_page(&format!("/devices/locate?device={id}&requested=1"), &cookie)
         .await
@@ -384,6 +385,7 @@ async fn follow_json_by_row_id() {
         "{page}"
     );
     assert!(!page.contains("data-waiting"));
+    assert!(!page.contains("id=\"fix_wait\""));
     assert!(page.contains(&format!("action=\"/devices/{id}/follow/stop#follow\"")));
 
     app.request_form(
@@ -399,4 +401,10 @@ async fn follow_json_by_row_id() {
         .json();
     assert_eq!(over["state"], "over");
     assert_eq!(over["left"], "");
+    // Without a session the same load waits again.
+    let page = app
+        .get_page(&format!("/devices/locate?device={id}&requested=1"), &cookie)
+        .await
+        .text();
+    assert!(page.contains("data-waiting") && page.contains("id=\"fix_wait\""));
 }

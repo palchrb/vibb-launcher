@@ -2910,7 +2910,8 @@ Pinned by `shell::the_app_shell_scrolls_main_not_the_document`; measured by `jst
   `GET /devices/{id}/follow.json?after=<row id>` (no-store; `{state, line, orange, left, points}`, every word the
   server's in the page's language, the points the session window's rows with an id above `after`, insert order). New
   points go in `captured_at` order into a Leaflet layer of their own (the trail's colour and dots; the trail chip's
-  `draw()` never clears it); the marker moves to the newest and the map follows it until the parent drags it. On
+  `draw()` never clears it); the marker moves to the newest (`setLatLng`, so an open bubble stays open; the first Følg
+  fix draws it fresh once) and the map follows it until the parent drags it. On
   `over`/`none` the two states swap in place, Update Location shows again and the poll stops - no page fetch (Locate's
   scripts aren't swap-ready). Without JS each load draws the state and both forms work. Tests:
   `jstest/locate.test.js` (the Følg tests), `tests::location_follow`.

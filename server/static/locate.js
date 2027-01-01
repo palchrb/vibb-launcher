@@ -180,6 +180,11 @@
         // The parent dragged the map: it stops following the marker.
         var dragged = false;
         if (map.on) map.on("dragstart", function () { dragged = true; });
+        // The marker and accuracy circle draw() made last, and its fix's time (Følg moves them, L6).
+        var drawnMarker = null;
+        var drawnCircle = null;
+        var drawnAt = "";
+        var lastFollowDrawn = false;
         var drawn = false;
         var zoneCentres = [];
         var lastPoints = null;
@@ -254,10 +259,11 @@
                 fresh: shownFix ? mark.fresh : true,
                 tag: shownFix ? mark.tag : ""
             };
+            drawnCircle = null;
             if (typeof last.accuracy_meters === "number") {
                 var options = Mk.circleStyle(row, colour);
                 options.radius = last.accuracy_meters;
-                L.circle([last.latitude, last.longitude], options).addTo(layer);
+                drawnCircle = L.circle([last.latitude, last.longitude], options).addTo(layer);
             }
             var made = Mk.icon(L, doc, [row]);
             var marker = L.marker([last.latitude, last.longitude], { icon: made.icon, keyboard: true, zIndexOffset: 1000 });
@@ -272,6 +278,28 @@
             marker.on("add", speak);
             marker.addTo(layer).bindPopup(bubble(doc, box, popup.textContent, shownFix), { className: "all-popup", autoPanPaddingTopLeft: [10, chips ? 64 : 10] });
             speak();
+            drawnMarker = marker;
+            drawnAt = last.captured_at;
+        }
+
+        // Følg (code QA L6): the marker already drawn for a Følg fix moves to the newest - its open bubble stays open;
+        // the first Følg fix (the marker still the page's own fix) draws it fresh once.
+        function moveMark() {
+            var newest = followPoints[followPoints.length - 1];
+            if (!drawnMarker || !drawnMarker.setLatLng || drawnAt === shown || !lastFollowDrawn) {
+                draw(lastPoints || [], true);
+                lastFollowDrawn = true;
+                return;
+            }
+            if (newest.captured_at <= drawnAt) return;
+            var at = [newest.latitude, newest.longitude];
+            drawnMarker.setLatLng(at);
+            if (drawnCircle && drawnCircle.setLatLng) {
+                drawnCircle.setLatLng(at);
+                if (typeof newest.accuracy_meters === "number" && drawnCircle.setRadius) drawnCircle.setRadius(newest.accuracy_meters);
+            }
+            drawnAt = newest.captured_at;
+            if (!dragged && map.panTo) map.panTo(at);
         }
 
         function load(span) {
@@ -432,7 +460,7 @@
                 return a.captured_at < b.captured_at ? -1 : 1;
             });
             drawFollow();
-            draw(lastPoints || [], true);
+            moveMark();
         }
 
         // The row's words, as the server drew them (handlers::follow::Row): the value, the orange line, its (i).

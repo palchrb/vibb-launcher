@@ -576,6 +576,19 @@ function followPage(answers) {
         groups.push(g);
         return g;
     };
+    const marker = L.marker;
+    L.marker = (at, options) => {
+        const m = marker(at, options);
+        m.setLatLng = (to) => { L.calls.push(["moved", to]); return m; };
+        return m;
+    };
+    const circle = L.circle;
+    L.circle = (at, options) => {
+        const c = circle(at, options);
+        c.setLatLng = (to) => { L.calls.push(["circleMoved", to]); return c; };
+        c.setRadius = (r) => { L.calls.push(["radius", r]); return c; };
+        return c;
+    };
     const dot = L.circleMarker;
     L.circleMarker = (at, options) => { L.calls.push(["dotAt", at]); return dot(at, options); };
     L.map = ((make) => (el, options) => {
@@ -636,9 +649,25 @@ test("Følg's poll adds points in time order on their own layer, moves the marke
     assert.strictEqual(followLayer.cleared, 1);
     const after = L.calls.filter((c) => c[0] === "marker");
     assert.deepStrictEqual(after[after.length - 1][1], [2, 10]);
-    // The next poll asks after the highest row id seen.
+    // The next poll asks after the highest row id seen; its newer fix moves the marker drawn - no new marker, so an
+    // open bubble stays open (code QA L6).
+    page.win.fetch = ((fetch) => (url) => {
+        if (url === "/devices/3/follow.json?after=9") {
+            page.fetched.push(url);
+            const answer = { state: "live", line: "", orange: false, left: "23 min left", points: [followFix(10, 3, "2026-10-20T10:06:00.000Z")] };
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(answer) });
+        }
+        return fetch(url);
+    })(page.win.fetch);
+    const markersBefore = L.calls.filter((c) => c[0] === "marker").length;
     timers[0][0]();
+    await settle();
+    await settle();
     assert.strictEqual(page.fetched[page.fetched.length - 1], "/devices/3/follow.json?after=9");
+    assert.strictEqual(L.calls.filter((c) => c[0] === "marker").length, markersBefore, "the marker moved, not drawn again");
+    assert.deepStrictEqual(L.calls.filter((c) => c[0] === "moved").pop(), ["moved", [3, 10]]);
+    assert.deepStrictEqual(L.calls.filter((c) => c[0] === "circleMoved").pop(), ["circleMoved", [3, 10]]);
+    assert.strictEqual(parts.value.textContent, "23 min left");
 });
 
 test("Følg's orange line and its (i) come with the server's words; a hidden page isn't polled", async () => {
