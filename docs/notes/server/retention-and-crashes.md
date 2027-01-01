@@ -110,6 +110,9 @@ Moved verbatim from server/CLAUDE.md on 2026-10-19; the core file's 'Where the r
 Collect only what's needed to manage the phone, delete on a schedule, never store notification or message content. Connections run with `secure_delete` on so deleted rows are overwritten. Vibb One is the UnifiedPush distributor (design 108) with no third-party relay: pushes ride the one event stream to the family's own server, bodies are held seconds to 24 h and never logged, Matrix bodies minimised - see `docs/notes/server/unified-push.md`. Design 161 adds which apps the kid used and how long, per day, with the
 phone's app labels, for 12 weeks (`screen_time_days`), and today so far on the newest status row - packages, labels and
 seconds only, never a URL, a title, a message or anything an app showed; in every backup like the rest of the database.
+Design 167 (Følg) adds, while a parent follows a phone, a fix every 15-30 s for up to an hour - ordinary
+`device_locations` rows kept as the trail is ("Keep history for") - and the sessions themselves (who started one,
+when, how long, no coordinates) for as long as the history; Off erases both.
 Design 162 adds the parents' notes as they wrote them and, per note and day, whether and when the kid ticked it, kept
 about two days past the day (weekly notes until removed); the texts are never logged (ids and counts only) and never in
 the Security Log.

@@ -103,7 +103,7 @@ or grep the heading in `docs/notes/launcher/`.
 - `kiosk-escapes-and-updates.md` - the update fence, the self-update window, Install Now, catalog downloads
 - `music-bridge.md` - the music bridge, episode pictures, media surfaces
 - `dns-and-vpn.md` - the on-device DNS filter and tsnet, a custom DNS server, the browsers' secure DNS, filter on/tunnel down
-- `zones-and-power.md` - battery, phone off and on, safe zones, location while still
+- `zones-and-power.md` - battery, phone off and on, safe zones, location while still, Følg (live location)
 - `wifi-places.md` - Wi-Fi places, the Apple and cell lookups, after a small move, a zone's Wi-Fi
 - `dagen-and-calendar.md` - Dagen and the calendar links
 - `app-permissions.md` - background connection, per-app permissions, special accesses

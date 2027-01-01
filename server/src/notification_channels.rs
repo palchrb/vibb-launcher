@@ -228,6 +228,17 @@ pub const CHANNELS: &[Channel] = &[
         attention: false,
         effect: None,
     },
+    // Design 167 §6: Følg's calm notice on the kid's phone while a session runs.
+    Channel {
+        key: "follow",
+        id: "launcher:follow",
+        nb: "Deler posisjon",
+        en: "Sharing location",
+        feature: None,
+        orange: false,
+        attention: false,
+        effect: None,
+    },
 ];
 
 /// The channel with `key`.

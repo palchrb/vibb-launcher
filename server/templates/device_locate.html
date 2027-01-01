@@ -80,7 +80,7 @@
             <summary class="row"><span class="row-label">{{ self.t("locate.off.title") }}</span><svg class="info-icon" viewBox="0 0 20 20" role="img" aria-label="{{ self.t("common.more_info") }}" focusable="false"><circle cx="10" cy="10" r="8.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 9v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="10" cy="6.2" r="1.1" fill="currentColor"/></svg></summary>
             <div class="info-panel"><p>{{ self.t("locate.off.sub") }}{% if view.has_zones %} {{ self.t("locate.off.zones") }}{% endif %}</p><p>{{ self.t("locate.off.choose") }}</p></div></details>
         {% endif %}
-        <form method="post" action="/devices/{{ view.device.id }}/command/locate#update-location" id="update-location" class="cell">
+        <form method="post" action="/devices/{{ view.device.id }}/command/locate#update-location" id="update-location" class="cell"{% if let Some(f) = view.follow %}{% if f.live %} hidden{% endif %}{% endif %}>
             <button type="submit" class="row" data-row="update-location">
                 <span class="tile tile-blue"><svg viewBox="0 0 17 17" aria-hidden="true" focusable="false"><path d="M14.2 8.5a5.7 5.7 0 1 1-1.7-4.05" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M13.2 1.6v3.3H9.9" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8.5" cy="8.5" r="1.9" fill="currentColor"/></svg></span>
                 <span class="row-label">{{ self.t("locate.command.locate") }}
@@ -89,6 +89,35 @@
                     {%- if view.waiting_for_fix %}<span id="fix_wait" class="row-sub" role="status" data-w-answered="{{ self.t("locate.wait.answered") }}" data-w-no-answer="{{ self.t("locate.wait.no_answer") }}">{{ self.t("locate.wait") }}&hellip;</span>{% endif %}</span>
             </button>
         </form>
+        {#- Design 167 §5: Følg - both states drawn, one hidden; static/locate.js swaps them in place on the session's end
+            (no fetch, nothing jumps). At rest the lengths (one form), live the state and Stopp; the orange line alone is
+            a live region. Without JS each load draws the state and both forms work. -#}
+        {% if let Some(f) = view.follow %}
+        <div id="follow" class="cell" data-follow="{{ f.newest_id }}" data-follow-device="{{ view.device.id }}">
+            <div class="row follow-row" data-follow-rest{% if f.live %} hidden{% endif %}>
+                <span class="tile tile-green"><svg viewBox="0 0 17 17" aria-hidden="true" focusable="false"><path d="M8.5 15.4s-5-4.6-5-8.6a5 5 0 0 1 10 0c0 4-5 8.6-5 8.6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="8.5" cy="6.8" r="1.8" fill="currentColor"/></svg></span>
+                <span class="row-label">{{ self.t("locate.follow.title") }}</span>
+                <details class="info follow-i">
+                    <summary aria-label="{{ self.t("common.more_info") }}"><svg class="info-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="8.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 9v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="10" cy="6.2" r="1.1" fill="currentColor"/></svg></summary>
+                    <div class="info-panel"><p>{{ self.t("locate.follow.info") }}</p></div>
+                </details>
+                <form method="post" action="/devices/{{ view.device.id }}/follow#follow" class="follow-choices" role="group" aria-label="{{ self.t("locate.follow.choices_aria") }}">
+                    {% for m in crate::follow::FOLLOW_MINUTES %}<button type="submit" name="minutes" value="{{ m }}" class="button-small button-secondary">{{ self.tp("locate.follow.choice", [("n", m.to_string().as_str())]) }}</button>{% endfor %}
+                </form>
+            </div>
+            <div class="row follow-row" data-follow-live{% if !f.live %} hidden{% endif %}>
+                <span class="tile tile-green"><svg viewBox="0 0 17 17" aria-hidden="true" focusable="false"><path d="M8.5 15.4s-5-4.6-5-8.6a5 5 0 0 1 10 0c0 4-5 8.6-5 8.6z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="8.5" cy="6.8" r="1.8" fill="currentColor"/></svg></span>
+                <span class="row-label">{{ self.t("locate.follow.live_title") }}<span class="row-sub"><span data-follow-value>{{ f.value() }}</span> <span class="tone-orange" role="status" data-follow-line>{{ f.alert() }}</span></span></span>
+                <details class="info follow-i" data-follow-info{% if !f.view.orange %} hidden{% endif %}>
+                    <summary aria-label="{{ self.t("common.how_to_fix") }}"><svg class="info-icon" viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="8.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10 9v5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="10" cy="6.2" r="1.1" fill="currentColor"/></svg></summary>
+                    <div class="info-panel"><p>{{ self.t("locate.follow.orange_info") }}</p></div>
+                </details>
+                <form method="post" action="/devices/{{ view.device.id }}/follow/stop#follow" class="row-end">
+                    <button type="submit" class="row-action">{{ self.t("locate.follow.stop") }}</button>
+                </form>
+            </div>
+        </div>
+        {% endif %}
         {#- Design 64 step 2 (decision 14): a release launcher ignores a mock fix and counts it. -#}
         {% if let Some(mock) = view.mock_ignored %}
         <details class="info cell" data-row="mock-ignored">
@@ -126,7 +155,7 @@
 
     <script src="/static/leaflet/leaflet.js"></script>
     <script src="/static/map-marker.js?v=1"></script>
-    <script src="/static/locate.js?v=11"></script>
+    <script src="/static/locate.js?v=12"></script>
     <script src="/static/map-full.js?v=3"></script>
     {%- else if let Some(all) = all %}
 

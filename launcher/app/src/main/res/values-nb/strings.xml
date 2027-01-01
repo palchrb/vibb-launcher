@@ -1061,4 +1061,7 @@
     <string name="screen_time_notice_title">Skjermtid forrige uke</string>
     <string name="screen_time_notice_text">%s om dagen</string>
     <string name="notification_channel_screen_time">Skjermtid</string>
+    <!-- Design 167 §6: Følg, the parent sees where the phone is for a while. -->
+    <string name="notification_channel_follow">Deler posisjon</string>
+    <string name="follow_notice">Deler posisjon til %1$s</string>
 </resources>

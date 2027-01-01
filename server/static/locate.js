@@ -31,8 +31,15 @@
 // tag (the server hasn't worded it). The Locations page keeps Leaflet's pin. Since design 88
 // revision 2 the bubble alone tells the fix (the box under the map went): `data-shown-text`, the
 // legend's word for screen readers (`data-fix-seen`), then a line each for `data-fix-still`,
-// `-aged`, `-before-off` and `-title` (the exact time, the provider, "test location"). ES5. Run its
-// tests: node --test jstest/locate.test.js
+// `-aged`, `-before-off` and `-title` (the exact time, the provider, "test location").
+//
+// Design 167, Følg: while the row `[data-follow]` (its value the newest fix row's id) is drawn live, every 10 s while
+// the page is visible `follow.json?after=<row id>` - new points go, in `captured_at` order, into a Leaflet layer of
+// their own (the trail's colour and dots; draw() never clears it) whatever the chip says; the marker moves to the
+// newest, and the map follows it until the parent drags it; the row's value and its orange line (the only live
+// region) take the server's words by textContent. On `over` or `none` the two drawn states swap (`hidden`), Update
+// Location shows again and the poll stops - no page fetch, nothing jumps. ES5. Run its tests:
+// node --test jstest/locate.test.js
 (function (root) {
     "use strict";
 
@@ -42,6 +49,8 @@
     var ZONE = "#2F6F62";
     var WAIT_EVERY_MS = 5000;
     var WAIT_TRIES = 12;
+    // Følg's poll (design 167 §5).
+    var FOLLOW_EVERY_MS = 10000;
     // The marker's look, shared with the Alle view.
     var Mk = root.HandyMapMarker || (typeof require === "function" ? require("./map-marker.js") : null);
 
@@ -165,6 +174,17 @@
         L.Icon.Default.imagePath = '/static/leaflet/images/';
         var layer = L.layerGroup().addTo(map);
         var zoneLayer = L.layerGroup().addTo(map);
+        // Følg's own layer: draw() never clears it.
+        var followLayer = L.layerGroup().addTo(map);
+        var followPoints = [];
+        // The parent dragged the map: it stops following the marker.
+        var dragged = false;
+        if (map.on) map.on("dragstart", function () { dragged = true; });
+        // The marker and accuracy circle draw() made last, and its fix's time (Følg moves them, L6).
+        var drawnMarker = null;
+        var drawnCircle = null;
+        var drawnAt = "";
+        var lastFollowDrawn = false;
         var drawn = false;
         var zoneCentres = [];
         var lastPoints = null;
@@ -181,11 +201,13 @@
             }
         }
 
-        function draw(points) {
+        // [keepView]: a Følg update - the view follows the marker (unless dragged), no fit.
+        function draw(points, keepView) {
             layer.clearLayers();
             lastPoints = points;
-            if (!points.length) {
-                emptyView();
+            var followNewest = followPoints.length ? followPoints[followPoints.length - 1] : null;
+            if (!points.length && !followNewest) {
+                if (!keepView) emptyView();
                 return;
             }
             var all = [];
@@ -201,7 +223,10 @@
             for (var j = 0; j < trail.length && j < points.length - 1; j++) {
                 L.circleMarker(trail[j], { radius: 3, color: colour, weight: 1, fillColor: colour, fillOpacity: 1 }).addTo(layer);
             }
-            var last = points[points.length - 1];
+            var last = points.length ? points[points.length - 1] : null;
+            // Følg's newest fix has the marker when it is newer than the trail's.
+            if (followNewest && (!last || followNewest.captured_at > last.captured_at)) last = followNewest;
+            if (!all.length) all.push([last.latitude, last.longitude]);
             // A DOM node with textContent: the phone's values are never HTML (review H2). The
             // server's words for the fix shown on the page, else (a newer one came since) none.
             var popup = doc.createElement("span");
@@ -214,6 +239,10 @@
                 return;
             }
             drawMark(last, popup, colour);
+            if (keepView) {
+                if (!dragged && map.panTo) map.panTo([last.latitude, last.longitude]);
+                return;
+            }
             map.fitBounds(all, chips
                 ? { maxZoom: 16, paddingTopLeft: [30, 64], paddingBottomRight: [30, 30] }
                 : { maxZoom: 16, padding: [30, 30] });
@@ -230,10 +259,11 @@
                 fresh: shownFix ? mark.fresh : true,
                 tag: shownFix ? mark.tag : ""
             };
+            drawnCircle = null;
             if (typeof last.accuracy_meters === "number") {
                 var options = Mk.circleStyle(row, colour);
                 options.radius = last.accuracy_meters;
-                L.circle([last.latitude, last.longitude], options).addTo(layer);
+                drawnCircle = L.circle([last.latitude, last.longitude], options).addTo(layer);
             }
             var made = Mk.icon(L, doc, [row]);
             var marker = L.marker([last.latitude, last.longitude], { icon: made.icon, keyboard: true, zIndexOffset: 1000 });
@@ -248,6 +278,28 @@
             marker.on("add", speak);
             marker.addTo(layer).bindPopup(bubble(doc, box, popup.textContent, shownFix), { className: "all-popup", autoPanPaddingTopLeft: [10, chips ? 64 : 10] });
             speak();
+            drawnMarker = marker;
+            drawnAt = last.captured_at;
+        }
+
+        // Følg (code QA L6): the marker already drawn for a Følg fix moves to the newest - its open bubble stays open;
+        // the first Følg fix (the marker still the page's own fix) draws it fresh once.
+        function moveMark() {
+            var newest = followPoints[followPoints.length - 1];
+            if (!drawnMarker || !drawnMarker.setLatLng || drawnAt === shown || !lastFollowDrawn) {
+                draw(lastPoints || [], true);
+                lastFollowDrawn = true;
+                return;
+            }
+            if (newest.captured_at <= drawnAt) return;
+            var at = [newest.latitude, newest.longitude];
+            drawnMarker.setLatLng(at);
+            if (drawnCircle && drawnCircle.setLatLng) {
+                drawnCircle.setLatLng(at);
+                if (typeof newest.accuracy_meters === "number" && drawnCircle.setRadius) drawnCircle.setRadius(newest.accuracy_meters);
+            }
+            drawnAt = newest.captured_at;
+            if (!dragged && map.panTo) map.panTo(at);
         }
 
         function load(span) {
@@ -364,6 +416,99 @@
 
         if (box.hasAttribute("data-waiting")) waitForFix();
 
+        // Design 167: Følg's row, polled while it is drawn live.
+        var followRow = trailPage ? doc.querySelector("[data-follow]") : null;
+        var followAfter = followRow ? followRow.getAttribute("data-follow") || "0" : "0";
+        var followTimer = null;
+
+        function part(name) {
+            return followRow && followRow.querySelector ? followRow.querySelector("[data-follow-" + name + "]") : null;
+        }
+
+        function reveal(el, on) {
+            if (!el) return;
+            if (on) el.removeAttribute("hidden");
+            else el.setAttribute("hidden", "");
+        }
+
+        // The Følg trail, oldest first, in its own layer.
+        function drawFollow() {
+            followLayer.clearLayers();
+            var colour = trailColour(win);
+            var line = [];
+            for (var i = 0; i < followPoints.length; i++) {
+                var at = [followPoints[i].latitude, followPoints[i].longitude];
+                line.push(at);
+                L.circleMarker(at, { radius: 3, color: colour, weight: 1, fillColor: colour, fillOpacity: 1 }).addTo(followLayer);
+            }
+            if (line.length > 1) L.polyline(line, { color: colour }).addTo(followLayer);
+        }
+
+        // New points in `captured_at` order (a late queued fix lands among the older ones), each once.
+        function addFollowPoints(points) {
+            var added = false;
+            for (var i = 0; i < points.length; i++) {
+                var p = points[i];
+                if (typeof p.latitude !== "number" || typeof p.longitude !== "number") continue;
+                if (typeof p.id === "number" && p.id > Number(followAfter)) followAfter = String(p.id);
+                followPoints.push(p);
+                added = true;
+            }
+            if (!added) return;
+            followPoints.sort(function (a, b) {
+                if (a.captured_at === b.captured_at) return (a.id || 0) - (b.id || 0);
+                return a.captured_at < b.captured_at ? -1 : 1;
+            });
+            drawFollow();
+            moveMark();
+        }
+
+        // The row's words, as the server drew them (handlers::follow::Row): the value, the orange line, its (i).
+        function followSays(answer) {
+            var value = part("value");
+            var line = part("line");
+            var orange = answer.orange === true;
+            var words = String(answer.line || "");
+            if (value) value.textContent = !orange && words ? words : String(answer.left || "");
+            if (line) line.textContent = orange ? words : "";
+            reveal(part("info"), orange);
+        }
+
+        // The session ended: the rest state and Update Location again, the poll stops.
+        function followEnded() {
+            if (followTimer !== null) win.clearInterval(followTimer);
+            followTimer = null;
+            reveal(part("live"), false);
+            reveal(part("rest"), true);
+            reveal(doc.getElementById("update-location"), true);
+            // The gate's L1: the rows changed height under the map - Leaflet measures its box again (the page's place
+            // is kept: nothing scrolls).
+            if (map.invalidateSize) map.invalidateSize({ pan: false });
+        }
+
+        function followTick() {
+            if (doc.visibilityState === "hidden") return null;
+            var url = "/devices/" + id + "/follow.json?after=" + encodeURIComponent(followAfter) + (lang ? "&lang=" + encodeURIComponent(lang) : "");
+            return win.fetch(url, { credentials: "same-origin" })
+                .then(function (r) { return r.ok ? r.json() : null; })
+                .then(function (answer) {
+                    if (!answer) return;
+                    if (answer.points && answer.points.length) addFollowPoints(answer.points);
+                    if (answer.state === "over" || answer.state === "none") {
+                        followEnded();
+                        return;
+                    }
+                    followSays(answer);
+                })
+                .catch(function () {});
+        }
+
+        var followLive = part("live");
+        if (followLive && !followLive.hasAttribute("hidden")) {
+            followTimer = win.setInterval(followTick, FOLLOW_EVERY_MS);
+            followTick();
+        }
+
         // After Update Location: a fix newer than the one shown reloads the page at the map; the
         // phone's own answer, in the server's words ("Location is off on the phone"), shows.
         function waitForFix() {
@@ -417,7 +562,7 @@
                 if (!lastPoints || !lastPoints.length) emptyView();
             })
             .catch(function () {});
-        return { choose: choose, map: map, zonesLoaded: zonesLoaded };
+        return { choose: choose, map: map, zonesLoaded: zonesLoaded, followTick: followTick };
     }
 
     var api = { install: install, bubble: bubble, trailColour: trailColour, drawZones: drawZones };

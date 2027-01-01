@@ -68,6 +68,9 @@ enum class ReportedChannel(val key: String, val id: String, val nameRes: Int, va
 
     /** Design 161 §4.3: the kid's Monday notice, while the kid sees screen time. */
     SCREEN_TIME("screen_time", NOTIFICATION_CHANNEL_SCREEN_TIME, R.string.notification_channel_screen_time, "screen_time"),
+
+    /** Design 167 §6: Følg's notice while a session runs. */
+    FOLLOW("follow", com.kidslauncher.mdm.NOTIFICATION_CHANNEL_FOLLOW, R.string.notification_channel_follow),
     ;
 
     companion object {

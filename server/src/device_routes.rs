@@ -140,6 +140,11 @@ pub fn device_routes(state: AppState) -> Router<AppState> {
             post(handlers::parent_notes::ticks)
                 .layer(DefaultBodyLimit::max(crate::parent_notes::BODY_LIMIT)),
         )
+        // Design 167 §3: Følg's batches of fixes; the answer says whether the session is still on.
+        .route(
+            "/api/devices/follow",
+            post(handlers::follow::batch).layer(DefaultBodyLimit::max(crate::follow::BODY_LIMIT)),
+        )
         // Design 77 D16: the phone's held and blocked senders - who and when, never what.
         .route(
             "/api/devices/sms-held",

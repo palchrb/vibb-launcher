@@ -418,6 +418,7 @@ pub async fn seed(app: &TestApp, lang: crate::i18n::Lang) -> Family {
         parent_events::contact_added(anna, &phone.name, "Mamma", 1, "Mormor", ago(126)),
         parent_events::custom_dns_set("Mamma", ago(127)),
         parent_events::location_regular(anna, &phone.name, "Mamma", ago(128)),
+        parent_events::location_follow(anna, &phone.name, "Mamma", 30, 1, ago(128)),
         parent_events::backup_downloaded("Mamma", "backup-20261101-020000.zip", ago(129)),
         parent_events::backup_restored(
             "Mamma",

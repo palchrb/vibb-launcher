@@ -288,6 +288,18 @@ object WifiPlaces {
         }
     }
 
+    /** Design 167 D15: Følg's stream is one of our own - a span for its whole run (the passive feed drops its echoes,
+     * `reason=own`) and counted as teaching, so no passive fix teaches while it runs. [followClosed] ends both. */
+    internal fun followOpened(durationMs: Long): com.kidslauncher.mdm.zones.StreamSpan {
+        ownTeaching.incrementAndGet()
+        return spanOpened(durationMs)
+    }
+
+    internal fun followClosed(span: com.kidslauncher.mdm.zones.StreamSpan) {
+        spanClosed(span)
+        ownTeaching.decrementAndGet()
+    }
+
     /** Design 145 D7(b): a fix of [elapsedMs] (elapsed realtime) is an echo of one of our own GPS streams - for the
      * passive feed ([com.kidslauncher.mdm.zones.PassiveFixes]). */
     internal fun ownEchoNow(elapsedMs: Long): Boolean = synchronized(ownStreams) {

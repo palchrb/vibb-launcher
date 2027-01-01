@@ -110,6 +110,8 @@ struct Locate {
     /// ("Every 15 min").
     zones_value: String,
     settings_value: String,
+    /// Design 167 §5: the Følg row - `None` (not drawn) under Off or while the phone can't answer ([skip_reason]).
+    follow: Option<crate::handlers::follow::Row>,
 }
 
 /// The Zones page (design 88; design 64 §3.5): the phone's zones, each to its page.
@@ -964,7 +966,7 @@ const ALL_WAIT_MINUTES: i64 = 2;
 
 /// Why Update All skips `device` (design 85 O3), as a key: not set up, access removed (it can't
 /// come back by itself), location off (no fix ever). `None` = it is asked.
-fn skip_reason(
+pub(crate) fn skip_reason(
     state: &AppState,
     device: &Device,
     mode: &str,
@@ -986,7 +988,7 @@ fn skip_reason(
 
 /// The phone's location mode. A phone always has its policy row; a missing one reads as a new
 /// phone's.
-async fn location_mode(state: &AppState, device_id: i64) -> Result<String, sqlx::Error> {
+pub(crate) async fn location_mode(state: &AppState, device_id: i64) -> Result<String, sqlx::Error> {
     Ok(
         sqlx::query_scalar("SELECT location_mode FROM device_policy WHERE device_id = ?")
             .bind(device_id)
@@ -1868,6 +1870,13 @@ async fn locate_view(
         trail,
         all_at: _,
     } = asked;
+    // Design 167 §5: the Følg row unless the phone can't answer; while a session runs Update Location's wait isn't
+    // started (a Følg fix would reload the page at the map).
+    let follow = match skip_reason(state, &device, &location_mode(state, device.id).await?, now) {
+        Some(_) => None,
+        None => Some(crate::handlers::follow::row(state, device.id, zone, now).await?),
+    };
+    let waiting_for_fix = waiting_for_fix && !follow.as_ref().is_some_and(|f| f.live);
     let id = device.id;
     let lang = zone.lang();
     let marker = rows
@@ -2014,6 +2023,7 @@ async fn locate_view(
         has_zones: zones.linked > 0,
         zones_value: zones_value(lang, &zones),
         settings_value: settings_value(lang, &policy.mode, policy.interval),
+        follow,
     })
 }
 
@@ -3087,6 +3097,12 @@ pub async fn update_location_policy(
                 }
             }
             if mode == "off" {
+                // Design 167 Q1: no Følg while Off - a live session ends now (the prune below then drops it).
+                if let Err(err) =
+                    crate::follow::end_live(&state.db, id, "location_off", None, Utc::now()).await
+                {
+                    tracing::error!(device_id = id, %err, "couldn't end the Følg session");
+                }
                 // A failing table is logged by the pass itself (security review L9).
                 crate::retention::prune(&state.db).await;
                 // Design 75 D13: the weather's cells are a coarse trail of where the family has

@@ -4274,3 +4274,12 @@ details.own-edit[open] {
 .st-key { display: inline-flex; align-items: center; margin: 0 12px 4px 0; }
 .st-dot { width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; }
 .st-app { margin-right: 12px; }
+
+/* Design 167: Locate's Følg row - the lengths as small buttons at the row's end, the (i) beside the label with its
+   panel over the rows below; both states drawn, one hidden (.row's display would beat [hidden]). */
+.follow-row[hidden], .follow-i[hidden], form.cell[hidden] { display: none; }
+.follow-row { flex-wrap: wrap; }
+.follow-choices { display: flex; flex: none; gap: 6px; margin: 0 0 0 auto; }
+.follow-i { flex: none; }
+.follow-i > summary { margin: -11px 0; }
+.follow-i[open] > .info-panel { position: absolute; top: 100%; left: 0; right: 0; z-index: 5; margin: 0 16px; }

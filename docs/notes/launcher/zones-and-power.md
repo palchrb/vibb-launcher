@@ -435,3 +435,60 @@ Moved from launcher/CLAUDE.md on 2026-11-01.
   provider choice and keep-the-better, the glue by source). Not device-tested: the note's §7 on the Jelly Star (our
   uid's registration in `dumpsys sensorservice`, a fire after deep Doze, a still evening's "Hasn't moved since";
   `docs/testing/new-phone-model.md` §2).
+
+## Følg on the phone (design 167, `docs/design/167-live-location.md`)
+
+- **Who runs it** (`follow/FollowSessions.kt`): `FollowSessions.apply` in every sync right after `ZoneWatch.apply` and
+  before the location step, and at the anchor's start (`applyCurrent`, the cached policy, offline too) - never from a
+  boot receiver. The pure `followPlan(follow, timeLeft, running, ended)` (`follow/FollowPlan.kt`) starts, keeps or
+  stops `FollowService` against the accepted policy's `location_policy.follow` (none under a `Fallback` or Off); the
+  time left is `until_ms - TrustedClock.nowMs()`, read once per apply, the end set on elapsed realtime and capped at 61
+  min from the start here (`followEndElapsed`), so no clock stretches a session. The ids of the last 8 sessions that
+  ended (an `over`, the end timer, no time left) are kept (CE prefs `follow_v1`, `ended`, written with `commit()`), and an ended id never
+  starts again from a stale cached policy (M5).
+- **The service** (`follow/FollowService.kt`, FGS type `location`, `FOREGROUND_SERVICE_LOCATION`): the location grants
+  before `startForeground` (Android 14 wants one held at the call); fixes every 15 s (min 10 s, high accuracy) from
+  `fused` when present and on, else `gps` - the request goes in only once a provider reports enabled (`followListen`,
+  polled every 500 ms for at most 10 s after the switch: on Android 16 the switch returns before its providers are on,
+  and a request to a provider still off stays inactive for good - the emulator gate's H1), and a request that brought
+  no fix in 45 s is made again (`followRelisten`); an empty batch right at the start tells the PWA the phone is there;
+  Location switched on if off (the marker first) and again at most once a minute if someone switches it off. The callbacks drive the 30 s batches (`POST /api/devices/follow`, a wake lock
+  taken before the handoff and sized to a whole drain, none for the session); while moving every unsent fix goes,
+  while still only the newest (`followMoving`: 25 m or the larger accuracy); more than 20 waiting go back to back.
+  After 45 s without a fix a no-fix alarm (exact while-idle, re-armed at every fix; a handler's delay alone doesn't
+  wake the CPU) takes a wake lock timed to the end, and an empty `searching` batch goes every 30 s until the next fix
+  releases it. The end: an exact while-idle alarm (`FollowEndReceiver`, both alarms) beside the callbacks' own check;
+  an `over` (or 404) answer for the running session ends it too - an `over` for an earlier session's leftovers only
+  drops those and the drain goes on (`followDrainStep`, code QA H1). A stop while a `startForegroundService` awaits its
+  `onStartCommand` is left to that start (`followStopsNow`, the pending count, as `KidVpnService`'s), which decides
+  from what the sync wants now (`followStartRuns`). All the session's state lives on the service's handler thread, and
+  `onDestroy` runs the teardown there (a `destroyed` flag, a post after shutdown caught). A refused `startForeground`
+  is logged, no retry loop (the next sync tries once). Started from the background as device owner (the FGS start
+  exemption `SyncRunner` relies on); `ACCESS_BACKGROUND_LOCATION` is self-granted.
+- **The queue** (CE prefs `follow_v1`, `queue`): unsent fixes with their session, at most 240 (the newest - the hour at
+  a fix every 15 s), oldest
+  first, 20 a batch (20 of the widest shape fit in 8 KiB, `LocationFollowContractTest`). After the end the sync posts
+  the leftovers back to back (`postLeftovers`, after the report) until empty, `over`, or no answer; fixes over 24 h
+  old go. Under Off the sync drops the queue beside `clearCachedFix` (P-L3).
+- **Location after a session** (D10, H1): the default-prefs marker `location_switched_on_by_follow`, committed before
+  the service switches Location on and removed after it is back off; Location already on at the start with nothing else
+  needing it (another owner - the Wi-Fi page, a fix - leaves it to the session) is taken over by setting the marker
+  (`followAdoptsLocation`, code QA M2). With no live session and the marker set,
+  `FollowSessions.restoreLocation` switches Location off unless `locationStaysOn` (without the session) wants it on,
+  then clears the marker - at the service's stop, at every sync without a starting or running session and at the
+  anchor's start, so a phone that died
+  mid-session is off again at its first sync. `locationStaysOn` takes a fourth input, a live session, in the sync
+  (the fix's own back-off) and in `WifiNetworksActivity`.
+- **The zone watch** (D15): the Følg stream is one of our own - `WifiPlaces.followOpened` opens a stream span for its
+  run and counts in `ownTeaching`, so the passive feed drops its echoes (`reason=own`) and teaches nothing from them;
+  no moving series starts while a session runs and a running one ends (`SeriesEnd.FOLLOW`). The heartbeat and the
+  fences run as they are.
+- **The kid's notice** (§6): the service's notification on `launcher:follow` (LOW, no sound, no vibration, no badge,
+  public, ongoing, no tap action, the icon Material Symbols' `location_on` as `ic_stat_follow`): "Deler posisjon til
+  14:30" in the phone's clock format, the minute rounded up so it is never before the server's end
+  (`followNoticeEndMs`), no countdown. During a time rule's lock (the shade closed) `LockActivity` shows
+  the same line under its clock (`FollowNotice`, memory only). Nothing else on the phone says it; Android's location
+  indicator shows too.
+- Android 14-17: every API used is at or below 34 (`LocationRequest.Builder`, `FUSED_PROVIDER`,
+  `FOREGROUND_SERVICE_TYPE_LOCATION`); the `location` type has no FGS timeout on 15+. Tests: `FollowPlanTest`,
+  `LocationFollowContractTest`, `PolicyResponseCompatTest` (the key), `NotificationChannelsTest`, `SecurityLowsBTest`.

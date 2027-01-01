@@ -563,3 +563,148 @@ test("the Locate page's marker opens that bubble", async () => {
     assert.deepStrictEqual(node.children.map((c) => c.textContent), ["10 min ago · within 40 m", "Hasn't moved since 14:02"]);
     assert.strictEqual(node.children[0].children[0].textContent, " Recent");
 });
+
+// Design 167: the Følg row as device_locate.html draws it live (`data-follow` = the newest fix row's id).
+function followPage(answers) {
+    const L = markerLeaflet();
+    const groups = [];
+    const group = L.layerGroup;
+    L.layerGroup = () => {
+        const g = group();
+        g.cleared = 0;
+        g.clearLayers = () => { g.cleared += 1; };
+        groups.push(g);
+        return g;
+    };
+    const marker = L.marker;
+    L.marker = (at, options) => {
+        const m = marker(at, options);
+        m.setLatLng = (to) => { L.calls.push(["moved", to]); return m; };
+        return m;
+    };
+    const circle = L.circle;
+    L.circle = (at, options) => {
+        const c = circle(at, options);
+        c.setLatLng = (to) => { L.calls.push(["circleMoved", to]); return c; };
+        c.setRadius = (r) => { L.calls.push(["radius", r]); return c; };
+        return c;
+    };
+    const dot = L.circleMarker;
+    L.circleMarker = (at, options) => { L.calls.push(["dotAt", at]); return dot(at, options); };
+    L.map = ((make) => (el, options) => {
+        const m = make(el, options);
+        m.panTo = (at) => L.calls.push(["panTo", at]);
+        m.on = (type, fn) => { m.handlers = m.handlers || {}; m.handlers[type] = fn; };
+        return m;
+    })(L.map);
+    const page = fakePage({ box: { ...MARK, "data-trail": "0" }, answers });
+    page.win.document.createElement = fakeNode;
+    const parts = {
+        live: fakeAttrs({}),
+        rest: fakeAttrs({ hidden: "" }),
+        value: { textContent: "30 min left" },
+        line: { textContent: "" },
+        info: fakeAttrs({ hidden: "" }),
+    };
+    const row = fakeAttrs({ "data-follow": "7" });
+    row.querySelector = (sel) => parts[sel.replace("[data-follow-", "").replace("]", "")] || null;
+    const update = fakeAttrs({ hidden: "" });
+    const query = page.doc.querySelector;
+    page.doc.querySelector = (sel) => (sel === "[data-follow]" ? row : query(sel));
+    page.doc.getElementById = (id) => (id === "update-location" ? update : null);
+    const timers = [];
+    page.win.setInterval = (fn, ms) => { timers.push([fn, ms]); return timers.length; };
+    page.cleared = [];
+    page.win.clearInterval = (t) => page.cleared.push(t);
+    return { L, groups, page, parts, update, timers };
+}
+
+const followFix = (id, lat, at) => ({ id, latitude: lat, longitude: 10, captured_at: at, accuracy_meters: 10 });
+
+test("Følg's poll adds points in time order on their own layer, moves the marker, and a trail redraw keeps them", async () => {
+    const { L, groups, page, parts, timers } = followPage({
+        "/devices/3/locations.json?newest=1": [point(9, "2026-10-20T10:00:00.000Z", true)],
+        "/devices/3/follow.json?after=7": {
+            state: "live", line: "", orange: false, left: "24 min left",
+            // A late queued fix arrives after a newer one: drawn in time order all the same.
+            points: [followFix(9, 2, "2026-10-20T10:05:00.000Z"), followFix(8, 1, "2026-10-20T10:04:00.000Z")],
+        },
+        "/devices/3/locations.json?since=24": [point(5, "2026-10-20T09:00:00.000Z"), point(6, "2026-10-20T09:30:00.000Z")],
+    });
+    install(page.win, L);
+    await settle();
+    await settle();
+    assert.deepStrictEqual(timers.map((t) => t[1]), [10000]);
+    assert.ok(page.fetched.includes("/devices/3/follow.json?after=7"));
+    assert.deepStrictEqual(L.calls.filter((c) => c[0] === "dotAt").map((c) => c[1]), [[1, 10], [2, 10]]);
+    const markers = L.calls.filter((c) => c[0] === "marker");
+    assert.deepStrictEqual(markers[markers.length - 1][1], [2, 10], "the marker on Følg's newest fix");
+    assert.strictEqual(parts.value.textContent, "24 min left");
+    assert.strictEqual(parts.line.textContent, "");
+    const followLayer = groups[2];
+    assert.strictEqual(followLayer.cleared, 1);
+    // The chip's trail: the map's own layer is redrawn, Følg's isn't, and its newest keeps the marker.
+    page.pick.listeners.click({ target: page.links[3], preventDefault: () => {} });
+    await settle();
+    assert.strictEqual(followLayer.cleared, 1);
+    const after = L.calls.filter((c) => c[0] === "marker");
+    assert.deepStrictEqual(after[after.length - 1][1], [2, 10]);
+    // The next poll asks after the highest row id seen; its newer fix moves the marker drawn - no new marker, so an
+    // open bubble stays open (code QA L6).
+    page.win.fetch = ((fetch) => (url) => {
+        if (url === "/devices/3/follow.json?after=9") {
+            page.fetched.push(url);
+            const answer = { state: "live", line: "", orange: false, left: "23 min left", points: [followFix(10, 3, "2026-10-20T10:06:00.000Z")] };
+            return Promise.resolve({ ok: true, json: () => Promise.resolve(answer) });
+        }
+        return fetch(url);
+    })(page.win.fetch);
+    const markersBefore = L.calls.filter((c) => c[0] === "marker").length;
+    timers[0][0]();
+    await settle();
+    await settle();
+    assert.strictEqual(page.fetched[page.fetched.length - 1], "/devices/3/follow.json?after=9");
+    assert.strictEqual(L.calls.filter((c) => c[0] === "marker").length, markersBefore, "the marker moved, not drawn again");
+    assert.deepStrictEqual(L.calls.filter((c) => c[0] === "moved").pop(), ["moved", [3, 10]]);
+    assert.deepStrictEqual(L.calls.filter((c) => c[0] === "circleMoved").pop(), ["circleMoved", [3, 10]]);
+    assert.strictEqual(parts.value.textContent, "23 min left");
+});
+
+test("Følg's orange line and its (i) come with the server's words; a hidden page isn't polled", async () => {
+    const { L, page, parts, timers } = followPage({
+        "/devices/3/follow.json?after=7": { state: "stale", line: "Last position 14:02", orange: true, left: "12 min left", points: [] },
+    });
+    install(page.win, L);
+    await settle();
+    await settle();
+    assert.strictEqual(parts.value.textContent, "12 min left");
+    assert.strictEqual(parts.line.textContent, "Last position 14:02");
+    assert.ok(!parts.info.hasAttribute("hidden"));
+    const asked = page.fetched.length;
+    page.doc.visibilityState = "hidden";
+    timers[0][0]();
+    assert.strictEqual(page.fetched.length, asked, "nothing asked while hidden");
+});
+
+test("Følg's end swaps the row's states in place, shows Update Location again and stops - no page fetch", async () => {
+    const { L, page, parts, update } = followPage({
+        "/devices/3/follow.json?after=7": { state: "over", line: "", orange: false, left: "", points: [] },
+    });
+    install(page.win, L);
+    await settle();
+    await settle();
+    assert.ok(parts.live.hasAttribute("hidden"));
+    assert.ok(!parts.rest.hasAttribute("hidden"));
+    assert.ok(!update.hasAttribute("hidden"));
+    assert.deepStrictEqual(page.cleared, [1]);
+    assert.deepStrictEqual(page.replaced, [], "the page isn't fetched again");
+});
+
+test("a Følg row at rest isn't polled", async () => {
+    const { L, page, parts, timers } = followPage({});
+    parts.live.setAttribute("hidden", "");
+    install(page.win, L);
+    await settle();
+    assert.deepStrictEqual(timers, []);
+    assert.ok(!page.fetched.some((u) => u.indexOf("follow.json") >= 0));
+});

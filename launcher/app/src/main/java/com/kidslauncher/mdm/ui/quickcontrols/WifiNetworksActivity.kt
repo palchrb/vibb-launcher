@@ -122,7 +122,7 @@ class WifiNetworksActivity : KidPageActivity() {
     }
 
     /** Code QA L4: the cached policy wants system Location on now - the CONFIG_LOCATION switch (Find my device) or the
-     * zone watch, as the sync's own rule (`locationStaysOn`); an error reads as no. */
+     * zone watch, or a Følg session (design 167 D9), as the sync's own rule (`locationStaysOn`); an error reads as no. */
     private fun policyKeepsLocationOn(): Boolean = try {
         val policy = (cachedPolicy() as? CachedPolicy.Ok)?.policy
         if (policy == null) {
@@ -130,7 +130,10 @@ class WifiNetworksActivity : KidPageActivity() {
         } else {
             CallPolicyStore.ensureLoaded(this)
             val forcesOn = hardeningPlan(policy.hardening, hardeningManaged(policy.allowlist, CallPolicyStore.state.managed)).forceLocationOn
-            locationStaysOn(com.kidslauncher.mdm.server.enforcedLocationPolicy(policy), forcesOn, ZoneWatch.zonesOn(this, policy))
+            locationStaysOn(
+                com.kidslauncher.mdm.server.enforcedLocationPolicy(policy), forcesOn, ZoneWatch.zonesOn(this, policy),
+                com.kidslauncher.mdm.follow.FollowSessions.live,
+            )
         }
     } catch (e: Exception) {
         false

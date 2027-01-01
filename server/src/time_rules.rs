@@ -209,6 +209,9 @@ pub struct LocationPolicy {
     pub mode: String,
     pub interval_minutes: i64,
     pub zones: Vec<crate::zones::PolicyZone>,
+    /// Design 167 §3: the live Følg session, absent (never `null`) when none or under Off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub follow: Option<crate::follow::PolicyFollow>,
 }
 
 /// A `time_rules` row.

@@ -1153,4 +1153,7 @@
     <string name="screen_time_notice_title">Screen time last week</string>
     <string name="screen_time_notice_text">%s a day</string>
     <string name="notification_channel_screen_time">Screen time</string>
+    <!-- Design 167 §6: Følg, the parent sees where the phone is for a while. -->
+    <string name="notification_channel_follow">Sharing location</string>
+    <string name="follow_notice">Sharing location until %1$s</string>
 </resources>

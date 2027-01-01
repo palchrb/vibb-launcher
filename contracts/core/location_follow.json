@@ -1,0 +1,16 @@
+{
+  "policy": {"mode": "on_request", "interval_minutes": 30, "zones": [], "follow": {"id": 41, "until_ms": 1798790400000}},
+  "policy_none": {"mode": "on_request", "interval_minutes": 30, "zones": []},
+  "batch": {
+    "session": 41,
+    "fixes": [
+      {"latitude": 0.0012, "longitude": 0.0021, "accuracy_meters": 8.0, "captured_at": "2027-01-01T12:00:15.000Z", "provider": "fused", "age_ms": 31000},
+      {"latitude": 0.0013, "longitude": 0.0022, "accuracy_meters": 6.0, "captured_at": "2027-01-01T12:00:30.000Z", "provider": "gps", "age_ms": 16000}
+    ],
+    "searching": false
+  },
+  "batch_searching": {"session": 41, "fixes": [], "searching": true},
+  "answer_on": {"state": "on", "until_ms": 1798790400000},
+  "answer_over": {"state": "over"},
+  "limits": {"minutes": [10, 30, 60], "slack_minutes": 1, "late_hours": 24, "max_fixes": 20, "body_max": 8192}
+}

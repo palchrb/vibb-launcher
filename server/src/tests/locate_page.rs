@@ -88,7 +88,7 @@ fn check_forms(html: &str) {
 fn rows_of(html: &str) -> &str {
     html.split("data-group=\"locate-rows\"")
         .nth(1)
-        .and_then(|rest| rest.split("</div>\n").next())
+        .and_then(|rest| rest.split("\n    </div>\n").next())
         .expect("the rows")
 }
 
@@ -143,11 +143,22 @@ async fn every_form_on_the_locate_pages_returns_to_its_group() {
     let settings = format!("/devices/{id}/location-settings");
     // (action as rendered, the fields a parent sends, the expected Location).
     type Row<'a> = (String, &'a [(&'a str, &'a str)], (String, Option<&'a str>));
-    let table: [Row; 11] = [
+    let table: [Row; 13] = [
         (
             format!("/devices/{id}/command/locate#update-location"),
             &[],
             (format!("{locate}&requested=1"), Some("update-location")),
+        ),
+        // Design 167: Følg's lengths (the pressed button's value) and its Stopp, back to the row.
+        (
+            format!("/devices/{id}/follow#follow"),
+            &[("minutes", "30")],
+            (locate.clone(), Some("follow")),
+        ),
+        (
+            format!("/devices/{id}/follow/stop#follow"),
+            &[],
+            (locate.clone(), Some("follow")),
         ),
         // Locate Regularly (its `mode` and `back=zones` are the form's own hidden fields).
         (
@@ -273,7 +284,12 @@ async fn the_rows_and_their_pages() {
         "location-settings",
     ];
     assert!(order.windows(2).all(|w| at(w[0]) < at(w[1])), "{rows}");
-    assert_eq!(rows.matches("class=\"tile tile-").count(), 5, "{rows}");
+    // Design 167: Følg's row after Update Location, both its states drawn (one hidden) - a tile each.
+    assert!(
+        at("update-location") < rows.find("id=\"follow\"").unwrap()
+            && rows.find("id=\"follow\"").unwrap() < at("locations")
+    );
+    assert_eq!(rows.matches("class=\"tile tile-").count(), 7, "{rows}");
     for href in [
         format!("/devices/{id}/locations?span=0"),
         format!("/devices/{id}/zones"),
@@ -535,7 +551,7 @@ async fn the_chips_and_the_alle_view() {
     assert!(!html.contains("data-marker-tag"), "no position, no tag");
     assert!(html.contains("<p class=\"map-legend\"><span>"));
     assert!(html.contains("<p class=\"map-legend map-legend-over\" aria-hidden=\"true\">"));
-    assert!(html.contains("<script src=\"/static/map-marker.js?v=1\"></script>\n    <script src=\"/static/locate.js?v=11\"></script>"));
+    assert!(html.contains("<script src=\"/static/map-marker.js?v=1\"></script>\n    <script src=\"/static/locate.js?v=12\"></script>"));
 
     fix(&app, emma, 59.9, 2).await;
     let (jack, _) = app.create_device("<b>Jack</b>").await;

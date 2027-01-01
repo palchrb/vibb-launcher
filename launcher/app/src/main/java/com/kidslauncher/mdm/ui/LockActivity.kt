@@ -234,8 +234,20 @@ class LockActivity : UIObjectActivity() {
         com.kidslauncher.mdm.assistant.AirplaneRuntime.addListener(airplaneListener)
         // Design 100 §8.4 (Q100-H1): the request's changes - sent, taken, answered - on the main thread.
         com.kidslauncher.mdm.server.AnchorNotice.addListener(askListener)
+        // Design 167 §6: Følg's line comes and goes with the session.
+        com.kidslauncher.mdm.follow.FollowNotice.addListener(followListener)
         readPinConfigured()
         render()
+    }
+
+    private val followListener: () -> Unit = { runOnUiThread { if (!isFinishing && !isDestroyed) bindFollow() } }
+
+    /** Design 167 §6: the shade is closed during the rule's lock, so the notice's line shows here, quiet, under the
+     * clock - "Deler posisjon til 14:30" while a session runs, gone otherwise. */
+    private fun bindFollow() {
+        val end = com.kidslauncher.mdm.follow.FollowNotice.endWallMs
+        binding.lockFollow.visibility = if (end != null) View.VISIBLE else View.GONE
+        if (end != null) binding.lockFollow.text = getString(R.string.follow_notice, ClockFormat.formatClock(this, end))
     }
 
     /** The request for more time changed (design 100 §8.4): the ask block again, from a fresh read (nothing passed). */
@@ -276,6 +288,7 @@ class LockActivity : UIObjectActivity() {
     }
 
     override fun onStop() {
+        com.kidslauncher.mdm.follow.FollowNotice.removeListener(followListener)
         LauncherPreferences.getSharedPreferences()
             .unregisterOnSharedPreferenceChangeListener(sharedPreferencesListener)
         ClockFormat.unwatch(this, clockWatch)
@@ -336,6 +349,7 @@ class LockActivity : UIObjectActivity() {
         }
         val rule = pick?.rule ?: lock?.rules?.firstOrNull()
         clockFace.bindAlarm()
+        bindFollow()
         // Emergency call is shown in every state (QA step 4 #1, qa-34-s7-code L1): set on every render,
         // and the only line that touches its visibility (TimeLockModelTest).
         binding.lockEmergencyButton.visibility = View.VISIBLE

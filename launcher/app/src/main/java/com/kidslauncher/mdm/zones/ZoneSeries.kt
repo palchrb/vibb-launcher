@@ -87,6 +87,8 @@ object ZoneSeries {
     /** A motion fire (from [MotionGate]) or a fence crossing ([fromFence]): tell the running series,
      * or start one when [seriesMayStart] lets it. Off the main thread ([launch]). */
     fun onMotion(context: Context, fromFence: Boolean = false) {
+        // Design 167 D15: no series while a Følg session runs.
+        if (com.kidslauncher.mdm.follow.FollowSessions.live) return
         val app = context.applicationContext
         val zones = ZoneWatch.watchedZones()
         val first = nextCheckDelay(LocateCommands.newestKnown(), zones, System.currentTimeMillis()) ?: return
@@ -110,7 +112,11 @@ object ZoneSeries {
         val now = SystemClock.elapsedRealtime()
         val running = synchronized(this) { series } ?: return
         val zones = ZoneWatch.watchedZones()
-        val end = if (zones.isEmpty()) SeriesEnd.COUNT else seriesEnd(running, now, ZoneWatch.checksLeftToday(app))
+        val end = when {
+            com.kidslauncher.mdm.follow.FollowSessions.live -> SeriesEnd.FOLLOW
+            zones.isEmpty() -> SeriesEnd.COUNT
+            else -> seriesEnd(running, now, ZoneWatch.checksLeftToday(app))
+        }
         if (end != null) {
             synchronized(this) {
                 series = null

@@ -39,6 +39,27 @@ const val NOTIFICATION_CHANNEL_WINDOW = "launcher:window"
 /** Design 161 §4.3: the kid's Monday screen time notice - LOW: no sound, no vibration, no heads-up, in any mode. */
 const val NOTIFICATION_CHANNEL_SCREEN_TIME = "launcher:screen_time"
 const val SCREEN_TIME_NOTIFICATION_ID = 1012
+/** Design 167 §6: Følg's calm notice, the location service's own notification - LOW: no sound, no vibration, no
+ * heads-up, no badge. */
+const val NOTIFICATION_CHANNEL_FOLLOW = "launcher:follow"
+const val FOLLOW_NOTIFICATION_ID = 1013
+
+/** Følg's channel; also called before each post (idempotent: it never undoes the kid's block). */
+fun createFollowChannel(context: Context) {
+    val notificationManager = context.getSystemService(NotificationManager::class.java) ?: return
+    notificationManager.createNotificationChannel(
+        NotificationChannel(
+            NOTIFICATION_CHANNEL_FOLLOW,
+            context.getString(R.string.notification_channel_follow),
+            NotificationManager.IMPORTANCE_LOW
+        ).apply {
+            setSound(null, null)
+            enableVibration(false)
+            setShowBadge(false)
+            lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+        }
+    )
+}
 
 /** The Monday notice's channel; also called before each post (idempotent: it never undoes the kid's block). */
 fun createScreenTimeChannel(context: Context) {

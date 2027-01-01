@@ -93,6 +93,19 @@
                 android:textSize="13sp"
                 android:visibility="gone" />
 
+            <!-- Design 167 §6: Følg's quiet line while a parent follows the phone ("Deler posisjon til 14:30"), as the
+                 notice says it in the closed shade; gone otherwise. -->
+            <TextView
+                android:id="@+id/lock_follow"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:fontFamily="@font/nunito_bold"
+                android:gravity="center_horizontal"
+                android:textColor="@color/kid_core_dim"
+                android:textSize="13sp"
+                android:visibility="gone" />
+
             <!-- The glance's rule card, with line 3 (what still works); LockActivity shows it on every render. -->
             <include
                 android:id="@+id/lock_rule_card"
