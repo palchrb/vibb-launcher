@@ -1,0 +1,141 @@
+package com.kidslauncher.mdm.follow
+
+import com.kidslauncher.mdm.server.dto.LocationFollow
+import com.kidslauncher.mdm.server.dto.LocationPolicy
+import com.kidslauncher.mdm.server.locationStaysOn
+import com.kidslauncher.mdm.zones.QueuedFix
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/** Design 167: Følg's pure rules - the service against the policy (the ended ids, the time left, the 61-min cap), the
+ * batches (moving, still, searching), the queue's cap, order and back-to-back drain, the leftovers, and Location after
+ * a session (H1). */
+class FollowPlanTest {
+    private val follow = LocationFollow(41, 1_800_000_000_000)
+
+    private fun fix(t: Long, lat: Double = 0.001, acc: Float? = 10f) = QueuedFix(lat, 0.002, acc, t)
+
+    @Test
+    fun `the service follows the policy, never an ended id, and ends with no time left`() {
+        assertEquals(FollowStep.Start(41, 60_000), followPlan(follow, 60_000, running = null, ended = emptyList()))
+        assertEquals(FollowStep.Keep, followPlan(follow, 60_000, running = 41, ended = emptyList()))
+        assertEquals("another session replaces the running one", FollowStep.Start(41, 60_000), followPlan(follow, 60_000, running = 40, ended = emptyList()))
+        assertEquals(FollowStep.Stop(null), followPlan(null, 0, running = 41, ended = emptyList()))
+        assertEquals(FollowStep.None, followPlan(null, 0, running = null, ended = emptyList()))
+        // M5: a stale cached policy still naming an ended session never starts it again.
+        assertEquals(FollowStep.None, followPlan(follow, 60_000, running = null, ended = listOf(41)))
+        assertEquals(FollowStep.Stop(null), followPlan(follow, 60_000, running = 41, ended = listOf(41)))
+        // No time left: stopped and ended; nothing running, still marked ended.
+        assertEquals(FollowStep.Stop(41), followPlan(follow, 0, running = 41, ended = emptyList()))
+        assertEquals(FollowStep.None, followPlan(follow, -5, running = null, ended = emptyList()))
+        assertEquals(41L, followEndedBy(follow, -5))
+        assertNull(followEndedBy(follow, 5))
+    }
+
+    @Test
+    fun `the end is the time left, never past 61 min from the start here`() {
+        assertEquals(1_000 + 30 * 60_000L, followEndElapsed(1_000, 1_000, 30 * 60_000L))
+        // A clock that says 3 h left can't stretch it.
+        assertEquals(1_000 + FOLLOW_CAP_MS, followEndElapsed(1_000, 1_000, 3 * 3_600_000L))
+        assertEquals(1_000 + FOLLOW_CAP_MS, followEndElapsed(1_000, 50 * 60_000L, 30 * 60_000L))
+        assertEquals(5_000L, followEndElapsed(1_000, 5_000, -1))
+    }
+
+    @Test
+    fun `the ended ids keep the last eight`() {
+        var ended = emptyList<Long>()
+        for (id in 1L..10L) ended = followEndedWith(ended, id)
+        assertEquals((3L..10L).toList(), ended)
+        assertEquals(listOf(3L, 4L, 5L, 6L, 7L, 8L, 10L, 9L), followEndedWith(ended, 9))
+    }
+
+    @Test
+    fun `moving sends every fix, still only the newest`() {
+        val sent = fix(0)
+        assertTrue("nothing sent yet", followMoving(fix(1), null))
+        assertFalse("10 m away", followMoving(fix(1, lat = 0.001 + 0.00009), sent))
+        assertTrue("about 56 m away", followMoving(fix(1, lat = 0.0015), sent))
+        assertFalse("inside a 100 m accuracy", followMoving(fix(1, lat = 0.0015, acc = 100f), sent))
+        var still = FollowQueue(lastSent = sent)
+        for (t in 1L..3L) still = followQueued(still, 41, fix(t))
+        assertEquals(listOf(FollowFix(41, fix(3))), followBatch(still, live = true))
+        val after = followSent(still, followBatch(still, live = true))
+        assertEquals("the older still fixes go with the newest", emptyList<FollowFix>(), after.fixes)
+        assertEquals(fix(3), after.lastSent)
+        var moving = FollowQueue(lastSent = sent)
+        for (t in 1L..3L) moving = followQueued(moving, 41, fix(t, lat = 0.001 + t * 0.001))
+        assertEquals((1L..3L).map { FollowFix(41, fix(it, lat = 0.001 + it * 0.001)) }, followBatch(moving, live = true))
+    }
+
+    @Test
+    fun `the queue caps at 120, drains oldest first and back to back, and after the end every fix goes`() {
+        var queue = FollowQueue()
+        for (t in 1L..130L) queue = followQueued(queue, 41, fix(t, lat = t * 0.001))
+        assertEquals(FOLLOW_QUEUE_MAX, queue.fixes.size)
+        assertEquals("the newest kept", 11L, queue.fixes.first().fix.timeMs)
+        var batches = 0
+        while (true) {
+            val batch = followBatch(queue, live = true)
+            if (batch.isEmpty()) break
+            assertEquals("oldest first", batch.map { it.fix.timeMs }.sorted(), batch.map { it.fix.timeMs })
+            assertTrue(batch.size <= 20)
+            queue = followSent(queue, batch)
+            batches++
+            if (!followDrainMore(batch, queue)) break
+        }
+        assertEquals("six full batches back to back", 6, batches)
+        assertTrue(queue.fixes.isEmpty())
+        // Leftovers of an ended session with a still phone: every fix goes after the end.
+        var left = FollowQueue(lastSent = fix(0))
+        for (t in 1L..3L) left = followQueued(left, 41, fix(t))
+        assertEquals(3, followBatch(left, live = false).size)
+        // An older session's leftovers go first, whole, before the new one's.
+        left = followQueued(left, 42, fix(4))
+        assertEquals(listOf(41L, 41L, 41L), followBatch(left, live = true).map { it.session })
+        assertEquals(listOf(42L), followDropSession(left, 41).fixes.map { it.session })
+    }
+
+    @Test
+    fun `leftovers older than a day go, searching after 45 s without a fix, a batch every 30 s`() {
+        val now = 100L * 3_600_000L
+        var queue = followQueued(FollowQueue(), 41, fix(now - 25 * 3_600_000L))
+        queue = followQueued(queue, 41, fix(now - 3_600_000L))
+        assertEquals(listOf(now - 3_600_000L), followFresh(queue, now).fixes.map { it.fix.timeMs })
+        assertFalse(followSearching(44_999, null, 0))
+        assertTrue(followSearching(45_000, null, 0))
+        assertFalse(followSearching(100_000, 60_000, 0))
+        assertTrue(followBatchDue(10, null))
+        assertFalse(followBatchDue(29_999, 0))
+        assertTrue(followBatchDue(30_000, 0))
+    }
+
+    /** H1: no live session and the session's own marker set - Location goes off (unless the policy needs it on) and
+     * the marker goes; a live session or no marker changes nothing. */
+    @Test
+    fun `Location after a session that died`() {
+        assertEquals(FollowLocationStep(switchOff = true, clearMarker = true), followLocationAfter(live = false, markerSet = true, staysOn = false))
+        assertEquals(FollowLocationStep(switchOff = false, clearMarker = true), followLocationAfter(live = false, markerSet = true, staysOn = true))
+        assertEquals(FollowLocationStep(switchOff = false, clearMarker = false), followLocationAfter(live = true, markerSet = true, staysOn = false))
+        assertEquals(FollowLocationStep(switchOff = false, clearMarker = false), followLocationAfter(live = false, markerSet = false, staysOn = false))
+        // D9: a live session keeps Location on; without one, On request doesn't.
+        assertTrue(locationStaysOn(LocationPolicy("on_request"), hardeningForcesOn = false, zonesOn = false, followLive = true))
+        assertFalse(locationStaysOn(LocationPolicy("on_request"), hardeningForcesOn = false, zonesOn = false, followLive = false))
+    }
+
+    /** D10's order in the sync: the Følg step right after the zone watch, before the location step; Off drops the
+     * queue beside the cached fix. */
+    @Test
+    fun `the sync runs the step in its place`() {
+        val path = "java/com/kidslauncher/mdm/server/MdmSyncWorker.kt"
+        val sync = listOf(File("src/main/$path"), File("app/src/main/$path")).first { it.exists() }.readText()
+        val zones = sync.indexOf("ZoneWatch.apply(context, decision.policy)")
+        val step = sync.indexOf("FollowSessions.apply(")
+        val location = sync.indexOf("val locationPolicy = enforcedLocationPolicy(decision.policy)")
+        assertTrue(zones in 0 until step && step < location)
+        assertTrue(sync.contains("LocateCommands.clearCachedFix(context)\n        com.kidslauncher.mdm.follow.FollowSessions.dropQueue(context)"))
+    }
+}

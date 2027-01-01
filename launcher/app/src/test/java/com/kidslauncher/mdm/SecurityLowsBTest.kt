@@ -245,11 +245,11 @@ class SecurityLowsBTest {
     @Test
     fun `P-L2 - Location goes back off after a fix unless the policy needs it, and a ring takes no fix`() {
         val onRequest = LocationPolicy(mode = "on_request")
-        assertFalse(locationStaysOn(onRequest, hardeningForcesOn = false, zonesOn = false))
-        assertFalse(locationStaysOn(LocationPolicy(mode = "interval"), hardeningForcesOn = false, zonesOn = false))
-        assertTrue("Find my device's CONFIG_LOCATION switch", locationStaysOn(onRequest, hardeningForcesOn = true, zonesOn = false))
-        assertTrue("the zone watch's fences", locationStaysOn(LocationPolicy(mode = "interval"), hardeningForcesOn = false, zonesOn = true))
-        assertFalse("Off is off", locationStaysOn(LocationPolicy(mode = "off"), hardeningForcesOn = true, zonesOn = false))
+        assertFalse(locationStaysOn(onRequest, hardeningForcesOn = false, zonesOn = false, followLive = false))
+        assertFalse(locationStaysOn(LocationPolicy(mode = "interval"), hardeningForcesOn = false, zonesOn = false, followLive = false))
+        assertTrue("Find my device's CONFIG_LOCATION switch", locationStaysOn(onRequest, hardeningForcesOn = true, zonesOn = false, followLive = false))
+        assertTrue("the zone watch's fences", locationStaysOn(LocationPolicy(mode = "interval"), hardeningForcesOn = false, zonesOn = true, followLive = false))
+        assertFalse("Off is off", locationStaysOn(LocationPolicy(mode = "off"), hardeningForcesOn = true, zonesOn = false, followLive = false))
         assertTrue(locationBackOff(switchedOn = true, staysOn = false))
         assertFalse("it was on before: left on", locationBackOff(switchedOn = false, staysOn = false))
         assertFalse(locationBackOff(switchedOn = true, staysOn = true))
@@ -275,7 +275,7 @@ class SecurityLowsBTest {
         assertFalse("a day old", cachedFixReportable(24 * 3_600_000L, 30 * 60_000L))
         assertTrue(cachedFixReportable(24 * 3_600_000L, null))
         val sync = src("java/com/kidslauncher/mdm/server/MdmSyncWorker.kt").readText()
-        assertTrue(sync.contains("if (locationPolicy?.mode == \"off\") LocateCommands.clearCachedFix(context)"))
+        assertTrue(sync.contains("if (locationPolicy?.mode == \"off\") {\n        LocateCommands.clearCachedFix(context)"))
         // Every way a stored fix leaves currentLocation goes through the age check.
         val locate = src("java/com/kidslauncher/mdm/server/LocateCommands.kt").readText()
         val body = locate.substringAfter("suspend fun currentLocation(").substringBefore("fun clearCachedFix(")

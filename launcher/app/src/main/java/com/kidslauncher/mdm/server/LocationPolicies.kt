@@ -84,12 +84,12 @@ fun systemLocationTarget(policy: LocationPolicy?, hardeningForcesOn: Boolean): B
 
 /**
  * Security review P-L2: the system Location switch stays on after a fix only when the policy needs it on - the
- * CONFIG_LOCATION hardening switch keeps it on for Find my device ([systemLocationTarget]), or the zone watch's fences
- * need it. Otherwise a fix that had to switch it on switches it back off, so under "Only when asked" no app with a
- * location permission can use it after a `locate`.
+ * CONFIG_LOCATION hardening switch keeps it on for Find my device ([systemLocationTarget]), the zone watch's fences
+ * need it, or a Følg session runs ([followLive], design 167 D9). Otherwise a fix that had to switch it on switches it
+ * back off, so under "Only when asked" no app with a location permission can use it after a `locate`.
  */
-fun locationStaysOn(policy: LocationPolicy?, hardeningForcesOn: Boolean, zonesOn: Boolean): Boolean =
-    systemLocationTarget(policy, hardeningForcesOn) == true || zonesOn
+fun locationStaysOn(policy: LocationPolicy?, hardeningForcesOn: Boolean, zonesOn: Boolean, followLive: Boolean): Boolean =
+    systemLocationTarget(policy, hardeningForcesOn) == true || zonesOn || followLive
 
 /** The Location switch goes back off after the fix: this fix switched it on ([switchedOn]) and nothing needs it on. */
 fun locationBackOff(switchedOn: Boolean, staysOn: Boolean): Boolean = switchedOn && !staysOn

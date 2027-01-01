@@ -230,6 +230,8 @@ class SealedPrefsTest {
                 "keyboard/KeyboardDictionary.kt" to 1,
                 // Design 162 D10: the kid's ticks on the parents' notes.
                 "notes/ParentNotesStore.kt" to 1,
+                // Design 167 §3: Følg's batches.
+                "follow/FollowSessions.kt" to 1,
             ),
             sites,
         )

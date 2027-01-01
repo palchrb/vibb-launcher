@@ -304,7 +304,9 @@ class QuietNotificationsTest {
         }
         // M10: a theme attribute doesn't resolve in SystemUI (an empty disc), so a status icon has literal colours.
         val drawables = file("src/main/res/drawable").listFiles()!!.filter { it.name.startsWith("ic_stat_") }
-        assertEquals(setOf("ic_stat_vibb.xml"), drawables.map { it.name }.toSet())
+        // Design 167 §6: Følg's notice shows Material Symbols' location_on (the one status icon that says what it is).
+        assertEquals(setOf("ic_stat_vibb.xml", "ic_stat_follow.xml"), drawables.map { it.name }.toSet())
+        assertTrue("R.drawable.ic_stat_follow" in code("follow/FollowService.kt"))
         for (drawable in drawables) assertFalse(drawable.name, Regex("""="\?""").containsMatchIn(drawable.readText()))
         // The app list's settings button keeps baseline_settings_24 (MIT code); the bug icon has no reader left.
         assertTrue(file("src/main/res/drawable/baseline_settings_24.xml").exists())

@@ -310,6 +310,20 @@ suspend fun performMdmSync(context: Context): Boolean = syncMutex.withLock {
     // every process and on every change of the zones, the passive feed and the motion sensor while
     // Regularly. The pause changes nothing (decision 12). Never throws.
     ZoneWatch.apply(context, decision.policy)
+    // The CONFIG_LOCATION switch (Find my device) keeps Location on, whatever else (P-L2).
+    val hardeningForcesOn = hardeningPlan(
+        decision.policy?.hardening,
+        hardeningManaged(decision.policy?.allowlist, CallPolicyStore.state.managed),
+    ).forceLocationOn
+    // Design 167 D10, D11: Følg's service follows the accepted policy, right after the zone watch and before the
+    // location step; with no session live, Location goes back off if a session had switched it on. Never throws.
+    com.kidslauncher.mdm.follow.FollowSessions.apply(
+        context,
+        decision,
+        staysOn = locationStaysOn(
+            enforcedLocationPolicy(decision.policy), hardeningForcesOn, ZoneWatch.zonesOn(context, decision.policy), followLive = false,
+        ),
+    )
     // Design 24b: a parent-PIN window that ended (this sync ends an override) locks again now,
     // before the status report, so the report carries the relock.
     try {
@@ -348,12 +362,13 @@ suspend fun performMdmSync(context: Context): Boolean = syncMutex.withLock {
     val preciseFix = commandFix || zoneFix == FreshKind.PRECISE
     val locationPolicy = enforcedLocationPolicy(decision.policy)
     // Security review P-L3: location "Off" - no fix from before the switch stays on the phone.
-    if (locationPolicy?.mode == "off") LocateCommands.clearCachedFix(context)
-    // P-L2: Location goes back off after a fix unless the CONFIG_LOCATION switch or the zone watch needs it on.
-    val hardeningForcesOn = hardeningPlan(
-        decision.policy?.hardening,
-        hardeningManaged(decision.policy?.allowlist, CallPolicyStore.state.managed),
-    ).forceLocationOn
+    // Design 167 D8: and Følg's queue with it.
+    if (locationPolicy?.mode == "off") {
+        LocateCommands.clearCachedFix(context)
+        com.kidslauncher.mdm.follow.FollowSessions.dropQueue(context)
+    }
+    // P-L2: Location goes back off after a fix unless the CONFIG_LOCATION switch, the zone watch or a Følg session
+    // (design 167 D9) needs it on.
     // 2026-10-25: the shutdown's last position goes by this policy (never "Off"), and the battery's
     // low edge takes one balanced fix in this sync (LowBatteryFix) - or reports a fix of its own
     // under 2 minutes old (qa-last-position-code Q-7).
@@ -370,7 +385,7 @@ suspend fun performMdmSync(context: Context): Boolean = syncMutex.withLock {
     )
     val location = currentLocationReport(
         context, dpm, admin, forceFreshLocation, preciseFix, zoneFix != null, zonesOn, stillOn, locationPolicy, lowBatteryFix,
-        staysOn = locationStaysOn(locationPolicy, hardeningForcesOn, zonesOn),
+        staysOn = locationStaysOn(locationPolicy, hardeningForcesOn, zonesOn, com.kidslauncher.mdm.follow.FollowSessions.live),
         explicit = commandFix,
     )
     val locationOff = locationPolicy?.mode == "off"
@@ -507,6 +522,8 @@ suspend fun performMdmSync(context: Context): Boolean = syncMutex.withLock {
     com.kidslauncher.mdm.timerules.ScreenUseHistory.countAndSend(context, api, policyAccepted = decision.policy != null, send = reportTaken)
     // Design 162 D10: the kid's unsent ticks on the parents' notes, after the report; never fails a sync.
     com.kidslauncher.mdm.notes.ParentNotesStore.sendPending(context)
+    // Design 167 D8: Følg's leftovers after a session, back to back until the queue is empty; never fails a sync.
+    com.kidslauncher.mdm.follow.FollowSessions.postLeftovers(context)
     // Design 87 §4.4: the wanted app logos - cosmetic, after every time-critical step (R2-M4), at most 20 s in all;
     // never fails a sync.
     com.kidslauncher.mdm.appdisplay.AppLogos.upload(context, api, wantedLogos)

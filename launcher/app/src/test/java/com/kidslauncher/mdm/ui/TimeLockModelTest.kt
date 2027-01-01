@@ -317,13 +317,14 @@ class TimeLockModelTest {
         val views = layout("activity_lock")
         // Nothing on this screen is tinted a colour field or styled apart (design 100's ask pill draws its own ground).
         assertTrue(views.none { it.attr("backgroundTint").isNotEmpty() || it.attr("style").isNotEmpty() })
+        // Design 167 §6: Følg's line under the alarm line.
         // The order: the clock, the date, the alarm line, the rule card, the rows' card, then emergency at the bottom - and
         // no code entry (2026-11-01, the parent lifts a rule from the PWA only), no title or icon of its own any more. Design
         // 98 §4.3: the dim "···" first (gone without a row; its sheet holds Flymodus and Foreldrekode, never a code field).
         val ids = views.map { it.attr("id").removePrefix("@+id/") }.filter { it.isNotEmpty() }
         assertEquals(
             listOf(
-                "lock_top", "lock_more", "lock_clock", "lock_date", "lock_alarm", "lock_rule_card",
+                "lock_top", "lock_more", "lock_clock", "lock_date", "lock_alarm", "lock_follow", "lock_rule_card",
                 "lock_ask", "lock_ask_line", "lock_ask_button", "lock_ask_capped", "lock_rows", "lock_emergency_button",
             ),
             ids,

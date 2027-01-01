@@ -78,6 +78,8 @@
          element's android:permission attribute (restricting who may bind to it, i.e. only the
          OS) - not something this app requests for its own use, so no <uses-permission> for it. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Design 167: Følg's FollowService, a "location" foreground service for up to an hour (a normal permission). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <!-- Calls (calls/ package, design 02-calls.md): placing calls from the phone book, reading the
          caller's number, contact-independent screening (CallScreeningService only sees numbers
          outside the user's contacts unless READ_CONTACTS is granted), the call log for the
@@ -704,6 +706,17 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Parental control enforcement (device owner): screen-time and time-rule signals, policy sync, the kid's quick controls" />
         </service>
+
+        <!-- Design 167: Følg - fixes every 15 s for 10, 30 or 60 min while a parent follows; its notification is the
+             kid's calm notice. Started only by the sync and the anchor's start. Its end alarm: our own explicit
+             PendingIntent only. -->
+        <service
+            android:name=".follow.FollowService"
+            android:exported="false"
+            android:foregroundServiceType="location" />
+        <receiver
+            android:name=".follow.FollowEndReceiver"
+            android:exported="false" />
 
         <!-- Snarveier (design 99; design 100: the panel is the anchor's notification above, no service of its own): the
              buttons' receiver (our own explicit, immutable broadcasts only) and Flymodus On's window, which starts the

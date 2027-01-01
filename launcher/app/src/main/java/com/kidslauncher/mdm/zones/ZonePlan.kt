@@ -964,7 +964,8 @@ fun seriesOnMotion(series: CheckSeries?, nowMs: Long, firstDelayMs: Long): Check
     series?.copy(lastMotionAtMs = nowMs) ?: CheckSeries(nowMs, nowMs, 0, firstDelayMs)
 
 /** Why a series ends at a check's time - `null` when the check runs. */
-enum class SeriesEnd { HOUR, COUNT, STILL, BUDGET }
+/** [FOLLOW]: a Følg session runs (design 167 D15) - the server has a fix every 30 s. */
+enum class SeriesEnd { HOUR, COUNT, STILL, BUDGET, FOLLOW }
 
 /**
  * At a check's alarm (§4.5): the series ends after [SERIES_MAX_MS], after [SERIES_MAX_CHECKS]

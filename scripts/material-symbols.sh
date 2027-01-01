@@ -24,6 +24,7 @@
 #   SHORTCUT_GLYPHS below)
 #   launcher/app/src/main/res/drawable/ic_wifi_signal_<0..4>.xml   (the Wi-Fi page's signal bars, 2026-11-20;
 #   WIFI_SIGNAL_GLYPHS below)
+#   launcher/app/src/main/res/drawable/ic_stat_follow.xml   (Følg's notice in the status bar, design 167; STAT_GLYPHS below)
 #   launcher/app/src/main/res/drawable/ic_kid_call_<key>.xml   (Siste's incoming and outgoing calls, design 106;
 #   CALL_GLYPHS below)
 #   launcher/app/src/main/res/drawable/ic_kid_<key>.xml   (Home's built-in tiles Telefonbok, Innstillinger and Meldinger,
@@ -175,6 +176,8 @@ BUILTIN_GLYPHS = {"phone_book": "call", "settings": "settings", "sms": "sms"}
 # The Wi-Fi page's signal bars (2026-11-20): level 0..4 as WifiSignal.kt maps it; ic_wifi_signal_<level>.xml.
 WIFI_SIGNAL_GLYPHS = {"0": "signal_wifi_0_bar", "1": "network_wifi_1_bar", "2": "network_wifi_2_bar",
                       "3": "network_wifi_3_bar", "4": "signal_wifi_4_bar"}
+# Følg's notice on the kid's phone (design 167 §6): the status bar's small icon, ic_stat_follow.xml.
+STAT_GLYPHS = {"follow": "location_on"}
 write_web_svg("server/static/app-icons", "sms", "sms")
 # An app's Tilgang switches on its own page (design 127 step 2; the camera's is photo_camera, an app icon above): not a
 # parent choice, so not in app_icons.json, and the PWA's alone.
@@ -183,7 +186,7 @@ for key, name in ACCESS_GLYPHS.items():
     write_web_svg("server/static/app-icons", key, name)
 for prefix, glyphs in (("lock_glyph", LOCK_GLYPHS), ("torch_glyph", TORCH_GLYPHS), ("clock_glyph", CLOCK_GLYPHS),
                        ("shortcut_glyph", SHORTCUT_GLYPHS), ("ic_kid_call", CALL_GLYPHS), ("ic_kid", BUILTIN_GLYPHS),
-                       ("ic_wifi_signal", WIFI_SIGNAL_GLYPHS)):
+                       ("ic_wifi_signal", WIFI_SIGNAL_GLYPHS), ("ic_stat", STAT_GLYPHS)):
     for key, name in glyphs.items():
         with open(f"launcher/app/src/main/res/drawable/{prefix}_{key}.xml", "w") as out:
             out.write('<?xml version="1.0" encoding="utf-8"?>\n'
