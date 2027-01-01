@@ -481,6 +481,9 @@
             reveal(part("live"), false);
             reveal(part("rest"), true);
             reveal(doc.getElementById("update-location"), true);
+            // The gate's L1: the rows changed height under the map - Leaflet measures its box again (the page's place
+            // is kept: nothing scrolls).
+            if (map.invalidateSize) map.invalidateSize({ pan: false });
         }
 
         function followTick() {

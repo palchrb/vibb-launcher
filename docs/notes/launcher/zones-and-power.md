@@ -448,8 +448,11 @@ Moved from launcher/CLAUDE.md on 2026-11-01.
   starts again from a stale cached policy (M5).
 - **The service** (`follow/FollowService.kt`, FGS type `location`, `FOREGROUND_SERVICE_LOCATION`): the location grants
   before `startForeground` (Android 14 wants one held at the call); fixes every 15 s (min 10 s, high accuracy) from
-  `fused` when present and on, else `gps`; Location switched on if off (the marker first) and again at most once a
-  minute if someone switches it off. The callbacks drive the 30 s batches (`POST /api/devices/follow`, a wake lock
+  `fused` when present and on, else `gps` - the request goes in only once a provider reports enabled (`followListen`,
+  polled every 500 ms for at most 10 s after the switch: on Android 16 the switch returns before its providers are on,
+  and a request to a provider still off stays inactive for good - the emulator gate's H1), and a request that brought
+  no fix in 45 s is made again (`followRelisten`); an empty batch right at the start tells the PWA the phone is there;
+  Location switched on if off (the marker first) and again at most once a minute if someone switches it off. The callbacks drive the 30 s batches (`POST /api/devices/follow`, a wake lock
   taken before the handoff and sized to a whole drain, none for the session); while moving every unsent fix goes,
   while still only the newest (`followMoving`: 25 m or the larger accuracy); more than 20 waiting go back to back.
   After 45 s without a fix a no-fix alarm (exact while-idle, re-armed at every fix; a handler's delay alone doesn't
@@ -482,7 +485,8 @@ Moved from launcher/CLAUDE.md on 2026-11-01.
   fences run as they are.
 - **The kid's notice** (§6): the service's notification on `launcher:follow` (LOW, no sound, no vibration, no badge,
   public, ongoing, no tap action, the icon Material Symbols' `location_on` as `ic_stat_follow`): "Deler posisjon til
-  14:30" in the phone's clock format, no countdown. During a time rule's lock (the shade closed) `LockActivity` shows
+  14:30" in the phone's clock format, the minute rounded up so it is never before the server's end
+  (`followNoticeEndMs`), no countdown. During a time rule's lock (the shade closed) `LockActivity` shows
   the same line under its clock (`FollowNotice`, memory only). Nothing else on the phone says it; Android's location
   indicator shows too.
 - Android 14-17: every API used is at or below 34 (`LocationRequest.Builder`, `FUSED_PROVIDER`,

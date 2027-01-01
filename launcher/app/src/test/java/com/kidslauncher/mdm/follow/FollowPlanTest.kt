@@ -203,5 +203,42 @@ class FollowPlanTest {
         assertTrue("H1 in the service", service.contains("FollowSessions.drain(app, live = true, running = id) == id"))
         val sessions = src("FollowSessions.kt")
         assertTrue("L2", sessions.contains("if (step !is FollowStep.Start && step != FollowStep.Keep) restoreLocation(context, staysOn)"))
+        // Gate H1: every request goes in through the provider gate; gate L2: the start's empty batch.
+        assertEquals(2, Regex("""startListening\(lm, """).findAll(service).count())
+        assertTrue(service.substringAfter("private fun begin(").substringBefore("internal fun newEnd(").contains("send(searching = false, hello = true)"))
+    }
+
+    /** The emulator gate's H1 (Android 16): the request goes in only once a provider reports enabled - `fused` when
+     * present and on, else `gps`; waiting at most 10 s after the switch, then the best there is. */
+    @Test
+    fun `the request waits for a provider that is on`() {
+        assertEquals(FollowListen.FUSED, followListen(locationOn = true, fusedPresent = true, fusedOn = true, gpsOn = true, waitedMs = 0))
+        // The switch went on, its providers not yet: wait - not a `gps` request that stays inactive.
+        assertEquals(FollowListen.WAIT, followListen(locationOn = false, fusedPresent = true, fusedOn = false, gpsOn = false, waitedMs = 0))
+        assertEquals(FollowListen.WAIT, followListen(locationOn = true, fusedPresent = true, fusedOn = false, gpsOn = false, waitedMs = 500))
+        assertEquals(FollowListen.WAIT, followListen(locationOn = true, fusedPresent = true, fusedOn = false, gpsOn = true, waitedMs = 500))
+        // No fused provider at all: gps once it is on.
+        assertEquals(FollowListen.GPS, followListen(locationOn = true, fusedPresent = false, fusedOn = false, gpsOn = true, waitedMs = 0))
+        assertEquals(FollowListen.WAIT, followListen(locationOn = true, fusedPresent = false, fusedOn = false, gpsOn = false, waitedMs = 0))
+        // Past the wait: the best there is; the re-register is the net.
+        assertEquals(FollowListen.GPS, followListen(locationOn = false, fusedPresent = true, fusedOn = false, gpsOn = false, waitedMs = FOLLOW_PROVIDER_WAIT_MS))
+        assertEquals(FollowListen.GPS, followListen(locationOn = true, fusedPresent = true, fusedOn = false, gpsOn = true, waitedMs = FOLLOW_PROVIDER_WAIT_MS))
+        // The safety net: no fix 45 s after the request goes in again; a fix since, or too soon, not.
+        assertTrue(followRelisten(listening = true, registeredElapsedMs = 1_000, lastFixElapsedMs = null, nowElapsedMs = 46_000))
+        assertFalse(followRelisten(listening = true, registeredElapsedMs = 1_000, lastFixElapsedMs = null, nowElapsedMs = 45_999))
+        assertFalse(followRelisten(listening = true, registeredElapsedMs = 1_000, lastFixElapsedMs = 20_000, nowElapsedMs = 90_000))
+        assertTrue("a fix from before the request", followRelisten(listening = true, registeredElapsedMs = 30_000, lastFixElapsedMs = 20_000, nowElapsedMs = 80_000))
+        assertFalse("still waiting for a provider", followRelisten(listening = false, registeredElapsedMs = 1_000, lastFixElapsedMs = null, nowElapsedMs = 90_000))
+    }
+
+    /** The gate's L3: the notice's minute is never before the server's end. */
+    @Test
+    fun `the notice's end is never a minute early`() {
+        val whole = 1_800_000_000_000L - Math.floorMod(1_800_000_000_000L, 60_000L)
+        assertEquals(whole + 60_000, followNoticeEndMs(whole + 40_000))
+        assertEquals(whole + 60_000, followNoticeEndMs(whole + 59_999))
+        assertEquals("on the minute", whole, followNoticeEndMs(whole))
+        assertEquals("a clock's jitter past it", whole, followNoticeEndMs(whole + 800))
+        assertTrue(followNoticeEndMs(whole + 1_500) >= whole + 1_500)
     }
 }

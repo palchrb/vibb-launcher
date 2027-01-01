@@ -146,6 +146,10 @@ class FollowService : Service() {
     private var lastLocationRetryMs: Long? = null
     private var span: StreamSpan? = null
     private var listening = false
+    /** When the current request went in, and since when the service waits for a provider (gate H1). */
+    private var registeredElapsedMs = 0L
+    private var waitingSince: Long? = null
+    private val providerPoll = Runnable { listenWhenReady() }
     private var searchLock: PowerManager.WakeLock? = null
 
     private val listener = LocationListener { location -> onFix(location) }
@@ -210,10 +214,12 @@ class FollowService : Service() {
             Log.i(LOG_TAG, "Location taken over by the session")
         }
         ensureLocationOn(force = true)
-        startListening()
+        listenWhenReady()
         armEnd()
         armSearch(now + FOLLOW_SEARCHING_AFTER_MS)
         showNotice()
+        // Gate L2: an empty batch at once, so the PWA sees the phone is there before any fix.
+        send(searching = false, hello = true)
         handler.removeCallbacks(tick)
         handler.postDelayed(tick, FOLLOW_BATCH_EVERY_MS)
     }
@@ -258,24 +264,44 @@ class FollowService : Service() {
             FollowSessions.markSwitchedOn(this, true)
             QuickControls.setLocationEnabled(dpm, ComponentName(this, MdmDeviceAdminReceiver::class.java), true)
             Log.i(LOG_TAG, "Location on for the session")
-            // A provider that was off when the request went in: ask again.
+            // A provider that was off when the request went in: ask again, once one is on (gate H1).
             if (listening) {
                 stopListening()
-                startListening()
+                listenWhenReady()
             }
         } catch (e: Exception) {
             Log.w(LOG_TAG, "Couldn't switch Location on: ${e.javaClass.simpleName}")
         }
     }
 
-    @Suppress("MissingPermission") // self-granted above; a refusal is caught
-    private fun startListening() {
+    /** Gate H1: the request goes in once a provider reports enabled ([followListen]), polled every
+     * [FOLLOW_PROVIDER_POLL_MS] for at most [FOLLOW_PROVIDER_WAIT_MS] after the switch. On the handler thread. */
+    private fun listenWhenReady() {
+        handler.removeCallbacks(providerPoll)
+        if (destroyed || sessionId == null || listening) return
         val lm = getSystemService(LocationManager::class.java) ?: return
-        val provider = if (lm.hasProvider(LocationManager.FUSED_PROVIDER) && lm.isProviderEnabled(LocationManager.FUSED_PROVIDER)) {
-            LocationManager.FUSED_PROVIDER
-        } else {
-            LocationManager.GPS_PROVIDER
+        val now = SystemClock.elapsedRealtime()
+        val since = waitingSince ?: now.also { waitingSince = it }
+        fun on(provider: String) = try {
+            lm.isProviderEnabled(provider)
+        } catch (e: Exception) {
+            false
         }
+        val fusedPresent = try {
+            lm.hasProvider(LocationManager.FUSED_PROVIDER)
+        } catch (e: Exception) {
+            false
+        }
+        when (followListen(QuickControls.isLocationEnabled(this), fusedPresent, on(LocationManager.FUSED_PROVIDER), on(LocationManager.GPS_PROVIDER), now - since)) {
+            FollowListen.WAIT -> handler.postDelayed(providerPoll, FOLLOW_PROVIDER_POLL_MS)
+            FollowListen.FUSED -> startListening(lm, LocationManager.FUSED_PROVIDER)
+            FollowListen.GPS -> startListening(lm, LocationManager.GPS_PROVIDER)
+        }
+    }
+
+    @Suppress("MissingPermission") // self-granted above; a refusal is caught
+    private fun startListening(lm: LocationManager, provider: String) {
+        waitingSince = null
         val request = LocationRequest.Builder(FOLLOW_FIX_INTERVAL_MS)
             .setMinUpdateIntervalMillis(FOLLOW_FIX_MIN_INTERVAL_MS)
             .setQuality(LocationRequest.QUALITY_HIGH_ACCURACY)
@@ -285,6 +311,7 @@ class FollowService : Service() {
         try {
             lm.requestLocationUpdates(provider, request, java.util.concurrent.Executor { command -> handler.post(command) }, listener)
             listening = true
+            registeredElapsedMs = SystemClock.elapsedRealtime()
             Log.i(LOG_TAG, "Fixes from $provider")
         } catch (e: Exception) {
             Log.w(LOG_TAG, "The fixes were refused: ${e.javaClass.simpleName}")
@@ -294,6 +321,8 @@ class FollowService : Service() {
     }
 
     private fun stopListening() {
+        handler.removeCallbacks(providerPoll)
+        waitingSince = null
         if (listening) runCatching { getSystemService(LocationManager::class.java)?.removeUpdates(listener) }
         listening = false
         span?.let(WifiPlaces::followClosed)
@@ -318,6 +347,12 @@ class FollowService : Service() {
         if (destroyed || sessionId == null || checkEnd()) return
         ensureLocationOn()
         val now = SystemClock.elapsedRealtime()
+        // Gate H1's safety net: a request that brought no fix in 45 s is made again.
+        if (followRelisten(listening, registeredElapsedMs, lastFixElapsedMs, now)) {
+            Log.i(LOG_TAG, "No fix since the request: asking again")
+            stopListening()
+            listenWhenReady()
+        }
         val searching = followSearching(now, lastFixElapsedMs, startedElapsedMs) &&
             FollowSessions.queue(this).fixes.none { it.session == sessionId }
         if (searching) holdSearchLock()
@@ -332,17 +367,18 @@ class FollowService : Service() {
 
     /** A batch now, off the handler: the queue drained (back to back while more wait), or an empty `searching` one. The
      * wake lock is taken here, before the handoff, and covers the whole drain (L5). */
-    private fun send(searching: Boolean) {
+    private fun send(searching: Boolean, hello: Boolean = false) {
         if (destroyed) return
         val id = sessionId ?: return
-        lastBatchElapsedMs = SystemClock.elapsedRealtime()
+        // The start's empty batch (gate L2) leaves the cadence alone: the first fix still goes at once.
+        if (!hello) lastBatchElapsedMs = SystemClock.elapsedRealtime()
         val app = applicationContext
-        val wake = wakeLock("kidslauncher:follow_post", if (searching) POST_WAKELOCK_MS else FOLLOW_DRAIN_WAKELOCK_MS)
+        val wake = wakeLock("kidslauncher:follow_post", if (searching || hello) POST_WAKELOCK_MS else FOLLOW_DRAIN_WAKELOCK_MS)
         try {
             posts.execute {
                 try {
-                    val over = if (searching) {
-                        FollowSessions.post(app, id, emptyList(), searching = true) == FollowPost.OVER
+                    val over = if (searching || hello) {
+                        FollowSessions.post(app, id, emptyList(), searching = searching) == FollowPost.OVER
                     } else {
                         FollowSessions.drain(app, live = true, running = id) == id
                     }
@@ -471,7 +507,7 @@ class FollowService : Service() {
         } catch (e: Exception) {
             Log.w(LOG_TAG, "Couldn't update the notice: ${e.javaClass.simpleName}")
         }
-        FollowNotice.changed(endWallMs())
+        FollowNotice.changed(followNoticeEndMs(endWallMs()))
     }
 
     /** §6: one quiet line, no sound, no heads-up, no tap action, no buttons, public; ongoing while the session runs. */
@@ -479,7 +515,8 @@ class FollowService : Service() {
         createFollowChannel(this)
         return NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_FOLLOW)
             .setSmallIcon(R.drawable.ic_stat_follow)
-            .setContentTitle(getString(R.string.follow_notice, ClockFormat.formatClock(this, endWallMs)))
+            // Gate L3: the minute shown is never before the server's end.
+            .setContentTitle(getString(R.string.follow_notice, ClockFormat.formatClock(this, followNoticeEndMs(endWallMs))))
             .setOngoing(true)
             .setSilent(true)
             .setOnlyAlertOnce(true)

@@ -207,3 +207,40 @@ fun followStartRuns(wanted: Long?, leftMs: Long, ended: List<Long>): Boolean = w
  * and now leaves it to the session) - the session takes it over: its marker is set, so it goes back off after. */
 fun followAdoptsLocation(locationOn: Boolean, staysOnWithout: Boolean, markerSet: Boolean): Boolean =
     locationOn && !staysOnWithout && !markerSet
+
+/** How long the service waits for the providers after Location went on, polled every [FOLLOW_PROVIDER_POLL_MS]. */
+const val FOLLOW_PROVIDER_WAIT_MS = 10_000L
+const val FOLLOW_PROVIDER_POLL_MS = 500L
+
+/** Where the fixes come from, or wait. */
+enum class FollowListen { FUSED, GPS, WAIT }
+
+/**
+ * The gate's H1 (Android 16): the Location switch returns before its providers are on, and a request made then to a
+ * provider still off stays inactive for good. So the request goes in only once a provider reports enabled: `fused`
+ * when present and on, else `gps` when on; while neither (or `fused` present but not yet on) - and for at most
+ * [FOLLOW_PROVIDER_WAIT_MS] after the switch - wait; past it the best there is (`gps`), the no-fix re-register
+ * ([followRelisten]) the safety net.
+ */
+fun followListen(locationOn: Boolean, fusedPresent: Boolean, fusedOn: Boolean, gpsOn: Boolean, waitedMs: Long): FollowListen {
+    val waiting = waitedMs < FOLLOW_PROVIDER_WAIT_MS
+    return when {
+        locationOn && fusedPresent && fusedOn -> FollowListen.FUSED
+        waiting && (!locationOn || fusedPresent) -> FollowListen.WAIT
+        gpsOn || !waiting -> FollowListen.GPS
+        else -> FollowListen.WAIT
+    }
+}
+
+/** The safety net (H1): a request made [FOLLOW_SEARCHING_AFTER_MS] ago that brought no fix since is made again. */
+fun followRelisten(listening: Boolean, registeredElapsedMs: Long, lastFixElapsedMs: Long?, nowElapsedMs: Long): Boolean =
+    listening && (lastFixElapsedMs == null || lastFixElapsedMs < registeredElapsedMs) &&
+        nowElapsedMs - registeredElapsedMs >= FOLLOW_SEARCHING_AFTER_MS
+
+/** The gate's L3: the notice's end as a minute never before the server's end - the phone's end rounded up to the next
+ * minute (within a second of a whole minute it stays, the clocks' own jitter). */
+fun followNoticeEndMs(endWallMs: Long): Long {
+    val minute = 60_000L
+    val floor = endWallMs - Math.floorMod(endWallMs, minute)
+    return if (endWallMs - floor <= 1_000L) floor else floor + minute
+}
