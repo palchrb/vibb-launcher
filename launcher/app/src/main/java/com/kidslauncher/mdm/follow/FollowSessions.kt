@@ -39,26 +39,14 @@ private const val KEY_ENDED = "ended"
  * session that died leaves it, and the next sync (or the anchor's start) switches Location off again. */
 private const val LOCATION_SWITCHED_ON_KEY = "location_switched_on_by_follow"
 
-/** A batch's call, at most (the service's short wake lock covers it). */
+/** A batch's call, at most. */
 private const val CALL_TIMEOUT_MS = 20_000L
 
-/** Back-to-back batches of one drain, at most (the queue's 120 are six). */
-private const val DRAIN_ROUNDS = 10
+/** Back-to-back batches of one drain, at most (the queue's 240 are twelve). */
+private const val DRAIN_ROUNDS = 14
 
-/** A batch's outcome. */
-enum class FollowPost {
-    /** Stored (or not, by the server's rules): the fixes are done. */
-    ON,
-
-    /** The session is over (or not this phone's): its fixes that are left go, the id is ended. */
-    OVER,
-
-    /** The server refused the body (400/413): those fixes go, the session goes on. */
-    REFUSED,
-
-    /** No answer: the fixes stay queued. */
-    FAILED,
-}
+/** Code QA L5: the wake lock a drain runs under covers all its rounds and a little. */
+internal const val FOLLOW_DRAIN_WAKELOCK_MS = DRAIN_ROUNDS * CALL_TIMEOUT_MS + 10_000L
 
 /**
  * Design 167, Følg on the phone: which session the service runs ([followPlan] against the accepted cached policy, D11),
@@ -88,7 +76,8 @@ object FollowSessions {
 
     fun markEnded(context: Context, id: Long) = synchronized(lock) {
         val ended = followEndedWith(ended(context), id)
-        prefs(context).edit().putString(KEY_ENDED, ServerJson.encodeToString(endedSerializer, ended)).apply()
+        // Code QA L4: written at once, as the marker - a process killed right after an end must not restart it.
+        prefs(context).edit().putString(KEY_ENDED, ServerJson.encodeToString(endedSerializer, ended)).commit()
     }
 
     fun queue(context: Context): FollowQueue = try {
@@ -159,7 +148,8 @@ object FollowSessions {
             val follow = location?.follow?.takeIf { location.mode != "off" }
             val timeLeft = follow?.let { it.untilMs - TrustedClock.nowMs() } ?: 0L
             followEndedBy(follow, timeLeft)?.let { if (it !in ended(context)) markEnded(context, it) }
-            when (val step = followPlan(follow, timeLeft, runningId, ended(context))) {
+            val step = followPlan(follow, timeLeft, runningId, ended(context))
+            when (step) {
                 is FollowStep.Start -> FollowService.start(context, step.id, step.timeLeftMs)
                 is FollowStep.Stop -> {
                     step.ended?.let { markEnded(context, it) }
@@ -168,7 +158,8 @@ object FollowSessions {
                 FollowStep.Keep -> FollowService.update(context, follow!!.id, timeLeft)
                 FollowStep.None -> {}
             }
-            restoreLocation(context, staysOn)
+            // Code QA L2: not while a session starts or runs - the service owns Location then.
+            if (step !is FollowStep.Start && step != FollowStep.Keep) restoreLocation(context, staysOn)
         } catch (e: Exception) {
             Log.w(LOG_TAG, "The Følg step failed: ${e.javaClass.simpleName}")
         }
@@ -190,8 +181,8 @@ object FollowSessions {
                 if (queue.fixes.isEmpty()) return
                 saveQueue(context, followFresh(queue, System.currentTimeMillis()))
             }
-            val outcome = drain(context, live = false)
-            if (outcome != null) Log.i(LOG_TAG, "Leftovers posted: $outcome")
+            drain(context, live = false, running = null)
+            Log.i(LOG_TAG, "Leftovers posted, ${queue(context).fixes.size} left")
         } catch (e: Exception) {
             Log.w(LOG_TAG, "The leftovers' post failed: ${e.javaClass.simpleName}")
         }
@@ -199,33 +190,31 @@ object FollowSessions {
 
     /**
      * Posts the queue (D7): batch after batch while [live] and the last one was full, or until empty after the end.
-     * Returns the last outcome (`null`: nothing to send); an `over` ends that session's id and drops its fixes.
+     * Returns the [running] session's id when the server answered `over` for it (the service ends it); an `over` for
+     * another session's leftovers ends that id and drops its fixes, and the drain goes on (code QA H1,
+     * [followDrainStep]).
      */
-    fun drain(context: Context, live: Boolean): FollowPost? {
-        var last: FollowPost? = null
+    fun drain(context: Context, live: Boolean, running: Long?): Long? {
         repeat(DRAIN_ROUNDS) {
             val batch = synchronized(lock) { followBatch(queue(context), live) }
-            if (batch.isEmpty()) return last
+            if (batch.isEmpty()) return null
             val session = batch.first().session
             val outcome = post(context, session, batch.map { it.fix }, searching = false)
-            last = outcome
+            if (outcome == FollowPost.FAILED) return null
             val left = synchronized(lock) {
                 val queue = queue(context)
-                val after = when (outcome) {
-                    FollowPost.ON, FollowPost.REFUSED -> followSent(queue, batch)
-                    FollowPost.OVER -> followDropSession(queue, session)
-                    FollowPost.FAILED -> return outcome
-                }
+                val after = if (outcome == FollowPost.OVER) followDropSession(queue, session) else followSent(queue, batch)
                 saveQueue(context, after)
                 after
             }
-            if (outcome == FollowPost.OVER) {
-                markEnded(context, session)
-                if (session == runningId) return outcome
+            if (outcome == FollowPost.OVER) markEnded(context, session)
+            when (followDrainStep(outcome, session, running, live, batch, left)) {
+                FollowDrainStep.END_RUNNING -> return session
+                FollowDrainStep.DONE -> return null
+                FollowDrainStep.NEXT -> {}
             }
-            if (live && !followDrainMore(batch, left)) return outcome
         }
-        return last
+        return null
     }
 
     /** One batch for [session] (blocking; call off the main thread). */

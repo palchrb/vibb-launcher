@@ -72,9 +72,11 @@ class FollowPlanTest {
     }
 
     @Test
-    fun `the queue caps at 120, drains oldest first and back to back, and after the end every fix goes`() {
+    fun `the queue caps at an hour, drains oldest first and back to back, and after the end every fix goes`() {
         var queue = FollowQueue()
-        for (t in 1L..130L) queue = followQueued(queue, 41, fix(t, lat = t * 0.001))
+        // Code QA L3: the hour at a fix every 15 s.
+        assertEquals(240, FOLLOW_QUEUE_MAX)
+        for (t in 1L..250L) queue = followQueued(queue, 41, fix(t, lat = t * 0.001))
         assertEquals(FOLLOW_QUEUE_MAX, queue.fixes.size)
         assertEquals("the newest kept", 11L, queue.fixes.first().fix.timeMs)
         var batches = 0
@@ -87,7 +89,7 @@ class FollowPlanTest {
             batches++
             if (!followDrainMore(batch, queue)) break
         }
-        assertEquals("six full batches back to back", 6, batches)
+        assertEquals("twelve full batches back to back", 12, batches)
         assertTrue(queue.fixes.isEmpty())
         // Leftovers of an ended session with a still phone: every fix goes after the end.
         var left = FollowQueue(lastSent = fix(0))
@@ -137,5 +139,69 @@ class FollowPlanTest {
         val location = sync.indexOf("val locationPolicy = enforcedLocationPolicy(decision.policy)")
         assertTrue(zones in 0 until step && step < location)
         assertTrue(sync.contains("LocateCommands.clearCachedFix(context)\n        com.kidslauncher.mdm.follow.FollowSessions.dropQueue(context)"))
+    }
+
+    /** Code QA H1: an `over` for an earlier session's leftovers never ends the running one - those fixes go and the
+     * drain goes on; only an `over` for the running session ends it. */
+    @Test
+    fun `the drain's step after each answer`() {
+        val batch = listOf(FollowFix(40, fix(1)))
+        var left = FollowQueue()
+        for (t in 2L..4L) left = followQueued(left, 41, fix(t))
+        val full = (1L..20L).map { FollowFix(41, fix(it, lat = it * 0.001)) }
+        assertEquals(FollowDrainStep.NEXT, followDrainStep(FollowPost.OVER, 40, running = 41, live = true, sent = batch, left = left))
+        assertEquals(FollowDrainStep.DONE, followDrainStep(FollowPost.OVER, 40, running = 41, live = true, sent = batch, left = FollowQueue()))
+        assertEquals(FollowDrainStep.END_RUNNING, followDrainStep(FollowPost.OVER, 41, running = 41, live = true, sent = full, left = left))
+        assertEquals(FollowDrainStep.DONE, followDrainStep(FollowPost.FAILED, 41, running = 41, live = true, sent = full, left = left))
+        // While a session runs the next batch goes at once only after a full one; after the end always while fixes wait.
+        assertEquals(FollowDrainStep.NEXT, followDrainStep(FollowPost.ON, 41, running = 41, live = true, sent = full, left = left))
+        assertEquals(FollowDrainStep.DONE, followDrainStep(FollowPost.ON, 41, running = 41, live = true, sent = batch, left = left))
+        assertEquals(FollowDrainStep.NEXT, followDrainStep(FollowPost.ON, 40, running = null, live = false, sent = batch, left = left))
+        assertEquals(FollowDrainStep.NEXT, followDrainStep(FollowPost.REFUSED, 40, running = null, live = false, sent = batch, left = left))
+        assertEquals(FollowDrainStep.DONE, followDrainStep(FollowPost.ON, 41, running = null, live = false, sent = batch, left = FollowQueue()))
+        // After the end no session runs: an `over` is never END_RUNNING.
+        assertEquals(FollowDrainStep.NEXT, followDrainStep(FollowPost.OVER, 41, running = null, live = false, sent = batch, left = left))
+    }
+
+    /** Code QA M1: no stop while a foreground start awaits its onStartCommand; that start decides from what is wanted
+     * now. */
+    @Test
+    fun `a stop waits for a pending start, which decides from the current state`() {
+        assertTrue(followStopsNow(0))
+        assertFalse(followStopsNow(1))
+        assertTrue(followStartRuns(41, 60_000, emptyList()))
+        assertFalse("stopped meanwhile", followStartRuns(null, 60_000, emptyList()))
+        assertFalse("ended meanwhile", followStartRuns(41, 60_000, listOf(41)))
+        assertFalse("no time left", followStartRuns(41, 0, emptyList()))
+    }
+
+    /** Code QA M2: Location already on at the start with nothing else needing it (the Wi-Fi page switched it on and
+     * leaves it to the session) - the session takes it over, so it goes back off after; never when the policy needs it
+     * on or the marker is already set. */
+    @Test
+    fun `the session takes over Location another owner left on`() {
+        assertTrue(followAdoptsLocation(locationOn = true, staysOnWithout = false, markerSet = false))
+        assertFalse(followAdoptsLocation(locationOn = true, staysOnWithout = true, markerSet = false))
+        assertFalse(followAdoptsLocation(locationOn = false, staysOnWithout = false, markerSet = false))
+        assertFalse(followAdoptsLocation(locationOn = true, staysOnWithout = false, markerSet = true))
+        // Taken over, the session's end switches it off (H1's step).
+        assertEquals(FollowLocationStep(switchOff = true, clearMarker = true), followLocationAfter(live = false, markerSet = true, staysOn = false))
+    }
+
+    /** Code QA L2, M1, M3: the service's source keeps the guards (no unit can start a foreground service). */
+    @Test
+    fun `the service's guards`() {
+        fun src(name: String): String {
+            val path = "java/com/kidslauncher/mdm/follow/$name"
+            return listOf(File("src/main/$path"), File("app/src/main/$path")).first { it.exists() }.readText()
+        }
+        val service = src("FollowService.kt")
+        val stop = service.substringAfter("fun stop(context: Context) {").substringBefore("\n        }\n")
+        assertTrue("stopService only with no start pending", stop.indexOf("followStopsNow(startsPending.get())") in 0 until stop.indexOf("stopService"))
+        assertTrue("the teardown on the handler", service.substringAfter("override fun onDestroy()").substringBefore("super.onDestroy()").contains("handler.post {"))
+        assertTrue("execute after shutdown caught", service.contains("catch (e: RejectedExecutionException)"))
+        assertTrue("H1 in the service", service.contains("FollowSessions.drain(app, live = true, running = id) == id"))
+        val sessions = src("FollowSessions.kt")
+        assertTrue("L2", sessions.contains("if (step !is FollowStep.Start && step != FollowStep.Keep) restoreLocation(context, staysOn)"))
     }
 }

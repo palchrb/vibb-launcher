@@ -27,8 +27,8 @@ const val FOLLOW_BATCH_EVERY_MS = 30_000L
 /** After this long without a fix the phone says `searching` (D6). */
 const val FOLLOW_SEARCHING_AFTER_MS = 45_000L
 
-/** The unsent fixes kept at most - the hour at 30 s -, the newest (D7). */
-const val FOLLOW_QUEUE_MAX = 120
+/** The unsent fixes kept at most, the newest (D7): the hour at a fix every 15 s (code QA L3). */
+const val FOLLOW_QUEUE_MAX = 240
 
 /** The ended sessions' ids kept (D11). */
 const val FOLLOW_ENDED_KEPT = 8
@@ -146,3 +146,64 @@ fun followLocationAfter(live: Boolean, markerSet: Boolean, staysOn: Boolean): Fo
     live || !markerSet -> FollowLocationStep(switchOff = false, clearMarker = false)
     else -> FollowLocationStep(switchOff = !staysOn, clearMarker = true)
 }
+
+/** A batch's outcome. */
+enum class FollowPost {
+    /** Stored (or not, by the server's rules): the fixes are done. */
+    ON,
+
+    /** The session is over (or not this phone's): its fixes that are left go, the id is ended. */
+    OVER,
+
+    /** The server refused the body (400/413): those fixes go, the session goes on. */
+    REFUSED,
+
+    /** No answer: the fixes stay queued. */
+    FAILED,
+}
+
+/** What a drain does after one batch. */
+enum class FollowDrainStep {
+    /** The next batch at once. */
+    NEXT,
+
+    /** The drain stops; the running session goes on. */
+    DONE,
+
+    /** The running session is over: the service ends it. */
+    END_RUNNING,
+}
+
+/**
+ * After a batch of [session] answered [outcome] (code QA H1): an `over` ends the service only when it is for the
+ * [running] session - an earlier session's leftovers answered `over` are dropped and the drain goes on. No answer stops
+ * the drain; else the next batch goes while fixes are left - after the end always, while a session runs only when the
+ * batch was full ([followDrainMore]).
+ */
+fun followDrainStep(
+    outcome: FollowPost,
+    session: Long,
+    running: Long?,
+    live: Boolean,
+    sent: List<FollowFix>,
+    left: FollowQueue,
+): FollowDrainStep = when {
+    outcome == FollowPost.FAILED -> FollowDrainStep.DONE
+    outcome == FollowPost.OVER && session == running -> FollowDrainStep.END_RUNNING
+    left.fixes.isEmpty() -> FollowDrainStep.DONE
+    outcome == FollowPost.OVER || !live || followDrainMore(sent, left) -> FollowDrainStep.NEXT
+    else -> FollowDrainStep.DONE
+}
+
+/** Code QA M1: `stopService` (or the service's own stop) only while no `startForegroundService` awaits its
+ * `onStartCommand` - else that start crashes the launcher (`ForegroundServiceDidNotStartInTimeException`); the queued
+ * start then decides from the current state ([followStartRuns]). */
+fun followStopsNow(startsPending: Int): Boolean = startsPending <= 0
+
+/** The queued start runs the [wanted] session only while it is still wanted, has time left and hasn't ended. */
+fun followStartRuns(wanted: Long?, leftMs: Long, ended: List<Long>): Boolean = wanted != null && leftMs > 0 && wanted !in ended
+
+/** Code QA M2: at a session's start Location is already on and nothing else needs it on (another owner switched it on,
+ * and now leaves it to the session) - the session takes it over: its marker is set, so it goes back off after. */
+fun followAdoptsLocation(locationOn: Boolean, staysOnWithout: Boolean, markerSet: Boolean): Boolean =
+    locationOn && !staysOnWithout && !markerSet
