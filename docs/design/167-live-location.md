@@ -1,6 +1,8 @@
 # Design 167: Følg - live location for a while, started by the parent
 
-Status: design note, **revision 2**, 2027-01-01, from `main` d293594bb. Not built. Three owner questions (§12).
+Status: design note, **revision 3**, 2027-01-02, from `main` 497d61975. Revisions 1-2 are built and tagged (launcher
+0.43.4-rc.3, server 0.99.14); **revision 3 (§15, "Still phone, indoors") is not built** - the bug found live on
+2027-01-02, four changes the owner approved, three questions of the owner's (§15.12).
 Revision 1: f572d3efe. Revision 2 takes the design QA of rev 1 (1 H, 7 M, 9 L, all taken; §14): Location can no longer
 stay on after a session that died (H1); the row changes state in place without a page fetch (M1); the poll keys on
 the row id (M2); the queue drains back to back and has an owner after the end (M3, M4); an ended session never
@@ -172,7 +174,8 @@ Size: server **M**, launcher **M**, contracts S. Emulator rows on 14 and 16 (§1
 - **The states** (`follow::state`, pure, a fixed clock): `waiting` (no batch yet, under 2 min), `no_answer` (no batch
   yet, 2 min or more), `searching` (batches, no fix yet, under 2 min into the session), `live` (a fix under 2 min
   old and a batch under 2 min old), `stale` (else: the newest fix or the last batch 2 min old or more), `over`,
-  `none`. The 2 min is four batches.
+  `none`. The 2 min is four batches. **Revision 3 replaces these states** (§15.4: a fix counts by its seen time, and
+  batches that stopped are `no_answer`).
 - **Ends**: Stop sets `ended_at`/`stopped_by`; `update_location_policy` to Off ends a live one (`location_off`);
   time ends it by `until_at` alone (no job). Retention prunes rows older than the phone's history setting.
 - **Privacy notes**: "What the server collects" (`docs/notes/server/retention-and-crashes.md`) gets a line: during a
@@ -350,7 +353,8 @@ Answered 2027-01-01 (the owner: "2. Ok 3. Ok", then "ok kjør på" after Q1 was 
 - **The anchor with a second FGS type**: a refused `startForeground` would hit the anchor that carries every sync and
   the stream.
 - **The Wi-Fi places attempt when GPS is lost** (rev 1's D6): its own GPS try, maybe an Apple lookup, an `Ask` and the
-  motion state for a lodge case; later, if J4 shows the need.
+  motion state for a lodge case; later, if J4 shows the need. **Revision 3 takes a smaller form of it** (§15.6: the
+  Wi-Fi lookup alone, beside Følg's own GPS, no `Ask` of the heartbeat's) after the live finding of 2027-01-02.
 - **A slower cadence at low battery**: an hour at most; one cadence is simpler.
 - **A session-long wake lock**: the callbacks drive the batches (§9).
 - **A ticking countdown or the parent's name on the kid's phone**: calmer without.
@@ -378,3 +382,464 @@ Answered 2027-01-01 (the owner: "2. Ok 3. Ok", then "ok kjør på" after Q1 was 
 | L7 Doze | §9: the threshold, wake locks, the callbacks drive the sends, the end alarm |
 | L8 the kid under a rule's lock; the data table | §6: the line on `LockActivity`; §4: the privacy line |
 | L9 absent vs null | D2, §3: absent, the snapshot's fixture unchanged, a test of its own |
+
+## 15. Still phone, indoors (revision 3)
+
+**The finding (2027-01-02, Android 16, a phone that had lain still indoors for days).** The owner started a 10-min
+Følg. The map said "1 min ago": its time is the fix's seen time, `max(captured_at, resent_at)`, and a still re-send at
+18:03:41 had vouched for a `vibb_wifi` fix of 17:58. The Følg row said orange "Siste posisjon 17:58". The owner: "det
+skal være tydelig at nå er telefonen på sted x". Of a ski lift: "vil den tro at den ligger i ro mens den egentlig er i
+bevegelse? Isåfall bør vi bare ignorere at den ligger i ro" (answered: a real fix always wins, and "still" means the
+motion sensor has not fired since the last fresh fix). Of the Wi-Fi lookup: "Enig i å bruke wifi oppslaget / apple
+wifi". All four changes below are approved. This section adds to D1-D16 and replaces §4's states.
+
+### 15.1 What the code says [code, `main` 497d61975]
+
+- **Two ages.** `handlers::follow::newest_fix` reads `captured_at` alone. The same newest row on the map goes through
+  `DeviceLocation::seen_at` (`models.rs`) → `locate::Fix::seen` / `Seen::of`. So one page gives two ages for one
+  row. The window check (`in_window`) also reads `captured_at`, so a fix from before the session that is re-sent during
+  it never counts.
+- **Følg's fixes are its own stream's alone.** `FollowService.onFix` queues the `fused`/`gps` callbacks only. Indoors,
+  still and in Doze, they give nothing: `followSearching` → empty batches.
+- **No Wi-Fi.** D6/§13 dropped the places attempt, so with Google's location accuracy off (the network provider off)
+  an indoor Følg has no source at all.
+- **No re-send on the batch route.** `handlers::follow::batch` calls `zones::intake(…, None)`. The route cannot say
+  "the fix you have is still current" the way the status report's `zone_watch.still` does (`zones::mark_resent`, which
+  is private and reached only through `intake`'s `resent`).
+- **One word for two states.** `follow::state` folds "batches still arriving, no fix" and "batches stopped" into
+  `Stale` (orange "Siste posisjon …"). `NoAnswer` happens only when no batch ever came.
+- **A dead column.** `mark_seen` writes `searching_at`, and nothing reads it.
+- **The still rule exists on the phone, for Regularly phones only.** `stillVouched` / `reportStill` (`ZonePlan.kt`)
+  and the flags under `MotionGate` (`ZoneSensors.kt`): `STILL` means `TYPE_SIGNIFICANT_MOTION` has not fired (and
+  nothing marked a move) since the last genuinely fresh fix. The vouch holds for 4 h from `stillFrom`. After that it
+  holds only after a failed cap try, up to the 24-h ceiling (`stillCeilingPassed`, from `ceilingFrom`). `stillOn`
+  (`stillWatchActive`) is mode `interval` only. Under "Bare når jeg spør" the gate is stopped (moved) and
+  `reportStill` is false.
+
+### 15.2 Decisions
+
+17. **One age per row (change 1).** The Følg row, its window check and its "Siste posisjon" time read the newest
+    row's seen time, the same row and the same `seen_at()` as the map. `follow.json` also carries the marker's tag,
+    so the map's age and the row's stay one age for the whole session, not only at load.
+18. **"Not answering" is its own state (change 2).** The row is live whenever the newest fix was seen under 2 min ago
+    inside the window, whatever brought it: a batch, a vouch, or the status report's still re-send. Otherwise, batches
+    that stopped 2 min or more ago are `no_answer` ("Telefonen svarer ikke", existing words). Batches arriving with
+    no new fix are `searching` early and `stale` after that. `searching_at` is no longer written, and the wire's
+    `searching` goes (an empty batch says it).
+19. **A still vouch in the batch (change 3).** A batch with no fix of the session carries `still` when the Følg vouch
+    holds (D20). The server marks that stored fix resent (`resent_at` now, `still_since` as the phone says), as the
+    status report's re-send does: the row stays quiet and the map says "nå". It only marks a fix the server already
+    has and never stores one. A real fix always wins: a batch with a fix never carries `still`, and the server ignores
+    `still` beside fixes.
+20. **The vouch is the status report's rule, tightened for a session.** It holds only while all of these are true:
+    - the phone is a Regularly phone (`stillOn`);
+    - `motion == STILL`;
+    - the cached fix is the vouch (`cachedIsVouch`);
+    - the 24-h ceiling has not passed.
+    
+    The session adds three conditions:
+    - **no fire since the session began** (the owner's "bare ignorere at den ligger i ro" once it has moved);
+    - **no session fix apart from the vouch or moving** - a latch for the rest of the session;
+    - **past the 4 h, only while Følg's own stream has searched 45 s with nothing.** That search is a failed try,
+      stronger than the heartbeat's cap try, which runs GPS only 15-60 s.
+21. **The Wi-Fi lookup in Følg (change 4).** While Følg's stream has given no fix for 45 s and the network provider
+    is off, the service runs a **Wi-Fi-only places attempt** (`AttemptPath.FOLLOW`) at most every 60 s, in the places
+    slot when it is free. It reuses the scan, the learned lookup, the Apple ask (at most every 10 min a session), the
+    single-router fix and design 131's check and verdict. It runs no GPS of its own (Følg's stream is the GPS), no cell
+    fix, no teach, and takes no print. Its fix goes into the session's queue like any fix: `vibb_wifi` /
+    `vibb_apple`, its accuracy circle on the map, a quiet row.
+22. **Følg stays read-only to the zone watch** (D15 kept). The vouch and the Wi-Fi attempt read the still state, the
+    cached fix, the places table and the Apple rows. They write nothing of the heartbeat's: no `stampVouchRenewed`, no
+    cap-fail count, no motion flags, no print, no `LastGnss`. Apple rows and scan refusal counts are stored as any
+    attempt's are.
+23. **No new words.** A Wi-Fi fix is a position. The circle says how precise it is, and the row stays quiet (§15.8).
+
+### 15.3 Change 1: one age for one row
+
+- **Server**:
+  - `handlers::follow::newest_fix` returns the newest row by `captured_at DESC, id DESC`, as the map's
+    `locate::newest_fix` does, with its `seen_at()` and `in_window` judged on that seen time (start - 1 min to
+    end + 1 min).
+  - `follow::state` and `follow::view` take that seen time, so "Siste posisjon {time}" is the seen clock.
+  - `follow_json` adds `tag` and `fresh` for that row: `locate::age_tag` (made `pub(crate)`, the Alle view's "nå",
+    "2 min") and `zones::fresh` under the phone's mode and interval, as `Seen::of` judges them.
+- **PWA** (`static/locate.js`): `followSays` sets `mark.tag` / `mark.fresh` from the answer. When they changed, the
+  drawn marker gets a new icon (`drawnMarker.setIcon(Mk.icon(…).icon)`, the same `row` shape `drawMark` builds) and
+  its `aria-label` again. Nothing moves or scrolls, nothing is fetched but `follow.json`, and the map's view is left
+  alone. A Følg point the marker moved to takes the same tag.
+- **Wire**: `follow.json` only (the PWA's own JSON, no contract). No phone change.
+- **Tests**:
+  - `follow::tests`: a fix captured before the window but re-sent in it is `live` and its line the re-send's clock;
+    the map's `Fix::seen` and the row's time agree for one row.
+  - `jstest/locate.test.js`: a changed `tag` redraws the icon once with no fetch, and an unchanged one does nothing.
+- **Copy**: none new.
+
+### 15.4 Change 2: "not answering" apart from "no new fix"
+
+- **`follow::state`** (pure, a fixed clock), in this order, with `fix = (seen, in_window)` and `batch = phone_seen_at`:
+  1. `none` without a session; `over` once it isn't live;
+  2. `live`: `fix` is in the window and `now - seen < 2 min` (any path);
+  3. `waiting`: no batch yet, under 2 min since the start;
+  4. `no_answer`: no batch yet and 2 min or more since the start, **or the last batch is 2 min old or more**;
+  5. `searching`: no fix in the window, under 2 min since the start;
+  6. `stale`: else (batches arrive, no fix seen in 2 min) - orange "Siste posisjon {seen clock}", or orange
+     "Leter etter posisjon …" when the phone has no fix at all.
+- The phone sends a batch every 30 s while a session runs (fixes, or empty while searching), so a phone that answers
+  is never `no_answer`. A phone with no network (a lift without coverage, airplane mode) now reads "Telefonen svarer
+  ikke" instead of "Siste posisjon": that is the true reason.
+- **`mark_seen`** drops `searching`. The column `searching_at` stays in 0197 (frozen), unused; `data-model.md` says so,
+  and a later migration of this table may drop it. **No migration in revision 3.**
+- **Tests** (`follow::tests`):
+  - batches stopped 2 min with a fix 5 min old → `no_answer`;
+  - batches at 30 s and a fix 5 min old → `stale`;
+  - a status report's re-send under 2 min with batches stopped → `live` (one age);
+  - each edge at 1:59 and 2:00.
+- **Copy**: none new. The orange (i) ("Telefonen kan være uten dekning, i flymodus eller inne uten GPS …") already
+  covers both orange states.
+
+### 15.5 Change 3: the still vouch in the batch
+
+**The rule, pure** (`FollowPlan.kt`, `followVouch`). It returns the fix to re-send, or `null` with a reason for the log
+(`Følg vouch fix=vouch|session|none reason=off|fix|motion|fired|apart|ceiling|notvouch|searched`). It returns `null`
+when any of these holds:
+
+- not Regularly (`stillOn` false: `off`);
+- the batch carries a fix (`fix`);
+- `motion != STILL` (`motion`);
+- `MotionSnapshot.fires` differs from the count read at the session's start (`fired`);
+- the session's `spoiled` latch is set (`apart`);
+- `stillCeilingPassed(now, ceilingFrom)` (`ceiling`);
+- the cached fix isn't the vouch (`notvouch`, `cachedIsVouch` as the sync reads it);
+- more than 4 h since `stillFrom` and the stream hasn't searched 45 s with nothing (`followSearching` false: `searched`).
+
+Otherwise it re-sends the newer of the vouch V (`ZoneWatch.lastFreshFix`, the cached fix) and the session's last sent
+fix. **The latch** (`followVouchSpoils`) is set by any session fix (GNSS or Wi-Fi) that lies further than both
+accuracies from V (an unknown accuracy counts as apart), or whose speed is over `MOVING_SPEED_MPS` (1.5 m/s). So the
+vouch re-sends a session fix only when it lies at V's place.
+
+**Checked for Følg:**
+
+- **A move during the session.** A fire sets the flags (`motion` leaves `STILL`), and the count differs from the
+  session's start. That is enough by itself, and unlike the status report's rule it stays off for the rest of the
+  session: a fresh fix at rest afterwards (the heartbeat's, mid-session) does not bring the vouch back. A move the
+  sensor misses but the satellites or the Wi-Fi see is caught by the latch (apart or moving). **A vouch cannot outlive a
+  move that fires the sensor or that any session fix sees.**
+- **The sensor re-armed at session start.** Følg arms nothing itself. On a Regularly phone, the start's sync runs
+  `ZoneWatch.apply` → `MotionGate.watch` (armed if it isn't) before `FollowSessions.apply`. A re-arm never clears a
+  flag: after a fire before the session the gate stays moved until a fresh fix. So a re-arm cannot make a vouch, and
+  the session's fire count is read after it (in `FollowService.begin`). A restart mid-session starts a new process
+  `MOVED` (or as the old one left it after our own update, `restored`): the count is read again at the service's new
+  start, and no vouch comes until a fresh fix at rest. A fire before the restart is forgotten, but the new process
+  begins moved anyway.
+- **How long it holds.** Under 4 h from `stillFrom`: from the start's first (empty) batch. From 4 h to the 24-h
+  ceiling: once the stream has searched 45 s with nothing (the failed try). Past the ceiling: never. A 60-min session
+  on a phone that has lain still for days (the owner's case, whose vouch was renewed by a link or an Apple fix) is
+  vouched for all 60 min. One whose ceiling runs out mid-session goes orange from then on, which is honest. The
+  heartbeat goes on beside Følg (D15), and its cap try or a renewal moves `stillFrom` / `ceilingFrom` as today. Følg
+  reads them at every batch.
+- **The ski lift.** A chairlift is in the open, so the satellites give fixes on the move and the latch ends the vouch.
+  Walking to a lift fires the sensor, so no vouch for the rest of the session. **The residual risk:** the phone lay
+  still, or got a fresh fix at rest, before the session began, then travels smoothly with no GNSS and no fire, and no
+  fix of the session comes. Examples: a closed metal gondola, a metro or a car in a tunnel, with the kid seated
+  before the session began. For the length of that ride the map says "nå" at the old place. The first GNSS or Wi-Fi
+  fix after it ends the vouch (apart) and the trail jumps. Whether `TYPE_SIGNIFICANT_MOTION` fires in a smooth vehicle
+  is the vendor's; Android promises it for "a change in user location" only. The status report's "Her nå" on Locate has
+  the same residual today (design 124, "The moving car"); Følg's is narrower, because a fire or a session fix ends it
+  for the session. Q1.
+
+**Wire** (D19): the batch gains `still`, absent when none (never `null`):
+`{"session": 41, "fixes": [], "still": {"fix": {LocationReport, age_ms included}, "since_age_ms": 7200000}}`.
+`since_age_ms` is `StillOrigin.reportedAgeMs(true, now)` (`MotionGate`), absent when it has none. Without it,
+`mark_resent` would write `still_since = NULL` and erase Locate's "Har ikke flyttet seg siden".
+
+**Server:**
+
+- `handlers::follow::Batch` gains `still: Option<FollowStill { fix: LocationReport, since_age_ms: Option<i64> }>`.
+  `batch()` acts on it only while the session is live and the batch kept no fix (`kept.is_empty()`, so a fix always
+  wins). It checks the fix with `models::checked_location_at` and calls a new
+  `zones::vouch_still(db, device_id, &Resent)`: `takes_fixes` (Off marks nothing), then `mark_resent`, which returns
+  whether a row matched (`SAME_FIX`). It never inserts.
+- `since_age_ms` goes through `report_still_since`'s numbers, split out as `still_since_from_age(age, enrolled_at,
+  received)` (0..`MAX_FIX_AGE_MS`, not before the enrolment), and `clamp_still_since` as today.
+- No zones judging (nothing new stored). No match → logged at debug, nothing else. A vouch on a late batch (`over`) is
+  ignored.
+
+**Launcher:**
+
+- `dto/FollowBatch.kt`: `FollowBatch(session, fixes, still: FollowStill? = null)` (the `searching` field goes), and
+  `FollowStill(fix: LocationReport, sinceAgeMs: Long?)`.
+- `FollowSessions.post` takes the vouch.
+- `FollowService`:
+  - the fire count is read at `begin`;
+  - `spoiled` lives on the handler thread and is reset at `begin`;
+  - `onFix` and the Wi-Fi fix run `followVouchSpoils`;
+  - `send` asks `followVouch` for every batch without a fix, the start's hello batch included.
+- `FollowQueue` keeps the session of `lastSent` (`lastSentSession`), so "the session's last sent fix" reads right
+  after a leftovers drain.
+- The inputs are read as the sync reads them (`MotionGate.snapshot`, `ZoneWatch.lastFreshFixMs` / `vouchRenewedMs` /
+  `ceilingRenewedMs`, `LocateCommands.cachedQueued`, `ZoneWatch.stillOn` on the cached policy).
+
+**Tests:**
+
+- `FollowPlanTest` (`followVouch`, `followVouchSpoils`):
+  - the owner's case: V 3 days old, the ceiling renewed, 60 min of empty batches, all vouched;
+  - V under 4 h: the hello batch is vouched;
+  - past 4 h: not until 45 s searched;
+  - a fire at minute 12: no vouch to the end, a fresh fix at rest at minute 20 included;
+  - a fix 300 m off: apart, latched; a fix within V: that fix re-sent; a moving fix: latched;
+  - the ceiling passing at minute 30;
+  - "Bare når jeg spør": none; a batch with a fix: none.
+- `tests::location_follow`:
+  - a vouch marks `resent_at` and the map's `Fix::seen` says now;
+  - `since_age_ms` sets `still_since`;
+  - `still` beside a fix: ignored; on a late batch: ignored; for an unknown fix: nothing stored; under Off: nothing
+    marked.
+- `LocationFollowContractTest` and `tests::location_follow` read the new contract rows (§15.7).
+
+**Copy**: none.
+
+### 15.6 Change 4: the Wi-Fi lookup in Følg
+
+**When.** From `FollowService.onTick` (the 30-s tick, which runs under the search lock while searching), when all of
+these hold (`followWifiDue`, pure):
+
+- Følg's stream has given no fix for 45 s (`followSearching`, on the stream's own `lastFixElapsedMs`; a Wi-Fi fix never
+  resets it, so gate H1's relisten stays the stream's);
+- the network provider is off (`WifiPlaces.networkOff`; with it on, the fused stream already gives Google's Wi-Fi fixes
+  indoors);
+- the places table opens;
+- the last Følg Wi-Fi attempt started 60 s ago or more (`FOLLOW_WIFI_EVERY_MS`);
+- none is running.
+
+The first try comes at 45 s, then about every 60 s while there is no GNSS fix. It runs on the service's scope through
+`PlacesSlot.places.tryWithSlot`: the sync's attempt keeps its priority, and a busy slot skips this tick
+(`Følg wifi busy`).
+
+**What runs** (`AttemptPath.FOLLOW` → `attemptPlan` → a new `AttemptPlan.WIFI_ONLY`, `PlacesPlan.kt`):
+
+- **The scan**: the cached results when the fresh rule holds (<= 30 s, >= 3 usable), else one `startScan` (8 s).
+  There is no second scan (design 134 D3's belongs to the heartbeat).
+- **The lookup**: `learned()`, then `appleFix()` when `followAppleAllowed` (10 min since the session's last ask),
+  then `routerOnly()`.
+- **The check and verdict**: design 131's `judged` and `wifiVerdict`, with the Følg `Ask` built as the sync builds its
+  own: `motion`, `movedAtElapsedMs`, and `stillVouch` when `stillVouchQualifies`, with `heartbeat = false` and no
+  `vouchFix`, so no mismatch and no shadow. The `gnss` check reads the session's newest `gps` fix when it is at most
+  2 min old (an `Ask.followGnss` in memory, design 160's weak rule applying). A `fused` fix checks nothing, as today.
+- **The outcome, by verdict:**
+  - `USE` → the fix;
+  - `RENEW` (an Apple fix within the vouch) → no fix; the batch's vouch (D19) says the same;
+  - `GPS` (unchecked while `STILL` without a vouch, `STILL_SINCE_TRY`, or a fast jump) → reported unchecked. Design
+    131 allows that "when GPS gives nothing", and Følg's stream has searched 45 s;
+  - `REFUSE` → nothing (counted as today).
+- **Not run**: no GPS, no cell fix (Q3), no last-known fallback, no teach, no print or verdict, no GPS-vs-Wi-Fi pair,
+  no `KEY_LAST_GPS_TRY`.
+- **A GNSS fix wins** (`followKeepsWifi`): a Wi-Fi fix whose attempt started before the stream's newest fix is dropped.
+
+**The fix in the queue.** `toQueued` with its provider (`vibb_wifi`, `vibb_apple`) and its check (`vibb_check` →
+`fix_check`). The server stores it as any (`fix_check` NULL → never starts an arrival, design 131) and
+the trail draws it with the others. The marker's circle is its accuracy, typically 30-200 m. The still batch rule
+(`followMoving`: 25 m or the larger accuracy) sends one fix per batch while the place holds.
+
+**Is it "live"?** Yes. The row counts any fix seen under 2 min (D18). At 60-s attempts and 30-s batches a Wi-Fi fix is
+at most about 100 s old when stored, so the row stays quiet between them. With only Wi-Fi fixes the row says what a
+live row says: "24 min igjen". A fallback fix from results up to 2 min old carries its own older time and may read
+`stale` - honest.
+
+**How often, and the throttle.**
+
+- **Scans.** Android throttles `startScan` to **4 per 2 min for a foreground app**. Foreground-service importance
+  counts as foreground (the reading in `wifi-places.md`). A background app gets 1 per 30 min. Only apps holding the
+  system's network-settings permissions are exempt. **A device owner is not exempt**, and the developer switch that
+  turns the throttle off is not a setting a DPC can set. Følg asks for at most 1 scan a minute, which leaves half the
+  budget to the heartbeat, the teaching fix and Quick Controls' Wi-Fi picker; a refusal falls back to the cached
+  results and is counted by reason (`scan refusals … throttled=N`).
+- **Apple.** The server allows 30 lookups a phone an hour. Følg asks at most once per 10 min (6 a session), and
+  `appleAsk` leaves out every BSSID already answered or negative, so a second ask at one place sends nothing.
+
+**Battery within 60 min.** About 60 scans at most, each a second or two of the Wi-Fi radio, is small beside what
+already runs: the GNSS stream searching all hour indoors (the largest cost, kept: a kid who walks out must show within
+seconds) and the search lock that keeps the CPU up while searching. No new wake lock or alarm: the attempt rides on the
+existing tick under the search lock, and the Apple ask is one small POST. J2's measurement gets a twin indoors (J6).
+
+**Doze with the FGS running.**
+
+- **Network and CPU.** The FGS keeps the process above Doze's network threshold, and the search lock (partial, timed
+  to the end) keeps the CPU up while searching (§9), so the tick and the POSTs run.
+- **Scans under idle are unverified.** No documentation says an app's `startScan` is refused in deep idle; the
+  system's own periodic scans stop there. F16 checks it under `dumpsys deviceidle force-idle` on 14 and 16.
+- **If they fail.** A refused or unanswered scan is already an outcome (`refused`/`unanswered`, design 134 D1), so
+  the worst case is no Wi-Fi fix and the vouch or the orange line.
+
+**Android 14-17, per version** ([docs] as design 125 D17 read them; [code] where the places code already runs):
+
+- **All versions.** Nothing new is used: `startScan`, `registerScanResultsCallback`, `getConnectionInfo`,
+  `NetworkCallback(FLAG_INCLUDE_LOCATION_INFO)` and `TYPE_SIGNIFICANT_MOTION` are all at or under minSdk 34, so there
+  is no `SDK_INT` gate. Android 14 and 15 are read from the docs; 16 from the docs and the Jelly; 17 from the docs
+  only, not run.
+- **Android 14 (34).** `NEARBY_WIFI_DEVICES` is needed for scans "for location". Følg's `grantLocation` self-grants
+  it beside the location permissions (today only `currentLocation` does: a **new line in the service**). The throttle
+  is as above. The `location` FGS type covers the scan's location use.
+- **Android 15 (35).** No change to scanning or to the significant-motion trigger. The `location` type still has no
+  FGS timeout.
+- **Android 16 (36, the Jelly Star).** No change to scanning in the notes. The gate's H1 (providers late after the
+  switch) touches the stream, not the scans. Significant motion is the vendor's on the Jelly as on any phone (design
+  124's §7 list).
+- **Android 17.** Not run. If it drops the BSSID from `getConnectionInfo`, the `NetworkCallback` path already carries
+  it (design 134 D25).
+
+**Launcher files:**
+
+- `FollowService` (the tick's try, the scope, the grant, the keep rule);
+- `FollowPlan.kt` (`followWifiDue`, `followAppleAllowed`, `followKeepsWifi`, and the constants `FOLLOW_WIFI_EVERY_MS`
+  60 s and `FOLLOW_APPLE_EVERY_MS` 10 min);
+- `places/PlacesPlan.kt` (`AttemptPath.FOLLOW`, `AttemptPlan.WIFI_ONLY`, `attemptKeep`'s row for it);
+- `places/WifiPlaces.kt` (the plan's branch in `attempt`, `Ask.followGnss`, the Apple spacing passed in);
+- logs under `FollowService`: `Følg wifi fix provider=vibb_wifi acc=N check=link|gnss|none`,
+  `Følg wifi none reason=refused|miss|busy|throttled`, counts and accuracies only (`PlacesTest`'s log check covers
+  `places/`).
+
+**No server or contract change** for change 4: a `vibb_*` fix is any fix on the route.
+
+**Tests:**
+
+- `FollowPlanTest`: `followWifiDue` at 44/45 s, the 60-s spacing, the network provider on, the table closed;
+  `followAppleAllowed`; `followKeepsWifi`.
+- `PlacesTest`: `WIFI_ONLY` rows - no GPS and no cell asked; `RENEW` gives no fix; `GPS` gives the unchecked fix;
+  `REFUSE` gives none; a `gnss` check from `followGnss` within 2 min and not after.
+
+**Copy**: none (D23).
+
+### 15.7 The wire (one commit: server, the launcher's DTOs, the contract)
+
+- **`contracts/core/location_follow.json`**:
+  - `batch` and its fixes as today, without `searching`;
+  - `batch_searching` becomes `batch_empty` (`{"session": 41, "fixes": []}`);
+  - new `batch_still` with `still.fix` (a `vibb_wifi` fix with `check` and `age_ms`) and `still.since_age_ms`;
+  - new `batch_still_beside_fix` (a fix and `still`: the server ignores `still`);
+  - the answers and `limits` unchanged.
+  
+  The README row names revision 3.
+- **Readers.** The server's `tests::location_follow` parses every batch row through `Batch` and checks
+  `batch_still_beside_fix` marks nothing. The launcher's `LocationFollowContractTest` encodes `FollowBatch` to each
+  row (absent `still` is absent, never `null`) and keeps the 20-fix 8 KiB check with a vouch beside an empty list.
+- **`follow.json`** gains `tag` and `fresh` (PWA-internal, `jstest`).
+- **No policy change**: `policy_json_keys_snapshot` and `PolicyResponseCompatTest` are untouched.
+- **Old launchers** (rc.3) still send `searching`; serde ignores it, and no phone-side compatibility is kept.
+
+### 15.8 Words (nb / en)
+
+No new strings. Checked against "Words in the UI":
+
+- a vouched or Wi-Fi row is as quiet as a GPS one, with the time left as its value;
+- orange only for `no_answer` and `stale`, with §7's words and the one (i) that covers both;
+- the Wi-Fi fix's precision is the circle, not a word;
+- the kid's phone is unchanged.
+
+| State | nb | en |
+|---|---|---|
+| Vouched or Wi-Fi, live | 24 min igjen | 24 min left |
+| Batches stopped 2 min (orange) | Telefonen svarer ikke | The phone isn't answering |
+| Batches, no fix seen in 2 min (orange) | Siste posisjon {seen clock} | Last position {seen clock} |
+
+### 15.9 Failure cases added
+
+- **Indoors, Regularly, still for days**: quiet all session. The map says "nå"; the trail has no new point (nothing
+  moved), or Wi-Fi points where the table knows the place.
+- **Indoors, "Bare når jeg spør"**: no vouch (D20). Wi-Fi fixes where the table or Apple knows the place, otherwise
+  orange "Siste posisjon" after 2 min. Q2.
+- **Indoors, GLA on**: the fused stream gives Google's Wi-Fi fixes. Følg's Wi-Fi attempt doesn't run; the vouch still
+  covers a gap.
+- **Moved indoors** (to another room, another house): the fire ends the vouch for the session; Wi-Fi fixes or orange.
+- **No network**: "Telefonen svarer ikke" (was "Siste posisjon").
+- **The ride the sensor misses** (§15.5): the old place says "nå" until the first fix.
+
+### 15.10 Tests and emulator rows
+
+Lean unit tests as listed per change (§15.3-§15.6). **Emulator** (14 and 16, the owner's OK first, the gate recipe,
+jelly36 for screenshots, `PlacesDebugReceiver` for scans, motion and fixes; a new `emulator.md` section at build):
+
+- **F2 re-run** (still, GPS fed): unchanged behaviour; no `still` in batches that carry a fix.
+- **F6 re-run** (no fix, not vouched - no fresh fix at rest first): "Leter etter posisjon …", then orange "Siste
+  posisjon" (or orange "Leter …" with none ever), **never** "Telefonen svarer ikke" while batches arrive.
+- **F9 still indoors**: Regularly, a fresh fix at rest (`--es gps`), the fake trigger armed (`--es motion sensor`), no
+  fire, nothing fed after. Start 10 min →
+  - the row is quiet ("10 min igjen") from the first batch and never orange;
+  - the map's tag is "nå" at a reload and in place;
+  - that row's `resent_at` moves about every 30 s (`sqlite3`);
+  - `Følg vouch fix=vouch`.
+  
+  **F9b**: the vouch past 4 h (the debug clock or an old `stillFrom`): vouched only from the first 45-s search on.
+- **F10 a fire mid-session**: `--es motion fire` at minute 3 →
+  - `reason=fired` and orange "Siste posisjon {the last re-send's clock}" within 2.5 min;
+  - a fed fix → live;
+  - a forced sync with a fresh fix at rest → still no vouch until the end.
+- **F11 a real fix wins**: vouched, one fix fed 300 m off → the marker moves there; then `reason=apart`, orange after
+  2 min.
+- **F12 no answer**: the network cut mid-session (the recipe's cgroup block, or airplane mode) → "Telefonen svarer
+  ikke" at 2 min, not "Siste posisjon". The network back → live or vouched within 30 s.
+- **F13 Wi-Fi in Følg**: the network provider off, a taught table (§6bn's made-up scan and connection, taught by a fed
+  GPS fix), nothing fed after →
+  - about 45 s in, `Følg wifi fix provider=vibb_wifi`, a point in the trail with its circle, the row quiet;
+  - about every 60 s again, at most 1 `startScan` a minute (logcat);
+  - `--ez refuse_scan true` → `throttled`, then the cache, then nothing.
+  
+  **F13b**: Apple on, unknown BSSIDs → one ask, none again for 10 min at the same place.
+- **F14 "Bare når jeg spør"**: F9's setup → `reason=off`, orange after 2 min; with F13's table, Wi-Fi fixes and a
+  quiet row.
+- **F15 one age**: at several points in a session, a reload and the live page show the same age in the tag and the
+  row; the tag changes in place (no scroll, no fetch but `follow.json`).
+- **F16 Doze**: F9 and F13 with the screen off under `dumpsys deviceidle force-idle` →
+  - batches about every 30 s, the vouch holding;
+  - scans answered, or refused by reason: **record which on each version**.
+
+**The Jelly Star** (the owner):
+
+- **J5**: indoors on a still day, a 30-min Følg - quiet all along, the map "nå", the battery before and after.
+- **J6**: J4's Wi-Fi case with Google's location accuracy off in a place the table knows - Wi-Fi points and a quiet
+  row.
+
+### 15.11 Steps and sizes
+
+1. **S2 server and wire (S-M)**:
+   - §15.3's seen time and `follow.json`'s tag;
+   - §15.4's states and `mark_seen`;
+   - §15.5's `still` intake (`zones::vouch_still`, `still_since_from_age`);
+   - the contract rows, with the launcher's `FollowBatch`/`FollowStill` and its contract test in the same commit;
+   - `locate.js` and its tests;
+   - notes: `zones.md` "Følg", `device-api.md`, `pwa.md` "Locate's Følg row", and `data-model.md` (`searching_at`
+     unused).
+2. **L2 the vouch (S)**: `followVouch`, `followVouchSpoils`, the latch, the fire count at `begin`, `lastSentSession`,
+   `send`'s vouch. Notes: `zones-and-power.md` "Følg on the phone".
+3. **L3 the Wi-Fi attempt (M)**: `WIFI_ONLY`, the tick's try, the Apple spacing, the grant, the keep rule. Notes:
+   `wifi-places.md` (the Følg path) and `zones-and-power.md`.
+4. **Gate**: F2, F6, F9-F16 on 14 and 16; then J5 and J6.
+5. **Release**: the server first, then the launcher RC with its `min_server`.
+
+### 15.12 Questions for the owner
+
+1. **The ride the sensor misses** (§15.5). The phone was still before the session and then rides smoothly with no
+   satellites and no fire (a closed gondola, a metro). The map says "nå" at the old place until the first fix.
+   Recommended: **accept it, with the session's latch** (any fire, or any session fix apart or moving, ends the vouch
+   for the rest of the session). That keeps the indoor case quiet and is narrower than today's "Her nå". Other: no
+   vouch at all once 10 min of a session have passed with no fix of its own, which makes a long indoor session orange
+   again.
+2. **"Bare når jeg spør" gets no vouch.** The still watch runs only on Regularly phones (design 124 D1): under "Bare
+   når jeg spør" the sensor isn't watched, so there is nothing to vouch with. Indoors such a phone gets the Wi-Fi fixes
+   where the place is known, else the orange line. Recommended: **accept** (the mode the parent chose means no
+   watching). Other: Følg arms the trigger for its session and vouches after its first fresh Wi-Fi fix at rest - more
+   code for a case the Wi-Fi fix mostly covers already.
+3. **Cell fixes in Følg.** With no GNSS and no known Wi-Fi (a mountain cabin), a cell fix of 0.5-5 km could show a
+   rough area. Recommended: **no** - a circle kilometres wide in a trail of 5-m points says less than the honest
+   "Siste posisjon 14:02" and the circle of the last fix. Other: a cell fix only after 5 min with no other fix, drawn
+   with its circle.
+
+### 15.13 Not chosen
+
+- **The heartbeat's full attempt in Følg** (its GPS, the cap-try `Ask`, the print): Følg's stream is the GPS; writing
+  the heartbeat's state from a session would couple the two again (D15, D22).
+- **Følg's own GPS fixes as fresh fixes for the still gate**: they would move `lastFreshFix` and re-arm the gate from
+  the session, so a smooth ride after a session fix at rest could vouch - the opposite of the latch.
+- **A server-side vouch** (the server inferring "still" from a stored re-send): the phone alone knows whether the
+  sensor fired.
+- **A new word for a Wi-Fi fix** ("Omtrentlig"): the circle says it; the Words rule.
+- **A migration to drop `searching_at`**: unused and harmless; dropped with a later change to the table.
